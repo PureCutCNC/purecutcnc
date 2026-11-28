@@ -57,7 +57,7 @@ import { barCentre, barInscribedRadius, barLength, barPivotZ } from '../../types
 import { createSimulationGrid } from './grid'
 import { modelSetupView, modelTessellationTolerances, rasterModelTargetHeights } from './modelTarget'
 import { spacingToScallopHeight } from '../toolpaths/scallopHeight'
-import { moveIsMaterialRemoving, replayItemsIntoGrid } from './replay'
+import { finalizeEdgeCrossings, moveIsMaterialRemoving, replayItemsIntoGrid } from './replay'
 import type { FlatRoundBarDescriptor, SimulationBuildOptions, SimulationGrid, SimulationReplayItem } from './types'
 
 // ── Public types (consumed by the Verify view, #1269) ───────────────────────
@@ -239,7 +239,8 @@ export interface RemovalAttribution {
  * Replay `items` into `grid` in order, recording per cell the last item that
  * lowered it. Each item goes through the ordinary `replayItemsIntoGrid`, so the
  * final heights equal a batch replay of the same items; only this wrapper pays
- * for the per-item snapshot.
+ * for the per-item snapshot. The edge crossings are then worked out once over
+ * all items, so they too equal the batch replay's.
  */
 export function replayItemsWithRemovalAttribution(
   grid: SimulationGrid,
@@ -256,6 +257,8 @@ export function replayItemsWithRemovalAttribution(
       if (topZ[cell] < before[cell]) lastItem[cell] = itemIndex
     }
   })
+  // Each call above finalized the crossings of its own item only.
+  if (items.length > 1) finalizeEdgeCrossings(grid, items)
   return { lastItem, processedMoveCount }
 }
 
@@ -317,31 +320,39 @@ function offsetBelow(
 const WALL_SLOPE = Math.tan((60 * Math.PI) / 180)
 
 /**
- * Per cell, 1 when a wall of the model — a step between 4-neighbours steeper
- * than 60° — lies within `reach` (square neighbourhood, in cells rounded up).
+ * Per cell, 1 when a wall — a step between 4-neighbours steeper than 60° in
+ * any of `surfaces` (the model, and the simulated stock whose cut walls also
+ * fall anywhere inside a cell) — lies within `reach` (square neighbourhood, in
+ * cells rounded up).
  */
-export function modelWallReach(target: Float32Array, cols: number, rows: number, cellSize: number, reach: number): Uint8Array {
+export function modelWallReach(surfaces: Float32Array | readonly Float32Array[], cols: number, rows: number, cellSize: number, reach: number): Uint8Array {
   const count = cols * rows
   const wall = new Uint8Array(count)
   const step = cellSize * WALL_SLOPE
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) {
-      const cell = row * cols + col
-      if (col + 1 < cols && Math.abs(target[cell + 1] - target[cell]) > step) { wall[cell] = 1; wall[cell + 1] = 1 }
-      if (row + 1 < rows && Math.abs(target[cell + cols] - target[cell]) > step) { wall[cell] = 1; wall[cell + cols] = 1 }
+  for (const heights of surfaces instanceof Float32Array ? [surfaces] : surfaces) {
+    for (let row = 0; row < rows; row += 1) {
+      for (let col = 0; col < cols; col += 1) {
+        const cell = row * cols + col
+        if (col + 1 < cols && Math.abs(heights[cell + 1] - heights[cell]) > step) { wall[cell] = 1; wall[cell + 1] = 1 }
+        if (row + 1 < rows && Math.abs(heights[cell + cols] - heights[cell]) > step) { wall[cell] = 1; wall[cell + cols] = 1 }
+      }
     }
   }
-  const radius = Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.ceil(reach / cellSize))
-  if (radius <= 0) return wall
-  // Separable dilation: along rows, then along columns, each with a running count.
+  return dilateCells(wall, cols, rows, Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.ceil(reach / cellSize)))
+}
+
+/** `mask` grown by `radius` cells in a square neighbourhood (separable running counts). */
+function dilateCells(mask: Uint8Array, cols: number, rows: number, radius: number): Uint8Array {
+  if (radius <= 0) return mask
+  const count = cols * rows
   const across = new Uint8Array(count)
   for (let row = 0; row < rows; row += 1) {
     let inWindow = 0
     const base = row * cols
-    for (let col = 0; col < Math.min(cols, radius); col += 1) inWindow += wall[base + col]
+    for (let col = 0; col < Math.min(cols, radius); col += 1) inWindow += mask[base + col]
     for (let col = 0; col < cols; col += 1) {
-      if (col + radius < cols) inWindow += wall[base + col + radius]
-      if (col - radius - 1 >= 0) inWindow -= wall[base + col - radius - 1]
+      if (col + radius < cols) inWindow += mask[base + col + radius]
+      if (col - radius - 1 >= 0) inWindow -= mask[base + col - radius - 1]
       across[base + col] = inWindow > 0 ? 1 : 0
     }
   }
@@ -359,6 +370,48 @@ export function modelWallReach(target: Float32Array, cols: number, rows: number,
 }
 
 /**
+ * Give never-cut cells beside an operation's cut that operation's allowance
+ * (issue #1269), in place. A pocket's radial stock-to-leave is a skin the tool
+ * never touches, so its cells have no last cutter of their own; within the
+ * operation's radial allowance plus the lateral tolerance of the cells it cut,
+ * they take its allowance. Whether the material there is within it is still
+ * decided by the classification's geometry, so a corner the tool cannot reach
+ * stays unintended beyond the allowance.
+ */
+export function spreadAllowancesToUncutCells(
+  grid: Pick<SimulationGrid, 'cols' | 'rows' | 'cellSize'>,
+  allowances: ModelCellAllowances,
+  lastItem: Int32Array,
+  itemRadial: readonly number[],
+  itemAxial: readonly number[],
+  lateral: number,
+): void {
+  const { cols, rows, cellSize } = grid
+  const groups = new Map<string, { radial: number; axial: number; items: Set<number> }>()
+  itemRadial.forEach((radial, item) => {
+    if (!(radial > 0)) return
+    const key = `${radial}:${itemAxial[item]}`
+    const group = groups.get(key) ?? { radial, axial: itemAxial[item], items: new Set<number>() }
+    group.items.add(item)
+    groups.set(key, group)
+  })
+  for (const group of groups.values()) {
+    const cut = new Uint8Array(cols * rows)
+    let any = false
+    for (let cell = 0; cell < cut.length; cell += 1) {
+      if (group.items.has(lastItem[cell])) { cut[cell] = 1; any = true }
+    }
+    if (!any) continue
+    const near = dilateCells(cut, cols, rows, Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.ceil((group.radial + lateral) / cellSize)))
+    for (let cell = 0; cell < near.length; cell += 1) {
+      if (!near[cell] || lastItem[cell] >= 0) continue
+      if (group.radial > allowances.radial[cell]) allowances.radial[cell] = group.radial
+      if (group.axial > allowances.axial[cell]) allowances.axial[cell] = group.axial
+    }
+  }
+}
+
+/**
  * Classify each cell of `simulated` against `target` (issue #1268).
  *
  * At a cell centre, with simulated height `s`, model height `t`, tolerance
@@ -371,9 +424,9 @@ export function modelWallReach(target: Float32Array, cols: number, rows: number,
  * sideways and `axial + vert` up. Only cells outside the straight-down band
  * pay for the neighbourhood.
  *
- * The sideways tolerance applies only within `lat` of a wall
- * ({@link modelWallReach}): where the model steps, the cut and the model may
- * step at different places inside a cell. On a smooth surface the comparison
+ * The sideways tolerance applies only within `lat` of a wall of the model or
+ * of the cut ({@link modelWallReach}): where either steps, the two may step
+ * at different places inside a cell. On a smooth surface the comparison
  * at the cell centre is exact, and a sideways reach would let a scallop on a
  * slope match the higher model beside it (issue #1269).
  */
@@ -390,7 +443,7 @@ export function classifyModelDeviation(
   }
   const lat = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.lateral)
   const vert = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.vertical)
-  const nearWall = modelWallReach(target, cols, rows, cellSize, lat)
+  const nearWall = modelWallReach([target, topZ], cols, rows, cellSize, lat)
   const cellClasses = new Uint8Array(count)
   const deviation = new Float32Array(count)
   for (let row = 0; row < rows; row += 1) {
@@ -757,6 +810,12 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
   const localItems = items.map((item) => ({ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) }))
   const { lastItem } = replayItemsWithRemovalAttribution(grid, localItems)
 
+  const floor = modelDeviationToleranceFloor(grid, view.localProject)
+  const requested = input.tolerance ?? defaultModelVerticalTolerance(view.localProject.meta.units)
+  const tolerance: ModelDeviationTolerance = {
+    lateral: Math.max(requested, floor.lateral),
+    vertical: Math.max(requested, floor.vertical),
+  }
   const count = grid.cols * grid.rows
   const allowances: ModelCellAllowances = { radial: new Float32Array(count), axial: new Float32Array(count) }
   const itemRadial = items.map((item) => Math.max(0, operations.get(item.operationId)?.stockToLeaveRadial ?? 0))
@@ -771,12 +830,8 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
     allowances.axial[cell] = itemAxial[item]
   }
 
-  const floor = modelDeviationToleranceFloor(grid, view.localProject)
-  const requested = input.tolerance ?? defaultModelVerticalTolerance(view.localProject.meta.units)
-  const tolerance: ModelDeviationTolerance = {
-    lateral: Math.max(requested, floor.lateral),
-    vertical: Math.max(requested, floor.vertical),
-  }
+  spreadAllowancesToUncutCells(grid, allowances, lastItem, itemRadial, itemAxial, tolerance.lateral)
+
   const classification = classifyModelDeviation(grid, target, allowances, tolerance)
   const swept = cellsSweptByCutter(grid, localItems)
   const scrapCells = releaseScrap(grid, target, classification, lastItem, swept, tolerance.vertical)

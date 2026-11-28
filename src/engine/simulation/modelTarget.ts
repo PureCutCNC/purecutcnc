@@ -41,7 +41,7 @@ import { modelFeatures } from '../../store/helpers/featureRoles'
 import { barSeedsModel } from '../../store/helpers/projectType'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { barMaxRadius, isBarStock } from '../../types/barStock'
-import { getStockBounds, type MachiningSetup, type Project, type SetupFace } from '../../types/project'
+import { bezierPoint, type MachiningSetup, type Point, type Project, type SetupFace, type SketchProfile } from '../../types/project'
 import type { SimulationGrid } from './types'
 
 /** A flat setup's view of the project: the turn the simulation runs on. */
@@ -72,10 +72,9 @@ export function modelSetupView(project: Project, setup?: Pick<MachiningSetup, 'o
 
 /**
  * How far the tessellated model can stand from the true one, in project
- * units: the chord sagitta of the curve step the fold tessellates profiles
- * with, at the largest radius a profile inside the stock can have (half the
- * stock's plan diagonal), and for a bar the sagitta of its faceted cylinder.
- * An upper bound, so it never under-reports what the mesh cannot resolve.
+ * units: the largest chord error the fold's curve step leaves on the stock's
+ * and the model features' own curves, and for a bar the sagitta of its
+ * faceted cylinder.
  */
 export function modelTessellationTolerance(project: Project): number {
   const { lateral, vertical } = modelTessellationTolerances(project)
@@ -83,16 +82,62 @@ export function modelTessellationTolerance(project: Project): number {
 }
 
 /**
+ * The largest chord error the profile flattening (`profileToPolygon`, the
+ * curve step the model is built with) leaves on `profile`: an arc's sagitta at
+ * its actual step, a Bézier's worst midpoint gap from its chords. 0 for a
+ * profile of straight lines.
+ */
+export function profileChordError(profile: SketchProfile, arcStepRadians: number = DEFAULT_ARC_STEP_RADIANS): number {
+  const bezierSegments = Math.max(8, Math.round(BEZIER_SEGMENTS * (DEFAULT_ARC_STEP_RADIANS / arcStepRadians)))
+  let error = 0
+  let current: Point = profile.start
+  for (const segment of profile.segments) {
+    if (segment.type === 'arc' || segment.type === 'circle') {
+      const radius = Math.hypot(current.x - segment.center.x, current.y - segment.center.y)
+      let sweep = Math.atan2(segment.to.y - segment.center.y, segment.to.x - segment.center.x)
+        - Math.atan2(current.y - segment.center.y, current.x - segment.center.x)
+      if (segment.type === 'circle') sweep = Math.PI * 2
+      else if (segment.clockwise && sweep > 0) sweep -= Math.PI * 2
+      else if (!segment.clockwise && sweep < 0) sweep += Math.PI * 2
+      const step = Math.abs(sweep) / Math.max(8, Math.ceil(Math.abs(sweep) / arcStepRadians))
+      error = Math.max(error, radius * (1 - Math.cos(step / 2)))
+    } else if (segment.type === 'bezier') {
+      let previous = current
+      for (let index = 1; index <= bezierSegments; index += 1) {
+        const next = bezierPoint(current, segment.control1, segment.control2, segment.to, index / bezierSegments)
+        const middle = bezierPoint(current, segment.control1, segment.control2, segment.to, (index - 0.5) / bezierSegments)
+        const dx = next.x - previous.x
+        const dy = next.y - previous.y
+        const length = Math.hypot(dx, dy)
+        const gap = length > 0
+          ? Math.abs((middle.x - previous.x) * dy - (middle.y - previous.y) * dx) / length
+          : Math.hypot(middle.x - previous.x, middle.y - previous.y)
+        error = Math.max(error, gap)
+        previous = next
+      }
+    }
+    current = segment.to
+  }
+  return error
+}
+
+/** Bézier sub-segments `profileToPolygon` uses at the default curve step. */
+const BEZIER_SEGMENTS = 18
+
+/**
  * {@link modelTessellationTolerance} split by direction (issue #1269). The
- * profile chord sagitta moves a wall sideways, never a floor up or down; a
- * bar's faceted cylinder moves its top surface up and down. Comparing the two
- * separately keeps the plan-curve error, which grows with the stock, out of
- * the vertical check that has to resolve a scallop.
+ * profile chord error moves a wall sideways, never a floor up or down; a bar's
+ * faceted cylinder moves its top surface up and down. Comparing the two
+ * separately keeps the plan-curve error out of the vertical check that has to
+ * resolve a scallop. The sideways part is measured on the stock's and the
+ * model features' own curves, so a model of straight lines adds none.
  */
 export function modelTessellationTolerances(project: Project): { lateral: number; vertical: number } {
-  const bounds = getStockBounds(project.stock)
-  const planRadius = Math.hypot(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) / 2
-  const lateral = planRadius * (1 - Math.cos(DEFAULT_ARC_STEP_RADIANS / 2))
+  let lateral = profileChordError(project.stock.profile)
+  for (const feature of modelFeatures(resolvedProjectFeatures(project))) {
+    if (feature.operation === 'region') continue
+    lateral = Math.max(lateral, profileChordError(feature.sketch.profile))
+  }
   const vertical = isBarStock(project.stock)
     ? barMaxRadius(project.stock) * (1 - Math.cos(Math.PI / ROUND_BAR_SEGMENTS))
     : 0

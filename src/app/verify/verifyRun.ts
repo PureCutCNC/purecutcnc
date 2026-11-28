@@ -51,7 +51,7 @@ import {
   type ModelVerificationReason,
 } from '../../engine/simulation/modelDeviation'
 import { modelSetupView } from '../../engine/simulation/modelTarget'
-import { replayItemsIntoGrid } from '../../engine/simulation/replay'
+import { finalizeEdgeCrossings, replayItemsIntoGrid } from '../../engine/simulation/replay'
 import type { SimulationGrid, SimulationReplayItem } from '../../engine/simulation/types'
 import { toolpathInSetupFrame } from '../../engine/setupFrameProject'
 import { normalizeToolForProject } from '../../engine/toolpaths/geometry'
@@ -422,15 +422,18 @@ async function internalStock(
   const grid = createSimulationGrid(view.localProject, modelVerificationGridOptions(view.localProject, input.request.detailCells))
   const cellCodes = new Uint8Array(grid.cols * grid.rows)
   const before = new Float32Array(grid.topZ.length)
-  for (const item of stage.items) {
+  const localItems = stage.items.map((item) => ({ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) }))
+  for (const item of localItems) {
     await yieldNow()
     if (cancelled()) return null
     before.set(grid.topZ)
-    replayItemsIntoGrid(grid, [{ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) }])
+    replayItemsIntoGrid(grid, [item])
     const code = stage.unverifiedOperations.has(item.operationId) ? VERIFY_CELL_UNVERIFIED : 0
     for (let cell = 0; cell < cellCodes.length; cell += 1) {
       if (grid.topZ[cell] < before[cell]) cellCodes[cell] = code
     }
   }
+  // Each call finalized only its own item's wall crossings; redo them for the whole run.
+  if (localItems.length > 1) finalizeEdgeCrossings(grid, localItems)
   return { ...base, display: { grid, cellCodes } }
 }
