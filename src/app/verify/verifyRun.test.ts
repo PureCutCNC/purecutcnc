@@ -166,7 +166,7 @@ async function testModelComparisons(): Promise<void> {
     assert(missing.verdict === 'unverified' && missing.reasons[0]?.code === 'noToolpath', 'a missing path is listed unverified with its reason')
     // Model findings describe the stock after the selection, so they are listed
     // on it and name the operation that cut there (issue #1269).
-    assert(clear.verdict === 'verified' && clear.findings.length === 0, `an earlier operation lists no model findings, got ${clear.verdict}`)
+    assert(clear.verdict === 'included' && clear.findings.length === 0, `an earlier operation reads included, with no findings of its own, got ${clear.verdict}`)
     const corners = missing.findings.filter((finding) => finding.kind === 'unintendedLeftover')
     assert(corners.length === 4, `four corner regions on the selected operation, got ${corners.length}`)
     assert(corners.every((finding) => finding.operationId === 'clear'), 'each corner names the clear')

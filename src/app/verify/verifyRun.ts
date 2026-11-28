@@ -99,7 +99,12 @@ export interface VerifyFinding {
   inverseTime?: boolean
 }
 
-export type VerifyVerdict = 'verified' | 'deviation' | 'unverified'
+/**
+ * `included`: in a model comparison, an operation before the selected one —
+ * its cuts are part of the stock the selection's verdict describes, but the
+ * operation gets no verdict of its own (issue #1269).
+ */
+export type VerifyVerdict = 'verified' | 'deviation' | 'unverified' | 'included'
 
 export interface VerifyOperationReport {
   operationId: string
@@ -388,6 +393,11 @@ async function modelComparison(input: VerifyRunInput, stage: Stage): Promise<Ver
   selected.findings.push(...findings)
   if (selected.verdict !== 'unverified' && findings.some((finding) => finding.kind !== 'intendedLeftover')) {
     selected.verdict = 'deviation'
+  }
+  // An earlier operation's cuts are judged only as part of that stock: it
+  // reads `included`, unless it could not be compared at all.
+  for (const report of stage.reports.values()) {
+    if (report !== selected && report.verdict === 'verified') report.verdict = 'included'
   }
   const unattributed: VerifyFinding[] = []
 

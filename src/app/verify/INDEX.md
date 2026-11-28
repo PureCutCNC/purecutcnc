@@ -32,7 +32,8 @@ tolerance marks it out of date.
   operation — the stock after it is what they describe — each naming the
   operation that last cut there; `modelFindings` drops regions under
   `VERIFY_MIN_REGION_CELLS` and collapses intended leftover (a finish's
-  scallops) to one finding per responsible operation.
+  scallops) to one finding per responsible operation. Earlier operations get
+  no model verdict of their own: they read `included` (or `unverified`).
 - `verifyRun.test.ts` — a real block-and-pocket run of each comparison with
   the bundled GRBL definition: corners read unintended, the missing path is
   listed unverified, the GRBL program verifies against its toolpath, no

@@ -37,6 +37,7 @@ import {
   VERIFY_KIND_KEYS,
   VERIFY_REASON_KEYS,
   VERIFY_VERDICT_KEYS,
+  formatVerifyArea,
   verifyFindingText,
   verifyReasonText,
 } from './verifyText'
@@ -88,6 +89,9 @@ function testFindingText(): void {
   assert(verifyFindingText(t, finding({ kind: 'extraCut', area: null, size: Infinity }), 'mm') === 'No matching cut on the other path', 'no counterpart')
   assert(verifyFindingText(t, finding({ kind: 'feed', area: null, size: 300, expectedFeed: 600, actualFeed: 300 }), 'mm') === 'Feed 300 instead of 600', 'a feed')
   assert(verifyFindingText(t, finding({ kind: 'feed', area: null, size: Infinity, expectedFeed: 600 }), 'mm') === 'No feed stated; 600 expected', 'a missing feed')
+  assert(formatVerifyArea(0.00034, 'inch') === '0.00034 in²', `a small inch area keeps two significant digits, got ${formatVerifyArea(0.00034, 'inch')}`)
+  assert(formatVerifyArea(0.004, 'mm') === '0.0040 mm²', `a small mm area keeps two significant digits, got ${formatVerifyArea(0.004, 'mm')}`)
+  assert(formatVerifyArea(0, 'inch') === '0.000 in²', 'zero stays at the base precision')
 }
 
 testEveryCodeIsWorded()

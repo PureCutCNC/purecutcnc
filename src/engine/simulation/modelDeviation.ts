@@ -52,7 +52,7 @@
 
 import { getManifoldModule } from '../csg'
 import { toolpathInSetupFrame } from '../setupFrameProject'
-import { isRotaryOperationKind, isRoundStock, type MachiningSetup, type Operation, type Project, type RoundStock } from '../../types/project'
+import { isRotaryOperationKind, isRoundStock, type MachiningSetup, type Operation, type Project, type RoundStock, type Tab } from '../../types/project'
 import { barCentre, barInscribedRadius, barLength, barPivotZ } from '../../types/barStock'
 import { createSimulationGrid } from './grid'
 import { modelSetupView, modelTessellationTolerances, rasterModelTargetHeights } from './modelTarget'
@@ -293,6 +293,42 @@ function offsetAbove(
   return best
 }
 
+/**
+ * Tabs as intended-leftover ceilings (issue #1269): inside a tab's footprint,
+ * material up to the tab's top is meant to stay — the model has none there,
+ * since a tab is not part of the part. A route keeps its whole tool off a
+ * tab, so the material it leaves runs `margin` — the route's tool radius —
+ * past the tab at each end; the footprint is grown by it. `null` when there
+ * are no tabs. `tabs` are in the grid's frame
+ * (`modelSetupView(...).localProject.tabs`).
+ */
+export function tabIntendedCeilings(
+  grid: Pick<SimulationGrid, 'cols' | 'rows' | 'cellSize' | 'originX' | 'originY'>,
+  tabs: readonly Pick<Tab, 'x' | 'y' | 'w' | 'h' | 'z_top'>[],
+  margin = 0,
+): Float32Array | null {
+  if (tabs.length === 0) return null
+  const { cols, rows, cellSize, originX, originY } = grid
+  const ceilings = new Float32Array(cols * rows).fill(Number.NEGATIVE_INFINITY)
+  for (const tab of tabs) {
+    const minX = Math.min(tab.x, tab.x + tab.w) - margin
+    const maxX = Math.max(tab.x, tab.x + tab.w) + margin
+    const minY = Math.min(tab.y, tab.y + tab.h) - margin
+    const maxY = Math.max(tab.y, tab.y + tab.h) + margin
+    const colMin = Math.max(0, Math.ceil((minX - originX) / cellSize - 0.5))
+    const colMax = Math.min(cols - 1, Math.floor((maxX - originX) / cellSize - 0.5))
+    const rowMin = Math.max(0, Math.ceil((minY - originY) / cellSize - 0.5))
+    const rowMax = Math.min(rows - 1, Math.floor((maxY - originY) / cellSize - 0.5))
+    for (let row = rowMin; row <= rowMax; row += 1) {
+      for (let col = colMin; col <= colMax; col += 1) {
+        const cell = row * cols + col
+        if (tab.z_top > ceilings[cell]) ceilings[cell] = tab.z_top
+      }
+    }
+  }
+  return ceilings
+}
+
 /** A model step steeper than this between neighbouring cell centres is a wall. */
 const WALL_SLOPE = Math.tan((60 * Math.PI) / 180)
 
@@ -416,6 +452,12 @@ export function classifyModelDeviation(
   target: Float32Array,
   allowances: ModelCellAllowances,
   tolerance: number | ModelDeviationTolerance,
+  /**
+   * Per cell, a height material may stand up to and still be intended though
+   * the model has none there — a tab's top inside its footprint (issue #1269);
+   * `-Infinity` where none applies. Absent: none anywhere.
+   */
+  intendedCeilings?: Float32Array,
 ): ModelDeviationClassification {
   const { topZ, cols, rows, cellSize } = simulated
   const count = cols * rows
@@ -448,7 +490,9 @@ export function classifyModelDeviation(
       }
       // Above the model: an allowance it is within decides first, so a floor
       // left high beside a wall reads as the allowance it is.
-      if ((radial > 0 || axial > 0)
+      if (intendedCeilings && s <= intendedCeilings[cell] + vert) {
+        cellClasses[cell] = MODEL_DEVIATION_INTENDED_LEFTOVER
+      } else if ((radial > 0 || axial > 0)
         && s <= offsetAbove(target, cols, rows, cellSize, col, row, radial + sideways, axial + vert)) {
         cellClasses[cell] = MODEL_DEVIATION_INTENDED_LEFTOVER
       } else if (sideways > 0 && matchesNearbyModelLevel(target, cols, rows, cellSize, col, row, sideways, s, t, vert, 0)) {
@@ -887,7 +931,12 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
 
   spreadAllowancesToUncutCells(grid, allowances, lastItem, itemRadial, itemAxial, tolerance.lateral, items.map((item) => Math.max(0, item.toolRadius)))
 
-  const classification = classifyModelDeviation(grid, target, allowances, tolerance)
+  const routeToolRadius = items.reduce((radius, item) => {
+    const kind = operations.get(item.operationId)?.kind
+    return kind === 'edge_route_inside' || kind === 'edge_route_outside' ? Math.max(radius, item.toolRadius) : radius
+  }, 0)
+  const tabCeilings = tabIntendedCeilings(grid, view.localProject.tabs ?? [], routeToolRadius)
+  const classification = classifyModelDeviation(grid, target, allowances, tolerance, tabCeilings ?? undefined)
   const swept = cellsSweptByCutter(grid, localItems)
   const scrapCells = releaseScrap(grid, target, classification, lastItem, swept, tolerance.vertical)
   const regions = modelDeviationRegions(grid, target, classification, lastItem, operationIds)
