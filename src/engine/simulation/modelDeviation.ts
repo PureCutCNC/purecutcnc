@@ -293,29 +293,6 @@ function offsetAbove(
   return best
 }
 
-/** The model surface offset inward by an ellipsoid of `lateral` × `vertical`: the lowest point over the cell centre. */
-function offsetBelow(
-  target: Float32Array, cols: number, rows: number, cellSize: number,
-  col: number, row: number, lateral: number, vertical: number,
-): number {
-  const reach = Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.floor(lateral / cellSize))
-  const radiusSq = lateral * lateral
-  let best = target[row * cols + col] - vertical
-  for (let dr = -reach; dr <= reach; dr += 1) {
-    const r = row + dr
-    if (r < 0 || r >= rows) continue
-    for (let dc = -reach; dc <= reach; dc += 1) {
-      const c = col + dc
-      if (c < 0 || c >= cols || (dr === 0 && dc === 0)) continue
-      const distSq = (dc * dc + dr * dr) * cellSize * cellSize
-      if (distSq > radiusSq) continue
-      const height = target[r * cols + c] - vertical * Math.sqrt(1 - distSq / radiusSq)
-      if (height < best) best = height
-    }
-  }
-  return best
-}
-
 /** A model step steeper than this between neighbouring cell centres is a wall. */
 const WALL_SLOPE = Math.tan((60 * Math.PI) / 180)
 
@@ -373,8 +350,10 @@ function dilateCells(mask: Uint8Array, cols: number, rows: number, radius: numbe
  * Give never-cut cells beside an operation's cut that operation's allowance
  * (issue #1269), in place. A pocket's radial stock-to-leave is a skin the tool
  * never touches, so its cells have no last cutter of their own; within the
- * operation's radial allowance plus the lateral tolerance of the cells it cut,
- * they take its allowance. Whether the material there is within it is still
+ * operation's tool radius plus its radial allowance plus the lateral tolerance
+ * of the cells it cut, they take its allowance. The tool radius is in the
+ * reach because a round tool stays that far from a sharp inside corner: the
+ * skin along both walls runs into the corner, past where the tool cut. Whether the material there is within it is still
  * decided by the classification's geometry, so a corner the tool cannot reach
  * stays unintended beyond the allowance.
  */
@@ -385,14 +364,16 @@ export function spreadAllowancesToUncutCells(
   itemRadial: readonly number[],
   itemAxial: readonly number[],
   lateral: number,
+  itemToolRadius: readonly number[] = [],
 ): void {
   const { cols, rows, cellSize } = grid
-  const groups = new Map<string, { radial: number; axial: number; items: Set<number> }>()
+  const groups = new Map<string, { radial: number; axial: number; toolRadius: number; items: Set<number> }>()
   itemRadial.forEach((radial, item) => {
     if (!(radial > 0)) return
     const key = `${radial}:${itemAxial[item]}`
-    const group = groups.get(key) ?? { radial, axial: itemAxial[item], items: new Set<number>() }
+    const group = groups.get(key) ?? { radial, axial: itemAxial[item], toolRadius: 0, items: new Set<number>() }
     group.items.add(item)
+    group.toolRadius = Math.max(group.toolRadius, itemToolRadius[item] ?? 0)
     groups.set(key, group)
   })
   for (const group of groups.values()) {
@@ -402,7 +383,7 @@ export function spreadAllowancesToUncutCells(
       if (group.items.has(lastItem[cell])) { cut[cell] = 1; any = true }
     }
     if (!any) continue
-    const near = dilateCells(cut, cols, rows, Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.ceil((group.radial + lateral) / cellSize)))
+    const near = dilateCells(cut, cols, rows, Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.ceil((group.toolRadius + group.radial + lateral) / cellSize)))
     for (let cell = 0; cell < near.length; cell += 1) {
       if (!near[cell] || lastItem[cell] >= 0) continue
       if (group.radial > allowances.radial[cell]) allowances.radial[cell] = group.radial
@@ -444,6 +425,8 @@ export function classifyModelDeviation(
   const lat = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.lateral)
   const vert = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.vertical)
   const nearWall = modelWallReach([target, topZ], cols, rows, cellSize, lat)
+  /** Cells ok only because a model level within the sideways tolerance matches them. */
+  const shifted = new Uint8Array(count)
   const cellClasses = new Uint8Array(count)
   const deviation = new Float32Array(count)
   for (let row = 0; row < rows; row += 1) {
@@ -453,23 +436,95 @@ export function classifyModelDeviation(
       const t = target[cell]
       deviation[cell] = s - t
       const sideways = nearWall[cell] ? lat : 0
-      if (s < t - vert) {
-        if (s < offsetBelow(target, cols, rows, cellSize, col, row, sideways, vert)) cellClasses[cell] = MODEL_DEVIATION_GOUGE
-        continue
-      }
-      if (s <= t + vert) continue
-      if (sideways > 0 && s <= offsetAbove(target, cols, rows, cellSize, col, row, sideways, vert)) continue
+      if (s >= t - vert && s <= t + vert) continue
       const radial = allowances.radial[cell]
       const axial = allowances.axial[cell]
+      if (s < t - vert) {
+        // Below the model: the wall a cell off, cut to a level the model (plus
+        // this cell's axial allowance) has beside it, or a gouge.
+        if (sideways > 0 && matchesNearbyModelLevel(target, cols, rows, cellSize, col, row, sideways, s, t, vert, axial)) shifted[cell] = 1
+        else cellClasses[cell] = MODEL_DEVIATION_GOUGE
+        continue
+      }
+      // Above the model: an allowance it is within decides first, so a floor
+      // left high beside a wall reads as the allowance it is.
       if ((radial > 0 || axial > 0)
         && s <= offsetAbove(target, cols, rows, cellSize, col, row, radial + sideways, axial + vert)) {
         cellClasses[cell] = MODEL_DEVIATION_INTENDED_LEFTOVER
+      } else if (sideways > 0 && matchesNearbyModelLevel(target, cols, rows, cellSize, col, row, sideways, s, t, vert, 0)) {
+        shifted[cell] = 1
       } else {
         cellClasses[cell] = MODEL_DEVIATION_UNINTENDED_LEFTOVER
       }
     }
   }
+  extendRegionsOverShiftedCells(cellClasses, shifted, topZ, cols, rows, cellSize, Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.ceil(lat / cellSize)))
   return { cellClasses, deviation }
+}
+
+/**
+ * Whether a model height within `sideways` of the cell (in plan), on another
+ * level than the cell's own model height `t`, matches the simulated height `s`: within `vert`, or above it by no more than the cell's
+ * axial allowance — the cut stands at a level the model has (or a level the
+ * operation means to leave over it) a cell or so away, so it is that wall, a
+ * little off. Only that may be excused sideways: a floor left high beside a
+ * wall matches no model level and is judged by its allowance.
+ */
+function matchesNearbyModelLevel(
+  target: Float32Array, cols: number, rows: number, cellSize: number,
+  col: number, row: number, sideways: number, s: number, t: number, vert: number, axial: number,
+): boolean {
+  const reach = Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.floor(sideways / cellSize))
+  const reachSq = sideways * sideways
+  for (let dr = -reach; dr <= reach; dr += 1) {
+    const r = row + dr
+    if (r < 0 || r >= rows) continue
+    for (let dc = -reach; dc <= reach; dc += 1) {
+      const c = col + dc
+      if (c < 0 || c >= cols) continue
+      if ((dc * dc + dr * dr) * cellSize * cellSize > reachSq) continue
+      const level = target[r * cols + c]
+      if (Math.abs(level - t) <= vert) continue // the cell's own surface, not another level
+      const above = s - level
+      if (above >= -vert && above <= axial + vert) return true
+    }
+  }
+  return false
+}
+
+/**
+ * A cell excused as a shifted wall that borders a gouge or a leftover on the
+ * same surface — no wall step between them in the cut — is part of that
+ * region, not of a wall a cell off: the region then runs to the wall instead
+ * of stopping a cell short. Grown `steps` cells, 4-neighbour.
+ */
+function extendRegionsOverShiftedCells(
+  cellClasses: Uint8Array, shifted: Uint8Array, topZ: Float32Array,
+  cols: number, rows: number, cellSize: number, steps: number,
+): void {
+  const wallStep = cellSize * WALL_SLOPE
+  for (let step = 0; step < steps; step += 1) {
+    const adopted: Array<[number, number]> = []
+    for (let cell = 0; cell < cellClasses.length; cell += 1) {
+      if (!shifted[cell] || cellClasses[cell] !== MODEL_DEVIATION_OK) continue
+      const col = cell % cols
+      const row = (cell - col) / cols
+      const neighbours = [
+        col > 0 ? cell - 1 : -1,
+        col < cols - 1 ? cell + 1 : -1,
+        row > 0 ? cell - cols : -1,
+        row < rows - 1 ? cell + cols : -1,
+      ]
+      for (const next of neighbours) {
+        if (next >= 0 && cellClasses[next] !== MODEL_DEVIATION_OK && Math.abs(topZ[next] - topZ[cell]) <= wallStep) {
+          adopted.push([cell, cellClasses[next]])
+          break
+        }
+      }
+    }
+    if (adopted.length === 0) return
+    for (const [cell, code] of adopted) cellClasses[cell] = code
+  }
 }
 
 // ── Scrap ───────────────────────────────────────────────────────────────────
@@ -830,7 +885,7 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
     allowances.axial[cell] = itemAxial[item]
   }
 
-  spreadAllowancesToUncutCells(grid, allowances, lastItem, itemRadial, itemAxial, tolerance.lateral)
+  spreadAllowancesToUncutCells(grid, allowances, lastItem, itemRadial, itemAxial, tolerance.lateral, items.map((item) => Math.max(0, item.toolRadius)))
 
   const classification = classifyModelDeviation(grid, target, allowances, tolerance)
   const swept = cellsSweptByCutter(grid, localItems)
