@@ -121,11 +121,12 @@ function testSyntheticWalls(): void {
   for (let row = 0; row < 3; row += 1) for (let col = 0; col < 5; col += 1) target[row * 12 + col] = 10
   for (let row = 0; row < 3; row += 1) for (let col = 8; col < 12; col += 1) grid.topZ[row * 12 + col] = 0
 
-  // Columns 5..7 stand at full height: one cell off the wall is within a 1.0
-  // tolerance, but with no allowance the rest is unintended.
+  // Columns 5..7 stand at full height with no allowance: unintended, and the
+  // region runs to the wall — the cell a wall could merely be off by belongs to
+  // the leftover beside it (issue #1269).
   let classes = classifyModelDeviation(grid, target, zeroAllowances(36), 1).cellClasses
-  assert(classes[12 + 5] === MODEL_DEVIATION_OK, 'one cell beside the wall is within the lateral tolerance')
   assert(classes[12 + 6] === MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'two cells beside the wall is leftover')
+  assert(classes[12 + 5] === MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'the leftover runs to the wall')
   assert(classes[12 + 9] === MODEL_DEVIATION_OK, 'the floor is ok')
 
   // A 2.0 radial stock-to-leave makes the skin intended out to 2 + tolerance.
@@ -135,11 +136,16 @@ function testSyntheticWalls(): void {
   assert(classes[12 + 6] === MODEL_DEVIATION_INTENDED_LEFTOVER, 'a skin 2 from the wall is within a 2 radial allowance')
   assert(classes[12 + 7] === MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'a skin 3 from the wall is beyond it')
 
-  // A cut one cell into the wall is not a gouge at a 1.0 tolerance, two are.
+  // A cut one cell into the wall is not a gouge at a 1.0 tolerance; two cells
+  // in are, and the gouge runs to the wall.
+  const oneIn = syntheticGrid(12, 3, 10)
+  for (let row = 0; row < 3; row += 1) for (let col = 4; col < 12; col += 1) oneIn.topZ[row * 12 + col] = 0
+  classes = classifyModelDeviation(oneIn, target, zeroAllowances(36), 1).cellClasses
+  assert(classes[12 + 4] === MODEL_DEVIATION_OK, 'a wall one cell off is within the lateral tolerance')
   const cut = syntheticGrid(12, 3, 10)
   for (let row = 0; row < 3; row += 1) for (let col = 3; col < 12; col += 1) cut.topZ[row * 12 + col] = 0
   classes = classifyModelDeviation(cut, target, zeroAllowances(36), 1).cellClasses
-  assert(classes[12 + 4] === MODEL_DEVIATION_OK, 'a wall one cell off is within the lateral tolerance')
+  assert(classes[12 + 4] === MODEL_DEVIATION_GOUGE, 'a gouge two cells in runs to the wall')
   assert(classes[12 + 3] === MODEL_DEVIATION_GOUGE, 'two cells into the wall is a gouge')
 }
 
@@ -537,6 +543,17 @@ function testUncutSkinAllowance(): void {
   assert(allowances.radial[0] === 0, 'stock beyond the allowance and the tolerance takes none')
   classes = classifyModelDeviation(grid, target, allowances, { lateral: 1, vertical: 0.01 }).cellClasses
   assert(classes[5] !== MODEL_DEVIATION_UNINTENDED_LEFTOVER && classes[6] === MODEL_DEVIATION_INTENDED_LEFTOVER, 'the skin reads intended')
+
+  // Into a sharp corner a round tool stays its radius away: skin cells there are
+  // further from the cut than the allowance alone, within it plus the tool radius.
+  const corner = { radial: new Float32Array(cols), axial: new Float32Array(cols) }
+  const farCut = new Int32Array(cols).fill(-1)
+  for (let col = 11; col < cols; col += 1) farCut[col] = 0
+  spreadAllowancesToUncutCells(grid, corner, farCut, [2], [0], 1)
+  const skinRadial = (cell: number): number => corner.radial[cell]
+  assert(skinRadial(6) === 0, 'without the tool radius, a skin cell five from the cut takes nothing')
+  spreadAllowancesToUncutCells(grid, corner, farCut, [2], [0], 1, [3])
+  assert(skinRadial(6) === 2 && skinRadial(4) === 0, 'with a radius-3 tool it takes the allowance, out to radius + allowance + tolerance')
 }
 
 function testChordError(): void {
