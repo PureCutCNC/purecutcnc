@@ -70,10 +70,24 @@ function noTransientState(): void {}
 const LEGEND_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['gouge', 'intendedLeftover', 'unintendedLeftover', 'unverified']
 const MARKER_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['missingCut', 'extraCut', 'feed', 'unverified']
 
-function summaryCounts(result: VerifyRunResult): { verified: number; deviation: number; unverified: number } {
+/**
+ * The run's one-line result. A model comparison judges the stock after the
+ * selected operation, so it says that; Internal ↔ Exported counts verdicts,
+ * one per operation's program.
+ */
+function summaryText(t: ReturnType<typeof useI18n>['t'], result: VerifyRunResult): string {
+  if (comparisonUsesModel(result.request.comparison)) {
+    const selected = result.operations[result.operations.length - 1]
+    if (!selected) return ''
+    if (selected.verdict === 'unverified') return t('verify.summaryAfter.unverified', { operation: selected.name })
+    const count = selected.findings.filter((finding) => finding.kind !== 'intendedLeftover').length
+    return count > 0
+      ? t('verify.summaryAfter.deviations', { operation: selected.name, count })
+      : t('verify.summaryAfter.clean', { operation: selected.name })
+  }
   const counts = { verified: 0, deviation: 0, unverified: 0 }
-  for (const operation of result.operations) counts[operation.verdict] += 1
-  return counts
+  for (const operation of result.operations) if (operation.verdict !== 'included') counts[operation.verdict] += 1
+  return t('verify.summary', counts)
 }
 
 export function VerifyPanel({ verify, units, setupName, uptoOperationName, colours, selectedFindingId, onSelectFinding, containerRef, toolbarRef, onClose }: VerifyPanelProps) {
@@ -157,7 +171,7 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
     )
   }
 
-  const counts = result ? summaryCounts(result) : null
+  const summary = result && result.status === 'verified' ? summaryText(t, result) : null
   const legend = shownComparison === 'internalExported' ? MARKER_KINDS : LEGEND_KINDS
 
   return (
@@ -234,7 +248,7 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
           {result.reason && (
             <p className="verify-panel__notice">{t('verify.runUnverified', { reason: verifyReasonText(t, result.reason) })}</p>
           )}
-          {counts && <p className="verify-panel__summary">{t('verify.summary', counts)}</p>}
+          {summary && <p className="verify-panel__summary">{summary}</p>}
           <ul className="verify-panel__legend" aria-label={t('verify.legendLabel')}>
             {legend.map((kind) => (
               <li key={kind}>

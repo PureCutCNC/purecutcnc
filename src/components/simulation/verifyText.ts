@@ -90,6 +90,7 @@ export const VERIFY_VERDICT_KEYS: Record<VerifyVerdict, MessageKey> = {
   verified: 'verify.verdict.verified',
   deviation: 'verify.verdict.deviation',
   unverified: 'verify.verdict.unverified',
+  included: 'verify.verdict.included',
 }
 
 /** A reason as one sentence fragment, with its program line when it has one. */
@@ -110,8 +111,11 @@ export function formatVerifyLength(value: number, units: Units): string {
   return `${value.toFixed(units === 'inch' ? 4 : 3)} ${unitLabel(units)}`
 }
 
-function formatArea(value: number, units: Units): string {
-  return `${value.toFixed(units === 'inch' ? 3 : 2)} ${unitLabel(units)}²`
+/** An area with at least two significant digits, so a small region never reads 0.000. */
+export function formatVerifyArea(value: number, units: Units): string {
+  let places = units === 'inch' ? 3 : 2
+  while (places < 8 && value > 0 && value < 10 ** (1 - places)) places += 1
+  return `${value.toFixed(places)} ${unitLabel(units)}²`
 }
 
 function formatFeed(value: number): string {
@@ -127,7 +131,7 @@ export function verifyFindingText(t: Translate, finding: VerifyFinding, units: U
       : t('verify.findingFeed', { actual: formatFeed(finding.actualFeed), expected })
   }
   if (finding.area !== null) {
-    return t('verify.findingRegion', { area: formatArea(finding.area, units), size: formatVerifyLength(finding.size, units) })
+    return t('verify.findingRegion', { area: formatVerifyArea(finding.area, units), size: formatVerifyLength(finding.size, units) })
   }
   return Number.isFinite(finding.size)
     ? t('verify.findingDistance', { size: formatVerifyLength(finding.size, units) })

@@ -163,6 +163,11 @@
   color: var(--danger-text);
 }
 
+.verify-panel__verdict--included {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
 .verify-panel__verdict--unverified,
 .verify-panel__reasons {
   color: var(--warning-text);

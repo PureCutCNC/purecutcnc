@@ -19,7 +19,11 @@
  *
  * One RGBA8 texel per heightfield cell, laid out like `grid.topZ` (column =
  * x, row = y). The surface shader mixes the texel's rgb over the stock colour
- * by its alpha, so a cell with alpha 0 draws exactly as before. The codes are
+ * by its alpha, so a cell with alpha 0 draws exactly as before. The stock
+ * colour reaches the shader as a `THREE.Color`, in three's linear working
+ * space, so the texel rgb is written in that space too: a theme colour stored
+ * as sRGB would come out of the renderer's sRGB output brightened, an orange
+ * reading as pale yellow. The codes are
  * the caller's (the Verify view's cell classes); the caller supplies the
  * colour of each code, so the colours stay the theme's.
  */
@@ -27,10 +31,16 @@
 import * as THREE from 'three'
 import type { SimulationGrid } from './types'
 
-/** An RGB colour (0..255 per channel) and how strongly it covers the stock (0..1). */
+/** An sRGB colour (0xRRGGBB, as the theme stores it) and how strongly it covers the stock (0..1). */
 export interface CellTintColour {
   rgb: number
   alpha: number
+}
+
+/** `rgb` in three's working colour space, as bytes — what `new THREE.Color(rgb)` holds. */
+function linearBytes(rgb: number): [number, number, number] {
+  const colour = new THREE.Color(rgb)
+  return [Math.round(colour.r * 255), Math.round(colour.g * 255), Math.round(colour.b * 255)]
 }
 
 /**
@@ -53,9 +63,10 @@ export function writeCellTint(
       data[at + 3] = 0
       continue
     }
-    data[at] = (colour.rgb >> 16) & 0xff
-    data[at + 1] = (colour.rgb >> 8) & 0xff
-    data[at + 2] = colour.rgb & 0xff
+    const linear = linearBytes(colour.rgb)
+    data[at] = linear[0]
+    data[at + 1] = linear[1]
+    data[at + 2] = linear[2]
     data[at + 3] = Math.round(Math.max(0, Math.min(1, colour.alpha)) * 255)
   }
 }

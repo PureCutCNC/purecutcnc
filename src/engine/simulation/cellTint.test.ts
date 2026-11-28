@@ -47,7 +47,9 @@ function testTexels(): void {
   writeCellTint(data, [0, 1, 2], [null, { rgb: 0xff0000, alpha: 1 }, { rgb: 0x00ff80, alpha: 0.5 }])
   assert(data[3] === 0, 'a code without a colour is transparent')
   assert(data[4] === 255 && data[5] === 0 && data[6] === 0 && data[7] === 255, 'red, opaque')
-  assert(data[8] === 0 && data[9] === 255 && data[10] === 128 && data[11] === 128, 'green-cyan at half cover')
+  const cyan = new THREE.Color(0x00ff80)
+  assert(data[8] === 0 && data[9] === 255 && data[10] === Math.round(cyan.b * 255) && data[11] === 128, 'green-cyan at half cover')
+  assert(data[10] < 0x80, 'the texel is in the stock colour\'s linear space, not the theme\'s sRGB bytes')
   let threw = false
   try { writeCellTint(new Uint8Array(4), [0, 1], []) } catch { threw = true }
   assert(threw, 'a buffer of the wrong size is refused')

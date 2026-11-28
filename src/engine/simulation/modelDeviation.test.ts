@@ -44,6 +44,7 @@ import {
   MODEL_DEVIATION_UNINTENDED_LEFTOVER,
   cellsSweptByCutter,
   spreadAllowancesToUncutCells,
+  tabIntendedCeilings,
   expectedScallopHeight,
   modelDeviationRegions,
   modelWallReach,
@@ -564,6 +565,29 @@ function testChordError(): void {
   assert(Math.abs(profileChordError(circle) - expected) < 1e-9, `a radius-10 circle at 10° steps, got ${profileChordError(circle)}`)
 }
 
+function testTabsAreIntended(): void {
+  console.log('Testing material a tab leaves reads intended, above it unintended...')
+  // A route through to the bottom (model none there) with a tab 3 high over cols 4..5.
+  const cols = 10
+  const grid = syntheticGrid(cols, 1, 10)
+  const target = new Float32Array(cols)
+  grid.topZ.fill(0)
+  grid.topZ[4] = 3
+  grid.topZ[5] = 3
+  grid.topZ[8] = 3 // outside the tab: the same height is a leftover
+  const ceilings = tabIntendedCeilings(grid, [{ x: 4, y: 0, w: 2, h: 1, z_top: 3 }])
+  assert(ceilings && ceilings[4] === 3 && ceilings[5] === 3 && ceilings[3] === Number.NEGATIVE_INFINITY, 'the tab covers its footprint\'s cell centres only')
+  let classes = classifyModelDeviation(grid, target, zeroAllowances(cols), 0.1, ceilings!).cellClasses
+  assert(classes[4] === MODEL_DEVIATION_INTENDED_LEFTOVER && classes[5] === MODEL_DEVIATION_INTENDED_LEFTOVER, 'the tab is intended')
+  assert(classes[8] === MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'the same material outside a tab is not')
+  grid.topZ[4] = 5
+  classes = classifyModelDeviation(grid, target, zeroAllowances(cols), 0.1, ceilings!).cellClasses
+  assert(classes[4] === MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'material above the tab\'s top is not')
+  assert(tabIntendedCeilings(grid, []) === null, 'no tabs, no ceilings')
+  const grown = tabIntendedCeilings(grid, [{ x: 4, y: 0, w: 2, h: 1, z_top: 3 }], 1)
+  assert(grown && grown[3] === 3 && grown[6] === 3 && grown[2] === Number.NEGATIVE_INFINITY, 'the footprint grows by the route\'s tool radius')
+}
+
 async function main(): Promise<void> {
   testSyntheticClasses()
   testSyntheticWalls()
@@ -572,6 +596,7 @@ async function main(): Promise<void> {
   testSlopeScallops()
   testUncutSkinAllowance()
   testChordError()
+  testTabsAreIntended()
   await testTarget()
   testAttributionParity()
   await testRoughIntendedLeftover()
