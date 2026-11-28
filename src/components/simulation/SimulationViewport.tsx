@@ -382,6 +382,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   squareBlankSideRef.current = squareBlankSide
   const barTurnRef = useRef<ReturnType<typeof createBarTurnGroup> | null>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
+  const presetsRef = useRef<HTMLDivElement>(null)
   const [activePreset, setActivePreset] = useState<ViewPreset | null>('iso')
   const playbackUnits = playbackInput?.units ?? 'mm'
   const fallbackFeed = playbackUnits === 'in' ? PLAYBACK_FALLBACK_FEED_IN : PLAYBACK_FALLBACK_FEED_MM
@@ -1482,7 +1483,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           {zoomBoxStyle && <div className="viewport-zoom-select-box" style={zoomBoxStyle} />}
         </div>
       )}
-      <div className="viewport-presets">
+      <div className="viewport-presets" ref={presetsRef}>
         <div className="viewport-presets__group viewport-presets__group--status">
           <div className="simulation-mode-toggle" role="tablist" aria-label={t('viewport.sim.modeLabel')}>
             <button
@@ -1570,6 +1571,9 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           colours={verifyColours}
           selectedFindingId={verifyFinding?.id ?? null}
           onSelectFinding={selectVerifyFinding}
+          containerRef={viewportRef}
+          toolbarRef={presetsRef}
+          onClose={() => verify.setActive(false)}
         />
       )}
       {playbackEnabled && playbackInput && (
