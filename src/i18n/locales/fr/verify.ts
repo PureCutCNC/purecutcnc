@@ -35,7 +35,7 @@ export const verifyFr: Record<keyof typeof verifyEn, string> = {
   'verify.running': 'Vérification… {done} sur {total}',
   'verify.idle': 'La vérification ne s’exécute qu’à votre demande. Choisissez une comparaison et lancez-la.',
   'verify.failed': 'La vérification n’a pas pu se terminer. Réessayez ; la console contient les détails.',
-  'verify.stale.projectEdited': 'Périmé : le projet a changé depuis ce résultat. Relancez la vérification pour le mettre à jour.',
+  'verify.stale.projectEdited': 'Le projet a changé depuis la dernière vérification ; son résultat a été effacé. Relancez la vérification.',
   'verify.stale.requestChanged': 'Périmé : ce résultat concerne une autre comparaison, opération, mise en position, résolution ou tolérance. Relancez la vérification pour le mettre à jour.',
   'verify.summary': '{verified} vérifiées · {deviation} avec écarts · {unverified} non vérifiées',
   'verify.runUnverified': 'Non vérifié : {reason}',

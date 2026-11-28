@@ -40,7 +40,7 @@ export const verifyEn = {
   'verify.running': 'Verifying… {done} of {total}',
   'verify.idle': 'Verification runs only when you ask. Choose a comparison and run it.',
   'verify.failed': 'Verification could not finish. Try again; the console has the details.',
-  'verify.stale.projectEdited': 'Out of date: the project changed since this result. Run verification again to update it.',
+  'verify.stale.projectEdited': 'The project changed since the last verification, so its result was cleared. Run verification again.',
   'verify.stale.requestChanged': 'Out of date: this result is for another comparison, operation, setup, detail or tolerance. Run verification again to update it.',
   'verify.summary': '{verified} verified · {deviation} with deviations · {unverified} unverified',
   'verify.runUnverified': 'Not verified: {reason}',

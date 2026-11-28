@@ -22,7 +22,7 @@
  * comparison on demand: every covered operation is listed with a verdict, the
  * model comparisons colour the stock (`data-verify-overlay`), Internal ↔
  * Exported verifies the GRBL program against its toolpaths, a finding frames
- * the viewport, and an edit marks the result stale without running again.
+ * the viewport, and an edit clears the result without running again.
  */
 
 import { test, expect } from './fixtures'
@@ -80,13 +80,15 @@ test.describe('Verify exported path smoke', () => {
     await expect(ui.verify.operation(page, 'op-route-b')).toHaveAttribute('data-verify-verdict', 'verified')
     await page.screenshot({ path: testInfo.outputPath('verify-internal-exported.png') })
 
-    // An edit leaves the result on screen, marked stale, and runs nothing.
+    // An edit clears the result and its overlay, says why, and runs nothing.
     const project = await getProject(page) as { meta: { name: string } }
     project.meta.name = 'Edited'
     await seedProject(page, JSON.stringify(project))
     await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-stale', 'projectEdited')
     await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'done')
-    await expect(ui.verify.operations(page)).toHaveCount(2)
+    await expect(ui.verify.results(page)).toHaveCount(0)
+    await expect(ui.verify.panel(page).getByRole('status')).toContainText('Run verification again')
+    await expect(ui.simSetup.viewport(page)).not.toHaveAttribute('data-verify-overlay', 'cells')
 
     // Leaving Verify gives the toolbar back to the simulation.
     await ui.simSetup.modeSelected(page).click()

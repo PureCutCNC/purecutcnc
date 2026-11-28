@@ -187,11 +187,12 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
         )}
       </div>
       {status === 'failed' && <p className="verify-panel__notice verify-panel__notice--error" role="alert">{t('verify.failed')}</p>}
-      {!result && status !== 'running' && status !== 'failed' && <p className="verify-panel__hint">{t('verify.idle')}</p>}
-      {result && staleness && staleness !== 'current' && (
-        <p className="verify-panel__notice" role="status">
-          {t(staleness === 'projectEdited' ? 'verify.stale.projectEdited' : 'verify.stale.requestChanged')}
-        </p>
+      {!result && status !== 'running' && status !== 'failed' && staleness !== 'projectEdited' && <p className="verify-panel__hint">{t('verify.idle')}</p>}
+      {staleness === 'projectEdited' && status !== 'running' && (
+        <p className="verify-panel__notice" role="status">{t('verify.stale.projectEdited')}</p>
+      )}
+      {result && staleness === 'requestChanged' && (
+        <p className="verify-panel__notice" role="status">{t('verify.stale.requestChanged')}</p>
       )}
       {result && (
         <div className="verify-panel__results" aria-label={t('verify.resultsLabel')} data-verify-result={result.status}>

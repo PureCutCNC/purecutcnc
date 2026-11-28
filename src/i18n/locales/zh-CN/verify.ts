@@ -35,7 +35,7 @@ export const verifyZhCN: Record<keyof typeof verifyEn, string> = {
   'verify.running': '正在校验… 第 {done} / {total} 项',
   'verify.idle': '校验仅在您要求时运行。请选择一种比较并运行。',
   'verify.failed': '校验未能完成。请重试；详细信息见控制台。',
-  'verify.stale.projectEdited': '已过期：此结果之后项目已更改。请重新运行校验以更新。',
+  'verify.stale.projectEdited': '自上次校验后项目已更改，结果已清除。请重新运行校验。',
   'verify.stale.requestChanged': '已过期：此结果属于其他比较、操作、装夹、精度或公差。请重新运行校验以更新。',
   'verify.summary': '{verified} 项已校验 · {deviation} 项有偏差 · {unverified} 项未校验',
   'verify.runUnverified': '未校验：{reason}',

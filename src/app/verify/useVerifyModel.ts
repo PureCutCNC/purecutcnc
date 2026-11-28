@@ -55,6 +55,7 @@ export interface VerifyModel {
   status: VerifyRunStatus
   /** Operations done of the run's total while running. */
   progress: { done: number; total: number } | null
+  /** The last run's result; null before one, and while the project has changed since it (`staleness` says so). */
   result: VerifyRunResult | null
   /** Null without a result. */
   staleness: VerifyStaleness | null
@@ -155,10 +156,15 @@ export function useVerifyModel({ project, selectedOperationId, detailCells, requ
 
   useEffect(() => () => controllerRef.current?.abort(), [])
 
+  // A project edit clears the result from view (the overlay with it), so it is
+  // obvious the stock must be verified again; another comparison, operation,
+  // detail or tolerance only marks it out of date. Undoing the edit brings the
+  // result back, since it then describes the project on screen again.
   const staleness = result ? verifyStaleness(result.request, request) : null
+  const shownResult = staleness === 'projectEdited' ? null : result
   const uptoOperationName = uptoOperationId === null
     ? null
     : operations.find((operation) => operation.id === uptoOperationId)?.name ?? null
   const scope = useMemo(() => ({ setupName: setup.name, uptoOperationName }), [setup.name, uptoOperationName])
-  return { active, setActive, comparison, setComparison, tolerance, setTolerance, status, progress, result, staleness, scope, run, cancel }
+  return { active, setActive, comparison, setComparison, tolerance, setTolerance, status, progress, result: shownResult, staleness, scope, run, cancel }
 }
