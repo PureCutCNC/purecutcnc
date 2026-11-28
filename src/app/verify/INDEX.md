@@ -3,7 +3,9 @@
 The simulation viewport's **Verify** mode (issue #1269, slice 3 of #1267):
 compare the model, the internal toolpath and the exported program for the
 visible operations of the simulated setup up to the selected one. Runs only on
-demand; a result is marked stale, never recomputed, after an edit.
+demand and is never recomputed by itself: a project edit clears the result
+from view (undo brings it back); another comparison, operation, detail or
+tolerance marks it out of date.
 
 ## Files
 

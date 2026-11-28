@@ -35,7 +35,7 @@ export const verifyEs: Record<keyof typeof verifyEn, string> = {
   'verify.running': 'Verificando… {done} de {total}',
   'verify.idle': 'La verificación solo se ejecuta cuando la pide. Elija una comparación y ejecútela.',
   'verify.failed': 'La verificación no pudo terminar. Inténtelo de nuevo; la consola tiene los detalles.',
-  'verify.stale.projectEdited': 'Desactualizado: el proyecto cambió desde este resultado. Ejecute la verificación de nuevo para actualizarlo.',
+  'verify.stale.projectEdited': 'El proyecto cambió desde la última verificación, así que su resultado se ha borrado. Ejecute la verificación de nuevo.',
   'verify.stale.requestChanged': 'Desactualizado: este resultado es de otra comparación, operación, configuración, detalle o tolerancia. Ejecute la verificación de nuevo para actualizarlo.',
   'verify.summary': '{verified} verificadas · {deviation} con desviaciones · {unverified} sin verificar',
   'verify.runUnverified': 'Sin verificar: {reason}',

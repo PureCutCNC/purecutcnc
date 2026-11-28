@@ -35,7 +35,7 @@ export const verifyDe: Record<keyof typeof verifyEn, string> = {
   'verify.running': 'Prüfung läuft… {done} von {total}',
   'verify.idle': 'Die Prüfung läuft nur auf Anforderung. Wählen Sie einen Vergleich und starten Sie ihn.',
   'verify.failed': 'Die Prüfung konnte nicht abgeschlossen werden. Versuchen Sie es erneut; Details stehen in der Konsole.',
-  'verify.stale.projectEdited': 'Veraltet: Das Projekt wurde seit diesem Ergebnis geändert. Starten Sie die Prüfung erneut.',
+  'verify.stale.projectEdited': 'Das Projekt wurde seit der letzten Prüfung geändert, daher wurde ihr Ergebnis entfernt. Starten Sie die Prüfung erneut.',
   'verify.stale.requestChanged': 'Veraltet: Dieses Ergebnis gilt für einen anderen Vergleich, eine andere Operation, Aufspannung, Detailstufe oder Toleranz. Starten Sie die Prüfung erneut.',
   'verify.summary': '{verified} geprüft · {deviation} mit Abweichungen · {unverified} nicht geprüft',
   'verify.runUnverified': 'Nicht geprüft: {reason}',

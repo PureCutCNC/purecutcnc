@@ -127,11 +127,15 @@ assert(first && first.operations.map((entry) => entry.operationId).join() === 'a
 assert(model().staleness === 'current', 'a fresh result is current')
 const requestsAfterRun = requests
 
+const beforeEdit = current
 current = { ...current }
 render(current, 'b')
 await settle()
 assert(model().staleness === 'projectEdited', 'an edit marks the result stale')
-assert(model().result === first && model().status === 'done' && requests === requestsAfterRun, 'and does not run again')
+assert(model().result === null && model().status === 'done' && requests === requestsAfterRun, 'and clears it from view without running again')
+render(beforeEdit, 'b')
+assert(model().result === first && model().staleness === 'current', 'undoing the edit brings the result back')
+render(current, 'b')
 
 flushSync(() => model().run())
 await waitFor(() => model().status === 'done' && model().result !== first, 'the second run')
