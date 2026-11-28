@@ -43,6 +43,7 @@ import {
   MODEL_DEVIATION_OK,
   MODEL_DEVIATION_UNINTENDED_LEFTOVER,
   cellsSweptByCutter,
+  spreadAllowancesToUncutCells,
   expectedScallopHeight,
   modelDeviationRegions,
   modelWallReach,
@@ -52,7 +53,7 @@ import {
   type ModelCellAllowances,
   type ModelVerificationResult,
 } from './modelDeviation'
-import { buildModelTargetHeights } from './modelTarget'
+import { buildModelTargetHeights, profileChordError } from './modelTarget'
 import { createSimulationGrid } from './grid'
 import { simulateReplayItemsHeightfield } from './replay'
 import type { SimulationGrid, SimulationReplayItem } from './types'
@@ -266,6 +267,8 @@ function testAttributionParity(): void {
   const grid = createSimulationGrid(project, {})
   const { lastItem } = replayItemsWithRemovalAttribution(grid, items)
   assert(Buffer.from(grid.topZ.buffer).equals(Buffer.from(batch.topZ.buffer)), 'heights equal the batch replay byte for byte')
+  assert(grid.edgeCrossings && batch.edgeCrossings && Buffer.from(grid.edgeCrossings).equals(Buffer.from(batch.edgeCrossings)),
+    'wall crossings equal the batch replay too: an earlier item\'s walls keep theirs')
   const col = Math.floor(30 / grid.cellSize)
   const row = Math.floor(20 / grid.cellSize)
   assert(lastItem[row * grid.cols + col] === 2, 'the deep move cut the pocket centre last')
@@ -515,12 +518,43 @@ function testSlopeScallops(): void {
   assert(near[2] === 0 && near[9] === 0, 'cells beyond the reach are not')
 }
 
+function testUncutSkinAllowance(): void {
+  console.log('Testing a radial skin the tool never touched takes its operation\'s allowance...')
+  // A wall at x = 5 (model 10 up to col 4, floor 0 beyond). The rough left a
+  // 2-wide radial skin (cols 5..6 stand at 10, never cut) and cut from col 7.
+  const cols = 14
+  const grid = syntheticGrid(cols, 1, 10)
+  const target = new Float32Array(cols)
+  const lastItem = new Int32Array(cols).fill(-1)
+  for (let col = 0; col < 5; col += 1) target[col] = 10
+  for (let col = 7; col < cols; col += 1) { grid.topZ[col] = 0; lastItem[col] = 0 }
+  const allowances = zeroAllowances(cols)
+  for (let col = 7; col < cols; col += 1) allowances.radial[col] = 2
+  let classes = classifyModelDeviation(grid, target, allowances, { lateral: 1, vertical: 0.01 }).cellClasses
+  assert(classes[6] === MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'without spreading, the uncut skin has no allowance')
+  spreadAllowancesToUncutCells(grid, allowances, lastItem, [2], [0], 1)
+  assert(allowances.radial[5] === 2 && allowances.radial[6] === 2, 'the uncut skin beside the cut takes its radial allowance')
+  assert(allowances.radial[0] === 0, 'stock beyond the allowance and the tolerance takes none')
+  classes = classifyModelDeviation(grid, target, allowances, { lateral: 1, vertical: 0.01 }).cellClasses
+  assert(classes[5] !== MODEL_DEVIATION_UNINTENDED_LEFTOVER && classes[6] === MODEL_DEVIATION_INTENDED_LEFTOVER, 'the skin reads intended')
+}
+
+function testChordError(): void {
+  console.log('Testing the lateral tessellation comes from the model\'s own curves...')
+  assert(profileChordError(rectProfile(0, 0, 100, 50)) === 0, 'straight lines add no chord error')
+  const circle = { start: { x: 10, y: 0 }, segments: [{ type: 'circle' as const, center: { x: 0, y: 0 }, to: { x: 10, y: 0 }, clockwise: false }], closed: true }
+  const expected = 10 * (1 - Math.cos(Math.PI / 36))
+  assert(Math.abs(profileChordError(circle) - expected) < 1e-9, `a radius-10 circle at 10° steps, got ${profileChordError(circle)}`)
+}
+
 async function main(): Promise<void> {
   testSyntheticClasses()
   testSyntheticWalls()
   testScrap()
   testSplitToleranceAndScallops()
   testSlopeScallops()
+  testUncutSkinAllowance()
+  testChordError()
   await testTarget()
   testAttributionParity()
   await testRoughIntendedLeftover()
