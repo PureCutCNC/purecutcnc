@@ -78,13 +78,25 @@ export function modelSetupView(project: Project, setup?: Pick<MachiningSetup, 'o
  * An upper bound, so it never under-reports what the mesh cannot resolve.
  */
 export function modelTessellationTolerance(project: Project): number {
+  const { lateral, vertical } = modelTessellationTolerances(project)
+  return Math.max(lateral, vertical)
+}
+
+/**
+ * {@link modelTessellationTolerance} split by direction (issue #1269). The
+ * profile chord sagitta moves a wall sideways, never a floor up or down; a
+ * bar's faceted cylinder moves its top surface up and down. Comparing the two
+ * separately keeps the plan-curve error, which grows with the stock, out of
+ * the vertical check that has to resolve a scallop.
+ */
+export function modelTessellationTolerances(project: Project): { lateral: number; vertical: number } {
   const bounds = getStockBounds(project.stock)
   const planRadius = Math.hypot(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) / 2
-  let tolerance = planRadius * (1 - Math.cos(DEFAULT_ARC_STEP_RADIANS / 2))
-  if (isBarStock(project.stock)) {
-    tolerance = Math.max(tolerance, barMaxRadius(project.stock) * (1 - Math.cos(Math.PI / ROUND_BAR_SEGMENTS)))
-  }
-  return tolerance
+  const lateral = planRadius * (1 - Math.cos(DEFAULT_ARC_STEP_RADIANS / 2))
+  const vertical = isBarStock(project.stock)
+    ? barMaxRadius(project.stock) * (1 - Math.cos(Math.PI / ROUND_BAR_SEGMENTS))
+    : 0
+  return { lateral: Math.max(lateral, vertical), vertical }
 }
 
 /**

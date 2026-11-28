@@ -52,10 +52,11 @@
 
 import { getManifoldModule } from '../csg'
 import { toolpathInSetupFrame } from '../setupFrameProject'
-import { isRotaryOperationKind, isRoundStock, type MachiningSetup, type Project, type RoundStock } from '../../types/project'
+import { isRotaryOperationKind, isRoundStock, type MachiningSetup, type Operation, type Project, type RoundStock } from '../../types/project'
 import { barCentre, barInscribedRadius, barLength, barPivotZ } from '../../types/barStock'
 import { createSimulationGrid } from './grid'
-import { modelSetupView, modelTessellationTolerance, rasterModelTargetHeights } from './modelTarget'
+import { modelSetupView, modelTessellationTolerances, rasterModelTargetHeights } from './modelTarget'
+import { spacingToScallopHeight } from '../toolpaths/scallopHeight'
 import { moveIsMaterialRemoving, replayItemsIntoGrid } from './replay'
 import type { FlatRoundBarDescriptor, SimulationBuildOptions, SimulationGrid, SimulationReplayItem } from './types'
 
@@ -83,6 +84,18 @@ export const MODEL_DEVIATION_UNINTENDED_LEFTOVER = 3
 export interface ModelCellAllowances {
   radial: Float32Array
   axial: Float32Array
+}
+
+/**
+ * How far the simulated surface may stand from the model and still be ok, in
+ * project units (issue #1269): `lateral` sideways — at least one cell, since a
+ * wall sits anywhere inside its cell — and `vertical` up and down, which at a
+ * cell centre is exact and so can resolve a scallop. The two form an
+ * axis-aligned ellipsoid swept over the model surface.
+ */
+export interface ModelDeviationTolerance {
+  lateral: number
+  vertical: number
 }
 
 /** The per-cell verdict and its signed size. */
@@ -171,7 +184,7 @@ export type ModelVerificationResult =
     operationIds: string[]
     allowances: ModelCellAllowances
     /** The tolerance actually used (never below the resolution floor). */
-    tolerance: number
+    tolerance: ModelDeviationTolerance
     regions: ModelDeviationRegion[]
     summary: ModelDeviationSummary
   }
@@ -204,7 +217,11 @@ export interface VerifyAgainstModelInput {
   uptoOperationId?: string
   /** The flat setup to verify; Top when absent. */
   setup?: Pick<MachiningSetup, 'orientation' | 'kind'>
-  /** Requested tolerance; raised to the resolution floor when smaller. */
+  /**
+   * Requested vertical tolerance; {@link defaultModelVerticalTolerance} when
+   * absent. Raised to the resolution floor when smaller; the lateral tolerance
+   * is the larger of it and its own floor (at least one cell).
+   */
   tolerance?: number
   /** Grid cells along the stock's long axis (the simulation's detail). */
   detailCells?: number
@@ -273,14 +290,14 @@ function offsetAbove(
   return best
 }
 
-/** The model surface offset inward by a ball of `radius`: the lowest point over the cell centre. */
+/** The model surface offset inward by an ellipsoid of `lateral` × `vertical`: the lowest point over the cell centre. */
 function offsetBelow(
   target: Float32Array, cols: number, rows: number, cellSize: number,
-  col: number, row: number, radius: number,
+  col: number, row: number, lateral: number, vertical: number,
 ): number {
-  const reach = Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.floor(radius / cellSize))
-  const radiusSq = radius * radius
-  let best = target[row * cols + col] - radius
+  const reach = Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.floor(lateral / cellSize))
+  const radiusSq = lateral * lateral
+  let best = target[row * cols + col] - vertical
   for (let dr = -reach; dr <= reach; dr += 1) {
     const r = row + dr
     if (r < 0 || r >= rows) continue
@@ -289,7 +306,7 @@ function offsetBelow(
       if (c < 0 || c >= cols || (dr === 0 && dc === 0)) continue
       const distSq = (dc * dc + dr * dr) * cellSize * cellSize
       if (distSq > radiusSq) continue
-      const height = target[r * cols + c] - radius * Math.sqrt(1 - distSq / radiusSq)
+      const height = target[r * cols + c] - vertical * Math.sqrt(1 - distSq / radiusSq)
       if (height < best) best = height
     }
   }
@@ -300,26 +317,28 @@ function offsetBelow(
  * Classify each cell of `simulated` against `target` (issue #1268).
  *
  * At a cell centre, with simulated height `s`, model height `t`, tolerance
- * `tol` and the cell's allowance `(radial, axial)`:
- * gouge when `s < t − tol`; intended leftover when the excess is at most the
- * allowance plus `tol`; unintended leftover beyond. Both comparisons are made
- * against the offset model surface, so a neighbour within reach counts too:
- * the tolerance is a ball of radius `tol`, the allowance an ellipsoid of
- * `radial + tol` sideways and `axial + tol` up. Only cells outside the
- * straight-down band pay for the neighbourhood.
+ * `(lat, vert)` — a plain number means both — and the cell's allowance
+ * `(radial, axial)`: gouge when `s < t − vert`; intended leftover when the
+ * excess is at most the allowance plus the tolerance; unintended leftover
+ * beyond. Both comparisons are made against the offset model surface, so a
+ * neighbour within reach counts too: the tolerance is an ellipsoid of `lat`
+ * sideways and `vert` up and down, the allowance one of `radial + lat`
+ * sideways and `axial + vert` up. Only cells outside the straight-down band
+ * pay for the neighbourhood.
  */
 export function classifyModelDeviation(
   simulated: Pick<SimulationGrid, 'topZ' | 'cols' | 'rows' | 'cellSize'>,
   target: Float32Array,
   allowances: ModelCellAllowances,
-  tolerance: number,
+  tolerance: number | ModelDeviationTolerance,
 ): ModelDeviationClassification {
   const { topZ, cols, rows, cellSize } = simulated
   const count = cols * rows
   if (target.length !== count || allowances.radial.length !== count || allowances.axial.length !== count) {
     throw new RangeError('classifyModelDeviation: every raster must have one value per grid cell')
   }
-  const tol = Math.max(0, tolerance)
+  const lat = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.lateral)
+  const vert = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.vertical)
   const cellClasses = new Uint8Array(count)
   const deviation = new Float32Array(count)
   for (let row = 0; row < rows; row += 1) {
@@ -328,16 +347,16 @@ export function classifyModelDeviation(
       const s = topZ[cell]
       const t = target[cell]
       deviation[cell] = s - t
-      if (s < t - tol) {
-        if (s < offsetBelow(target, cols, rows, cellSize, col, row, tol)) cellClasses[cell] = MODEL_DEVIATION_GOUGE
+      if (s < t - vert) {
+        if (s < offsetBelow(target, cols, rows, cellSize, col, row, lat, vert)) cellClasses[cell] = MODEL_DEVIATION_GOUGE
         continue
       }
-      if (s <= t + tol) continue
-      if (s <= offsetAbove(target, cols, rows, cellSize, col, row, tol, tol)) continue
+      if (s <= t + vert) continue
+      if (s <= offsetAbove(target, cols, rows, cellSize, col, row, lat, vert)) continue
       const radial = allowances.radial[cell]
       const axial = allowances.axial[cell]
       if ((radial > 0 || axial > 0)
-        && s <= offsetAbove(target, cols, rows, cellSize, col, row, radial + tol, axial + tol)) {
+        && s <= offsetAbove(target, cols, rows, cellSize, col, row, radial + lat, axial + vert)) {
         cellClasses[cell] = MODEL_DEVIATION_INTENDED_LEFTOVER
       } else {
         cellClasses[cell] = MODEL_DEVIATION_UNINTENDED_LEFTOVER
@@ -597,9 +616,39 @@ export function modelVerificationGridOptions(localProject: Project, detailCells?
   }
 }
 
-/** The smallest tolerance the comparison can honestly resolve: one cell plus the mesh tessellation. */
-export function modelDeviationToleranceFloor(grid: Pick<SimulationGrid, 'cellSize'>, project: Project): number {
-  return grid.cellSize + modelTessellationTolerance(project)
+/**
+ * The default vertical tolerance, per unit (issue #1269), and the value the
+ * Verify panel offers. Below it, float rounding and the generators' own
+ * accuracy start to read as deviation; a requested tolerance may go lower.
+ */
+export function defaultModelVerticalTolerance(units: Project['meta']['units']): number {
+  return units === 'inch' ? 0.0005 : 0.01
+}
+
+/**
+ * The smallest tolerance the comparison can honestly resolve (issue #1269):
+ * sideways one cell plus the model's plan tessellation; vertically the faceted
+ * bar surface, if any. A request finer than the default vertical tolerance
+ * ({@link defaultModelVerticalTolerance}) is honoured down to this floor.
+ */
+export function modelDeviationToleranceFloor(grid: Pick<SimulationGrid, 'cellSize'>, project: Project): ModelDeviationTolerance {
+  const tessellation = modelTessellationTolerances(project)
+  return { lateral: grid.cellSize + tessellation.lateral, vertical: tessellation.vertical }
+}
+
+/**
+ * The scallop a finish operation is expected to leave, added to its cells'
+ * axial allowance (issue #1269): its configured `finishScallopHeight`, or for
+ * a ball tool the cusp its stepover implies. 0 for any other operation or tool.
+ */
+export function expectedScallopHeight(
+  operation: Pick<Operation, 'kind' | 'stepover' | 'finishScallopHeight'> | undefined,
+  item: Pick<SimulationReplayItem, 'toolType' | 'toolRadius'>,
+): number {
+  if (!operation || (operation.kind !== 'finish_surface' && operation.kind !== 'finish_surface_cleanup')) return 0
+  if (item.toolType !== 'ball_endmill' || !(item.toolRadius > 0)) return 0
+  if (operation.finishScallopHeight !== undefined && operation.finishScallopHeight > 0) return operation.finishScallopHeight
+  return spacingToScallopHeight(item.toolRadius, Math.max(0, operation.stepover) * item.toolRadius * 2) ?? 0
 }
 
 /**
@@ -658,7 +707,10 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
   const count = grid.cols * grid.rows
   const allowances: ModelCellAllowances = { radial: new Float32Array(count), axial: new Float32Array(count) }
   const itemRadial = items.map((item) => Math.max(0, operations.get(item.operationId)?.stockToLeaveRadial ?? 0))
-  const itemAxial = items.map((item) => Math.max(0, operations.get(item.operationId)?.stockToLeaveAxial ?? 0))
+  const itemAxial = items.map((item) => {
+    const operation = operations.get(item.operationId)
+    return Math.max(0, operation?.stockToLeaveAxial ?? 0) + expectedScallopHeight(operation, item)
+  })
   for (let cell = 0; cell < count; cell += 1) {
     const item = lastItem[cell]
     if (item < 0) continue
@@ -666,10 +718,15 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
     allowances.axial[cell] = itemAxial[item]
   }
 
-  const tolerance = Math.max(input.tolerance ?? 0, modelDeviationToleranceFloor(grid, view.localProject))
+  const floor = modelDeviationToleranceFloor(grid, view.localProject)
+  const requested = input.tolerance ?? defaultModelVerticalTolerance(view.localProject.meta.units)
+  const tolerance: ModelDeviationTolerance = {
+    lateral: Math.max(requested, floor.lateral),
+    vertical: Math.max(requested, floor.vertical),
+  }
   const classification = classifyModelDeviation(grid, target, allowances, tolerance)
   const swept = cellsSweptByCutter(grid, localItems)
-  const scrapCells = releaseScrap(grid, target, classification, lastItem, swept, tolerance)
+  const scrapCells = releaseScrap(grid, target, classification, lastItem, swept, tolerance.vertical)
   const regions = modelDeviationRegions(grid, target, classification, lastItem, operationIds)
   const summary: ModelDeviationSummary = { gougeCells: 0, intendedLeftoverCells: 0, unintendedLeftoverCells: 0, scrapCells }
   for (const code of classification.cellClasses) {

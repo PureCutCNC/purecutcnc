@@ -30,13 +30,13 @@
 import { BUNDLED_DEFINITIONS } from '../../engine/gcode/definitions'
 import { exportOperationMotion } from '../../engine/gcode/exportedMotion'
 import { validateMachineDefinition, type MachineDefinition } from '../../engine/gcode/types'
-import { MODEL_DEVIATION_UNINTENDED_LEFTOVER } from '../../engine/simulation/modelDeviation'
+import { MODEL_DEVIATION_UNINTENDED_LEFTOVER, type ModelDeviationRegion } from '../../engine/simulation/modelDeviation'
 import type { ToolpathMove, ToolpathResult } from '../../engine/toolpaths/types'
 import { activeSetup } from '../../store/helpers/activeFace'
 import { syncProjectSetups } from '../../store/helpers/setups'
 import { projectWithFeatures } from '../../test/projectFixtures'
 import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature } from '../../types/project'
-import { exportedReplayItem, internalReplayItem, motionReasons, runVerification, VERIFY_CELL_UNVERIFIED, type VerifyRunResult } from './verifyRun'
+import { exportedReplayItem, internalReplayItem, modelFindings, motionReasons, runVerification, VERIFY_CELL_UNVERIFIED, type VerifyRunResult } from './verifyRun'
 import type { VerifyComparison, VerifyRequest } from './verifyRequest'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -134,6 +134,28 @@ function testExportedItems(): void {
   ]).map((reason) => `${reason.code}:${reason.line}:${reason.command}`).join() === 'unsupportedCommand:7:G91', 'only reasons that change the status are listed')
 }
 
+function testModelFindings(): void {
+  console.log('Testing model findings drop tiny regions and collapse intended leftover per operation...')
+  const region = (kind: ModelDeviationRegion['class'], cellCount: number, operationId: string | null, max: number, x: number): ModelDeviationRegion => ({
+    class: kind, cellCount, area: cellCount, operationId, maxDeviation: max,
+    bounds: { minX: x, minY: 0, maxX: x + 1, maxY: 1 }, centroid: { x: x + 0.5, y: 0.5 },
+    maxDeviationAt: { x: x + 0.5, y: 0.5, simulatedZ: max, targetZ: 0 },
+  })
+  const findings = modelFindings([
+    region('gouge', 5, 'finish', 0.2, 0),
+    region('unintendedLeftover', 2, 'finish', 0.6, 10),
+    region('unintendedLeftover', 4, null, 0.6, 20),
+    region('intendedLeftover', 10, 'finish', 0.03, 30),
+    region('intendedLeftover', 6, 'finish', 0.04, 40),
+    region('intendedLeftover', 8, 'rough', 0.5, 50),
+  ])
+  assert(findings.length === 4, `gouge, one leftover and two intended groups, got ${findings.length}`)
+  assert(!findings.some((finding) => finding.at.x === 10.5), 'a two-cell region is not listed')
+  const finish = findings.find((finding) => finding.kind === 'intendedLeftover' && finding.operationId === 'finish')
+  assert(finish && finish.area === 16 && finish.size === 0.04 && finish.at.x === 40.5, 'intended leftover is one finding per operation: total area, worst height')
+  assert(finish.bounds.minX === 30 && finish.bounds.maxX === 41, 'its bounds span the merged regions')
+}
+
 async function testModelComparisons(): Promise<void> {
   for (const comparison of ['modelInternal', 'modelExported'] as const) {
     console.log(`Testing ${comparison}: the corners are unintended, the missing path is unverified...`)
@@ -142,10 +164,13 @@ async function testModelComparisons(): Promise<void> {
     assert(result.operations.map((entry) => entry.operationId).join() === 'clear,missing', 'every covered operation is listed')
     const [clear, missing] = result.operations
     assert(missing.verdict === 'unverified' && missing.reasons[0]?.code === 'noToolpath', 'a missing path is listed unverified with its reason')
-    assert(clear.verdict === 'deviation', `the square corners are a deviation of the clear, got ${clear.verdict}`)
-    const corners = clear.findings.filter((finding) => finding.kind === 'unintendedLeftover')
-    assert(corners.length === 4, `four corner regions, got ${corners.length}`)
-    assert(clear.findings.every((finding) => finding.kind !== 'gouge'), 'nothing is gouged')
+    // Model findings describe the stock after the selection, so they are listed
+    // on it and name the operation that cut there (issue #1269).
+    assert(clear.verdict === 'verified' && clear.findings.length === 0, `an earlier operation lists no model findings, got ${clear.verdict}`)
+    const corners = missing.findings.filter((finding) => finding.kind === 'unintendedLeftover')
+    assert(corners.length === 4, `four corner regions on the selected operation, got ${corners.length}`)
+    assert(corners.every((finding) => finding.operationId === 'clear'), 'each corner names the clear')
+    assert(missing.findings.every((finding) => finding.kind !== 'gouge'), 'nothing is gouged')
     assert(result.display !== null, 'the cumulative stock is shown')
     const codes = result.display.cellCodes
     assert(codes.includes(MODEL_DEVIATION_UNINTENDED_LEFTOVER), 'corner cells carry their class')
@@ -182,6 +207,7 @@ async function testRefusals(): Promise<void> {
 }
 
 testExportedItems()
+testModelFindings()
 await testModelComparisons()
 await testInternalExported()
 await testRefusals()

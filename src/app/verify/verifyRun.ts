@@ -47,6 +47,7 @@ import {
   modelVerificationGridOptions,
   verifyAgainstModel,
   type ModelDeviationClass,
+  type ModelDeviationRegion,
   type ModelVerificationReason,
 } from '../../engine/simulation/modelDeviation'
 import { modelSetupView } from '../../engine/simulation/modelTarget'
@@ -320,6 +321,53 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
   return result
 }
 
+/** Regions smaller than this many cells are not listed: at the grid's resolution they are noise. */
+export const VERIFY_MIN_REGION_CELLS = 3
+
+/**
+ * The listed findings of a model comparison (issue #1269): every gouge and
+ * unintended leftover of at least {@link VERIFY_MIN_REGION_CELLS} cells, and
+ * the intended leftover collapsed to one finding per responsible operation —
+ * a finish's scallops are hundreds of strips, one allowance.
+ */
+export function modelFindings(regions: readonly ModelDeviationRegion[]): VerifyFinding[] {
+  const findings: VerifyFinding[] = []
+  const intended = new Map<string | null, VerifyFinding>()
+  regions.forEach((region, index) => {
+    if (region.cellCount < VERIFY_MIN_REGION_CELLS) return
+    const finding: VerifyFinding = {
+      id: `region:${index}`,
+      kind: region.class,
+      operationId: region.operationId,
+      size: region.maxDeviation,
+      area: region.area,
+      at: { x: region.maxDeviationAt.x, y: region.maxDeviationAt.y, z: region.maxDeviationAt.simulatedZ },
+      bounds: { ...region.bounds },
+    }
+    if (region.class !== 'intendedLeftover') {
+      findings.push(finding)
+      return
+    }
+    const merged = intended.get(region.operationId)
+    if (!merged) {
+      intended.set(region.operationId, finding)
+      return
+    }
+    merged.area = (merged.area ?? 0) + region.area
+    if (finding.size > merged.size) {
+      merged.size = finding.size
+      merged.at = finding.at
+    }
+    merged.bounds = {
+      minX: Math.min(merged.bounds.minX, finding.bounds.minX),
+      minY: Math.min(merged.bounds.minY, finding.bounds.minY),
+      maxX: Math.max(merged.bounds.maxX, finding.bounds.maxX),
+      maxY: Math.max(merged.bounds.maxY, finding.bounds.maxY),
+    }
+  })
+  return [...findings, ...intended.values()]
+}
+
 async function modelComparison(input: VerifyRunInput, stage: Stage): Promise<VerifyRunResult> {
   const { request, setup } = input
   if (stage.items.length === 0) return unverifiedRun(input, { code: 'noOperations' }, stage.reports)
@@ -328,28 +376,20 @@ async function modelComparison(input: VerifyRunInput, stage: Stage): Promise<Ver
     items: stage.items,
     setup,
     detailCells: request.detailCells,
+    ...(request.tolerance != null ? { tolerance: request.tolerance } : {}),
   })
   if (model.status === 'unverified') return unverifiedRun(input, { code: model.reason }, stage.reports)
 
+  // The stock after the selected operation is what the model findings
+  // describe, so they are all reported there; each names the operation that
+  // last cut where it is (issue #1269).
+  const selected = stage.reports.get(input.operations[input.operations.length - 1].id)!
+  const findings = modelFindings(model.regions)
+  selected.findings.push(...findings)
+  if (selected.verdict !== 'unverified' && findings.some((finding) => finding.kind !== 'intendedLeftover')) {
+    selected.verdict = 'deviation'
+  }
   const unattributed: VerifyFinding[] = []
-  model.regions.forEach((region, index) => {
-    const finding: VerifyFinding = {
-      id: `region:${index}`,
-      kind: region.class,
-      operationId: region.operationId,
-      size: region.maxDeviation,
-      area: region.area,
-      at: { x: region.maxDeviationAt.x, y: region.maxDeviationAt.y, z: region.maxDeviationAt.simulatedZ },
-      bounds: region.bounds,
-    }
-    const entry = region.operationId === null ? undefined : stage.reports.get(region.operationId)
-    if (!entry) {
-      unattributed.push(finding)
-      return
-    }
-    entry.findings.push(finding)
-    if (entry.verdict !== 'unverified' && region.class !== 'intendedLeftover') entry.verdict = 'deviation'
-  })
 
   const cellCodes = new Uint8Array(model.cellClasses)
   if (stage.unverifiedOperations.size > 0) {

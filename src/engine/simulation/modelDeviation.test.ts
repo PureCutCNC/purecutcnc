@@ -43,6 +43,7 @@ import {
   MODEL_DEVIATION_OK,
   MODEL_DEVIATION_UNINTENDED_LEFTOVER,
   cellsSweptByCutter,
+  expectedScallopHeight,
   modelDeviationRegions,
   releaseScrap,
   replayItemsWithRemovalAttribution,
@@ -281,7 +282,7 @@ async function testRoughIntendedLeftover(): Promise<void> {
   assert(result.summary.gougeCells === 0, 'a rough leaving stock gouges nothing')
   const largest = result.regions.find((region) => region.class === 'intendedLeftover')
   assert(largest?.operationId === 'rough', 'the intended leftover names the rough')
-  assert(result.tolerance >= result.grid.cellSize, 'the tolerance is at least one cell')
+  assert(result.tolerance.lateral >= result.grid.cellSize && result.tolerance.vertical < result.tolerance.lateral, 'the lateral tolerance is at least one cell, the vertical one finer')
 }
 
 async function testFinishCornersUnintended(): Promise<void> {
@@ -446,10 +447,47 @@ function testScrap(): void {
   assert(swept.every((value) => value === 0), 'a move above the stock sweeps nothing')
 }
 
+function testSplitToleranceAndScallops(): void {
+  console.log('Testing the split tolerance resolves a scallop, and the expected scallop is allowance...')
+  // A flat floor at 0 with 0.04 ridges on every other column, cell size 1.
+  const grid = syntheticGrid(10, 3, 0)
+  for (let row = 0; row < 3; row += 1) for (let col = 1; col < 10; col += 2) grid.topZ[row * 10 + col] = 0.04
+  const target = new Float32Array(30)
+  const ridge = 10 + 3
+  // One tolerance both ways hides the ridge; a fine vertical one finds it.
+  let classes = classifyModelDeviation(grid, target, zeroAllowances(30), 1.05).cellClasses
+  assert(classes[ridge] === MODEL_DEVIATION_OK, 'a ball tolerance of one cell hides a 0.04 ridge')
+  classes = classifyModelDeviation(grid, target, zeroAllowances(30), { lateral: 1.05, vertical: 0.001 }).cellClasses
+  assert(classes[ridge] === MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'a fine vertical tolerance finds the ridge')
+  // The expected scallop as axial allowance makes it intended; a taller ridge is not.
+  const allowances = zeroAllowances(30)
+  allowances.axial.fill(0.04)
+  grid.topZ[ridge + 2] = 0.07
+  classes = classifyModelDeviation(grid, target, allowances, { lateral: 1.05, vertical: 0.001 }).cellClasses
+  assert(classes[ridge] === MODEL_DEVIATION_INTENDED_LEFTOVER, 'a ridge within the expected scallop is intended')
+  assert(classes[ridge + 2] === MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'a ridge beyond it is unintended')
+
+  // A wall a fraction of a cell off is still within the lateral tolerance.
+  const wall = syntheticGrid(6, 1, 0)
+  const wallTarget = new Float32Array([5, 5, 5, 0, 0, 0])
+  wall.topZ.set([5, 5, 5, 5, 0, 0])
+  classes = classifyModelDeviation(wall, wallTarget, zeroAllowances(6), { lateral: 1.05, vertical: 0.001 }).cellClasses
+  assert(classes[3] === MODEL_DEVIATION_OK, 'a wall one cell off is within the lateral tolerance')
+
+  const ball = { toolType: 'ball_endmill' as const, toolRadius: 0.125 }
+  const finish = { kind: 'finish_surface' as const, stepover: 0.5, finishScallopHeight: undefined }
+  assert(Math.abs(expectedScallopHeight({ ...finish, finishScallopHeight: 0.04 }, ball) - 0.04) < 1e-12, 'a configured scallop height is expected')
+  const implied = 0.125 - Math.sqrt(0.125 * 0.125 - 0.125 * 0.125 / 4)
+  assert(Math.abs(expectedScallopHeight(finish, ball) - implied) < 1e-9, 'a ball stepover implies its cusp')
+  assert(expectedScallopHeight({ ...finish, kind: 'pocket' }, ball) === 0, 'a pocket expects no scallop')
+  assert(expectedScallopHeight(finish, { toolType: 'flat_endmill', toolRadius: 0.125 }) === 0, 'a flat tool expects no scallop')
+}
+
 async function main(): Promise<void> {
   testSyntheticClasses()
   testSyntheticWalls()
   testScrap()
+  testSplitToleranceAndScallops()
   await testTarget()
   testAttributionParity()
   await testRoughIntendedLeftover()

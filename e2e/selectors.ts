@@ -944,6 +944,7 @@ export const verify = {
   modeButton: (page: Page) => page.locator('#workspace-panel-simulation [data-simulation-mode="verify"]'),
   panel: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel'),
   comparison: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel__select'),
+  tolerance: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel__tolerance'),
   run: (page: Page) => page.locator('#workspace-panel-simulation').getByRole('button', { name: 'Run verification', exact: true }),
   results: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel__results'),
   operation: (page: Page, operationId: string) => page.locator(`#workspace-panel-simulation .verify-panel__operation[data-verify-operation="${operationId}"]`),

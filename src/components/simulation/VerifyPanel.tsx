@@ -23,7 +23,9 @@
  */
 
 import type { VerifyModel } from '../../app/verify/useVerifyModel'
-import { VERIFY_COMPARISONS } from '../../app/verify/verifyRequest'
+import { useState } from 'react'
+import { comparisonUsesModel, VERIFY_COMPARISONS } from '../../app/verify/verifyRequest'
+import { defaultModelVerticalTolerance } from '../../engine/simulation/modelDeviation'
 import type { VerifyFinding, VerifyFindingKind, VerifyOperationReport, VerifyRunResult } from '../../app/verify/verifyRun'
 import { useI18n } from '../../i18n/i18nContext'
 import type { Units } from '../../utils/units'
@@ -63,9 +65,28 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
   const { result, status, progress, staleness, comparison } = verify
   const running = status === 'running'
   const shownComparison = result?.request.comparison ?? comparison
+  const defaultTolerance = defaultModelVerticalTolerance(units)
+  // The text being typed; null shows the tolerance in effect.
+  const [toleranceDraft, setToleranceDraft] = useState<string | null>(null)
 
-  function findingRow(finding: VerifyFinding) {
+  function commitTolerance(text: string): void {
+    setToleranceDraft(null)
+    const value = Number(text)
+    if (text.trim() === '' || !Number.isFinite(value) || value <= 0) return
+    verify.setTolerance(value === defaultTolerance ? null : value)
+  }
+
+  /** Who last cut where a model finding is, when that is not the operation it is listed under. */
+  function findingCulprit(finding: VerifyFinding, listedUnder: string): string | null {
+    if (finding.area === null || finding.operationId === listedUnder) return null
+    if (finding.operationId === null) return t('verify.findingByNone')
+    const name = result?.operations.find((entry) => entry.operationId === finding.operationId)?.name ?? finding.operationId
+    return t('verify.findingBy', { operation: name })
+  }
+
+  function findingRow(finding: VerifyFinding, listedUnder: string) {
     const selected = finding.id === selectedFindingId
+    const culprit = findingCulprit(finding, listedUnder)
     return (
       <li key={finding.id}>
         <button
@@ -77,7 +98,10 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
           onClick={() => onSelectFinding(finding)}
         >
           <span className="verify-panel__swatch" style={{ background: colours[finding.kind] }} aria-hidden="true" />
-          <span className="verify-panel__finding-kind">{t(VERIFY_KIND_KEYS[finding.kind])}</span>
+          <span className="verify-panel__finding-kind">
+            {t(VERIFY_KIND_KEYS[finding.kind])}
+            {culprit && <span className="verify-panel__finding-by" data-verify-culprit={finding.operationId ?? ''}>{culprit}</span>}
+          </span>
           <span className="verify-panel__finding-detail">{verifyFindingText(t, finding, units)}</span>
         </button>
       </li>
@@ -98,7 +122,7 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
           </ul>
         )}
         {operation.findings.length > 0 ? (
-          <ul className="verify-panel__findings">{operation.findings.map(findingRow)}</ul>
+          <ul className="verify-panel__findings">{operation.findings.map((finding) => findingRow(finding, operation.operationId))}</ul>
         ) : operation.verdict !== 'unverified' ? (
           <p className="verify-panel__empty">{t('verify.noFindings')}</p>
         ) : null}
@@ -126,6 +150,23 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
         </select>
       </label>
       <p className="verify-panel__hint">{t(VERIFY_COMPARISON_KEYS[comparison].hint)}</p>
+      {comparisonUsesModel(comparison) && (
+        <label className="verify-panel__field" title={t('verify.toleranceHint')}>
+          <span className="verify-panel__label">{t('verify.toleranceLabel', { unit: units === 'inch' ? 'in' : 'mm' })}</span>
+          <input
+            className="verify-panel__tolerance"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step={units === 'inch' ? 0.0005 : 0.01}
+            value={toleranceDraft ?? String(verify.tolerance ?? defaultTolerance)}
+            disabled={running}
+            onChange={(event) => setToleranceDraft(event.target.value)}
+            onBlur={(event) => commitTolerance(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') commitTolerance(event.currentTarget.value) }}
+          />
+        </label>
+      )}
       <p className="verify-panel__hint">
         {uptoOperationName !== null
           ? t('verify.scopeUpto', { operation: uptoOperationName })
@@ -174,7 +215,7 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
                 <div className="verify-panel__operation-head">
                   <span className="verify-panel__operation-name">{t('verify.unattributed')}</span>
                 </div>
-                <ul className="verify-panel__findings">{result.unattributed.map(findingRow)}</ul>
+                <ul className="verify-panel__findings">{result.unattributed.map((finding) => findingRow(finding, ''))}</ul>
               </li>
             )}
           </ul>
