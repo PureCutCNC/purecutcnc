@@ -20,15 +20,22 @@
  * grouped by operation. Selecting a finding hands it to the viewport, which
  * frames and highlights it. Every operation the run covered is listed, an
  * unverified one with its reasons.
+ *
+ * It is a movable page-level panel like the canvas workflow panels
+ * (`CanvasWorkflowPanel` + `useCanvasWorkflowPanel`): drag it by its header,
+ * close it to leave Verify mode.
  */
 
 import type { VerifyModel } from '../../app/verify/useVerifyModel'
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
 import { comparisonUsesModel, VERIFY_COMPARISONS } from '../../app/verify/verifyRequest'
 import { defaultModelVerticalTolerance } from '../../engine/simulation/modelDeviation'
 import type { VerifyFinding, VerifyFindingKind, VerifyOperationReport, VerifyRunResult } from '../../app/verify/verifyRun'
 import { useI18n } from '../../i18n/i18nContext'
 import type { Units } from '../../utils/units'
+import { CanvasWorkflowCancel } from '../canvas/CanvasWorkflowAction'
+import { CanvasWorkflowPanel } from '../canvas/CanvasWorkflowPanel'
+import { useCanvasWorkflowPanel } from '../canvas/useCanvasWorkflowPanel'
 import {
   VERIFY_COMPARISON_KEYS,
   VERIFY_KIND_KEYS,
@@ -49,7 +56,16 @@ interface VerifyPanelProps {
   colours: VerifyKindColours
   selectedFindingId: string | null
   onSelectFinding: (finding: VerifyFinding) => void
+  /** The simulation viewport: the panel opens at its top-left corner and returns focus to it on close. */
+  containerRef: RefObject<HTMLElement | null>
+  /** The viewport's toolbar; the panel opens below it. */
+  toolbarRef: RefObject<HTMLElement | null>
+  /** Leave Verify mode. */
+  onClose: () => void
 }
+
+/** The panel holds no canvas state to clear. */
+function noTransientState(): void {}
 
 const LEGEND_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['gouge', 'intendedLeftover', 'unintendedLeftover', 'unverified']
 const MARKER_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['missingCut', 'extraCut', 'feed', 'unverified']
@@ -60,8 +76,18 @@ function summaryCounts(result: VerifyRunResult): { verified: number; deviation: 
   return counts
 }
 
-export function VerifyPanel({ verify, units, setupName, uptoOperationName, colours, selectedFindingId, onSelectFinding }: VerifyPanelProps) {
+export function VerifyPanel({ verify, units, setupName, uptoOperationName, colours, selectedFindingId, onSelectFinding, containerRef, toolbarRef, onClose }: VerifyPanelProps) {
   const { t } = useI18n()
+  const panel = useCanvasWorkflowPanel({
+    open: true,
+    phaseKey: null,
+    containerRef,
+    canvasRef: containerRef,
+    clearTransientCanvasState: noTransientState,
+    focusCanvasOnOpen: false,
+    pageLevel: true,
+    openBelowRef: toolbarRef,
+  })
   const { result, status, progress, staleness, comparison } = verify
   const running = status === 'running'
   const shownComparison = result?.request.comparison ?? comparison
@@ -135,6 +161,19 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
   const legend = shownComparison === 'internalExported' ? MARKER_KINDS : LEGEND_KINDS
 
   return (
+    <CanvasWorkflowPanel
+      title={t('verify.panelLabel')}
+      step={uptoOperationName !== null
+        ? t('verify.scopeUpto', { operation: uptoOperationName })
+        : t('verify.scopeAll', { setup: setupName })}
+      position={panel.position}
+      panelRef={panel.panelRef}
+      handleProps={panel.handleProps}
+      actionRowProps={panel.actionRowProps}
+      className="canvas-workflow-panel--verify"
+      pageLevel
+      actions={<CanvasWorkflowCancel label={t('dialogs.common.close')} onClick={onClose} />}
+    >
     <section className="verify-panel" aria-label={t('verify.panelLabel')} data-verify-status={status} data-verify-stale={staleness ?? undefined}>
       <label className="verify-panel__field">
         <span className="verify-panel__label">{t('verify.comparisonLabel')}</span>
@@ -167,11 +206,6 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
           />
         </label>
       )}
-      <p className="verify-panel__hint">
-        {uptoOperationName !== null
-          ? t('verify.scopeUpto', { operation: uptoOperationName })
-          : t('verify.scopeAll', { setup: setupName })}
-      </p>
       <div className="verify-panel__actions">
         {running ? (
           <>
@@ -223,5 +257,6 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
         </div>
       )}
     </section>
+    </CanvasWorkflowPanel>
   )
 }

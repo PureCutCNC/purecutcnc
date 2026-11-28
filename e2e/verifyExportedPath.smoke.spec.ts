@@ -90,6 +90,24 @@ test.describe('Verify exported path smoke', () => {
     await expect(ui.verify.panel(page).getByRole('status')).toContainText('Run verification again')
     await expect(ui.simSetup.viewport(page)).not.toHaveAttribute('data-verify-overlay', 'cells')
 
+    // The panel moves by its header, like the other workflow panels.
+    const before = await ui.verify.chrome(page).boundingBox()
+    const handle = await ui.verify.handle(page).boundingBox()
+    expect(before && handle).toBeTruthy()
+    await page.mouse.move(handle!.x + 20, handle!.y + handle!.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(handle!.x + 20 + 120, handle!.y + handle!.height / 2 + 80, { steps: 5 })
+    await page.mouse.up()
+    const after = await ui.verify.chrome(page).boundingBox()
+    expect(Math.round(after!.x - before!.x)).toBe(120)
+    expect(Math.round(after!.y - before!.y)).toBe(80)
+
+    // Close leaves Verify, and so does choosing another simulation mode.
+    await ui.verify.close(page).click()
+    await expect(ui.verify.panel(page)).toHaveCount(0)
+    await ui.verify.modeButton(page).click()
+    await expect(ui.verify.panel(page)).toBeVisible()
+
     // Leaving Verify gives the toolbar back to the simulation.
     await ui.simSetup.modeSelected(page).click()
     await expect(ui.verify.panel(page)).toHaveCount(0)

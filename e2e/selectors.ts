@@ -942,14 +942,18 @@ export const simSetup = {
 // The simulation viewport's Verify mode (issue #1269).
 export const verify = {
   modeButton: (page: Page) => page.locator('#workspace-panel-simulation [data-simulation-mode="verify"]'),
-  panel: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel'),
-  comparison: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel__select'),
-  tolerance: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel__tolerance'),
-  run: (page: Page) => page.locator('#workspace-panel-simulation').getByRole('button', { name: 'Run verification', exact: true }),
-  results: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel__results'),
-  operation: (page: Page, operationId: string) => page.locator(`#workspace-panel-simulation .verify-panel__operation[data-verify-operation="${operationId}"]`),
-  operations: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel__operation[data-verify-verdict]'),
-  findings: (page: Page) => page.locator('#workspace-panel-simulation .verify-panel__finding'),
+  panel: (page: Page) => page.locator('.verify-panel'),
+  comparison: (page: Page) => page.locator('.verify-panel__select'),
+  tolerance: (page: Page) => page.locator('.verify-panel__tolerance'),
+  run: (page: Page) => page.locator('.verify-panel').getByRole('button', { name: 'Run verification', exact: true }),
+  /** The panel's movable chrome (portaled to the page) and its header drag handle and Close button. */
+  chrome: (page: Page) => page.locator('.canvas-workflow-panel--verify'),
+  handle: (page: Page) => page.locator('.canvas-workflow-panel--verify .canvas-workflow-panel__handle'),
+  close: (page: Page) => page.locator('.canvas-workflow-panel--verify .canvas-workflow-panel__actions button'),
+  results: (page: Page) => page.locator('.verify-panel__results'),
+  operation: (page: Page, operationId: string) => page.locator(`.verify-panel__operation[data-verify-operation="${operationId}"]`),
+  operations: (page: Page) => page.locator('.verify-panel__operation[data-verify-verdict]'),
+  findings: (page: Page) => page.locator('.verify-panel__finding'),
 }
 
 // CAM setup sections, scoped Add targets and setup dialogs (#946, #395).
