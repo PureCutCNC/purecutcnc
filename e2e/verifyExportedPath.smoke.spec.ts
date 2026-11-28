@@ -58,6 +58,12 @@ test.describe('Verify exported path smoke', () => {
       await expect(findings.first()).toHaveAttribute('aria-pressed', 'true')
     }
 
+    // The tolerance offers the default and, changed, marks the result stale.
+    await expect(ui.verify.tolerance(page)).toHaveValue('0.0005')
+    await ui.verify.tolerance(page).fill('0.002')
+    await ui.verify.tolerance(page).press('Enter')
+    await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-stale', 'requestChanged')
+
     // Model ↔ Exported reads the GRBL program back.
     await ui.verify.comparison(page).selectOption('modelExported')
     await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-stale', 'requestChanged')
@@ -65,8 +71,9 @@ test.describe('Verify exported path smoke', () => {
     await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-stale', 'current', { timeout: 60_000 })
     await expect(ui.verify.operations(page)).toHaveCount(2)
 
-    // Internal ↔ Exported: the program cuts exactly its toolpaths.
+    // Internal ↔ Exported: the program cuts exactly its toolpaths; no model, no tolerance.
     await ui.verify.comparison(page).selectOption('internalExported')
+    await expect(ui.verify.tolerance(page)).toHaveCount(0)
     await ui.verify.run(page).click()
     await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-stale', 'current', { timeout: 60_000 })
     await expect(ui.verify.operation(page, 'op-route-a')).toHaveAttribute('data-verify-verdict', 'verified')

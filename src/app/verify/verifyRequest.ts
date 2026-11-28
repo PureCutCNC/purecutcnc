@@ -54,12 +54,14 @@ export interface VerifyRequest {
   /** The selected operation the run is cumulative up to, or null for the whole setup. */
   uptoOperationId: string | null
   detailCells: number
+  /** Vertical tolerance for the model comparisons, in project units; the default when null or absent. */
+  tolerance?: number | null
 }
 
 /**
  * `current` — the result describes the request on screen; `projectEdited` —
  * the project changed since the run; `requestChanged` — the same project, but
- * another comparison, setup, operation or detail is asked for.
+ * another comparison, setup, operation, detail or tolerance is asked for.
  */
 export type VerifyStaleness = 'current' | 'projectEdited' | 'requestChanged'
 
@@ -70,6 +72,7 @@ export function verifyStaleness(ran: VerifyRequest, current: VerifyRequest): Ver
     || ran.comparison !== current.comparison
     || ran.uptoOperationId !== current.uptoOperationId
     || ran.detailCells !== current.detailCells
+    || (ran.tolerance ?? null) !== (current.tolerance ?? null)
   ) return 'requestChanged'
   return 'current'
 }

@@ -8,7 +8,8 @@ demand; a result is marked stale, never recomputed, after an edit.
 ## Files
 
 - `verifyRequest.ts` — the three comparisons (`VERIFY_COMPARISONS`), the run
-  request snapshot (project object, setup, comparison, operation, detail), the
+  request snapshot (project object, setup, comparison, operation, detail,
+  vertical tolerance — null for the default), the
   staleness rule (`projectEdited` before `requestChanged`), and the operations
   a run covers (`verifyOperations`: visible operations up to the selection,
   plus the selection itself when hidden but enabled and tooled).
@@ -25,13 +26,19 @@ demand; a result is marked stale, never recomputed, after an edit.
   (no model, Around setup, no machine…) reads `unverified` with structured
   reason codes. The overlay's cell codes are the model classes plus
   `VERIFY_CELL_UNVERIFIED` for cells last cut by an unverified operation.
+  The model comparisons list every finding on the selected (last covered)
+  operation — the stock after it is what they describe — each naming the
+  operation that last cut there; `modelFindings` drops regions under
+  `VERIFY_MIN_REGION_CELLS` and collapses intended leftover (a finish's
+  scallops) to one finding per responsible operation.
 - `verifyRun.test.ts` — a real block-and-pocket run of each comparison with
   the bundled GRBL definition: corners read unintended, the missing path is
   listed unverified, the GRBL program verifies against its toolpath, no
   machine / no model are refused with every operation still listed, and a
-  cancelled run resolves null.
+  cancelled run resolves null; `modelFindings` drops tiny regions and merges
+  intended leftover.
 - `useVerifyModel.ts` — the React state App hands to `SimulationViewport`:
-  mode on/off, comparison, run status and progress, the result, its
+  mode on/off, comparison, tolerance, run status and progress, the result, its
   staleness and scope. Acquires paths through the simulation's
   `requestToolpath`; the machine is `getActiveMachineDefinition(project)`, the
   Export dialog's own resolution.

@@ -49,6 +49,9 @@ export interface VerifyModel {
   setActive: (active: boolean) => void
   comparison: VerifyComparison
   setComparison: (comparison: VerifyComparison) => void
+  /** Vertical tolerance for the model comparisons; null for the default. */
+  tolerance: number | null
+  setTolerance: (tolerance: number | null) => void
   status: VerifyRunStatus
   /** Operations done of the run's total while running. */
   progress: { done: number; total: number } | null
@@ -79,6 +82,7 @@ function scopedOperations(project: Project, setup: ReturnType<typeof activeSetup
 export function useVerifyModel({ project, selectedOperationId, detailCells, requestToolpath }: UseVerifyModelArgs): VerifyModel {
   const [active, setActiveState] = useState(false)
   const [comparison, setComparison] = useState<VerifyComparison>('modelInternal')
+  const [tolerance, setTolerance] = useState<number | null>(null)
   const [status, setStatus] = useState<VerifyRunStatus>('idle')
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [result, setResult] = useState<VerifyRunResult | null>(null)
@@ -88,8 +92,8 @@ export function useVerifyModel({ project, selectedOperationId, detailCells, requ
   const operations = useMemo(() => scopedOperations(project, setup), [project, setup])
   const uptoOperationId = verifyUptoOperationId(operations, selectedOperationId)
   const request = useMemo<VerifyRequest>(() => ({
-    project, setupId: setup.id, comparison, uptoOperationId, detailCells,
-  }), [comparison, detailCells, project, setup.id, uptoOperationId])
+    project, setupId: setup.id, comparison, uptoOperationId, detailCells, tolerance,
+  }), [comparison, detailCells, project, setup.id, tolerance, uptoOperationId])
 
   // The latest inputs for `run`, so the callback stays stable across renders.
   const latest = useRef({ request, setup, operations, requestToolpath })
@@ -156,5 +160,5 @@ export function useVerifyModel({ project, selectedOperationId, detailCells, requ
     ? null
     : operations.find((operation) => operation.id === uptoOperationId)?.name ?? null
   const scope = useMemo(() => ({ setupName: setup.name, uptoOperationName }), [setup.name, uptoOperationName])
-  return { active, setActive, comparison, setComparison, status, progress, result, staleness, scope, run, cancel }
+  return { active, setActive, comparison, setComparison, tolerance, setTolerance, status, progress, result, staleness, scope, run, cancel }
 }
