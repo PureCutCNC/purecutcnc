@@ -45,6 +45,7 @@ import {
   cellsSweptByCutter,
   expectedScallopHeight,
   modelDeviationRegions,
+  modelWallReach,
   releaseScrap,
   replayItemsWithRemovalAttribution,
   verifyAgainstModel,
@@ -483,11 +484,43 @@ function testSplitToleranceAndScallops(): void {
   assert(expectedScallopHeight(finish, { toolType: 'flat_endmill', toolRadius: 0.125 }) === 0, 'a flat tool expects no scallop')
 }
 
+function testSlopeScallops(): void {
+  console.log('Testing scallops on a slope are not hidden by the sideways tolerance...')
+  // A smooth 26.6° slope (0.5 per cell) with 0.04 ridges on odd columns.
+  const cols = 12
+  const grid = syntheticGrid(cols, 3, 0)
+  const target = new Float32Array(cols * 3)
+  for (let row = 0; row < 3; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      target[row * cols + col] = col * 0.5
+      grid.topZ[row * cols + col] = col * 0.5 + (col % 2 === 1 ? 0.04 : 0)
+    }
+  }
+  const tolerance = { lateral: 3, vertical: 0.001 }
+  assert(modelWallReach(target, cols, 3, 1, 3).every((value) => value === 0), 'a smooth slope has no wall')
+  const ridge = cols + 5
+  let classes = classifyModelDeviation(grid, target, zeroAllowances(cols * 3), tolerance).cellClasses
+  assert(classes[ridge] === MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'a ridge on a slope is not matched to the higher model beside it')
+  assert(classes[ridge - 1] === MODEL_DEVIATION_OK, 'the valley on the slope is ok')
+  const allowances = zeroAllowances(cols * 3)
+  allowances.axial.fill(0.04)
+  classes = classifyModelDeviation(grid, target, allowances, tolerance).cellClasses
+  assert(classes[ridge] === MODEL_DEVIATION_INTENDED_LEFTOVER, 'a ridge within the expected scallop reads intended on a slope')
+
+  // A vertical step makes its neighbourhood a wall, out to the sideways reach.
+  const step = new Float32Array(cols)
+  for (let col = 6; col < cols; col += 1) step[col] = 10
+  const near = modelWallReach(step, cols, 1, 1, 2)
+  assert(near[5] === 1 && near[6] === 1 && near[3] === 1 && near[8] === 1, 'cells within two of the step are near the wall')
+  assert(near[2] === 0 && near[9] === 0, 'cells beyond the reach are not')
+}
+
 async function main(): Promise<void> {
   testSyntheticClasses()
   testSyntheticWalls()
   testScrap()
   testSplitToleranceAndScallops()
+  testSlopeScallops()
   await testTarget()
   testAttributionParity()
   await testRoughIntendedLeftover()

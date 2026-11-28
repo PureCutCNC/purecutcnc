@@ -313,6 +313,51 @@ function offsetBelow(
   return best
 }
 
+/** A model step steeper than this between neighbouring cell centres is a wall. */
+const WALL_SLOPE = Math.tan((60 * Math.PI) / 180)
+
+/**
+ * Per cell, 1 when a wall of the model — a step between 4-neighbours steeper
+ * than 60° — lies within `reach` (square neighbourhood, in cells rounded up).
+ */
+export function modelWallReach(target: Float32Array, cols: number, rows: number, cellSize: number, reach: number): Uint8Array {
+  const count = cols * rows
+  const wall = new Uint8Array(count)
+  const step = cellSize * WALL_SLOPE
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const cell = row * cols + col
+      if (col + 1 < cols && Math.abs(target[cell + 1] - target[cell]) > step) { wall[cell] = 1; wall[cell + 1] = 1 }
+      if (row + 1 < rows && Math.abs(target[cell + cols] - target[cell]) > step) { wall[cell] = 1; wall[cell + cols] = 1 }
+    }
+  }
+  const radius = Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.ceil(reach / cellSize))
+  if (radius <= 0) return wall
+  // Separable dilation: along rows, then along columns, each with a running count.
+  const across = new Uint8Array(count)
+  for (let row = 0; row < rows; row += 1) {
+    let inWindow = 0
+    const base = row * cols
+    for (let col = 0; col < Math.min(cols, radius); col += 1) inWindow += wall[base + col]
+    for (let col = 0; col < cols; col += 1) {
+      if (col + radius < cols) inWindow += wall[base + col + radius]
+      if (col - radius - 1 >= 0) inWindow -= wall[base + col - radius - 1]
+      across[base + col] = inWindow > 0 ? 1 : 0
+    }
+  }
+  const near = new Uint8Array(count)
+  for (let col = 0; col < cols; col += 1) {
+    let inWindow = 0
+    for (let row = 0; row < Math.min(rows, radius); row += 1) inWindow += across[row * cols + col]
+    for (let row = 0; row < rows; row += 1) {
+      if (row + radius < rows) inWindow += across[(row + radius) * cols + col]
+      if (row - radius - 1 >= 0) inWindow -= across[(row - radius - 1) * cols + col]
+      near[row * cols + col] = inWindow > 0 ? 1 : 0
+    }
+  }
+  return near
+}
+
 /**
  * Classify each cell of `simulated` against `target` (issue #1268).
  *
@@ -325,6 +370,12 @@ function offsetBelow(
  * sideways and `vert` up and down, the allowance one of `radial + lat`
  * sideways and `axial + vert` up. Only cells outside the straight-down band
  * pay for the neighbourhood.
+ *
+ * The sideways tolerance applies only within `lat` of a wall
+ * ({@link modelWallReach}): where the model steps, the cut and the model may
+ * step at different places inside a cell. On a smooth surface the comparison
+ * at the cell centre is exact, and a sideways reach would let a scallop on a
+ * slope match the higher model beside it (issue #1269).
  */
 export function classifyModelDeviation(
   simulated: Pick<SimulationGrid, 'topZ' | 'cols' | 'rows' | 'cellSize'>,
@@ -339,6 +390,7 @@ export function classifyModelDeviation(
   }
   const lat = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.lateral)
   const vert = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.vertical)
+  const nearWall = modelWallReach(target, cols, rows, cellSize, lat)
   const cellClasses = new Uint8Array(count)
   const deviation = new Float32Array(count)
   for (let row = 0; row < rows; row += 1) {
@@ -347,16 +399,17 @@ export function classifyModelDeviation(
       const s = topZ[cell]
       const t = target[cell]
       deviation[cell] = s - t
+      const sideways = nearWall[cell] ? lat : 0
       if (s < t - vert) {
-        if (s < offsetBelow(target, cols, rows, cellSize, col, row, lat, vert)) cellClasses[cell] = MODEL_DEVIATION_GOUGE
+        if (s < offsetBelow(target, cols, rows, cellSize, col, row, sideways, vert)) cellClasses[cell] = MODEL_DEVIATION_GOUGE
         continue
       }
       if (s <= t + vert) continue
-      if (s <= offsetAbove(target, cols, rows, cellSize, col, row, lat, vert)) continue
+      if (sideways > 0 && s <= offsetAbove(target, cols, rows, cellSize, col, row, sideways, vert)) continue
       const radial = allowances.radial[cell]
       const axial = allowances.axial[cell]
       if ((radial > 0 || axial > 0)
-        && s <= offsetAbove(target, cols, rows, cellSize, col, row, radial + lat, axial + vert)) {
+        && s <= offsetAbove(target, cols, rows, cellSize, col, row, radial + sideways, axial + vert)) {
         cellClasses[cell] = MODEL_DEVIATION_INTENDED_LEFTOVER
       } else {
         cellClasses[cell] = MODEL_DEVIATION_UNINTENDED_LEFTOVER
