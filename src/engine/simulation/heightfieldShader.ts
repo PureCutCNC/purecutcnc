@@ -697,7 +697,7 @@ ${flatRoundBar ? `    vAcrossWorld = uBarAxis < 0.5 ? displaced.z : displaced.x;
 const fragmentShader = (flatRoundBar: boolean, winners: boolean, tint = false): string => /* glsl */ `
   uniform sampler2D uHeightfield;
   uniform vec3 uColor;
-${tint ? `  // Issue #1269: a per-cell colour (rgb) mixed over the stock colour by its alpha.
+${tint ? `  // Issue #1269: a per-cell colour (sRGB) mixed over the lit stock colour by its alpha.
   uniform sampler2D uCellTint;
 ` : ''}  uniform float uStockBottomZ;
   uniform float uStockTopZ;
@@ -729,12 +729,20 @@ ${WINNER_SURFACE_GLSL}
 
   ${SURFACE_NORMAL_GLSL}
 ${flatRoundBar ? `  ${ROUND_BAR_SILHOUETTE_GLSL}
+` : ''}${tint ? `
+  // The tint is a theme colour, and the shader writes its colour to the screen
+  // as is. Lit like the stock, a flat top (about 1.5x) would clip it pale, so
+  // it keeps only the shading relative to a flat top: a flat top shows the
+  // theme colour exactly, a wall or slope darkens it as it does the stock.
+  vec3 surfaceColor(vec3 shade) {
+    vec4 cellTint = texelFetch(uCellTint, vCell, 0);
+    vec3 tinted = cellTint.rgb * shade / calcLighting(vec3(0.0, 1.0, 0.0));
+    return mix(uColor * shade, tinted, cellTint.a);
+  }
 ` : ''}
   void main() {
     float threshold = uStockBottomZ + 0.000001;
-${tint ? `    vec4 cellTint = texelFetch(uCellTint, vCell, 0);
-    vec3 cellColor = mix(uColor, cellTint.rgb, cellTint.a);
-` : ''}${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surface is the
+${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surface is the
     // exact cutter surface of the moves that won the cells around this point,
     // not the cell's sampled height. A cell whose centre is cut through still
     // draws here, so material inside it (a thin skin) shows; one with no
@@ -757,7 +765,7 @@ ${tint ? `    vec4 cellTint = texelFetch(uCellTint, vCell, 0);
       if (!skip && winnerSurface(vSheet, cellPos, uStockTopZ, uStockBottomZ, exactHeight, exactSlope)) {
         if (exactHeight <= threshold) discard;
         vec3 exactLighting = calcLighting(normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y)));
-        fragColor = vec4(${tint ? 'cellColor' : 'uColor'} * exactLighting * depthDarken(exactHeight, uStockTopZ), 1.0);
+        fragColor = vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ))' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ)'}, 1.0);
         return;
       }
     }
@@ -780,7 +788,7 @@ ${flatRoundBar ? `    // The flat top is part of the bar's silhouette: an outerm
     lighting = calcLighting(normalize(mat3(modelMatrix) * aroundSurfaceNormal(surfaceNormal(vCell, vLocal, wide), vAcross)));
 #endif
 
-    fragColor = vec4(${tint ? 'cellColor' : 'uColor'} * lighting * depthDarken(vHeight, uStockTopZ), 1.0);
+    fragColor = vec4(${tint ? 'surfaceColor(lighting * depthDarken(vHeight, uStockTopZ))' : 'uColor * lighting * depthDarken(vHeight, uStockTopZ)'}, 1.0);
   }
 `
 
