@@ -15,10 +15,72 @@
  */
 
 import { test, expect } from './fixtures'
+import { readFile } from 'node:fs/promises'
 import { getProject, seedProject, seedProjectType, openRowContextMenu, rowByName, clickMenuItem } from './helpers'
 import { seedCamQuickOperationProject } from './camOperations.helpers'
+import { defaultTool, type Tool } from '../src/types/project'
+import { defaultPlasmaTool } from '../src/toolPolicy'
 
 test.describe('Tool library import dialog smoke', () => {
+  test('exports project tools and imports selected rows from that file in one undo', async ({ app }) => {
+    const page = app.page
+    const project = await getProject(page)
+    const inchTool = { ...defaultTool('inch'), name: 'Shop imperial mill', maxCutDepth: 0.8 }
+    const metricTool = { ...defaultTool('mm', 2), name: 'Shop metric mill' }
+    const torch = { ...defaultPlasmaTool('mm'), id: 't3', name: 'Shop plasma torch' }
+    await seedProject(page, JSON.stringify({ ...project, tools: [inchTool, metricTool, torch] }))
+    await page.getByRole('tab', { name: 'Tools' }).click()
+    // Exercise the real browser download adapter without accessing the OS save picker.
+    await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined }))
+    const downloadEvent = page.waitForEvent('download')
+    await page.getByRole('button', { name: /Export project tools/ }).click()
+    const download = await downloadEvent
+    const fileName = download.suggestedFilename()
+    expect(fileName).toMatch(/-tools\.json$/)
+    const exported = await readFile((await download.path())!)
+    expect(JSON.parse(exported.toString('utf8')).tools).toHaveLength(3)
+
+    const existingTool = { ...inchTool, maxCutDepth: 0.4 }
+    await seedProject(page, JSON.stringify({ ...project, tools: [existingTool] }))
+    const toolsTab = page.getByRole('tab', { name: 'Tools' })
+    if (await toolsTab.getAttribute('aria-selected') !== 'true') await toolsTab.click()
+    await page.getByRole('button', { name: /Import from library/ }).click()
+    const dialog = page.getByRole('dialog', { name: 'Import tools from library' })
+    const load = dialog.getByRole('button', { name: /Load library file/ })
+    const openFile = async (name: string, buffer: Buffer) => {
+      const fileEvent = page.waitForEvent('filechooser')
+      await load.click()
+      await (await fileEvent).setFiles({ name, mimeType: 'application/json', buffer })
+    }
+    await openFile('broken.json', Buffer.from('{'))
+    await expect(dialog.getByRole('alert')).toHaveText('The file is not valid JSON.')
+    await expect(dialog.getByText('Bundled tool library', { exact: true })).toBeVisible()
+    expect((await getProject(page)).tools).toEqual([existingTool])
+
+    await openFile(fileName, exported)
+    const imperialRow = dialog.getByRole('checkbox', { name: /Shop imperial mill/ })
+    const metricRow = dialog.getByRole('checkbox', { name: /Shop metric mill/ })
+    await expect(imperialRow).toBeEnabled()
+    await expect(metricRow).toBeVisible()
+    await expect(dialog.getByText('Shop plasma torch')).toHaveCount(0)
+    await imperialRow.check()
+    await openFile(fileName, exported)
+    await expect(imperialRow).not.toBeChecked()
+    await imperialRow.check()
+    await metricRow.check()
+    await dialog.getByRole('button', { name: 'Import 2 tools' }).click()
+    await expect(dialog).not.toBeVisible()
+    const imported = (await getProject(page)).tools as Tool[]
+    expect(imported).toHaveLength(3)
+    expect(imported[0]).toEqual(existingTool)
+    expect(imported[1]).toMatchObject({ name: inchTool.name, units: 'inch', maxCutDepth: 0.8 })
+    expect(imported[1]).not.toHaveProperty('alreadyImported')
+    expect(imported[2]).toMatchObject({ name: metricTool.name, units: 'mm' })
+    expect(new Set(imported.map((tool) => tool.id)).size).toBe(3)
+    await page.keyboard.press('Control+z')
+    await expect.poll(async () => (await getProject(page)).tools).toEqual([existingTool])
+  })
+
   test('opens and closes by button, Escape and backdrop without mutation', async ({ app }) => {
     await app.page.getByRole('tab', { name: 'Tools' }).click()
     const trigger = app.page.getByRole('button', { name: /Import from library/ })
@@ -427,10 +489,16 @@ test.describe('Tool library import dialog — tablet', () => {
     // On tablet the right panel is a hidden slide-in drawer — open it first.
     await app.page.getByRole('button', { name: 'Open operations panel' }).click()
     await app.page.getByRole('tab', { name: 'Tools' }).click()
+    const exportAction = app.page.getByRole('button', { name: /Export project tools/ })
+    await expect(exportAction).toBeInViewport()
+    expect((await exportAction.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     await app.page.getByRole('button', { name: /Import from library/ }).click()
 
     const dialog = app.page.getByRole('dialog', { name: 'Import tools from library' })
     await expect(dialog).toBeVisible()
+    const loadAction = dialog.getByRole('button', { name: /Load library file/ })
+    await expect(loadAction).toBeInViewport()
+    expect((await loadAction.boundingBox())!.height).toBeGreaterThanOrEqual(44)
 
     // Footer must be visible and in the viewport.
     const footer = dialog.locator('.dialog-footer')

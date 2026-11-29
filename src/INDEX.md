@@ -32,8 +32,8 @@ Application source. React + TypeScript + Zustand. Tauri-wrapped for desktop.
 
 ## Loose files
 - `toolPolicy.ts` — new plasma defaults, missing-field migration, operation/tool family guards and equality (issue #955); `plasmaTool.test.ts` covers defaults/library, persistence/units, creation/import/history, generation and cutter-only readers
-- `toolLibrary.ts` — built-in tool definitions and tool-library helpers
-- `toolLibrary.test.ts` — structural test over `public/tool-library.json`: every entry must survive parsing (the parser drops invalid ones silently), keys and names are unique, and every V-bit's `maxCutDepth` reaches its own cone height so it can cut a full-diameter countersink
+- `toolLibrary.ts` — bundled tool definitions and strict validation and serialization of native Tool Library JSON files
+- `toolLibrary.test.ts` — bundled entry and V-bit depth checks, native JSON round trips for metric and imperial tools, and rejected custom-file inputs
 
 ## Conventions
 - Strict TS, no `any`. See `types/project.ts` for canonical data shapes.

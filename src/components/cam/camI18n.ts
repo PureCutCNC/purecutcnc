@@ -17,6 +17,7 @@
 import type { MessageParams } from '../../i18n/catalog'
 import type { camEn } from '../../i18n/locales/en/cam'
 import { translate, translatePlural } from '../../i18n/store'
+import type { ToolLibraryFileError } from '../../toolLibrary'
 
 /**
  * Typed translation helper scoped to the cam catalog module — a thin
@@ -28,6 +29,10 @@ import { translate, translatePlural } from '../../i18n/store'
  */
 export const camT = (key: keyof typeof camEn, params?: MessageParams): string =>
   translate(key, params)
+
+export function toolLibraryFileErrorMessage(error: ToolLibraryFileError): string {
+  return camT(`cam.tools.fileError.${error.reason}`, { row: error.row, field: error.field })
+}
 
 /**
  * Plural-aware variant of `camT`: picks the `.one`/`.other` cam key for the

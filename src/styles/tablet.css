@@ -1516,6 +1516,13 @@
   padding: 14px 16px;
 }
 
+[data-shell-mode="tablet"] .tl-load-file,
+[data-shell-mode="tablet-compact"] .tl-load-file,
+[data-shell-mode="tablet"] .cam-section-toolbar--tool-library .cam-header-action,
+[data-shell-mode="tablet-compact"] .cam-section-toolbar--tool-library .cam-header-action {
+  min-height: 44px;
+}
+
 [data-shell-mode="tablet"] .tl-filter-selects,
 [data-shell-mode="tablet-compact"] .tl-filter-selects {
   flex-wrap: wrap;

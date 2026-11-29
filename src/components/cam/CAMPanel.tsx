@@ -36,7 +36,7 @@ import type { ToolpathWarning } from '../../engine/toolpaths/warningCodes'
 import { createPortal } from 'react-dom'
 import type { SelectionState } from '../../store/types'
 import { useProjectStore } from '../../store/projectStore'
-import { loadBundledToolLibrary, type ToolLibraryEntry } from '../../toolLibrary'
+import { loadBundledToolLibrary, serializeProjectToolLibrary, ToolLibraryFileError, type ToolLibraryEntry } from '../../toolLibrary'
 import { ToolLibraryDialog } from './ToolLibraryDialog'
 import { CAMPlanDialog } from './CAMPlanDialog'
 import { createCamPlan, type CamPlanDraft } from '../../engine/operations/camPlan'
@@ -87,7 +87,7 @@ import { Icon } from '../Icon'
 import { GenerationSettingsMenu, type GenerationSettingsMenuProps } from './GenerationSettingsMenu'
 import { isTabletMode, useShellMode } from '../layout/useShellMode'
 import { PanelSplit } from './PanelSplit'
-import { camT } from './camI18n'
+import { camT, toolLibraryFileErrorMessage } from './camI18n'
 import { exportDialectLabels } from '../export/exportDialectLabels'
 import { getActiveMachineDefinition } from '../../engine/gcode/definitions'
 import {
@@ -428,7 +428,12 @@ export function CAMPanel({
   const [libraryTools, setLibraryTools] = useState<ToolLibraryEntry[]>([])
   const [libraryLoading, setLibraryLoading] = useState(false)
   const [libraryError, setLibraryError] = useState<string | null>(null)
-  const [showLibraryDialog, setShowLibraryDialog] = useState(false)
+  const [libraryDialogDocument, setLibraryDialogDocument] = useState<number | null>(null)
+  const [exportingToolLibrary, setExportingToolLibrary] = useState(false)
+  const [toolLibraryExportError, setToolLibraryExportError] = useState<{
+    documentKey: number
+    error: ToolLibraryFileError | 'write'
+  } | null>(null)
   const [showAddOperationMenu, setShowAddOperationMenu] = useState(false)
   const [editingSetupId, setEditingSetupId] = useState<string | null>(null)
   const [showCamPlan, setShowCamPlan] = useState(false)
@@ -681,8 +686,23 @@ export function CAMPanel({
   }
 
   function handleOpenLibraryDialog() {
-    setShowLibraryDialog(true)
+    setLibraryDialogDocument(documentKey)
     void ensureBundledLibraryLoaded()
+  }
+
+  async function handleExportToolLibrary() {
+    setExportingToolLibrary(true)
+    setToolLibraryExportError(null)
+    try {
+      const name = project.meta.name.trim() || camT('cam.panel.tools')
+      const content = serializeProjectToolLibrary(name, project.tools)
+      const basename = name.replace(/[<>:"/\\|?*]/g, '_')
+      await platform.saveTextFile(`${basename}-tools.json`, content, 'json')
+    } catch (error) {
+      setToolLibraryExportError({ documentKey, error: error instanceof ToolLibraryFileError ? error : 'write' })
+    } finally {
+      setExportingToolLibrary(false)
+    }
   }
 
   async function calculateCamPlan(): Promise<CamPlanDraft> {
@@ -697,14 +717,14 @@ export function CAMPanel({
   }
 
   function handleLibraryDialogClose() {
-    setShowLibraryDialog(false)
+    setLibraryDialogDocument(null)
   }
 
   function handleLibraryImport(tools: Array<Omit<Tool, 'id'>>): string[] {
     const importedIds = importTools(tools)
     if (importedIds.length > 0) {
       setSelectedToolId(importedIds[0] ?? null)
-      setShowLibraryDialog(false)
+      setLibraryDialogDocument(null)
     }
     return importedIds
   }
@@ -2653,7 +2673,7 @@ export function CAMPanel({
                 <span className="feature-count">{project.tools.length}</span>
               </div>
               <div className="cam-section-content cam-section-content--stack">
-                <div className="cam-section-toolbar">
+                <div className="cam-section-toolbar cam-section-toolbar--tool-library">
                   <button className="cam-header-action" type="button" onClick={handleAddTool}>
                     {camT('cam.tools.addTool')}
                   </button>
@@ -2665,6 +2685,20 @@ export function CAMPanel({
                   >
                     {camT('cam.tools.importFromLibrary')}
                   </button>
+                  <button
+                    className="cam-header-action"
+                    type="button"
+                    onClick={handleExportToolLibrary}
+                    disabled={exportingToolLibrary || project.tools.length === 0}
+                  >
+                    {camT('cam.tools.exportProjectTools')}
+                  </button>
+                  {toolLibraryExportError?.documentKey === documentKey && (
+                    <span className="tl-file-error" role="alert">
+                      {camT('cam.tools.exportFailed')}{' '}
+                      {toolLibraryExportError.error === 'write' ? '' : toolLibraryFileErrorMessage(toolLibraryExportError.error)}
+                    </span>
+                  )}
                 </div>
                 <div className="cam-section-body cam-section-body--stack">
                   <div className="feature-tree-panel cam-tool-tree">
@@ -2777,8 +2811,9 @@ export function CAMPanel({
 
       {editingSetup ? <SetupPropertiesDialog key={editingSetup.id} setup={editingSetup} onClose={closeSetupProperties} /> : null}
 
-      {showLibraryDialog && (
+      {libraryDialogDocument === documentKey && (
         <ToolLibraryDialog
+          key={documentKey}
           libraryEntries={libraryTools}
           mode={machine}
           loading={libraryLoading}

@@ -96,10 +96,10 @@ describe('toolMatchesLibraryEntry', () => {
     assert.equal(toolMatchesLibraryEntry(tool, entry), false)
   })
 
-  it('does not check maxCutDepth', () => {
+  it('treats different maxCutDepth values as different milling tools', () => {
     const entry = makeEntry({ maxCutDepth: 2.0 })
     const tool = makeTool({ maxCutDepth: 1.0 })
-    assert.equal(toolMatchesLibraryEntry(tool, entry), true)
+    assert.equal(toolMatchesLibraryEntry(tool, entry), false)
   })
 
   it('compares a plasma torch on its plunge feed', () => {

@@ -27,6 +27,7 @@ export interface ToolLibraryFile {
   tools: ToolLibraryEntry[]
 }
 
+const TOOL_LIBRARY_VERSION = '1'
 const TOOL_TYPES: ToolType[] = ['flat_endmill', 'ball_endmill', 'v_bit', 'drill', 'plasma']
 const TOOL_MATERIALS: Tool['material'][] = ['carbide', 'hss']
 const TOOL_UNITS: Tool['units'][] = ['mm', 'inch']
@@ -138,9 +139,114 @@ export function parseToolLibraryFile(value: unknown): ToolLibraryFile {
 
   return {
     name: readString(value.name, 'Bundled tool library'),
-    version: readString(value.version, '1'),
+    version: readString(value.version, TOOL_LIBRARY_VERSION),
     tools,
   }
+}
+
+export class ToolLibraryFileError extends Error {
+  readonly reason: 'json' | 'format' | 'version' | 'row' | 'field' | 'duplicateKey'
+  readonly row: number
+  readonly field: string
+
+  constructor(reason: ToolLibraryFileError['reason'], row = 0, field = '') {
+    super(`Invalid tool library: ${reason}${row ? ` at row ${row}` : ''}${field ? ` (${field})` : ''}.`)
+    this.reason = reason
+    this.row = row
+    this.field = field
+  }
+}
+
+/** Copy only native library fields. Project IDs and picker state stay out of the file. */
+function toolLibraryEntry(tool: Omit<Tool, 'id'>, key: string): ToolLibraryEntry {
+  const {
+    name, units, type, diameter, vBitAngle, flutes, material, defaultRpm, defaultFeed,
+    defaultPlungeFeed, defaultStepdown, defaultStepover, maxCutDepth,
+    pierceHeight, cutHeight, pierceDelay, qtplasmacMaterialNumber,
+  } = tool
+  return {
+    key, name, units, type, diameter, vBitAngle, flutes, material, defaultRpm, defaultFeed,
+    defaultPlungeFeed, defaultStepdown, defaultStepover, maxCutDepth,
+    ...(type === 'plasma' ? {
+      pierceHeight: pierceHeight ?? 0,
+      cutHeight: cutHeight ?? 0,
+      pierceDelay: pierceDelay ?? 0,
+      ...(qtplasmacMaterialNumber === undefined ? {} : { qtplasmacMaterialNumber }),
+    } : {}),
+  }
+}
+
+function validateCustomToolLibrary(value: unknown): ToolLibraryFile {
+  if (!isRecord(value) || !Array.isArray(value.tools)
+    || typeof value.name !== 'string' || !value.name.trim()
+    || Object.keys(value).some((key) => key !== 'tools' && key !== 'name' && key !== 'version')) {
+    throw new ToolLibraryFileError('format')
+  }
+  if (value.version !== TOOL_LIBRARY_VERSION) throw new ToolLibraryFileError('version')
+
+  const keys = new Set<string>()
+  const tools = value.tools.map((source: unknown, index: number) => {
+    const row = index + 1
+    if (!isRecord(source)) throw new ToolLibraryFileError('row', row)
+
+    for (const field of ['key', 'name'] as const) {
+      if (!readString(source[field], '')) throw new ToolLibraryFileError('field', row, field)
+    }
+    for (const field of ['diameter', 'defaultFeed'] as const) {
+      if (!isFiniteNumber(source[field])) throw new ToolLibraryFileError('field', row, field)
+    }
+    if (source.type === 'v_bit' && !isFiniteNumber(source.vBitAngle)) {
+      throw new ToolLibraryFileError('field', row, 'vBitAngle')
+    }
+    const parsed = parseToolLibraryEntry(source, index)
+    if (!parsed) throw new ToolLibraryFileError('row', row)
+
+    const entry = toolLibraryEntry(parsed, parsed.key)
+    // The bundled parser supplies legacy defaults and can ignore invalid or
+    // unfamiliar values. A shop file must never silently lose a supplied setting.
+    for (const [field, setting] of Object.entries(source)) {
+      if (!Object.hasOwn(entry, field) || entry[field as keyof ToolLibraryEntry] !== setting) {
+        throw new ToolLibraryFileError('field', row, field)
+      }
+    }
+    if (entry.type === 'plasma') {
+      for (const field of ['defaultPlungeFeed', 'defaultRpm', 'flutes', 'defaultStepdown', 'defaultStepover', 'maxCutDepth'] as const) {
+        if (!isFiniteNumber(entry[field]) || entry[field] < 0) {
+          throw new ToolLibraryFileError('field', row, field)
+        }
+      }
+      if (!TOOL_MATERIALS.includes(entry.material)) {
+        throw new ToolLibraryFileError('field', row, 'material')
+      }
+      if (entry.vBitAngle !== null
+        && (!isFiniteNumber(entry.vBitAngle) || entry.vBitAngle <= 0 || entry.vBitAngle >= 180)) {
+        throw new ToolLibraryFileError('field', row, 'vBitAngle')
+      }
+    }
+    if (keys.has(entry.key)) throw new ToolLibraryFileError('duplicateKey', row)
+    keys.add(entry.key)
+    return entry
+  })
+  return { name: value.name, version: TOOL_LIBRARY_VERSION, tools }
+}
+
+export function readCustomToolLibrary(content: string): ToolLibraryFile {
+  let payload: unknown
+  try {
+    payload = JSON.parse(content)
+  } catch {
+    throw new ToolLibraryFileError('json')
+  }
+  return validateCustomToolLibrary(payload)
+}
+
+export function serializeProjectToolLibrary(name: string, tools: readonly Tool[]): string {
+  const library = validateCustomToolLibrary({
+    name,
+    version: TOOL_LIBRARY_VERSION,
+    tools: tools.map((tool, index) => toolLibraryEntry(tool, `tool_${index + 1}`)),
+  })
+  return `${JSON.stringify(library, null, 2)}\n`
 }
 
 export async function loadBundledToolLibrary(): Promise<ToolLibraryFile> {

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { samePlasmaParameters } from '../../toolPolicy'
+import { toolMatchesImportedDefinition } from '../../store/helpers/operationDefaults'
 import type { Tool, ToolType } from '../../types/project'
 import type { ToolLibraryEntry } from '../../toolLibrary'
 import { libraryEntryOffered, type MachineMode } from './machineMode'
@@ -36,29 +36,11 @@ export interface LibraryFilterValues {
   units: Tool['units'] | 'all'
 }
 
-/**
- * Match predicate copied from CAMPanel.tsx — the existing public contract
- * for "is this library tool already in the project." Must stay in sync.
- */
 export function toolMatchesLibraryEntry(
   tool: Tool,
   libraryEntry: ToolLibraryEntry,
 ): boolean {
-  if (tool.type === 'plasma' || libraryEntry.type === 'plasma') return samePlasmaParameters(tool, libraryEntry)
-  return (
-    tool.name === libraryEntry.name
-    && tool.units === libraryEntry.units
-    && tool.type === libraryEntry.type
-    && tool.diameter === libraryEntry.diameter
-    && tool.vBitAngle === libraryEntry.vBitAngle
-    && tool.flutes === libraryEntry.flutes
-    && tool.material === libraryEntry.material
-    && tool.defaultRpm === libraryEntry.defaultRpm
-    && tool.defaultFeed === libraryEntry.defaultFeed
-    && tool.defaultPlungeFeed === libraryEntry.defaultPlungeFeed
-    && tool.defaultStepdown === libraryEntry.defaultStepdown
-    && tool.defaultStepover === libraryEntry.defaultStepover
-  )
+  return toolMatchesImportedDefinition(tool, libraryEntry)
 }
 
 /** Normalize search text for loose matching. */
@@ -168,5 +150,5 @@ export function buildImportInput(
 ): Array<Omit<Tool, 'id'>> {
   return entries
     .filter((entry) => selectedKeys.has(entry.key) && !entry.alreadyImported)
-    .map(({ key: _key, ...rest }) => rest)
+    .map(({ key: _key, alreadyImported: _alreadyImported, ...tool }) => tool)
 }
