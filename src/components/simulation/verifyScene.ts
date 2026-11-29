@@ -36,8 +36,8 @@ import type { SimulationGrid } from '../../engine/simulation/types'
 import type { ThreeThemePalette } from '../../theme/palette'
 import type { VerifyKindColours } from './VerifyPanel'
 
-/** How strongly a class colour covers the stock colour. */
-const TINT_ALPHA = 0.85
+/** A class colour covers the stock fully, so it reads as its legend swatch. */
+const TINT_ALPHA = 1
 
 /** The tint colour of each overlay cell code; `ok` keeps the stock colour. */
 export function verifyTintColours(three: ThreeThemePalette): Array<CellTintColour | null> {
