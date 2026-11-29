@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { useModelPlacementCommands } from './app/useModelPlacementCommands'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CAMPanel } from './components/cam/CAMPanel'
 import { operationOnActiveSetup } from './components/cam/setupSections'
@@ -179,13 +180,16 @@ function App() {
 
   const selectedClampId = selection.selectedNode?.type === 'clamp' ? selection.selectedNode.clampId : null
 
+  const modelPlacement = useModelPlacementCommands(project, setCenterTab, closeTreeContextMenu)
+  const { cancelLayFlat } = modelPlacement
   const handleCenterTabChange = useCallback((tab: 'sketch' | 'preview3d' | 'simulation') => {
     // The tab update is deliberately urgent: the simulation hook commits the
     // panel with a loading state and builds its heightfield afterwards, so a
     // transition here would only keep the panel aria-hidden for no benefit
     // (issue #1112 review P1).
+    if (tab !== 'preview3d') cancelLayFlat()
     setCenterTab(tab)
-  }, [])
+  }, [cancelLayFlat])
 
   // Selecting another operation while the simulation panel is open is the
   // hook's input changing; it drops the old build and shows the overlay until
@@ -423,6 +427,8 @@ function App() {
         viewport3d={
           <Viewport3D
             ref={viewport3dRef}
+              layFlatRequest={modelPlacement.request}
+              onLayFlatClose={modelPlacement.cancelLayFlat}
             toolpaths={visibleToolpaths}
             isActive={centerTab === 'preview3d'}
             selectedOperationId={effectiveSelectedOperationId}
@@ -467,7 +473,7 @@ function App() {
           />
         }
         featureTree={<FeatureTree onFeatureContextMenu={openFeatureContextMenu} onTabContextMenu={openTabContextMenu} onClampContextMenu={openClampContextMenu} />}
-        propertiesPanel={<PropertiesPanel />}
+        propertiesPanel={<PropertiesPanel onModelPlacement={modelPlacement.run} />}
         camPanel={
           <CAMPanel
             mode={rightTab === 'tools' ? 'tools' : 'operations'}
@@ -499,10 +505,13 @@ function App() {
         rightTab={rightTab}
         onRightTabChange={setRightTab}
         statusBarExtras={(
-          <StatusBarExtras
+          <>
+            {modelPlacement.notice}
+            <StatusBarExtras
             showDepthLegend={centerTab === 'sketch' && depthLegendCollapsed}
             onExpandDepthLegend={() => setDepthLegendCollapsed(false)}
-          />
+            />
+          </>
         )}
         onZoomToModel={handleZoomToModel}
         onZoomWindow={onZoomWindow}
@@ -577,6 +586,7 @@ function App() {
       )}
 
       <FeatureContextMenu
+        onModelPlacement={modelPlacement.run}
         menuRef={menuRef}
         position={resolvedMenuPosition}
         menuFeature={menuFeature}

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { ModelLayFlatRequest } from '../../app/useModelPlacementCommands'
+import { useModelLayFlat } from './useModelLayFlat'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
@@ -91,6 +93,8 @@ export interface Viewport3DHandle {
 }
 
 interface Viewport3DProps {
+  layFlatRequest?: ModelLayFlatRequest | null
+  onLayFlatClose?: () => void
   toolpaths?: ToolpathResult[]
   /** False while another centre tab is showing. Gates the render loop only —
    *  the scene stays built so a tab switch shows the current state at once. */
@@ -463,6 +467,8 @@ function buildToolpathOverlay(
 }
 
 export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function Viewport3D({
+  layFlatRequest = null,
+  onLayFlatClose,
   toolpaths = [],
   isActive = true,
   selectedOperationId = null,
@@ -526,6 +532,12 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   const zoomWindowBoxRef = useRef<{ startX: number; startY: number; currentX: number; currentY: number } | null>(null)
 
   const { project, selection, projectKey } = useProjectStore()
+  const layFlat = useModelLayFlat({
+    request: isActive && layFlatRequest?.source === project ? layFlatRequest : null,
+    onClose: onLayFlatClose, cameraRef, sceneRef, featureMeshesRef,
+    markerColor: threePalette.meshFeatureSelected, webglReady: webglStatus === 'ok',
+  })
+  const sceneProject = layFlat.previewProject ?? project
   const workspaceFace = activeFace(project)
   const workspaceFaceRef = useRef(workspaceFace)
   workspaceFaceRef.current = workspaceFace
@@ -855,7 +867,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
 
     const timeout = window.setTimeout(() => {
       void (async () => {
-        const nextSceneObjects = await buildScene(project, threePaletteRef.current)
+        const nextSceneObjects = await buildScene(sceneProject, threePaletteRef.current)
 
         if (cancelled || buildRequestRef.current !== buildRequestId) {
           nextSceneObjects.stockMesh.geometry.dispose()
@@ -1018,7 +1030,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
     // the CSG model — separate effects recolor fixtures and feature meshes via
     // applyFixtureHighlights / applyFeatureHighlights (issues #261, #1112 F5).
     // Both ...Ref helpers are stable refs, so they are omitted.
-  }, [clearRenderedObjects, disposeObjectMaterial, originVisible, project, rebuildGridHelpers])
+  }, [clearRenderedObjects, disposeObjectMaterial, originVisible, project, rebuildGridHelpers, sceneProject])
 
   useEffect(() => {
     const scene = sceneRef.current
@@ -1195,7 +1207,13 @@ useImperativeHandle(ref, () => ({
       // #395 review of the Around model).
       data-model-triangles={modelTriangles === null ? undefined : modelTriangles}
     >
-      <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
+      <div
+        ref={mountRef}
+        style={{ width: '100%', height: '100%', cursor: layFlat.picking ? 'crosshair' : undefined }}
+        onPointerDown={layFlat.onPointerDown}
+        onPointerUp={layFlat.onPointerUp}
+      />
+      {layFlat.panel}
       <WebglStatusOverlay status={webglStatus} view="view3d" />
       {zoomWindowActive && (
         <div

@@ -207,6 +207,7 @@ export interface PendingMoveTool {
   session: number
   /** Override project copyMode for this placement gesture. */
   copyMode?: 'reference' | 'independent'
+  modelPlacementBounds?: ReturnType<typeof import('../types/project').getStockBounds>
 }
 
 export interface PendingTransformTool {
@@ -217,6 +218,7 @@ export interface PendingTransformTool {
   referenceEnd: Point | null
   keepOriginals: boolean
   session: number
+  modelAlignment?: true
 }
 
 export interface PendingOffsetTool {
@@ -676,6 +678,8 @@ export interface ProjectStore {
   placePendingSlotAt: (p3: Point) => void
   placePendingNgonAt: (point: Point) => void
   startMoveFeature: (featureId: string) => void
+  startModelPlacement: (ids: readonly string[], action: Exclude<import('./helpers/modelPlacement').ModelPlacementAction, 'layFlat'>) => import('./helpers/modelPlacement').ModelPlacementResult
+  applyModelLayFlat: (source: Project, draft: import('./helpers/modelLayFlat').ModelLayFlatDraft, confirmIndependence: boolean) => boolean
   startCopyFeature: (featureId: string, copyMode?: 'reference' | 'independent') => void
   startResizeFeature: (featureId: string) => void
   startRotateFeature: (featureId: string) => void

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { snapModelPlacementTarget } from '../../store/helpers/modelPlacement'
+import { getStockBounds } from '../../types/project'
 import { useEffect, useRef, type MutableRefObject } from 'react'
 import type { SnapMode, SnapSettings } from '../../sketch/snapping'
 import type {
@@ -183,6 +185,11 @@ export function useSnapPreview(ctx: SnapPreviewCtx): UseSnapPreviewReturn {
         ? selection.selectedNode.clampId
         : null
 
+    const modelBounds = pendingMoveRef.current?.modelPlacementBounds
+    if (modelBounds) {
+      const target = snapModelPlacementTarget(getStockBounds(projectRef.current.stock), modelBounds, rawPoint, snapSettingsRef.current, vt.scale)
+      if (target) return { ...target, rawPoint }
+    }
     return resolveSketchSnap({
       rawPoint,
       vt,

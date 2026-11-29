@@ -25,6 +25,7 @@ import type { PendingMoveTool } from '../../store/types'
 import type { Point, Project } from '../../types/project'
 import { formatLength, parseLengthInput } from '../../utils/units'
 import { computeMoveDistancePreviewPoint, type OperationDimEdit } from './manualEntry'
+import { modelMoveOverhang } from '../../store/helpers/modelPlacement'
 import { projectedMoveTarget } from '../../store/helpers/rotaryMove'
 import { useCanvasWorkflowPanel } from './useCanvasWorkflowPanel'
 
@@ -57,6 +58,7 @@ export interface MoveWorkflow {
   moveDistanceEditActive: boolean
   copyCountPromptActive: boolean
   cancelMoveFromPanel: () => void
+  placeModelFromCanvas: (target: Point) => void
   beginMoveDistanceEntry: (referencePoint: Point) => void
   beginMoveDistanceEntryFromPreview: () => void
   commitMoveDistanceEditFromPanel: () => void
@@ -107,6 +109,19 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
     setPendingMovePreviewPointRef(null)
     setCopyCountDraft('1')
     setOperationDimEdit(null)
+    moveWorkflowPanel.focusCanvasAfterAction()
+  }
+
+  function placeModelFromCanvas(target: Point) {
+    const pending = pendingMoveRef.current
+    if (!pending?.modelPlacementBounds) return
+    if (modelMoveOverhang(projectRef.current, pending, target)) {
+      setPendingMoveTo(target)
+      setPendingMovePreviewPointRef({ point: target, session: pending.session })
+      return
+    }
+    completePendingMove(target)
+    setPendingMovePreviewPointRef(null)
     moveWorkflowPanel.focusCanvasAfterAction()
   }
 
@@ -204,6 +219,7 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
     moveDistanceEditActive,
     copyCountPromptActive,
     cancelMoveFromPanel,
+    placeModelFromCanvas,
     beginMoveDistanceEntry,
     beginMoveDistanceEntryFromPreview,
     commitMoveDistanceEditFromPanel,

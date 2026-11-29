@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { ModelPlacementActions } from './ModelPlacementActions'
+import type { ModelPlacementAction } from '../../store/helpers/modelPlacement'
 import { memo, useCallback, useContext, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { ExpandedPanelContext } from '../layout/expandedPanelContext'
@@ -85,7 +87,9 @@ import { rotaryProjectNeedsMm } from '../export/rotaryUnitsNotice'
  * Without this the selectors below are inert: a 30-event canvas drag produced
  * 30 panel renders both before and after converting them. With it, 0.
  */
-export const PropertiesPanel = memo(function PropertiesPanel() {
+export const PropertiesPanel = memo(function PropertiesPanel({ onModelPlacement }: {
+  onModelPlacement?: (ids: readonly string[], action: ModelPlacementAction) => void
+}) {
   const project = useProjectStore((s) => s.project)
   const selection = useProjectStore((s) => s.selection)
   const addFeatureFolder = useProjectStore((s) => s.addFeatureFolder)
@@ -1145,6 +1149,13 @@ export const PropertiesPanel = memo(function PropertiesPanel() {
 
     return (
       <div className="properties-panel">
+        {onModelPlacement && (
+          <ModelPlacementActions
+            project={project}
+            ids={project.features.filter((feature) => feature.folderId === selectedFolder.id).map((feature) => feature.id)}
+            onAction={onModelPlacement}
+          />
+        )}
         <div className="properties-group">
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
@@ -1359,6 +1370,7 @@ export const PropertiesPanel = memo(function PropertiesPanel() {
     if (selectedFeatureIds.length > 1) {
       return (
         <div className="properties-panel">
+          {onModelPlacement && <ModelPlacementActions project={project} ids={selectedFeatureIds} onAction={onModelPlacement} />}
           {selection.groupFolderId ? (() => {
             const groupFolder = project.featureFolders.find(f => f.id === selection.groupFolderId)
             if (!groupFolder) return null
@@ -1900,6 +1912,7 @@ export const PropertiesPanel = memo(function PropertiesPanel() {
             linkedInstanceCount={linkedInstanceCount}
           />
         ) : null}
+        {onModelPlacement && <ModelPlacementActions project={project} ids={[selectedFeature.id]} onAction={onModelPlacement} />}
         <FindCavitiesSection featureId={selectedFeature.id} />
         <DisclosureSection title={t('featureTree.properties.instance')} storageKey="feature-instance">
           <label className="properties-field">

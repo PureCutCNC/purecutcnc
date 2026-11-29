@@ -484,7 +484,7 @@ async function renderSingle(featureId: string): Promise<Mounted> {
   assert.equal(html.includes('Rotate Z'), false, 'nor Rotate Z')
   assert.equal(html.includes('Lift'), false, 'nor a lift field')
   assert.equal(html.includes('Model height:'), false, 'nor a height figure')
-  assert.equal(html.includes('Reset to import orientation'), false, 'nor a reset action')
+  assert.equal(html.includes('Reset orientation'), false, 'nor a reset action')
   mounted.unmount()
 }
 
@@ -581,7 +581,7 @@ async function renderSingle(featureId: string): Promise<Mounted> {
   assert.equal(html.includes('Rotate Z'), true, 'Rotate Z')
   assert.equal(html.includes('Lift'), true, 'its lift field')
   assert.equal(html.includes('Model height:'), true, 'its height figure')
-  assert.equal(html.includes('Reset to import orientation'), true, 'and the reset action')
+  assert.equal(html.includes('Reset orientation'), true, 'and the reset action')
   mounted.unmount()
 }
 

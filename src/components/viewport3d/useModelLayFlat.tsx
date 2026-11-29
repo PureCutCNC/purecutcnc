@@ -1,0 +1,179 @@
+/**
+ * Copyright 2026 Franja (Frank) Povazanj
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
+import { BufferGeometry, Points, PointsMaterial, Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera, type Scene } from 'three'
+import type { ModelLayFlatRequest } from '../../app/useModelPlacementCommands'
+import { useWindowEvent } from '../../hooks/useEventListener'
+import { useI18n } from '../../i18n/i18nContext'
+import type { ModelLayFlatDraft, ModelPlane } from '../../store/helpers/modelLayFlat'
+import { useProjectStore } from '../../store/projectStore'
+import { CanvasWorkflowAction } from '../canvas/CanvasWorkflowAction'
+import { prepareModelLayFlat } from '../project/prepareModelLayFlat'
+
+type PickedPoint = ModelPlane[number]
+type DraftState = { request: ModelLayFlatRequest; points: readonly PickedPoint[]; preview?: ModelLayFlatDraft; failure?: boolean }
+const EMPTY_POINTS: readonly PickedPoint[] = []
+
+interface Inputs {
+  request: ModelLayFlatRequest | null
+  onClose?: () => void
+  cameraRef: RefObject<PerspectiveCamera | null>
+  sceneRef: RefObject<Scene | null>
+  featureMeshesRef: RefObject<Map<string, Object3D>>
+  markerColor: number
+  webglReady: boolean
+}
+
+export function useModelLayFlat({ request, onClose, cameraRef, sceneRef, featureMeshesRef, markerColor, webglReady }: Inputs) {
+  const { t } = useI18n()
+  const [draft, setDraft] = useState<DraftState | null>(null)
+  const pointer = useRef<{ x: number; y: number; id: number } | null>(null)
+  const prepare = useRef<AbortController | null>(null)
+  const live = request && draft?.request === request ? draft : null
+  const points = live?.points ?? EMPTY_POINTS
+  const preview = live?.preview
+  const preparing = points.length === 3 && !preview && !live?.failure
+  const picking = !!request && points.length < 3 && webglReady
+
+  useEffect(() => () => prepare.current?.abort(), [request])
+
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!scene || !points.length || preview) return
+    const positions = points.map((point) => new Vector3(point.x, point.z, point.y))
+    const geometry = new BufferGeometry().setFromPoints(positions)
+    const material = new PointsMaterial({ color: markerColor, size: 9, sizeAttenuation: false, depthTest: false })
+    const markers = new Points(geometry, material)
+    markers.renderOrder = 10
+    scene.add(markers)
+    return () => {
+      scene.remove(markers)
+      geometry.dispose()
+      material.dispose()
+    }
+  }, [markerColor, points, preview, sceneRef, webglReady])
+
+  function reset() {
+    prepare.current?.abort()
+    prepare.current = null
+    pointer.current = null
+    setDraft(null)
+  }
+
+  function close() {
+    reset()
+    onClose?.()
+  }
+
+  useWindowEvent('keydown', (event) => {
+    if (request && event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault()
+      close()
+    }
+  })
+
+  async function addPoint(point: PickedPoint) {
+    if (!request || !picking) return
+    if (points.some((other) => Math.hypot(point.x - other.x, point.y - other.y, point.z - other.z) < 1e-6)) return
+    if (points.length < 2) {
+      setDraft({ request, points: [...points, point] })
+      return
+    }
+
+    const plane: ModelPlane = [points[0], points[1], point]
+    const controller = new AbortController()
+    prepare.current = controller
+    setDraft({ request, points: plane })
+    // Let the preparing status paint before deriving the projected outlines.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    try {
+      controller.signal.throwIfAborted()
+      const next = await prepareModelLayFlat(request.source, request.ids, plane, controller.signal)
+      if (!controller.signal.aborted) setDraft({ request, points: plane, preview: next ?? undefined, failure: !next })
+    } catch {
+      if (!controller.signal.aborted) setDraft({ request, points: plane, failure: true })
+    }
+  }
+
+  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
+    pointer.current = picking && event.isPrimary && event.button === 0
+      ? { x: event.clientX, y: event.clientY, id: event.pointerId }
+      : null
+  }
+
+  function onPointerUp(event: PointerEvent<HTMLDivElement>) {
+    const start = pointer.current
+    pointer.current = null
+    const camera = cameraRef.current
+    if (!request || !picking || !camera || !start || start.id !== event.pointerId
+      || Math.hypot(start.x - event.clientX, start.y - event.clientY) > 5) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (!(rect.width && rect.height)) return
+    const objects = request.ids.flatMap((id) => {
+      const object = featureMeshesRef.current.get(id)
+      return object ? [object] : []
+    })
+    if (!objects.length) return
+    camera.updateMatrixWorld()
+    for (const object of objects) object.updateWorldMatrix(true, true)
+    const raycaster = new Raycaster()
+    raycaster.setFromCamera(new Vector2(
+      (event.clientX - rect.left) / rect.width * 2 - 1,
+      1 - (event.clientY - rect.top) / rect.height * 2,
+    ), camera)
+    const intersection = raycaster.intersectObjects(objects, true)[0]
+    if (intersection) {
+      const { x, y, z } = intersection.point
+      void addPoint({ x, y: z, z: y })
+    }
+  }
+
+  function apply() {
+    if (!request || !preview) return
+    const ok = useProjectStore.getState().applyModelLayFlat(request.source, preview, preview.needsIndependentCopies)
+    if (ok) close()
+    else setDraft({ request, points, failure: true })
+  }
+
+  const title = t('featureTree.modelPlacement.layFlat')
+  const panel = request ? (
+    <div className="canvas-workflow-panel model-lay-flat-panel" role="dialog" aria-label={title} aria-modal={false}>
+      <div className="canvas-workflow-panel__body">
+        <strong>{title}</strong>
+        <div className="canvas-workflow-panel__summary" role="status">
+          {live?.failure ? t('featureTree.modelPlacement.layFailed')
+            : preparing ? t('featureTree.modelPlacement.layPreparing')
+              : preview ? t('featureTree.modelPlacement.layPreview')
+                : t('featureTree.modelPlacement.layPick', { count: points.length })}
+        </div>
+        {preview?.overhang && <div className="properties-warning" role="status">{t('featureTree.modelPlacement.layOverhang')}</div>}
+        {preview?.needsIndependentCopies && <div className="properties-warning">{t('featureTree.modelPlacement.layIndependent')}</div>}
+        <div className="canvas-workflow-panel__actions">
+          {preview && <CanvasWorkflowAction
+            label={t(preview.needsIndependentCopies ? 'featureTree.modelPlacement.layConfirm' : 'featureTree.modelPlacement.apply')}
+            variant="confirm"
+            onClick={apply}
+          />}
+          {(!!points.length && !preparing) && <CanvasWorkflowAction label={t('featureTree.modelPlacement.layRepick')} onClick={reset} />}
+          <CanvasWorkflowAction label={t('canvas.move.cancel')} variant="cancel" onClick={close} />
+        </div>
+      </div>
+    </div>
+  ) : null
+
+  return { onPointerDown, onPointerUp, picking, panel, previewProject: preview?.project }
+}

@@ -24,6 +24,12 @@ import type { ProjectStore } from '../types'
 import { resolveFeatureInstance, resolveFeatureInstances, type ResolvedSketchFeature } from '../helpers/resolveFeatures'
 import { isCannedFeature } from '../../cannedShapes'
 import { cannedShapeTransformRefusal } from '../helpers/cannedShapeActions'
+import { getStockBounds } from '../../types/project'
+import { cloneProject } from '../helpers/normalize'
+import {
+  footprintCenter, modelMoveDelta, modelPlacementBounds, modelPlacementFeatures,
+  modelPlacementOverhang, placeModelInstances,
+} from '../helpers/modelPlacement'
 
 export type PendingActionsSlice = Pick<
   ProjectStore,
@@ -32,6 +38,8 @@ export type PendingActionsSlice = Pick<
   | 'pendingOffset'
   | 'pendingShapeAction'
   | 'startMoveFeature'
+  | 'startModelPlacement'
+  | 'applyModelLayFlat'
   | 'startCopyFeature'
   | 'startResizeFeature'
   | 'startRotateFeature'
@@ -80,6 +88,70 @@ export function createPendingActionsSlice(
     pendingTransform: null,
     pendingOffset: null,
     pendingShapeAction: null,
+
+    applyModelLayFlat: (source, draft, confirmIndependence) => {
+      const state = get()
+      if (state.project !== source || (draft.needsIndependentCopies && !confirmIndependence)) return false
+      if (draft.project === source) return true
+      set({
+        project: { ...draft.project, meta: { ...source.meta, modified: new Date().toISOString() } },
+        history: {
+          past: [...state.history.past, cloneProject(source)].slice(-100),
+          future: [],
+          transactionStart: null,
+        },
+      })
+      return true
+    },
+
+    startModelPlacement: (ids, action) => {
+      const featureIds = [...new Set(ids)]
+      const state = get()
+      const features = modelPlacementFeatures(state.project, featureIds)
+      if (!features || features.some((feature) => feature.locked)) return 'unavailable'
+      const bounds = modelPlacementBounds(state.project, features)
+      if (!bounds) return 'unavailable'
+
+      if (action === 'center') {
+        const delta = modelMoveDelta(footprintCenter(bounds), footprintCenter(getStockBounds(state.project.stock)))
+        // Loaded mesh coordinates use Float32. A sub-ULP center correction would
+        // write a new pose without moving the rendered or machined footprint.
+        const tolerance = 1e-7 * Math.max(1, ...Object.values(bounds).map(Math.abs))
+        const project = Math.hypot(delta.e, delta.f) > tolerance
+          ? placeModelInstances(state.project, featureIds, delta)
+          : state.project
+        if (project !== state.project) {
+          set({
+            project,
+            history: {
+              past: [...state.history.past, cloneProject(state.project)].slice(-100),
+              future: [],
+              transactionStart: null,
+            },
+          })
+        }
+        return modelPlacementOverhang(state.project, features, delta) ? 'overhang' : 'fits'
+      }
+
+      const session = nextPlacementSession()
+      set({
+        pendingAdd: null,
+        sketchEditSession: null,
+        pendingOffset: null,
+        pendingShapeAction: null,
+        pendingMove: action === 'position' ? {
+          mode: 'move', entityType: 'feature', entityIds: featureIds,
+          fromPoint: footprintCenter(bounds), toPoint: null, session,
+          modelPlacementBounds: bounds,
+        } : null,
+        pendingTransform: action === 'align' ? {
+          mode: 'rotate', entityType: 'feature', entityIds: featureIds,
+          referenceStart: null, referenceEnd: null, keepOriginals: false, session,
+          modelAlignment: true,
+        } : null,
+      })
+      return 'fits'
+    },
 
     startMoveFeature: (featureId) =>
       set((s) => {
