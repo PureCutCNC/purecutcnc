@@ -14,70 +14,53 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
-import { ArrowHelper, BufferGeometry, Points, PointsMaterial, Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera, type Scene } from 'three'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { ArrowHelper, Vector3, type Scene } from 'three'
 import type { ModelLayFlatRequest } from '../../app/useModelPlacementCommands'
 import { useWindowEvent } from '../../hooks/useEventListener'
-import { useI18n } from '../../i18n/i18nContext'
-import { modelZAxisMarker, type ModelAxisTarget, type ModelLayFlatDraft, type ModelPlane } from '../../store/helpers/modelLayFlat'
+import { modelZAxisMarker, type ModelAxisTarget, type ModelLayFlatDraft } from '../../store/helpers/modelLayFlat'
 import { useProjectStore } from '../../store/projectStore'
-import { CanvasWorkflowAction } from '../canvas/CanvasWorkflowAction'
 import { prepareModelAxisAlignment, prepareModelLayFlat } from '../project/prepareModelLayFlat'
 import { ModelAxisDialog } from './ModelAxisDialog'
+import { ModelLayFlatDialog } from './ModelLayFlatDialog'
 
-type PickedPoint = ModelPlane[number]
 type DraftState = {
   request: ModelLayFlatRequest
-  points: readonly PickedPoint[]
   axis?: { referenceId: string; target?: ModelAxisTarget }
   preview?: ModelLayFlatDraft
   failure?: boolean
 }
-const EMPTY_POINTS: readonly PickedPoint[] = []
 
 interface Inputs {
   request: ModelLayFlatRequest | null
   onClose?: () => void
   containerRef: RefObject<HTMLDivElement | null>
-  cameraRef: RefObject<PerspectiveCamera | null>
   sceneRef: RefObject<Scene | null>
-  featureMeshesRef: RefObject<Map<string, Object3D>>
   markerColor: number
   webglReady: boolean
 }
 
-export function useModelLayFlat({ request, onClose, containerRef, cameraRef, sceneRef, featureMeshesRef, markerColor, webglReady }: Inputs) {
-  const { t } = useI18n()
+export function useModelLayFlat({ request, onClose, containerRef, sceneRef, markerColor, webglReady }: Inputs) {
   const [draft, setDraft] = useState<DraftState | null>(null)
-  const pointer = useRef<{ x: number; y: number; id: number } | null>(null)
   const prepare = useRef<AbortController | null>(null)
   const live = request && draft?.request === request ? draft : null
-  const points = live?.points ?? EMPTY_POINTS
   const preview = live?.preview
   const aligningZ = request?.mode === 'alignZ'
   const referenceId = live?.axis?.referenceId ?? request?.ids[0]
   const target = live?.axis?.target
   const axisProject = aligningZ ? preview?.project ?? request?.source : undefined
-  const preparing = (points.length === 3 || !!target) && !preview && !live?.failure
-  const picking = request?.mode === 'layFlat' && points.length < 3 && webglReady
+  const preparing = !!target && !preview && !live?.failure
 
   useEffect(() => () => prepare.current?.abort(), [request])
 
   useEffect(() => {
-    const scene = sceneRef.current
-    if (!scene || !points.length || preview) return
-    const positions = points.map((point) => new Vector3(point.x, point.z, point.y))
-    const geometry = new BufferGeometry().setFromPoints(positions)
-    const material = new PointsMaterial({ color: markerColor, size: 9, sizeAttenuation: false, depthTest: false })
-    const markers = new Points(geometry, material)
-    markers.renderOrder = 10
-    scene.add(markers)
-    return () => {
-      scene.remove(markers)
-      geometry.dispose()
-      material.dispose()
-    }
-  }, [markerColor, points, preview, sceneRef, webglReady])
+    if (request?.mode !== 'layFlat') return
+    const controller = new AbortController()
+    prepare.current = controller
+    void buildPreview({ request }, controller.signal,
+      (signal) => prepareModelLayFlat(request.source, request.ids, signal), setDraft)
+    return () => controller.abort()
+  }, [request])
 
   useEffect(() => {
     const scene = sceneRef.current
@@ -97,15 +80,10 @@ export function useModelLayFlat({ request, onClose, containerRef, cameraRef, sce
     }
   }, [axisProject, markerColor, referenceId, sceneRef, webglReady])
 
-  function reset() {
+  function close() {
     prepare.current?.abort()
     prepare.current = null
-    pointer.current = null
     setDraft(null)
-  }
-
-  function close() {
-    reset()
     onClose?.()
   }
 
@@ -116,84 +94,24 @@ export function useModelLayFlat({ request, onClose, containerRef, cameraRef, sce
     }
   })
 
-  async function addPoint(point: PickedPoint) {
-    if (!request || !picking) return
-    if (points.some((other) => Math.hypot(point.x - other.x, point.y - other.y, point.z - other.z) < 1e-6)) return
-    if (points.length < 2) {
-      setDraft({ request, points: [...points, point] })
-      return
-    }
-
-    const plane: ModelPlane = [points[0], points[1], point]
-    await preparePreview({ request, points: plane }, (signal) =>
-      prepareModelLayFlat(request.source, request.ids, plane, signal))
-  }
-
-  async function preparePreview(nextState: DraftState, build: (signal: AbortSignal) => Promise<ModelLayFlatDraft | null>) {
-    prepare.current?.abort()
-    const controller = new AbortController()
-    prepare.current = controller
-    setDraft(nextState)
-    // Let the preparing status paint before deriving the projected outlines.
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    try {
-      controller.signal.throwIfAborted()
-      const next = await build(controller.signal)
-      if (!controller.signal.aborted) setDraft({ ...nextState, preview: next ?? undefined, failure: !next })
-    } catch {
-      if (!controller.signal.aborted) setDraft({ ...nextState, failure: true })
-    }
-  }
-
   function chooseAxis(id: string, nextTarget?: ModelAxisTarget) {
     if (!request) return
-    const nextState = { request, points: EMPTY_POINTS, axis: { referenceId: id, target: nextTarget } }
-    if (nextTarget) {
-      void preparePreview(nextState, (signal) =>
-        prepareModelAxisAlignment(request.source, request.ids, id, nextTarget, signal))
-    } else {
-      setDraft(nextState)
-    }
-  }
+    prepare.current?.abort()
+    const nextState = { request, axis: { referenceId: id, target: nextTarget } }
+    setDraft(nextState)
+    if (!nextTarget) return
 
-  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
-    pointer.current = picking && event.isPrimary && event.button === 0
-      ? { x: event.clientX, y: event.clientY, id: event.pointerId }
-      : null
-  }
-
-  function onPointerUp(event: PointerEvent<HTMLDivElement>) {
-    const start = pointer.current
-    pointer.current = null
-    const camera = cameraRef.current
-    if (!request || !picking || !camera || !start || start.id !== event.pointerId
-      || Math.hypot(start.x - event.clientX, start.y - event.clientY) > 5) return
-    const rect = event.currentTarget.getBoundingClientRect()
-    if (!(rect.width && rect.height)) return
-    const objects = request.ids.flatMap((id) => {
-      const object = featureMeshesRef.current.get(id)
-      return object ? [object] : []
-    })
-    if (!objects.length) return
-    camera.updateMatrixWorld()
-    for (const object of objects) object.updateWorldMatrix(true, true)
-    const raycaster = new Raycaster()
-    raycaster.setFromCamera(new Vector2(
-      (event.clientX - rect.left) / rect.width * 2 - 1,
-      1 - (event.clientY - rect.top) / rect.height * 2,
-    ), camera)
-    const intersection = raycaster.intersectObjects(objects, true)[0]
-    if (intersection) {
-      const { x, y, z } = intersection.point
-      void addPoint({ x, y: z, z: y })
-    }
+    const controller = new AbortController()
+    prepare.current = controller
+    void buildPreview(nextState, controller.signal,
+      (signal) => prepareModelAxisAlignment(request.source, request.ids, id, nextTarget, signal), setDraft)
   }
 
   function apply() {
     if (!request || !preview) return
     const ok = useProjectStore.getState().applyModelLayFlat(request.source, preview, preview.needsIndependentCopies)
     if (ok) close()
-    else setDraft({ request, points, axis: live?.axis, failure: true })
+    else setDraft({ request, axis: live?.axis, failure: true })
   }
 
   const panel = request && (aligningZ && referenceId ? (
@@ -210,29 +128,31 @@ export function useModelLayFlat({ request, onClose, containerRef, cameraRef, sce
       onApply={apply}
     />
   ) : (
-    <div className="canvas-workflow-panel model-lay-flat-panel" role="dialog" aria-label={t('featureTree.modelPlacement.layFlat')} aria-modal={false}>
-      <div className="canvas-workflow-panel__body">
-        <strong>{t('featureTree.modelPlacement.layFlat')}</strong>
-        <div className="canvas-workflow-panel__summary" role="status">
-          {live?.failure ? t('featureTree.modelPlacement.layFailed')
-            : preparing ? t('featureTree.modelPlacement.layPreparing')
-              : preview ? t('featureTree.modelPlacement.layPreview')
-                : t('featureTree.modelPlacement.layPick', { count: points.length })}
-        </div>
-        {preview?.overhang && <div className="properties-warning" role="status">{t('featureTree.modelPlacement.layOverhang')}</div>}
-        {preview?.needsIndependentCopies && <div className="properties-warning">{t('featureTree.modelPlacement.layIndependent')}</div>}
-        <div className="canvas-workflow-panel__actions">
-          {preview && <CanvasWorkflowAction
-            label={t(preview.needsIndependentCopies ? 'featureTree.modelPlacement.layConfirm' : 'featureTree.modelPlacement.apply')}
-            variant="confirm"
-            onClick={apply}
-          />}
-          {(!!points.length && !preparing) && <CanvasWorkflowAction label={t('featureTree.modelPlacement.layRepick')} onClick={reset} />}
-          <CanvasWorkflowAction label={t('canvas.move.cancel')} variant="cancel" onClick={close} />
-        </div>
-      </div>
-    </div>
+    <ModelLayFlatDialog
+      containerRef={containerRef}
+      failed={!!live?.failure}
+      preview={preview}
+      onClose={close}
+      onApply={apply}
+    />
   ))
 
-  return { onPointerDown, onPointerUp, picking, panel, previewProject: preview?.project }
+  return { panel, previewProject: preview?.project }
+}
+
+async function buildPreview(
+  state: DraftState,
+  signal: AbortSignal,
+  build: (signal: AbortSignal) => Promise<ModelLayFlatDraft | null>,
+  setDraft: (draft: DraftState) => void,
+) {
+  // Let the preparing status paint before scanning or deriving the mesh.
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  try {
+    signal.throwIfAborted()
+    const preview = await build(signal)
+    if (!signal.aborted) setDraft({ ...state, preview: preview ?? undefined, failure: !preview })
+  } catch {
+    if (!signal.aborted) setDraft({ ...state, failure: true })
+  }
 }

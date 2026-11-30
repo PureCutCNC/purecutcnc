@@ -747,16 +747,3 @@
 .rotary-panel__error {
   margin: 0;
 }
-
-.model-lay-flat-panel {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  max-width: min(330px, calc(100% - 24px));
-  z-index: 3;
-}
-
-.model-lay-flat-panel .canvas-workflow-panel__body {
-  display: grid;
-  gap: 8px;
-}

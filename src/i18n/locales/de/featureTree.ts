@@ -20,14 +20,13 @@ import type { featureTreeEn } from '../en/featureTree'
 export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   // ── Tree section labels ──
   'featureTree.modelPlacement.layFlat': 'Flach ausrichten',
-  'featureTree.modelPlacement.layPick': 'Wähle drei Punkte auf einer ebenen Modellfläche ({count} von 3 gewählt).',
   'featureTree.modelPlacement.layPreparing': 'Vorschau wird vorbereitet…',
   'featureTree.modelPlacement.layPreview': 'Prüfe das Modell am Boden des Rohmaterials.',
-  'featureTree.modelPlacement.layFailed': 'Diese Punkte sind ungeeignet. Wähle drei Punkte, die auf einer ebenen Fläche ein Dreieck bilden.',
+  'featureTree.modelPlacement.layDropped': 'Keine eindeutige ebene Unterseite gefunden. Das Modell behält seinen Winkel und wird bis zum Kontakt mit der Unterseite des Rohmaterials verschoben.',
+  'featureTree.modelPlacement.layFailed': 'Die Vorschau für das flache Ausrichten konnte nicht vorbereitet werden.',
   'featureTree.modelPlacement.layOverhang': 'Das Modell ragt in XY oder Z über das Rohmaterial hinaus.',
   'featureTree.modelPlacement.layIndependent': 'Beim Anwenden werden die ausgewählten verknüpften Modelle unabhängig. Ihre anderen Kopien behalten Form und Position.',
   'featureTree.modelPlacement.layConfirm': 'Unabhängig machen und anwenden',
-  'featureTree.modelPlacement.layRepick': 'Erneut wählen',
   'featureTree.modelPlacement.center': 'X/Y zentrieren',
   'featureTree.modelPlacement.centerZ': 'Z zentrieren',
   'featureTree.modelPlacement.alignZ': 'Modell-Z ausrichten',

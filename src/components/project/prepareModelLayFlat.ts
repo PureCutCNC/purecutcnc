@@ -19,7 +19,7 @@ import { computeMeshBounds, orientImportedMesh, serializeImportedMesh, type Impo
 import { normalizeModelOrientation } from '../../engine/importedModelTransform'
 import { gcOrphanedDefinitions } from '../../store/helpers/featureDefinitions'
 import {
-  alignModelZMeshes, layFlatModelMeshes, type ModelAxisTarget, type ModelLayFlatDraft, type ModelPlane, type ModelPoseMeshes,
+  alignModelZMeshes, layFlatModelPlacement, type ModelAxisTarget, type ModelLayFlatDraft, type ModelPoseMeshes,
 } from '../../store/helpers/modelLayFlat'
 import { modelPlacementFeatures, modelPlacementOverhang } from '../../store/helpers/modelPlacement'
 import { pruneUnusedModelAssets } from '../../store/helpers/modelAssets'
@@ -27,9 +27,11 @@ import { IDENTITY_MATRIX, type Project } from '../../types/project'
 import { deriveImportedModelArtifacts, recommendedSilhouetteZSteps } from './importedModelArtifacts'
 
 export async function prepareModelLayFlat(
-  source: Project, ids: readonly string[], plane: ModelPlane, signal: AbortSignal,
+  source: Project, ids: readonly string[], signal: AbortSignal,
 ): Promise<ModelLayFlatDraft | null> {
-  return prepareModelPose(source, ids, layFlatModelMeshes(source, ids, plane), signal)
+  const placement = layFlatModelPlacement(source, ids)
+  if (!placement) return null
+  return 'draft' in placement ? placement.draft : prepareModelPose(source, ids, placement.pose, signal)
 }
 
 export async function prepareModelAxisAlignment(
@@ -92,7 +94,7 @@ async function prepareModelPose(
     const mesh = geometry.bodies.get(row.id)
     if (!mesh) continue
     const definition = featureDefinitions[row.definitionId]
-    const stored = storePosedMesh(mesh, geometry.directions?.get(row.id))
+    const stored = storePosedMesh(mesh, geometry.directions.get(row.id))
     const height = mesh.bounds.maxZ - mesh.bounds.minZ
     const artifacts = await deriveImportedModelArtifacts(stored.oriented, {
       silhouetteZSteps: recommendedSilhouetteZSteps(height, source.meta.units),

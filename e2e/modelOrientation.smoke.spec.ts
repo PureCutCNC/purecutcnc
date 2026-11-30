@@ -67,16 +67,25 @@ function readModelState(project: Record<string, unknown>): ModelState {
   }
 }
 
-async function importBox(page: Page): Promise<void> {
+async function importBox(page: Page, mesh = stlBox(BOX_X, BOX_Y, BOX_Z)): Promise<void> {
   const dialog = await openImportDialog(page)
   await dialog.locator('input[type="file"]').setInputFiles({
     name: 'orientation-box.stl',
     mimeType: 'model/stl',
-    buffer: Buffer.from(stlBox(BOX_X, BOX_Y, BOX_Z)),
+    buffer: Buffer.from(mesh),
   })
   await selectSourceUnitsMm(dialog)
   await dialog.locator('.dialog-footer .btn-primary').click()
   await expect(dialog).not.toBeVisible({ timeout: 30_000 })
+}
+
+function pitchedBox(degrees: number): string {
+  const angle = degrees * Math.PI / 180
+  return stlBox(80, 20, 8).replace(/vertex (\d+) (\d+) (\d+)/g, (_, x, y, z) => {
+    const nextX = Number(x) * Math.cos(angle) - Number(z) * Math.sin(angle)
+    const nextZ = Number(x) * Math.sin(angle) + Number(z) * Math.cos(angle)
+    return `vertex ${nextX} ${y} ${nextZ}`
+  })
 }
 
 async function openOrientationSection(page: Page): Promise<void> {
@@ -327,7 +336,7 @@ test.describe('imported model placement', () => {
 
   test('previews seating and asks before making a linked model independent', async ({ app }) => {
     const { page } = app
-    await importBox(page)
+    await importBox(page, pitchedBox(12))
     const seed = await getProject(page)
     const rows = seed.features as Array<{ id: string; definitionId: string; name: string; visible: boolean }>
     const sharedDefinition = rows[0].definitionId
@@ -348,34 +357,53 @@ test.describe('imported model placement', () => {
 
     await page.locator('.properties-panel').getByRole('button', { name: 'Lay flat' }).click()
     const panel = page.getByRole('dialog', { name: 'Lay flat', exact: true })
-    await expect(panel).toBeVisible()
-    const view = page.locator('.viewport-3d')
-    const camera = view.getByRole('button', { name: 'Camera view' })
-    await camera.click()
-    await view.getByRole('menuitemradio', { name: 'Top view' }).click()
-    await camera.click()
-    await view.getByRole('menuitem', { name: 'Fit to model' }).click()
-    const canvas = view.locator('canvas')
-    const box = await canvas.boundingBox()
-    expect(box).not.toBeNull()
-    const cx = box!.width / 2
-    const cy = box!.height / 2
-    await canvas.click({ position: { x: cx - 5, y: cy - 5 } })
-    await expect(panel.getByRole('status')).toContainText('1 of 3')
-    await canvas.click({ position: { x: cx + 5, y: cy - 5 } })
-    await expect(panel.getByRole('status')).toContainText('2 of 3')
-    await canvas.click({ position: { x: cx - 5, y: cy + 5 } })
+    await expect(panel).toHaveClass(/canvas-workflow-panel--edit/)
+    await expect(panel.getByText('Review the model seated at the base of the stock.')).toBeVisible()
     const confirm = panel.getByRole('button', { name: 'Make independent and apply', exact: true })
-    await expect(confirm).toBeVisible()
+    await expect(confirm).toBeEnabled()
     expect((await placementState(page)).z[0]).toBeCloseTo(0.2)
     await confirm.click()
     await expect(panel).not.toBeVisible()
     await expect.poll(async () => (await placementState(page)).z[0]).toBeCloseTo(0)
     const after = (await getProject(page)).features as typeof rows
+    const seated = await placementState(page)
+    expect(seated.z[1] - seated.z[0]).toBeCloseTo(8 / 25.4)
     expect(after[0].definitionId).not.toBe(sharedDefinition)
     expect(after.find((row) => row.id === 'linked-model-fixture')?.definitionId).toBe(sharedDefinition)
     await page.getByRole('button', { name: 'Undo', exact: true }).click()
     await expect.poll(async () => (await placementState(page)).z[0]).toBeCloseTo(0.2)
+  })
+
+  test('Lay flat keeps the angle when there is no near-level underside', async ({ app }) => {
+    const { page } = app
+    await importBox(page, pitchedBox(45))
+    await openOrientationSection(page)
+    const properties = page.locator('.properties-panel')
+    const liftField = properties.locator('.properties-field').filter({ hasText: 'Lift' }).locator('input')
+    await liftField.fill('0.2')
+    await liftField.press('Enter')
+    await expect.poll(async () => (await placementState(page)).z[0]).toBeCloseTo(0.2)
+    const before = readModelState(await getProject(page))
+
+    await properties.getByRole('button', { name: 'Lay flat', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: 'Lay flat', exact: true })
+    await expect(panel.getByText(/No clear flat underside found/)).toBeVisible()
+    const apply = panel.getByRole('button', { name: 'Apply', exact: true })
+    await expect(apply).toBeEnabled()
+    expect(readModelState(await getProject(page))).toEqual(before)
+    await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(panel).not.toBeVisible()
+    expect(readModelState(await getProject(page))).toEqual(before)
+
+    await properties.getByRole('button', { name: 'Lay flat', exact: true }).click()
+    await expect(apply).toBeEnabled()
+    await expect(panel.getByText(/No clear flat underside found/)).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(panel).not.toBeVisible()
+    const after = readModelState(await getProject(page))
+    expect(after.zBottom).toBeCloseTo(0)
+    expect(after.zTop - after.zBottom).toBeCloseTo(before.zTop - before.zBottom)
+    expect(after.silhouetteBounds).toEqual(before.silhouetteBounds)
   })
 })
 

@@ -26,14 +26,13 @@ import type { featureTreeEn } from '../en/featureTree'
 export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   // ── Tree section labels ──
   'featureTree.modelPlacement.layFlat': '放平',
-  'featureTree.modelPlacement.layPick': '在模型平面上选取三个点（已选取 {count} 个，共 3 个）。',
   'featureTree.modelPlacement.layPreparing': '正在准备预览…',
   'featureTree.modelPlacement.layPreview': '检查放在毛坯底部的模型。',
-  'featureTree.modelPlacement.layFailed': '无法使用这些点。请在平面上选取三个能组成三角形的点。',
+  'featureTree.modelPlacement.layDropped': '未找到明显的平坦底面。模型保持当前角度并移动至刚好接触毛坯底部。',
+  'featureTree.modelPlacement.layFailed': '无法准备放平预览。',
   'featureTree.modelPlacement.layOverhang': '模型在 XY 或 Z 方向上超出毛坯。',
   'featureTree.modelPlacement.layIndependent': '应用后，选中的关联模型将变为独立模型。其他副本保留原有形状和位置。',
   'featureTree.modelPlacement.layConfirm': '设为独立并应用',
-  'featureTree.modelPlacement.layRepick': '重新选取',
   'featureTree.modelPlacement.center': 'X/Y 居中',
   'featureTree.modelPlacement.centerZ': 'Z 居中',
   'featureTree.modelPlacement.alignZ': '对齐模型 Z 轴',

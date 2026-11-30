@@ -25,14 +25,13 @@
 export const featureTreeEn = {
   // ── Tree section labels ──
   'featureTree.modelPlacement.layFlat': 'Lay flat',
-  'featureTree.modelPlacement.layPick': 'Pick three points on a flat surface of the model ({count} of 3 picked).',
   'featureTree.modelPlacement.layPreparing': 'Preparing the preview…',
   'featureTree.modelPlacement.layPreview': 'Review the model seated at the base of the stock.',
-  'featureTree.modelPlacement.layFailed': 'Could not use those points. Pick three points that form a triangle on a flat surface.',
+  'featureTree.modelPlacement.layDropped': 'No clear flat underside found. The model keeps its current angle and moves to first contact with the stock bottom.',
+  'featureTree.modelPlacement.layFailed': 'Could not prepare the preview.',
   'featureTree.modelPlacement.layOverhang': 'Model extends beyond the stock in XY or Z.',
   'featureTree.modelPlacement.layIndependent': 'Applying will make the selected linked models independent. Their other copies keep their current shape and position.',
   'featureTree.modelPlacement.layConfirm': 'Make independent and apply',
-  'featureTree.modelPlacement.layRepick': 'Pick again',
   'featureTree.modelPlacement.center': 'Center X/Y',
   'featureTree.modelPlacement.centerZ': 'Center Z',
   'featureTree.modelPlacement.alignZ': 'Align model Z',

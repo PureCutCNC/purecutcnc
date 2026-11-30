@@ -14,27 +14,26 @@
  * limitations under the License.
  */
 
-import { Quaternion, Vector3 } from 'three'
+import { Box3, Quaternion, Vector3 } from 'three'
 import { loadSTLTransformedGeometry } from '../../engine/csg'
 import { computeMeshBounds, type ImportedTriangleMesh } from '../../engine/importedMesh'
 import {
-  IDENTITY_MODEL_ORIENTATION, importedModelInstanceTransform, rotatePointByModelOrientation,
+  IDENTITY_MODEL_ORIENTATION, importedModelInstanceTransform, isModelTurnedOver, rotatePointByModelOrientation,
 } from '../../engine/importedModelTransform'
 import { canonicalToSetupPoint, setupFrame, setupToCanonicalPoint, type SetupFrame } from '../../engine/setupOrientation'
-import type { Project } from '../../types/project'
+import { IDENTITY_MATRIX, type Project } from '../../types/project'
 import { activeSetup } from './activeFace'
-import { modelPlacementFeatures } from './modelPlacement'
+import { modelPlacementFeatures, modelPlacementOverhang } from './modelPlacement'
+import { modelRestingNormal } from './modelRestingPlane'
 
-type Point3 = { x: number; y: number; z: number }
-export type ModelPlane = readonly [Point3, Point3, Point3]
 export type ModelAxisTarget = '+X' | '−X' | '+Y' | '−Y'
 type Model = NonNullable<ReturnType<typeof modelPlacementFeatures>>[number]
 type LoadedMesh = NonNullable<ReturnType<typeof loadSTLTransformedGeometry>>
 
 export interface ModelPoseMeshes {
   bodies: ReadonlyMap<string, ImportedTriangleMesh>
-  /** For axis alignment, retain every body's local +Z after storing its pose. */
-  directions?: ReadonlyMap<string, Vector3>
+  /** Retain each body's local +Z when storing its new pose. */
+  directions: ReadonlyMap<string, Vector3>
   zOverhang: boolean
   changed: boolean
 }
@@ -43,6 +42,7 @@ export interface ModelLayFlatDraft {
   project: Project
   needsIndependentCopies: boolean
   overhang: boolean
+  keptAngle?: boolean
 }
 
 const STOCK_AXES: Record<ModelAxisTarget, Vector3> = {
@@ -113,24 +113,58 @@ export function alignModelZMeshes(
   return poseModels(project, models, frame, rotation, new Vector3(center.x, center.y, center.z), false)
 }
 
-export function layFlatModelMeshes(project: Project, ids: readonly string[], plane: ModelPlane): ModelPoseMeshes | null {
+export function layFlatModelPlacement(project: Project, ids: readonly string[]):
+  { pose: ModelPoseMeshes } | { draft: ModelLayFlatDraft } | null {
   const models = modelPlacementFeatures(project, ids)
-  if (!models) return null
+  if (!models || models.some((model) => model.locked)) return null
   const frame = setupFrame(activeSetup(project).orientation, project.stock)
-  const [pivot, second, third] = plane.map((point) => {
-    const { x, y, z } = canonicalToSetupPoint(point, frame)
-    return new Vector3(x, y, z)
-  })
-  const edge = second.sub(pivot)
-  const other = third.sub(pivot)
-  const normal = new Vector3().crossVectors(edge, other)
-  const normalLength = normal.length()
-  if (!Number.isFinite(normalLength) || !(normalLength > edge.length() * other.length() * 1e-6)) return null
+  const bounds = new Box3()
+  const point = new Vector3()
+  const meshes = []
+  const spans = new Map<string, { minZ: number; maxZ: number }>()
+  for (const model of models) {
+    const mesh = loadSTLTransformedGeometry(model, project)
+    if (!mesh?.positions.length) return null
+    const { minZ, maxZ } = computeMeshBounds(mesh.positions)
+    spans.set(model.id, { minZ, maxZ })
+    const positions = new Float64Array(mesh.positions.length)
+    for (let i = 0; i < positions.length; i += 3) {
+      const { x, y, z } = canonicalToSetupPoint({
+        x: mesh.positions[i], y: mesh.positions[i + 1], z: mesh.positions[i + 2],
+      }, frame)
+      point.set(x, y, z).toArray(positions, i)
+      bounds.expandByPoint(point)
+    }
+    meshes.push({ positions, index: mesh.index })
+  }
+  if (!Number.isFinite(bounds.min.z) || !Number.isFinite(bounds.max.z)) return null
 
-  normal.divideScalar(normalLength)
-  if (normal.z < 0) normal.negate()
-  const rotation = new Quaternion().setFromUnitVectors(normal, new Vector3(0, 0, 1))
-  return poseModels(project, models, frame, rotation, pivot, true)
+  const normal = modelRestingNormal(meshes, bounds)
+  if (normal && Math.hypot(normal.x, normal.y) > 1e-7) {
+    const rotation = new Quaternion().setFromUnitVectors(normal, new Vector3(0, 0, 1))
+    const pose = poseModels(project, models, frame, rotation, bounds.getCenter(new Vector3()), true)
+    return pose ? { pose } : null
+  }
+
+  // With no rotation, only change the instance's Z span. This keeps the
+  // original mesh, orientation, and definition links intact.
+  const delta = inSetupDirection(new Vector3(0, 0, -bounds.min.z), frame).z
+  const shifted = Math.abs(delta) <= 1e-6 ? project : {
+    ...project,
+    features: project.features.map((feature) => {
+      const span = spans.get(feature.id)
+      return span ? { ...feature, z_bottom: span.minZ + delta, z_top: span.maxZ + delta } : feature
+    }),
+  }
+  return {
+    draft: {
+      project: shifted,
+      needsIndependentCopies: false,
+      keptAngle: !normal,
+      overhang: bounds.max.z - bounds.min.z > project.stock.thickness + 1e-6
+        || modelPlacementOverhang(project, models, IDENTITY_MATRIX),
+    },
+  }
 }
 
 function poseModels(
@@ -138,10 +172,9 @@ function poseModels(
 ): ModelPoseMeshes | null {
   if (models.some((model) => model.locked)) return null
   const vertex = new Vector3()
-  let minZ = Infinity
-  let maxZ = -Infinity
+  const bounds = new Box3()
   const drafts = new Map<string, { positions: Float64Array; index: Uint32Array }>()
-  const directions = seat ? undefined : new Map<string, Vector3>()
+  const directions = new Map<string, Vector3>()
   for (const model of models) {
     const mesh = loadSTLTransformedGeometry(model, project)
     if (!mesh?.positions.length) return null
@@ -152,18 +185,16 @@ function poseModels(
       positions[i] = vertex.x
       positions[i + 1] = vertex.y
       positions[i + 2] = vertex.z
-      minZ = Math.min(minZ, vertex.z)
-      maxZ = Math.max(maxZ, vertex.z)
+      bounds.expandByPoint(vertex)
     }
-    if (directions) {
-      const bounds = computeMeshBounds(mesh.positions)
-      const axis = inSetupDirection(modelZDirection(model, mesh, bounds.maxZ - bounds.minZ), frame)
-      if (axis.lengthSq() < 0.9) return null
-      directions.set(model.id, inSetupDirection(axis.applyQuaternion(rotation), frame).normalize())
-    }
+    const sourceBounds = computeMeshBounds(mesh.positions)
+    const axis = inSetupDirection(modelZDirection(model, mesh, sourceBounds.maxZ - sourceBounds.minZ), frame)
+    if (axis.lengthSq() < 0.9) return null
+    directions.set(model.id, inSetupDirection(axis.applyQuaternion(rotation), frame).normalize())
     const index = new Uint32Array(mesh.index)
-    const { a, b, c, d } = model.transform
-    if (a * d - b * c < 0) {
+    const { a, b, c, d } = importedModelInstanceTransform(model)
+    const mirrored = a * d - b * c < 0
+    if (mirrored !== isModelTurnedOver(model.stl)) {
       for (let i = 0; i < index.length; i += 3) {
         const previous = index[i + 1]
         index[i + 1] = index[i + 2]
@@ -172,15 +203,19 @@ function poseModels(
     }
     drafts.set(model.id, { positions, index })
   }
-  if (!Number.isFinite(minZ) || !Number.isFinite(maxZ)) return null
+  const { min, max } = bounds
+  if (!Number.isFinite(min.z) || !Number.isFinite(max.z)) return null
 
-  const base = seat ? minZ : 0
+  const base = seat ? min.z : 0
+  const center = bounds.getCenter(vertex)
+  const dx = seat ? pivot.x - center.x : 0
+  const dy = seat ? pivot.y - center.y : 0
   const bodies = new Map<string, ImportedTriangleMesh>()
   for (const [id, draft] of drafts) {
     const positions = new Float32Array(draft.positions.length)
     for (let i = 0; i < draft.positions.length; i += 3) {
       const point = setupToCanonicalPoint({
-        x: draft.positions[i], y: draft.positions[i + 1], z: draft.positions[i + 2] - base,
+        x: draft.positions[i] + dx, y: draft.positions[i + 1] + dy, z: draft.positions[i + 2] - base,
       }, frame)
       positions[i] = point.x
       positions[i + 1] = point.y
@@ -191,7 +226,7 @@ function poseModels(
   return {
     bodies,
     directions,
-    zOverhang: minZ - base < -1e-6 || maxZ - base > project.stock.thickness + 1e-6,
+    zOverhang: min.z - base < -1e-6 || max.z - base > project.stock.thickness + 1e-6,
     changed: Math.abs(base) > 1e-6 || Math.hypot(rotation.x, rotation.y, rotation.z) > 1e-7,
   }
 }

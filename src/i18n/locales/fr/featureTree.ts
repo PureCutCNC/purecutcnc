@@ -19,14 +19,13 @@ import type { featureTreeEn } from '../en/featureTree'
 /** French feature-tree catalog. */
 export const featureTreeFr: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.layFlat': 'Mettre à plat',
-  'featureTree.modelPlacement.layPick': 'Choisissez trois points sur une surface plane du modèle ({count} sur 3 sélectionnés).',
   'featureTree.modelPlacement.layPreparing': 'Préparation de l’aperçu…',
   'featureTree.modelPlacement.layPreview': 'Vérifiez le modèle posé au fond du brut.',
-  'featureTree.modelPlacement.layFailed': 'Ces points sont inutilisables. Choisissez trois points formant un triangle sur une surface plane.',
+  'featureTree.modelPlacement.layDropped': 'Aucune face inférieure plane évidente. Le modèle conserve son angle et se déplace jusqu’à toucher le fond du brut.',
+  'featureTree.modelPlacement.layFailed': 'Impossible de préparer l’aperçu de la mise à plat.',
   'featureTree.modelPlacement.layOverhang': 'Le modèle dépasse du brut en XY ou en Z.',
   'featureTree.modelPlacement.layIndependent': 'Les modèles liés sélectionnés deviendront indépendants. Leurs autres copies conservent leur forme et leur position.',
   'featureTree.modelPlacement.layConfirm': 'Rendre indépendants et appliquer',
-  'featureTree.modelPlacement.layRepick': 'Choisir à nouveau',
   'featureTree.modelPlacement.center': 'Centrer X/Y',
   'featureTree.modelPlacement.centerZ': 'Centrer Z',
   'featureTree.modelPlacement.alignZ': 'Aligner le Z du modèle',

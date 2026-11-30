@@ -30,7 +30,7 @@ import { defaultTool } from '../types/project'
 import { canonicalToSetupPoint, setupFrame } from './setupOrientation'
 import { computeOperationToolpath } from './toolpaths/generateOperation'
 import { prepareModelAxisAlignment, prepareModelLayFlat } from '../components/project/prepareModelLayFlat'
-import { alignModelZMeshes, layFlatModelMeshes, modelZAxisMarker, type ModelPlane } from '../store/helpers/modelLayFlat'
+import { alignModelZMeshes, layFlatModelPlacement, modelZAxisMarker } from '../store/helpers/modelLayFlat'
 import { footprintCenter, modelPlacementBounds, modelPlacementFeatures, modelPlacementOverhang, stockAxisTarget } from '../store/helpers/modelPlacement'
 import { moveDelta, rotateDelta } from '../store/helpers/instanceTransforms'
 import { useProjectStore } from '../store/projectStore'
@@ -522,23 +522,46 @@ function checkAxisAndOutline() {
   assert(useProjectStore.getState().startModelPlacement(['model'], 'center') === 'unavailable', 'locked model is refused')
 }
 
-function modelPlane(mesh: ReturnType<typeof placedGeometry>): ModelPlane {
+function modelPlane(mesh: { positions: Float32Array }, top = false) {
   const { positions } = mesh
-  const at = (i: number) => ({ x: positions[i * 3], y: positions[i * 3 + 1], z: positions[i * 3 + 2] })
-  return [at(4), at(5), at(7)]
+  return (top ? [4, 5, 7] : [0, 1, 3]).map((i) => ({
+    x: positions[i * 3], y: positions[i * 3 + 1], z: positions[i * 3 + 2],
+  }))
+}
+
+function tiltedNeckFixture(): Project {
+  const mesh = makeBoxMesh()
+  const positions = Float32Array.from(mesh.positions, (value, i) => value * [40, 10, 2][i % 3])
+  // One thicker end and uneven triangulation on the broad underside.
+  positions[5 * 3 + 2] += 4
+  positions[6 * 3 + 2] += 4
+  const extended = Float32Array.from([...positions, 50, 5, 0])
+  const index = Uint32Array.from([0, 2, 8, 2, 1, 8, 1, 0, 8, ...mesh.index.slice(3)])
+  const neckMesh = { positions: extended, index, bounds: computeMeshBounds(extended) }
+  const orientation = { rx: 0, ry: -12, rz: 0 }
+  const bounds = orientImportedMesh(neckMesh, orientation).bounds
+  const project = makeProject(orientation, 7, 7 + bounds.maxZ - bounds.minZ, 'model', neckMesh)
+  project.stock.profile = rectProfile(-30, -20, 180, 80)
+  project.stock.thickness = 55
+  const first = project.features[0]
+  project.features.push({
+    ...first, id: 'second', transform: moveDelta(8, 18), z_bottom: 25, z_top: Number(first.z_top) + 18,
+  }, {
+    ...first, id: 'linked-outside-selection', transform: moveDelta(25, -14),
+  })
+  return project
 }
 
 async function checkLayFlatPlacement() {
-  const input = placementFixture()
+  const input = tiltedNeckFixture()
   const store = useProjectStore.getState()
   store.loadProject(input)
   const source = useProjectStore.getState().project
   const ids = ['model', 'second']
   const first = placedGeometry(source, ids[0])
   const second = placedGeometry(source, ids[1])
-  const plane = modelPlane(first)
-  assert(!layFlatModelMeshes(source, ids, [plane[0], plane[0], plane[1]]), 'degenerate plane is rejected')
-  const result = await prepareModelLayFlat(source, ids, plane, new AbortController().signal)
+  assert(Math.abs(modelPlane(first)[0].z - modelPlane(first)[1].z) > 10, 'neck starts visibly pitched')
+  const result = await prepareModelLayFlat(source, ids, new AbortController().signal)
   assert(result && result.needsIndependentCopies, 'lay-flat draft requires approval to unlink shared definitions')
   assert(!store.applyModelLayFlat(source, result, false), 'unconfirmed draft cannot alter a linked model')
   assert(useProjectStore.getState().project === source, 'preview changes no project state')
@@ -548,10 +571,17 @@ async function checkLayFlatPlacement() {
   const alignedSecond = placedGeometry(after, ids[1])
   const level = modelPlane(aligned)
   assertApprox(level[0].z, level[1].z, 'lay flat removes pitch')
-  assertApprox(level[0].z, level[2].z, 'lay flat removes roll')
+  assertApprox(level[0].z, level[2].z, 'lay flat levels across the width')
+  assertApprox(level[0].z, 0, 'the broad underside makes contact with the stock')
+  assertApprox(level[0].y, level[1].y, 'lay flat keeps the stock X heading')
   assertApprox(Math.min(computeMeshBounds(aligned.positions).minZ, computeMeshBounds(alignedSecond.positions).minZ), 0, 'whole selection seats at the base')
   const gap = (a: Float32Array, b: Float32Array) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
-  assertApprox(gap(aligned.positions, alignedSecond.positions), gap(first.positions, second.positions), 'rigid tilt preserves assembly spacing')
+  assertApprox(gap(aligned.positions, alignedSecond.positions), gap(first.positions, second.positions), 'rigid tilt preserves assembly spacing', 1e-5)
+  const centerX = (...bodies: ReturnType<typeof placedGeometry>[]) => {
+    const boxes = bodies.map((body) => computeMeshBounds(body.positions))
+    return (Math.min(...boxes.map((box) => box.minX)) + Math.max(...boxes.map((box) => box.maxX))) / 2
+  }
+  assertApprox(centerX(aligned, alignedSecond), centerX(first, second), 'layout retains the selection XY centre', 1e-5)
   assert(after.features[2].definitionId === source.features[2].definitionId, 'unselected linked copy keeps its definition')
   assert(after.features[0].definitionId !== source.features[0].definitionId, 'selected copy is independent')
   assert(!store.applyModelLayFlat(source, result, true), 'stale draft cannot commit twice')
@@ -569,22 +599,49 @@ checkAxisAndOutline()
 await checkLayFlatPlacement()
 
 function checkBottomSeating() {
-  const project = placementFixture()
+  const project = makeProject({ rx: 0, ry: 15, rz: 0 }, 2, 5)
+  project.stock.thickness = 12
   for (const feature of project.features) feature.authoringFace = 'bottom'
   useProjectStore.getState().loadProject(project)
   assert(switchWorkspaceFace('bottom'), 'Bottom can be selected')
   const bottom = useProjectStore.getState().project
   const frame = setupFrame(activeSetup(bottom).orientation, bottom.stock)
-  const plane = modelPlane(placedGeometry(bottom, 'model'))
-  const posed = layFlatModelMeshes(bottom, ['model', 'second'], plane)
-  assert(posed, 'Bottom lay-flat geometry')
-  const mesh = posed.bodies.get('model')
+  const placement = layFlatModelPlacement(bottom, ['model'])
+  assert(placement && 'pose' in placement, 'Bottom finds the broad supporting face')
+  const mesh = placement.pose.bodies.get('model')
   assert(mesh, 'Bottom body geometry exists')
-  const alignedPlane = modelPlane({ ...mesh, rawMinZ: mesh.bounds.minZ, meshHeight: mesh.bounds.maxZ - mesh.bounds.minZ })
-    .map((point) => canonicalToSetupPoint(point, frame))
-  assertApprox(alignedPlane[0].z, alignedPlane[1].z, 'Bottom reference plane aligns with stock')
-  assertApprox(alignedPlane[0].z, alignedPlane[2].z, 'Bottom reference plane aligns across the stock')
-  assertApprox(Math.max(...Array.from(posed.bodies.values(), (body) => body.bounds.maxZ)), bottom.stock.thickness, 'Bottom model seats at the active setup base')
+  const alignedPlane = modelPlane(mesh, true).map((point) => canonicalToSetupPoint(point, frame))
+  assertApprox(alignedPlane[0].z, alignedPlane[1].z, 'Bottom resting plane aligns with stock')
+  assertApprox(alignedPlane[0].z, alignedPlane[2].z, 'Bottom resting plane aligns across the stock')
+  assertApprox(mesh.bounds.maxZ, bottom.stock.thickness, 'Bottom model seats at the active setup base')
+}
+
+function checkStraightDrop() {
+  const sphere = new THREE.SphereGeometry(12, 28, 14)
+  const positions = new Float32Array(sphere.getAttribute('position').array)
+  const index = new Uint32Array(sphere.index!.array)
+  sphere.dispose()
+  const initial = makeProject({ rx: 9, ry: 13, rz: 17 }, 9, 33, 'model',
+    { positions, index, bounds: computeMeshBounds(positions) })
+  const first = initial.features[0]
+  initial.features.push({ ...first, id: 'linked', z_bottom: 18, z_top: 42 })
+  for (const side of ['top', 'bottom'] as const) {
+    for (const feature of initial.features) feature.authoringFace = side
+    useProjectStore.getState().loadProject(initial)
+    if (side === 'bottom') assert(switchWorkspaceFace('bottom'), 'Bottom can be selected for straight drop')
+    const source = useProjectStore.getState().project
+    const placement = layFlatModelPlacement(source, ['model'])
+    assert(placement && 'draft' in placement && placement.draft.keptAngle, 'a curved underside keeps its current angle')
+    const { project, needsIndependentCopies } = placement.draft
+    assert(!needsIndependentCopies && project.featureDefinitions === source.featureDefinitions, 'a drop preserves the linked definition')
+    assert(project.features[1] === source.features[1], 'a drop leaves the unselected copy unchanged')
+    const before = computeMeshBounds(placedGeometry(source, 'model').positions)
+    const after = computeMeshBounds(placedGeometry(project, 'model').positions)
+    assertApprox(after.maxZ - after.minZ, before.maxZ - before.minZ, 'a drop does not change the model height', 1e-5)
+    assertApprox(after.minX, before.minX, 'a drop leaves the model XY position')
+    assertApprox(side === 'top' ? after.minZ : after.maxZ, side === 'top' ? 0 : project.stock.thickness,
+      'a drop stops at the active setup base')
+  }
 }
 
 function checkPlacedToolpath() {
@@ -606,6 +663,7 @@ function checkPlacedToolpath() {
 }
 
 checkBottomSeating()
+checkStraightDrop()
 checkPlacedToolpath()
 
 function checkCenterZ() {

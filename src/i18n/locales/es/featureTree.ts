@@ -19,14 +19,13 @@ import type { featureTreeEn } from '../en/featureTree'
 /** Spanish featureTree interface text. */
 export const featureTreeEs: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.layFlat': 'Colocar plano',
-  'featureTree.modelPlacement.layPick': 'Elige tres puntos en una superficie plana del modelo ({count} de 3 elegidos).',
   'featureTree.modelPlacement.layPreparing': 'Preparando la vista previa…',
   'featureTree.modelPlacement.layPreview': 'Revisa el modelo asentado en la base del bruto.',
-  'featureTree.modelPlacement.layFailed': 'No se pudieron usar esos puntos. Elige tres puntos que formen un triángulo en una superficie plana.',
+  'featureTree.modelPlacement.layDropped': 'No se encontró una base plana clara. El modelo conserva su ángulo y se desplaza hasta tocar el fondo del bruto.',
+  'featureTree.modelPlacement.layFailed': 'No se pudo preparar la vista previa de Colocar plano.',
   'featureTree.modelPlacement.layOverhang': 'El modelo sobresale del bruto en XY o Z.',
   'featureTree.modelPlacement.layIndependent': 'Al aplicar, los modelos vinculados seleccionados pasarán a ser independientes. Las demás copias conservan su forma y posición.',
   'featureTree.modelPlacement.layConfirm': 'Hacer independientes y aplicar',
-  'featureTree.modelPlacement.layRepick': 'Elegir de nuevo',
   'featureTree.modelPlacement.center': 'Centrar X/Y',
   'featureTree.modelPlacement.centerZ': 'Centrar Z',
   'featureTree.modelPlacement.alignZ': 'Alinear Z del modelo',

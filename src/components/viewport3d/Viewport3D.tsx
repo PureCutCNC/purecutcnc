@@ -534,7 +534,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   const { project, selection, projectKey } = useProjectStore()
   const layFlat = useModelLayFlat({
     request: isActive && layFlatRequest?.source === project ? layFlatRequest : null,
-    onClose: onLayFlatClose, containerRef: mountRef, cameraRef, sceneRef, featureMeshesRef,
+    onClose: onLayFlatClose, containerRef: mountRef, sceneRef,
     markerColor: threePalette.meshFeatureSelected, webglReady: webglStatus === 'ok',
   })
   const sceneProject = layFlat.previewProject ?? project
@@ -1207,12 +1207,7 @@ useImperativeHandle(ref, () => ({
       // #395 review of the Around model).
       data-model-triangles={modelTriangles === null ? undefined : modelTriangles}
     >
-      <div
-        ref={mountRef}
-        style={{ width: '100%', height: '100%', cursor: layFlat.picking ? 'crosshair' : undefined }}
-        onPointerDown={layFlat.onPointerDown}
-        onPointerUp={layFlat.onPointerUp}
-      />
+      <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
       {layFlat.panel}
       <WebglStatusOverlay status={webglStatus} view="view3d" />
       {zoomWindowActive && (
