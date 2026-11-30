@@ -28,6 +28,7 @@ type DraftState = {
   request: ModelLayFlatRequest
   axis?: { referenceId: string; target?: ModelAxisTarget }
   preview?: ModelLayFlatDraft
+  previousPreview?: ModelLayFlatDraft
   failure?: boolean
 }
 
@@ -46,10 +47,11 @@ export function useModelLayFlat({ request, onClose, back, containerRef, sceneRef
   const prepare = useRef<AbortController | null>(null)
   const live = request && draft?.request === request ? draft : null
   const preview = live?.preview
+  const visiblePreview = preview ?? live?.previousPreview
   const aligningZ = request?.mode === 'alignZ'
   const referenceId = live?.axis?.referenceId ?? request?.ids[0]
   const target = live?.axis?.target
-  const axisProject = aligningZ ? preview?.project ?? request?.source : undefined
+  const axisProject = aligningZ ? visiblePreview?.project ?? request?.source : undefined
   const preparing = !!target && !preview && !live?.failure
 
   useEffect(() => () => prepare.current?.abort(), [request])
@@ -98,7 +100,11 @@ export function useModelLayFlat({ request, onClose, back, containerRef, sceneRef
   function chooseAxis(id: string, nextTarget?: ModelAxisTarget) {
     if (!request) return
     prepare.current?.abort()
-    const nextState = { request, axis: { referenceId: id, target: nextTarget } }
+    // Show the last result while preparing this target. Only the ready
+    // preview may be applied, and each target still starts from the source.
+    const nextState: DraftState = {
+      request, axis: { referenceId: id, target: nextTarget }, previousPreview: nextTarget ? visiblePreview : undefined,
+    }
     setDraft(nextState)
     if (!nextTarget) return
 
@@ -140,7 +146,7 @@ export function useModelLayFlat({ request, onClose, back, containerRef, sceneRef
     />
   ))
 
-  return { panel, previewProject: preview?.project }
+  return { panel, previewProject: visiblePreview?.project }
 }
 
 async function buildPreview(
@@ -154,7 +160,9 @@ async function buildPreview(
   try {
     signal.throwIfAborted()
     const preview = await build(signal)
-    if (!signal.aborted) setDraft({ ...state, preview: preview ?? undefined, failure: !preview })
+    if (!signal.aborted) setDraft(preview
+      ? { request: state.request, axis: state.axis, preview }
+      : { ...state, failure: true })
   } catch {
     if (!signal.aborted) setDraft({ ...state, failure: true })
   }

@@ -1208,6 +1208,7 @@ useImperativeHandle(ref, () => ({
       // The model mesh's triangle count, absent when there is no model (issue
       // #395 review of the Around model).
       data-model-triangles={modelTriangles === null ? undefined : modelTriangles}
+      data-model-placement-preview={layFlat.previewProject ? 'true' : undefined}
     >
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
       {layFlat.panel}

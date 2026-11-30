@@ -365,6 +365,54 @@ test.describe('imported model placement', () => {
     expect((await placementState(page)).z).toEqual(centered.z)
   })
 
+  test('keeps the model Z preview visible when reversing its direction', async ({ app }) => {
+    const { page } = app
+    await importBox(page)
+    const editor = await openPlacementEditor(page)
+    await editor.getByRole('button', { name: 'Align model Z', exact: true }).click()
+    const align = page.getByRole('dialog', { name: 'Align model Z', exact: true })
+    const apply = align.getByRole('button', { name: 'Apply', exact: true })
+    const viewport = page.locator('.viewport-3d')
+    await align.getByRole('button', { name: '+Y', exact: true }).click()
+    await expect(apply).toBeEnabled()
+    await expect(viewport).toHaveAttribute('data-model-placement-preview', 'true')
+    const before = await placementState(page)
+
+    // Record the intermediate DOM commits because the work may finish
+    // between Playwright's locator polls on a small mesh.
+    const opposite = align.getByRole('button', { name: '−Y', exact: true })
+    const removedPreview = await opposite.evaluate((button) => new Promise<boolean>((resolve, reject) => {
+      const viewport = document.querySelector('.viewport-3d')!
+      const apply = button.closest('[role="dialog"]')!.querySelector<HTMLButtonElement>('.tablet-cmd-btn--confirm')!
+      let wasDisabled = false
+      let removed = false
+      const timeout = window.setTimeout(() => {
+        observer.disconnect()
+        reject(new Error('The next axis preview did not finish'))
+      }, 10_000)
+      const observer = new MutationObserver((records) => {
+        removed ||= records.some((record) => record.target === viewport && record.oldValue === 'true')
+        wasDisabled ||= apply.disabled
+        if (wasDisabled && !apply.disabled) {
+          window.clearTimeout(timeout)
+          observer.disconnect()
+          resolve(removed)
+        }
+      })
+      observer.observe(viewport, { attributeFilter: ['data-model-placement-preview'], attributeOldValue: true })
+      observer.observe(apply, { attributeFilter: ['disabled'] })
+      button.click()
+    }))
+    expect(removedPreview).toBe(false)
+    await expect(opposite).toHaveAttribute('aria-pressed', 'true')
+    await expect(align.getByRole('alert')).toHaveCount(0)
+    expect(await placementState(page)).toEqual(before)
+
+    await align.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(viewport).not.toHaveAttribute('data-model-placement-preview', 'true')
+    expect(await placementState(page)).toEqual(before)
+  })
+
   test('previews seating and asks before making a linked model independent', async ({ app }) => {
     const { page } = app
     await importBox(page, pitchedBox(12))
