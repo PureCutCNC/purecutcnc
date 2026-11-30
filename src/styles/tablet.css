@@ -1421,6 +1421,15 @@
 
 /* ── Dialog audit: touch-friendly dialogs ────────────────── */
 
+:is([data-shell-mode="tablet"], [data-shell-mode="tablet-compact"]) .dialog--model-axis :is(button, select) {
+  min-height: 44px;
+}
+
+:is([data-shell-mode="tablet"], [data-shell-mode="tablet-compact"]) .dialog--model-axis .dialog-close {
+  min-width: 44px;
+}
+
+
 @media (pointer: coarse) {
   .dialog {
     max-width: min(560px, 92vw);

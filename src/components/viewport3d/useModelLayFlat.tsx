@@ -23,6 +23,7 @@ import { modelZAxisMarker, type ModelAxisTarget, type ModelLayFlatDraft, type Mo
 import { useProjectStore } from '../../store/projectStore'
 import { CanvasWorkflowAction } from '../canvas/CanvasWorkflowAction'
 import { prepareModelAxisAlignment, prepareModelLayFlat } from '../project/prepareModelLayFlat'
+import { ModelAxisDialog } from './ModelAxisDialog'
 
 type PickedPoint = ModelPlane[number]
 type DraftState = {
@@ -32,7 +33,6 @@ type DraftState = {
   preview?: ModelLayFlatDraft
   failure?: boolean
 }
-const TARGETS = ['+X', '−X', '+Y', '−Y'] as const
 const EMPTY_POINTS: readonly PickedPoint[] = []
 
 interface Inputs {
@@ -195,43 +195,28 @@ export function useModelLayFlat({ request, onClose, cameraRef, sceneRef, feature
     else setDraft({ request, points, axis: live?.axis, failure: true })
   }
 
-  const title = t(aligningZ ? 'featureTree.modelPlacement.alignZ' : 'featureTree.modelPlacement.layFlat')
-  const panel = request ? (
-    <div className="canvas-workflow-panel model-lay-flat-panel" role="dialog" aria-label={title} aria-modal={false}>
+  const panel = request && (aligningZ && referenceId ? (
+    <ModelAxisDialog
+      bodies={request.source.features.filter((feature) => request.ids.includes(feature.id))}
+      referenceId={referenceId}
+      target={target}
+      preparing={preparing}
+      failed={!!live?.failure}
+      preview={preview}
+      onChoose={chooseAxis}
+      onClose={close}
+      onApply={apply}
+    />
+  ) : (
+    <div className="canvas-workflow-panel model-lay-flat-panel" role="dialog" aria-label={t('featureTree.modelPlacement.layFlat')} aria-modal={false}>
       <div className="canvas-workflow-panel__body">
-        <strong>{title}</strong>
+        <strong>{t('featureTree.modelPlacement.layFlat')}</strong>
         <div className="canvas-workflow-panel__summary" role="status">
-          {live?.failure ? t(aligningZ ? 'featureTree.modelPlacement.alignZFailed' : 'featureTree.modelPlacement.layFailed')
+          {live?.failure ? t('featureTree.modelPlacement.layFailed')
             : preparing ? t('featureTree.modelPlacement.layPreparing')
-              : aligningZ ? t('featureTree.modelPlacement.alignZGuide')
-                : preview ? t('featureTree.modelPlacement.layPreview')
-                  : t('featureTree.modelPlacement.layPick', { count: points.length })}
+              : preview ? t('featureTree.modelPlacement.layPreview')
+                : t('featureTree.modelPlacement.layPick', { count: points.length })}
         </div>
-        {aligningZ && referenceId && (
-          <>
-            {request.ids.length > 1 && (
-              <label className="canvas-workflow-panel__field">
-                <span>{t('featureTree.modelPlacement.alignZReference')}</span>
-                <select value={referenceId} onChange={(event) => chooseAxis(event.target.value, target)}>
-                  {request.source.features.filter((feature) => request.ids.includes(feature.id)).map((feature) => (
-                    <option key={feature.id} value={feature.id}>{feature.name}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <div className="canvas-workflow-panel__meta">
-              {TARGETS.map((axis) => (
-                <button
-                  className="tablet-cmd-btn"
-                  type="button"
-                  key={axis}
-                  aria-pressed={target === axis}
-                  onClick={() => chooseAxis(referenceId, axis)}
-                >{axis}</button>
-              ))}
-            </div>
-          </>
-        )}
         {preview?.overhang && <div className="properties-warning" role="status">{t('featureTree.modelPlacement.layOverhang')}</div>}
         {preview?.needsIndependentCopies && <div className="properties-warning">{t('featureTree.modelPlacement.layIndependent')}</div>}
         <div className="canvas-workflow-panel__actions">
@@ -245,7 +230,7 @@ export function useModelLayFlat({ request, onClose, cameraRef, sceneRef, feature
         </div>
       </div>
     </div>
-  ) : null
+  ))
 
   return { onPointerDown, onPointerUp, picking, panel, previewProject: preview?.project }
 }

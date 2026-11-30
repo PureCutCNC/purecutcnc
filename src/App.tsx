@@ -180,8 +180,7 @@ function App() {
 
   const selectedClampId = selection.selectedNode?.type === 'clamp' ? selection.selectedNode.clampId : null
 
-  const modelPlacement = useModelPlacementCommands(project, setCenterTab, closeTreeContextMenu)
-  const { cancelLayFlat } = modelPlacement
+  const { cancelLayFlat, ...modelPlacement } = useModelPlacementCommands(project, setCenterTab, closeTreeContextMenu)
   const handleCenterTabChange = useCallback((tab: 'sketch' | 'preview3d' | 'simulation') => {
     // The tab update is deliberately urgent: the simulation hook commits the
     // panel with a loading state and builds its heightfield afterwards, so a
@@ -368,6 +367,7 @@ function App() {
   return (
     <>
       <AppShell
+        workspaceDialogActive={centerTab === 'preview3d' && modelPlacement.request?.mode === 'alignZ'}
         globalToolbar={
           <GlobalToolbar
             onZoomToModel={handleZoomToModel}
@@ -428,7 +428,7 @@ function App() {
           <Viewport3D
             ref={viewport3dRef}
               layFlatRequest={modelPlacement.request}
-              onLayFlatClose={modelPlacement.cancelLayFlat}
+              onLayFlatClose={cancelLayFlat}
             toolpaths={visibleToolpaths}
             isActive={centerTab === 'preview3d'}
             selectedOperationId={effectiveSelectedOperationId}
