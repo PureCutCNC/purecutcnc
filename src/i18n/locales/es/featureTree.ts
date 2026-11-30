@@ -34,6 +34,7 @@ export const featureTreeEs: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.turn': 'Girar',
   'featureTree.modelPlacement.lastTurn': 'Giro en {axis} · {degrees}°',
   'featureTree.modelPlacement.undoTurn': 'Deshacer giro',
+  'featureTree.modelPlacement.resetPreview': 'Restablecer vista previa',
   'featureTree.modelPlacement.rotateApplying': 'Aplicando el giro…',
   'featureTree.modelPlacement.rotateDescription': 'Ajusta los ángulos, gira 90° o restablece la orientación.',
   'featureTree.modelPlacement.centerDescription': 'Centra la huella en el bruto.',

@@ -254,6 +254,10 @@ export function ModelRotateTool({ request, containerRef, cameraRef, featureMeshe
           <button className="canvas-workflow-panel__tool" type="button" disabled={!available || !history.length}
             onClick={() => { setHistory((previous) => previous.slice(0, -1)); setFailed(false) }}
           >{t('featureTree.modelPlacement.undoTurn')}</button>
+          <button className="canvas-workflow-panel__tool" type="button"
+            disabled={!available || (!history.length && !angle && !failed)}
+            onClick={() => { setHistory([]); setAngle(''); setFailed(false) }}
+          >{t('featureTree.modelPlacement.resetPreview')}</button>
           {reset && (
             <button className="canvas-workflow-panel__tool" type="button" disabled={!available}
               onClick={() => addTurn({ rotation: reset })}

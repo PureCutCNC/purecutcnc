@@ -41,6 +41,7 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.turn': '旋转',
   'featureTree.modelPlacement.lastTurn': '绕 {axis} 轴旋转 · {degrees}°',
   'featureTree.modelPlacement.undoTurn': '撤销旋转',
+  'featureTree.modelPlacement.resetPreview': '重置预览',
   'featureTree.modelPlacement.rotateApplying': '正在应用旋转…',
   'featureTree.modelPlacement.rotateDescription': '设置角度、旋转 90° 或重置方向。',
   'featureTree.modelPlacement.centerDescription': '在毛坯上居中模型轮廓。',

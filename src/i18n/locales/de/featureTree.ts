@@ -35,6 +35,7 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.turn': 'Drehen',
   'featureTree.modelPlacement.lastTurn': '{axis}-Drehung · {degrees}°',
   'featureTree.modelPlacement.undoTurn': 'Drehung rückgängig',
+  'featureTree.modelPlacement.resetPreview': 'Vorschau zurücksetzen',
   'featureTree.modelPlacement.rotateApplying': 'Drehung wird angewendet…',
   'featureTree.modelPlacement.rotateDescription': 'Winkel eingeben, um 90° drehen oder Ausrichtung zurücksetzen.',
   'featureTree.modelPlacement.centerDescription': 'Die Modellkontur auf dem Rohmaterial zentrieren.',

@@ -227,6 +227,59 @@ test.describe('imported model 3D orientation', () => {
     expect(after.silhouetteBounds.height).toBeCloseTo(before.silhouetteBounds.height, 2)
   })
 
+  test('Reset preview returns to the placement saved by the earlier orientation controls', async ({ app }) => {
+    const { page } = app
+    await importBox(page)
+    const saved = await getProject(page)
+    const [model] = saved.features as Array<{ definitionId: string; transform: object; z_top: number; z_bottom: number }>
+    const definitions = saved.featureDefinitions as Record<string, { stl: { orientation?: ModelState['orientation'] } }>
+    definitions[model.definitionId].stl.orientation = { rx: 90, ry: 0, rz: 0 }
+    model.transform = { a: 0, b: 1, c: -1, d: 0, e: 2, f: -2 }
+    model.z_bottom = 0.25
+    model.z_top = model.z_bottom + BOX_Y / 25.4
+    await page.evaluate(async (project) => {
+      const w = window as unknown as { __pcTest: { loadProject: (value: string) => Promise<void> } }
+      await w.__pcTest.loadProject(JSON.stringify(project))
+    }, saved)
+
+    const before = await getProject(page)
+    await openPlacementEditor(page)
+    const rotate = await openRotate(page)
+    const apply = rotate.getByRole('button', { name: 'Apply', exact: true })
+    const reset = rotate.getByRole('button', { name: 'Reset preview', exact: true })
+    const turn = rotate.getByRole('button', { name: 'Turn counterclockwise 90°', exact: true })
+    const angle = rotate.getByRole('textbox', { name: 'Angle (°)' })
+    await expect(reset).toBeDisabled()
+    await rotate.getByRole('button', { name: 'X', exact: true }).click()
+    await turn.click()
+    await rotate.getByRole('button', { name: 'Y', exact: true }).click()
+    await turn.click()
+    await angle.fill('22')
+    await expect(apply).toBeEnabled()
+    await reset.click()
+    await expect(rotate).toBeVisible()
+    await expect(angle).toHaveValue('')
+    await expect(apply).toBeDisabled()
+    await expect(rotate.getByRole('button', { name: 'Undo turn', exact: true })).toBeDisabled()
+    await expect(rotate.getByRole('button', { name: 'Reset orientation', exact: true })).toBeEnabled()
+    expect((await getProject(page)).features).toEqual(before.features)
+    expect((await getProject(page)).featureDefinitions).toEqual(before.featureDefinitions)
+
+    // A stock Z turn preserves the saved Z span after the cancelled X/Y turns.
+    await rotate.getByRole('button', { name: 'Z', exact: true }).click()
+    await angle.fill('30')
+    await rotate.getByRole('button', { name: 'Turn', exact: true }).click()
+    await apply.click()
+    await expect(rotate).not.toBeVisible()
+    const rotated = readModelState(await getProject(page))
+    expect(rotated.zBottom).toBeCloseTo(model.z_bottom)
+    expect(rotated.zTop).toBeCloseTo(model.z_top)
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    const restored = await getProject(page)
+    expect(restored.features).toEqual(before.features)
+    expect(restored.featureDefinitions).toEqual(before.featureDefinitions)
+  })
+
   test('compound turns use fixed stock axes and ring dragging changes only the preview', async ({ app }) => {
     const { page } = app
     await importBox(page)

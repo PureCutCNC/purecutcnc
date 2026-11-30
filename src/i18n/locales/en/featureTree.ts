@@ -40,6 +40,7 @@ export const featureTreeEn = {
   'featureTree.modelPlacement.turn': 'Turn',
   'featureTree.modelPlacement.lastTurn': '{axis} turn · {degrees}°',
   'featureTree.modelPlacement.undoTurn': 'Undo turn',
+  'featureTree.modelPlacement.resetPreview': 'Reset preview',
   'featureTree.modelPlacement.rotateApplying': 'Applying rotation…',
   'featureTree.modelPlacement.rotateDescription': 'Set angles, turn by 90°, or reset orientation.',
   'featureTree.modelPlacement.centerDescription': 'Center the footprint on the stock.',

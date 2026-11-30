@@ -34,6 +34,7 @@ export const featureTreeFr: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.turn': 'Tourner',
   'featureTree.modelPlacement.lastTurn': 'Rotation {axis} · {degrees}°',
   'featureTree.modelPlacement.undoTurn': 'Annuler la rotation',
+  'featureTree.modelPlacement.resetPreview': 'Réinitialiser l’aperçu',
   'featureTree.modelPlacement.rotateApplying': 'Application de la rotation…',
   'featureTree.modelPlacement.rotateDescription': 'Réglez les angles, tournez de 90° ou réinitialisez l’orientation.',
   'featureTree.modelPlacement.centerDescription': 'Centrez l’empreinte sur le brut.',
