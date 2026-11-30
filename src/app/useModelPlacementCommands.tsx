@@ -28,9 +28,17 @@ export interface ModelLayFlatRequest {
   mode: 'layFlat' | 'alignZ'
 }
 
+export interface ModelRotateRequest {
+  source: Project
+  ids: readonly string[]
+  mode: 'rotate'
+}
+
+export type ModelPlacement3DRequest = ModelLayFlatRequest | ModelRotateRequest
+
 type EditorTool =
   | { kind: 'position' | 'align'; session: number }
-  | { kind: '3d'; request: ModelLayFlatRequest }
+  | { kind: '3d'; request: ModelPlacement3DRequest }
 
 interface PlacementEditor {
   ids: readonly string[]
@@ -49,9 +57,9 @@ export function useModelPlacementCommands(
 ) {
   const { t } = useI18n()
   const workspaceRef = useRef<HTMLDivElement>(null)
-  const [layFlat, setLayFlat] = useState<ModelLayFlatRequest | null>(null)
+  const [layFlat, setLayFlat] = useState<ModelPlacement3DRequest | null>(null)
   const [editor, setEditor] = useState<PlacementEditor | null>(null)
-  const [notice, setNotice] = useState<{ project: Project; result: Exclude<ModelPlacementResult, 'fits'> } | null>(null)
+  const [notice, setNotice] = useState<{ project: Project; result: Exclude<ModelPlacementResult, 'fits'> | 'layOverhang' } | null>(null)
   const moveSession = useProjectStore((state) => state.pendingMove?.session)
   const alignSession = useProjectStore((state) => state.pendingTransform?.session)
   const currentEditor = editor?.projectKey === projectKey && editor.face === activeFace(project)
@@ -99,18 +107,23 @@ export function useModelPlacementCommands(
     })
   }
 
-  function run(ids: readonly string[], action: ModelPlacementAction, fromEditor = false) {
+  function closeRotation(overhang?: boolean) {
+    cancelLayFlat()
+    if (overhang) setNotice({ project: useProjectStore.getState().project, result: 'layOverhang' })
+  }
+
+  function run(ids: readonly string[], action: ModelPlacementAction | 'rotate', fromEditor = false) {
     const state = useProjectStore.getState()
     setNotice(null)
     closeContextMenu()
     if (!fromEditor) setEditor(null)
-    if (action === 'layFlat' || action === 'alignZ') {
+    if (action === 'layFlat' || action === 'alignZ' || action === 'rotate') {
       const models = modelPlacementFeatures(state.project, ids)
       if (!models?.some((model) => model.visible) || models.some((model) => model.locked) || isFaceEditInProgress(state)) {
         setNotice({ project: state.project, result: 'unavailable' })
         return
       }
-      const next: ModelLayFlatRequest = { source: state.project, ids: [...ids], mode: action }
+      const next: ModelPlacement3DRequest = { source: state.project, ids: [...ids], mode: action }
       setLayFlat(next)
       if (fromEditor) setEditor((previous) => previous && { ...previous, tool: { kind: '3d', request: next } })
       setCenterTab('preview3d')
@@ -162,7 +175,7 @@ export function useModelPlacementCommands(
     openEditor,
     sketchBack: sketchToolActive,
     workspaceProps: { workspaceRef, workspaceOverlay, workspaceDialogActive: !!currentEditor || !!request },
-    previewProps: { layFlatRequest: request, onLayFlatClose: cancelLayFlat, modelPlacementBack: previewToolActive },
+    previewProps: { layFlatRequest: request, onLayFlatClose: cancelLayFlat, onModelRotateClose: closeRotation, modelPlacementBack: previewToolActive },
     notice: currentEditor ? null : visibleNotice,
   }
 }

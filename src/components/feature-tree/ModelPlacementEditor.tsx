@@ -46,9 +46,9 @@ interface Props {
   orientationId?: string
   workspaceRef: RefObject<HTMLDivElement | null>
   show: boolean
-  returnTo?: ModelPlacementAction
+  returnTo?: ModelPlacementAction | 'rotate'
   notice: ReactNode
-  onSelect: (action: ModelPlacementAction) => void
+  onSelect: (action: ModelPlacementAction | 'rotate') => void
   onClose: () => void
 }
 
@@ -157,13 +157,18 @@ export function ModelPlacementEditor({ project, ids, orientationId, workspaceRef
             <section className="model-placement-section">
               <h3>{t('featureTree.modelPlacement.orientHeading')}</h3>
               <div className="model-placement-options">
-                {manual && (
+                {(canPlace || manual) && (
                   <PlacementOption
                     option="rotate"
                     icon="rotate"
-                    label={t('featureTree.modelPlacement.rotate')}
-                    description={t('featureTree.modelPlacement.rotateDescription')}
-                    onClick={() => setRotating(true)}
+                    label={t(canPlace ? 'featureTree.modelPlacement.stockRotate' : 'featureTree.modelPlacement.rotate')}
+                    description={t(canPlace ? 'featureTree.modelPlacement.stockRotateDescription' : 'featureTree.modelPlacement.rotateDescription')}
+                    disabled={canPlace && !visible}
+                    onClick={() => {
+                      setReturnFromRotation(false)
+                      if (canPlace) onSelect('rotate')
+                      else setRotating(true)
+                    }}
                   />
                 )}
                 {canPlace && ORIENTATION_ACTIONS.map(action)}

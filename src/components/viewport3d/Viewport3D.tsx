@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import type { ModelLayFlatRequest } from '../../app/useModelPlacementCommands'
+import type { ModelPlacement3DRequest } from '../../app/useModelPlacementCommands'
+import { ModelRotateTool } from './ModelRotateTool'
 import { useModelLayFlat } from './useModelLayFlat'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -93,7 +94,8 @@ export interface Viewport3DHandle {
 }
 
 interface Viewport3DProps {
-  layFlatRequest?: ModelLayFlatRequest | null
+  layFlatRequest?: ModelPlacement3DRequest | null
+  onModelRotateClose?: (overhang?: boolean) => void
   modelPlacementBack?: boolean
   onLayFlatClose?: () => void
   toolpaths?: ToolpathResult[]
@@ -471,6 +473,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   layFlatRequest = null,
   modelPlacementBack,
   onLayFlatClose,
+  onModelRotateClose,
   toolpaths = [],
   isActive = true,
   selectedOperationId = null,
@@ -534,8 +537,9 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   const zoomWindowBoxRef = useRef<{ startX: number; startY: number; currentX: number; currentY: number } | null>(null)
 
   const { project, selection, projectKey } = useProjectStore()
+  const placement = isActive && layFlatRequest?.source === project ? layFlatRequest : null
   const layFlat = useModelLayFlat({
-    request: isActive && layFlatRequest?.source === project ? layFlatRequest : null,
+    request: placement?.mode === 'rotate' ? null : placement,
     onClose: onLayFlatClose, back: modelPlacementBack, containerRef: mountRef, sceneRef,
     markerColor: threePalette.meshFeatureSelected, webglReady: webglStatus === 'ok',
   })
@@ -1212,6 +1216,10 @@ useImperativeHandle(ref, () => ({
     >
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
       {layFlat.panel}
+      {placement?.mode === 'rotate' && onModelRotateClose && (
+        <ModelRotateTool request={placement} containerRef={mountRef} cameraRef={cameraRef}
+          featureMeshes={featureMeshesRef} onClose={onModelRotateClose} />
+      )}
       <WebglStatusOverlay status={webglStatus} view="view3d" />
       {zoomWindowActive && (
         <div

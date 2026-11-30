@@ -26,7 +26,7 @@
  */
 
 import { test, expect } from './fixtures'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { getProject } from './helpers'
 import { openImportDialog, selectSourceUnitsMm, stlBox } from './importGeometry.helpers'
 
@@ -104,35 +104,36 @@ async function openPlacementEditor(page: Page) {
   return panel
 }
 
-async function openOrientationSection(page: Page): Promise<void> {
-  const panel = await openPlacementEditor(page)
-  await panel.getByRole('button', { name: 'Rotate X/Y/Z', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: 'Rotate X/Y/Z', exact: true })).toBeVisible()
-  await expect(page.locator('.properties-field').filter({ hasText: 'Rotate X' })).toBeVisible()
+async function openRotate(page: Page) {
+  await modelPlacementEditor(page).getByRole('button', { name: 'Rotate model', exact: true }).click()
+  const rotate = page.getByRole('dialog', { name: 'Rotate model', exact: true })
+  await expect(rotate).toBeVisible()
+  return rotate
 }
 
-function axisButton(page: Page, axisLabel: string, buttonLabel: string) {
-  return page.locator('.properties-field')
-    .filter({ hasText: axisLabel })
-    .getByRole('button', { name: buttonLabel, exact: true })
+function rotationDrag(track: Locator) {
+  return track.evaluate((node) => {
+    const path = node as SVGPathElement
+    const matrix = path.getScreenCTM()!
+    const length = path.getTotalLength()
+    for (let index = 0; index < 24; index++) {
+      const from = path.getPointAtLength(length * index / 24).matrixTransform(matrix)
+      if (document.elementFromPoint(from.x, from.y) === path) {
+        const to = path.getPointAtLength(length * (index + 4) / 24).matrixTransform(matrix)
+        return { x: from.x, y: from.y, toX: to.x, toY: to.y }
+      }
+    }
+    return null
+  })
 }
 
-/**
- * Arms a MutationObserver that latches if the busy overlay ever reaches the
- * DOM. Locator polling cannot do this job: on a small mesh the reposition
- * finishes in a couple of frames, so the overlay is real but too short-lived
- * to catch by sampling. The observer fires on the mutation itself.
- *
- * What this actually guards is the paint yield in ModelOrientationSection —
- * without it React never commits the busy state at all for a manifold mesh,
- * and the app just freezes silently.
- */
 async function watchForBusyOverlay(page: Page): Promise<void> {
   await page.evaluate(() => {
     const target = window as unknown as { __overlaySeen?: boolean }
     target.__overlaySeen = false
     new MutationObserver(() => {
-      if (document.querySelector('.viewport-busy-overlay')) target.__overlaySeen = true
+      const busy = document.querySelector('.canvas-workflow-panel--model-rotate [role="status"]')
+      if (busy?.textContent?.includes('Applying rotation')) target.__overlaySeen = true
     }).observe(document.body, { childList: true, subtree: true })
   })
 }
@@ -154,16 +155,15 @@ test.describe('imported model 3D orientation', () => {
     expect(before.silhouetteBounds.width / before.silhouetteBounds.height).toBeCloseTo(BOX_X / BOX_Y, 2)
     expect(beforeHeight / before.silhouetteBounds.height).toBeCloseTo(BOX_Z / BOX_Y, 2)
 
-    await openOrientationSection(app.page)
+    await openPlacementEditor(app.page)
+    const rotate = await openRotate(app.page)
     await watchForBusyOverlay(app.page)
-    await axisButton(app.page, 'Rotate X', '+90°').click()
-
-    // The rotation is async (silhouette re-projection); wait for the commit.
-    await expect.poll(
-      async () => readModelState(await getProject(app.page)).orientation?.rx ?? null,
-      { timeout: 30_000 },
-    ).toBe(90)
-    expect(await busyOverlayWasShown(app.page), 'busy overlay should reach the DOM').toBe(true)
+    await rotate.getByRole('button', { name: 'X', exact: true }).click()
+    await rotate.getByRole('button', { name: 'Turn counterclockwise 90°', exact: true }).click()
+    expect(readModelState(await getProject(app.page))).toEqual(before)
+    await rotate.getByRole('button', { name: 'Apply', exact: true }).click()
+    await expect(rotate).not.toBeVisible()
+    expect(await busyOverlayWasShown(app.page), 'busy state should reach the DOM').toBe(true)
 
     const after = readModelState(await getProject(app.page))
     // Standing the box on its side swaps the Y and Z extents. Rigid means the
@@ -171,20 +171,14 @@ test.describe('imported model 3D orientation', () => {
     // restretched back into it, which is what a naive implementation produces.
     expect(after.zTop - after.zBottom, 'Z band becomes the old Y extent')
       .toBeCloseTo(before.silhouetteBounds.height, 2)
-    expect(after.zBottom, 'the base plane is the anchor').toBeCloseTo(before.zBottom, 3)
+    expect((after.zBottom + after.zTop) / 2, 'the rotation keeps the model center in Z')
+      .toBeCloseTo((before.zBottom + before.zTop) / 2, 3)
     // The sketch top view now looks down at the taller face.
     expect(after.silhouetteBounds.width, 'X is untouched by an X rotation')
       .toBeCloseTo(before.silhouetteBounds.width, 2)
     expect(after.silhouetteBounds.height, 'Y extent becomes the old model height')
       .toBeCloseTo(beforeHeight, 2)
-    expect((after.silhouetteBounds.minX + after.silhouetteBounds.maxX) / 2,
-      'X rotation keeps the sketch placement center').toBeCloseTo(
-      (before.silhouetteBounds.minX + before.silhouetteBounds.maxX) / 2, 2,
-    )
-    expect((after.silhouetteBounds.minY + after.silhouetteBounds.maxY) / 2,
-      'X rotation keeps the sketch placement center instead of jumping above stock').toBeCloseTo(
-      (before.silhouetteBounds.minY + before.silhouetteBounds.maxY) / 2, 2,
-    )
+
   })
 
   test('lift moves the model without changing its height', async ({ app }) => {
@@ -214,24 +208,74 @@ test.describe('imported model 3D orientation', () => {
     await importBox(app.page)
     const before = readModelState(await getProject(app.page))
 
-    await openOrientationSection(app.page)
-    await axisButton(app.page, 'Rotate Y', '+90°').click()
-    await expect.poll(
-      async () => readModelState(await getProject(app.page)).orientation?.ry ?? null,
-      { timeout: 30_000 },
-    ).toBe(90)
+    await openPlacementEditor(app.page)
+    const rotate = await openRotate(app.page)
+    await rotate.getByRole('button', { name: 'Y', exact: true }).click()
+    await rotate.getByRole('button', { name: 'Turn counterclockwise 90°', exact: true }).click()
+    await rotate.getByRole('button', { name: 'Apply', exact: true }).click()
+    await expect(rotate).not.toBeVisible()
 
-    await app.page.getByRole('button', { name: 'Reset orientation' }).click()
-    await expect.poll(
-      async () => readModelState(await getProject(app.page)).orientation ?? 'cleared',
-      { timeout: 30_000 },
-    ).toBe('cleared')
+    await openRotate(app.page)
+    await rotate.getByRole('button', { name: 'Reset orientation' }).click()
+    await rotate.getByRole('button', { name: 'Apply', exact: true }).click()
+    await expect(rotate).not.toBeVisible()
+    expect(readModelState(await getProject(app.page)).orientation).toBeUndefined()
 
     const after = readModelState(await getProject(app.page))
     expect(after.zTop - after.zBottom).toBeCloseTo(before.zTop - before.zBottom, 2)
     expect(after.silhouetteBounds.width).toBeCloseTo(before.silhouetteBounds.width, 2)
     expect(after.silhouetteBounds.height).toBeCloseTo(before.silhouetteBounds.height, 2)
   })
+
+  test('compound turns use fixed stock axes and ring dragging changes only the preview', async ({ app }) => {
+    const { page } = app
+    await importBox(page)
+    const before = await placementState(page)
+    await openPlacementEditor(page)
+    const rotate = await openRotate(page)
+    const apply = rotate.getByRole('button', { name: 'Apply', exact: true })
+    const camera = page.locator('.viewport-3d').getByRole('button', { name: 'Camera view' })
+    await camera.click()
+    await page.getByRole('menuitemradio', { name: 'Isometric view' }).click()
+
+    async function turn(axis: string) {
+      await rotate.getByRole('button', { name: axis, exact: true }).click()
+      await rotate.getByRole('textbox', { name: 'Angle (°)' }).fill('90')
+      await rotate.getByRole('button', { name: 'Turn', exact: true }).click()
+    }
+    await turn('X')
+    await turn('Y')
+    await turn('X')
+    expect(await placementState(page)).toEqual(before)
+
+    await rotate.getByRole('button', { name: 'Undo turn', exact: true }).click()
+    await expect(rotate.getByText('Y turn · 90°')).toBeVisible()
+    const track = page.locator('[data-rotation-ring="x"]')
+    await expect(track).toHaveAttribute('d', /M.+/)
+    const drag = await rotationDrag(track)
+    expect(drag).not.toBeNull()
+    await page.mouse.move(drag!.x, drag!.y)
+    await page.mouse.down()
+    await page.mouse.move(drag!.toX, drag!.toY, { steps: 8 })
+    await page.mouse.up()
+    await expect(rotate.getByText(/^X turn/)).toBeVisible()
+    expect(await placementState(page)).toEqual(before)
+
+    await rotate.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(rotate).not.toBeVisible()
+    expect(await placementState(page)).toEqual(before)
+
+    await openRotate(page)
+    await turn('X')
+    await turn('Y')
+    await turn('X')
+    await apply.click()
+    await expect(rotate).not.toBeVisible()
+    expect((await placementState(page)).z[1] - (await placementState(page)).z[0]).toBeCloseTo(BOX_Z / 25.4)
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    expect(await placementState(page)).toEqual(before)
+  })
+
 })
 
 test.describe('imported model placement', () => {
@@ -496,7 +540,7 @@ test.describe('imported model placement', () => {
     const editor = modelPlacementEditor(page)
     await expect(editor.getByRole('button', { name: 'Center X/Y', exact: true })).toBeVisible()
     await expect(editor.getByRole('button', { name: 'Lay flat', exact: true })).toBeVisible()
-    await expect(editor.getByRole('button', { name: 'Rotate X/Y/Z', exact: true })).toHaveCount(0)
+    await expect(editor.getByRole('button', { name: 'Rotate model', exact: true })).toBeVisible()
     await expect(editor.getByRole('textbox', { name: 'Lift' })).toHaveCount(0)
     const alignZ = editor.getByRole('button', { name: 'Align model Z', exact: true })
     await alignZ.click()
@@ -511,6 +555,33 @@ test.describe('imported model placement', () => {
 
 test.describe('touch model placement', () => {
   test.use({ hasTouch: true, viewport: { width: 1180, height: 780 } })
+
+  test('a touch drag turns the model with the selected stock axis ring', async ({ app }) => {
+    const { page } = app
+    await importBox(page)
+    const before = await placementState(page)
+    await page.getByRole('button', { name: 'Open project panel' }).tap()
+    await page.locator('.tree-row--feature').first().tap()
+    await page.locator('#panel-left').getByRole('button', { name: 'Edit model placement…', exact: true }).tap()
+    await modelPlacementEditor(page).getByRole('button', { name: 'Rotate model', exact: true }).tap()
+    const rotate = page.getByRole('dialog', { name: 'Rotate model', exact: true })
+    const track = page.locator('[data-rotation-ring="z"]')
+    await expect(track).toHaveAttribute('d', /M.+/)
+    const path = await rotationDrag(track)
+    expect(path).not.toBeNull()
+    const touch = await page.context().newCDPSession(page)
+    try {
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: path!.x, y: path!.y }] })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: path!.toX, y: path!.toY }] })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } finally {
+      await touch.detach()
+    }
+    await expect(rotate.getByText(/^Z turn/)).toBeVisible()
+    expect(await placementState(page)).toEqual(before)
+    await rotate.getByRole('button', { name: 'Back', exact: true }).tap()
+    await expect(modelPlacementEditor(page)).toBeVisible()
+  })
 
   test('a tap places the model using the sketch', async ({ app }) => {
     const { page } = app

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Box3, Quaternion, Vector3 } from 'three'
+import { Box3, Euler, MathUtils, Quaternion, Vector3 } from 'three'
 import { loadSTLTransformedGeometry } from '../../engine/csg'
 import { computeMeshBounds, type ImportedTriangleMesh } from '../../engine/importedMesh'
 import {
@@ -26,6 +26,8 @@ import { activeSetup } from './activeFace'
 import { modelPlacementFeatures, modelPlacementOverhang } from './modelPlacement'
 import { modelRestingNormal } from './modelRestingPlane'
 
+export const ROTATION_AXES = ['x', 'y', 'z'] as const
+export type RotationAxis = typeof ROTATION_AXES[number]
 export type ModelAxisTarget = '+X' | '−X' | '+Y' | '−Y'
 type Model = NonNullable<ReturnType<typeof modelPlacementFeatures>>[number]
 type LoadedMesh = NonNullable<ReturnType<typeof loadSTLTransformedGeometry>>
@@ -34,6 +36,7 @@ export interface ModelPoseMeshes {
   bodies: ReadonlyMap<string, ImportedTriangleMesh>
   /** Retain each body's local +Z when storing its new pose. */
   directions: ReadonlyMap<string, Vector3>
+  orientations?: ReadonlyMap<string, Quaternion>
   zOverhang: boolean
   changed: boolean
 }
@@ -93,24 +96,81 @@ export function alignModelZMeshes(
   if (!models || !marker) return null
   const frame = setupFrame(activeSetup(project).orientation, project.stock)
   const rotation = new Quaternion().setFromUnitVectors(inSetupDirection(marker.direction, frame), STOCK_AXES[target])
-  const bounds = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity }
+  const bounds = modelPoseBounds(project, models)
+  if (!bounds) return null
+  const center = canonicalToSetupPoint(bounds.getCenter(new Vector3()), frame)
+  return poseModels(project, models, frame, rotation, new Vector3(center.x, center.y, center.z), false)
+}
+
+/** Coordinate model used by the viewport, the drag rings and the committed pose. */
+export function modelRotationFrame(project: Project, ids: readonly string[]) {
+  const models = modelPlacementFeatures(project, ids)
+  if (!models || models.some((model) => model.locked)) return null
+  const bounds = modelPoseBounds(project, models)
+  if (!bounds) return null
+  const frame = setupFrame(activeSetup(project).orientation, project.stock)
+  const toScene = (vector: Vector3) => new Vector3(vector.x, vector.z, vector.y)
+  return {
+    center: toScene(bounds.getCenter(new Vector3())),
+    radius: bounds.getSize(new Vector3()).length() * 0.58,
+    axes: {
+      x: toScene(inSetupDirection(new Vector3(1, 0, 0), frame)),
+      y: toScene(inSetupDirection(new Vector3(0, -1, 0), frame)),
+      z: toScene(inSetupDirection(new Vector3(0, 0, 1), frame)),
+    },
+  }
+}
+
+export function modelRotationPose(project: Project, ids: readonly string[], sceneRotation: Quaternion): ModelPoseMeshes | null {
+  const models = modelPlacementFeatures(project, ids)
+  if (!models) return null
+  const bounds = modelPoseBounds(project, models)
+  if (!bounds) return null
+  const frame = setupFrame(activeSetup(project).orientation, project.stock)
+  const center = canonicalToSetupPoint(bounds.getCenter(new Vector3()), frame)
+  const worldAxis = inSetupDirection(swapRotationCoordinates(sceneRotation).axis, frame)
+  const rotation = new Quaternion(worldAxis.x, worldAxis.y, worldAxis.z, sceneRotation.w)
+  return poseModels(project, models, frame, rotation, new Vector3(center.x, center.y, center.z), false, true)
+}
+
+export function modelRotationToReference(project: Project, id: string): Quaternion | null {
+  const model = modelPlacementFeatures(project, [id])?.[0]
+  if (!model) return null
+  const planar = modelPlanarOrientation(model)
+  const delta = planar.clone().multiply(modelStoredOrientation(model).invert()).multiply(planar.invert())
+  if (Math.hypot(delta.x, delta.y, delta.z) <= 1e-7) return null
+  const { axis, w } = swapRotationCoordinates(delta)
+  return new Quaternion(axis.x, axis.y, axis.z, w)
+}
+
+// Swapping viewport Y and Z reflects coordinates, so a quaternion's vector
+// part also changes sign. The mapping is its own inverse.
+function swapRotationCoordinates(rotation: Quaternion) {
+  return { axis: new Vector3(-rotation.x, -rotation.z, -rotation.y), w: rotation.w }
+}
+
+function modelPoseBounds(project: Project, models: readonly Model[]) {
+  const bounds = new Box3()
   for (const model of models) {
     const mesh = loadSTLTransformedGeometry(model, project)
     if (!mesh?.positions.length) return null
     const box = computeMeshBounds(mesh.positions)
-    bounds.minX = Math.min(bounds.minX, box.minX)
-    bounds.minY = Math.min(bounds.minY, box.minY)
-    bounds.minZ = Math.min(bounds.minZ, box.minZ)
-    bounds.maxX = Math.max(bounds.maxX, box.maxX)
-    bounds.maxY = Math.max(bounds.maxY, box.maxY)
-    bounds.maxZ = Math.max(bounds.maxZ, box.maxZ)
+    bounds.expandByPoint(new Vector3(box.minX, box.minY, box.minZ))
+    bounds.expandByPoint(new Vector3(box.maxX, box.maxY, box.maxZ))
   }
-  const center = canonicalToSetupPoint({
-    x: (bounds.minX + bounds.maxX) / 2,
-    y: (bounds.minY + bounds.maxY) / 2,
-    z: (bounds.minZ + bounds.maxZ) / 2,
-  }, frame)
-  return poseModels(project, models, frame, rotation, new Vector3(center.x, center.y, center.z), false)
+  return bounds.isEmpty() ? null : bounds
+}
+
+function modelStoredOrientation(model: Model): Quaternion {
+  const { rx, ry, rz } = model.stl?.orientation ?? IDENTITY_MODEL_ORIENTATION
+  return new Quaternion().setFromEuler(new Euler(
+    MathUtils.degToRad(rx), MathUtils.degToRad(ry), MathUtils.degToRad(rz), 'ZYX',
+  ))
+}
+
+function modelPlanarOrientation(model: Model): Quaternion {
+  const { a, b } = importedModelInstanceTransform(model)
+  return new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.atan2(b, a))
 }
 
 export function layFlatModelPlacement(project: Project, ids: readonly string[]):
@@ -169,12 +229,16 @@ export function layFlatModelPlacement(project: Project, ids: readonly string[]):
 
 function poseModels(
   project: Project, models: readonly Model[], frame: SetupFrame, rotation: Quaternion, pivot: Vector3, seat: boolean,
+  captureOrientation = false,
 ): ModelPoseMeshes | null {
   if (models.some((model) => model.locked)) return null
   const vertex = new Vector3()
   const bounds = new Box3()
   const drafts = new Map<string, { positions: Float64Array; index: Uint32Array }>()
   const directions = new Map<string, Vector3>()
+  const orientations = captureOrientation ? new Map<string, Quaternion>() : undefined
+  const canonicalAxis = inSetupDirection(new Vector3(rotation.x, rotation.y, rotation.z), frame)
+  const canonicalRotation = new Quaternion(canonicalAxis.x, canonicalAxis.y, canonicalAxis.z, rotation.w)
   for (const model of models) {
     const mesh = loadSTLTransformedGeometry(model, project)
     if (!mesh?.positions.length) return null
@@ -194,6 +258,9 @@ function poseModels(
     const index = new Uint32Array(mesh.index)
     const { a, b, c, d } = importedModelInstanceTransform(model)
     const mirrored = a * d - b * c < 0
+    if (orientations && !mirrored && !isModelTurnedOver(model.stl)) {
+      orientations.set(model.id, canonicalRotation.clone().multiply(modelPlanarOrientation(model)).multiply(modelStoredOrientation(model)))
+    }
     if (mirrored !== isModelTurnedOver(model.stl)) {
       for (let i = 0; i < index.length; i += 3) {
         const previous = index[i + 1]
@@ -226,6 +293,7 @@ function poseModels(
   return {
     bodies,
     directions,
+    orientations,
     zOverhang: min.z - base < -1e-6 || max.z - base > project.stock.thickness + 1e-6,
     changed: Math.abs(base) > 1e-6 || Math.hypot(rotation.x, rotation.y, rotation.z) > 1e-7,
   }

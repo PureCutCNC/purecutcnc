@@ -29,8 +29,8 @@ import { switchWorkspaceFace } from '../store/workspaceFace'
 import { defaultTool } from '../types/project'
 import { canonicalToSetupPoint, setupFrame } from './setupOrientation'
 import { computeOperationToolpath } from './toolpaths/generateOperation'
-import { prepareModelAxisAlignment, prepareModelLayFlat } from '../components/project/prepareModelLayFlat'
-import { alignModelZMeshes, layFlatModelPlacement, modelZAxisMarker } from '../store/helpers/modelLayFlat'
+import { prepareModelAxisAlignment, prepareModelLayFlat, prepareModelRotation } from '../components/project/prepareModelLayFlat'
+import { alignModelZMeshes, layFlatModelPlacement, modelRotationFrame, modelRotationToReference, modelZAxisMarker } from '../store/helpers/modelLayFlat'
 import { footprintCenter, modelPlacementBounds, modelPlacementFeatures, modelPlacementOverhang, stockAxisTarget } from '../store/helpers/modelPlacement'
 import { moveDelta, rotateDelta } from '../store/helpers/instanceTransforms'
 import { useProjectStore } from '../store/projectStore'
@@ -733,3 +733,57 @@ async function checkModelAxisAlignment() {
 
 checkCenterZ()
 await checkModelAxisAlignment()
+
+async function checkStockAxisTurns() {
+  for (const side of ['top', 'bottom'] as const) {
+    const project = makeProject(undefined, 2, 5)
+    project.features[0].authoringFace = side
+    project.stock.thickness = 12
+    project.features.push({ ...project.features[0], id: 'linked', transform: moveDelta(7, 4) })
+    useProjectStore.getState().loadProject(project)
+    assert(switchWorkspaceFace(side), 'stock-axis setup selected')
+    const source = useProjectStore.getState().project
+    const ids = ['model']
+    const frame = modelRotationFrame(source, ids)
+    assert(frame, 'stock-axis rings have a valid frame')
+    const { axes, center } = frame
+    const setup = setupFrame(activeSetup(source).orientation, source.stock)
+    const pivot = canonicalToSetupPoint({ x: center.x, y: center.z, z: center.y }, setup)
+    const rotation = new THREE.Quaternion()
+    for (const axis of ['x', 'y', 'x'] as const) {
+      rotation.premultiply(new THREE.Quaternion().setFromAxisAngle(axes[axis], Math.PI / 2))
+    }
+    const { positions } = placedGeometry(source, 'model')
+    const signal = new AbortController().signal
+    const posed = await prepareModelRotation(source, ids, rotation, signal)
+    assert(posed?.needsIndependentCopies, 'a shared definition requires confirmation before turning one instance')
+    assert(!useProjectStore.getState().applyModelLayFlat(source, posed, false), 'unconfirmed rotation cannot commit')
+    assert(useProjectStore.getState().applyModelLayFlat(source, posed, true), 'compound rotation commits')
+    const committed = useProjectStore.getState().project
+    assert(committed.features[1].definitionId === source.features[1].definitionId, 'a linked copy keeps its original definition')
+    const reloaded = JSON.parse(JSON.stringify(committed)) as Project
+    const after = placedGeometry(reloaded, 'model').positions
+    for (let index = 0; index < positions.length; index += 3) {
+      const start = canonicalToSetupPoint({ x: positions[index], y: positions[index + 1], z: positions[index + 2] }, setup)
+      const finish = canonicalToSetupPoint({ x: after[index], y: after[index + 1], z: after[index + 2] }, setup)
+      // A fixed-stock X/Y/X permutation swaps and negates the relative X and
+      // Y and reverses Z. Reusing local axes for the last turn does not.
+      assertApprox(finish.x - pivot.x, pivot.y - start.y, 'stock X/Y/X maps -Y to X')
+      assertApprox(finish.y - pivot.y, pivot.x - start.x, 'stock X/Y/X maps -X to Y')
+      assertApprox(finish.z - pivot.z, pivot.z - start.z, 'stock X/Y/X reverses Z')
+    }
+    const reset = modelRotationToReference(committed, 'model')
+    assert(reset, 'compound roll retains a reset to the import orientation')
+    const restored = await prepareModelRotation(committed, ids, reset, signal)
+    assert(restored, 'reset builds a valid pose')
+    const restoredVertices = placedGeometry(restored.project, 'model').positions
+    assert(restoredVertices.every((n, i) => Math.abs(n - positions[i]) < 1e-5), 'reset recovers the full original box orientation')
+
+    assert(useProjectStore.getState().history.past.length === 1, 'compound turns form one undo step')
+    useProjectStore.getState().undo()
+    assert(placedGeometry(useProjectStore.getState().project, 'model').positions.every((n, i) => n === positions[i]),
+      'one undo restores the original pose and position')
+  }
+}
+
+await checkStockAxisTurns()

@@ -19,7 +19,7 @@ import { computeMeshBounds, orientImportedMesh, serializeImportedMesh, type Impo
 import { normalizeModelOrientation } from '../../engine/importedModelTransform'
 import { gcOrphanedDefinitions } from '../../store/helpers/featureDefinitions'
 import {
-  alignModelZMeshes, layFlatModelPlacement, type ModelAxisTarget, type ModelLayFlatDraft, type ModelPoseMeshes,
+  alignModelZMeshes, layFlatModelPlacement, modelRotationPose, type ModelAxisTarget, type ModelLayFlatDraft, type ModelPoseMeshes,
 } from '../../store/helpers/modelLayFlat'
 import { modelPlacementFeatures, modelPlacementOverhang } from '../../store/helpers/modelPlacement'
 import { pruneUnusedModelAssets } from '../../store/helpers/modelAssets'
@@ -40,9 +40,16 @@ export async function prepareModelAxisAlignment(
   return prepareModelPose(source, ids, alignModelZMeshes(source, ids, referenceId, target), signal)
 }
 
-function storePosedMesh(mesh: ImportedTriangleMesh, direction: Vector3 | undefined) {
-  if (!direction) return { asset: mesh, oriented: mesh, orientation: undefined, transform: IDENTITY_MATRIX }
-  const rotation = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), direction)
+export async function prepareModelRotation(
+  source: Project, ids: readonly string[], sceneRotation: Quaternion, signal: AbortSignal,
+): Promise<ModelLayFlatDraft | null> {
+  return prepareModelPose(source, ids, modelRotationPose(source, ids, sceneRotation), signal)
+}
+
+function storePosedMesh(mesh: ImportedTriangleMesh, direction: Vector3 | undefined, orientationBasis: Quaternion | undefined) {
+  const rotation = orientationBasis?.clone()
+    ?? (direction && new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), direction))
+  if (!rotation) return { asset: mesh, oriented: mesh, orientation: undefined, transform: IDENTITY_MATRIX }
   const angles = new Euler().setFromQuaternion(rotation, 'ZYX')
   const orientation = normalizeModelOrientation({
     rx: MathUtils.radToDeg(angles.x),
@@ -94,7 +101,7 @@ async function prepareModelPose(
     const mesh = geometry.bodies.get(row.id)
     if (!mesh) continue
     const definition = featureDefinitions[row.definitionId]
-    const stored = storePosedMesh(mesh, geometry.directions.get(row.id))
+    const stored = storePosedMesh(mesh, geometry.directions.get(row.id), geometry.orientations?.get(row.id))
     const height = mesh.bounds.maxZ - mesh.bounds.minZ
     const artifacts = await deriveImportedModelArtifacts(stored.oriented, {
       silhouetteZSteps: recommendedSilhouetteZSteps(height, source.meta.units),
