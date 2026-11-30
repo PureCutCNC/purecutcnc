@@ -219,7 +219,7 @@ test.describe('imported model placement', () => {
     await importBox(page)
     const row = page.locator('.tree-row--feature').first()
     await row.click({ button: 'right' })
-    await page.locator('.feature-context-menu').getByRole('button', { name: 'Center in stock' }).click()
+    await page.locator('.feature-context-menu').getByRole('button', { name: 'Center X/Y' }).click()
     const centered = await placementState(page)
     expect(centered.center.x).toBeCloseTo(centered.stock.center.x)
     expect(centered.center.y).toBeCloseTo(centered.stock.center.y)
@@ -264,6 +264,32 @@ test.describe('imported model placement', () => {
     expect(rotated.z).toEqual(centered.z)
   })
 
+  test('centers the height separately and aligns model Z in the 3D view', async ({ app }) => {
+    const { page } = app
+    await importBox(page)
+    const properties = page.locator('.properties-panel')
+    await expect(properties.getByRole('button', { name: 'Center Z', exact: true })).toBeVisible()
+    const before = await placementState(page)
+    await properties.getByRole('button', { name: 'Center Z', exact: true }).click()
+    const centered = await placementState(page)
+    expect(centered.matrix).toEqual(before.matrix)
+    expect((centered.z[0] + centered.z[1]) / 2).toBeCloseTo(centered.stock.thickness / 2)
+    expect(centered.z[1] - centered.z[0]).toBeCloseTo(before.z[1] - before.z[0])
+    await expect(page.getByRole('status').filter({ hasText: 'Model is taller than the stock.' })).toBeVisible()
+
+    await properties.getByRole('button', { name: 'Align model Z', exact: true }).click()
+    const align = page.getByRole('dialog', { name: 'Align model Z' })
+    await align.getByRole('button', { name: '+X', exact: true }).click()
+    await expect(align.getByRole('button', { name: 'Apply', exact: true })).toBeVisible()
+    expect((await placementState(page)).z).toEqual(centered.z)
+    await align.getByRole('button', { name: 'Apply', exact: true }).click()
+    await expect(align).not.toBeVisible()
+    const aligned = await placementState(page)
+    expect(aligned.z[1] - aligned.z[0]).toBeCloseTo(BOX_X / 25.4)
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    expect((await placementState(page)).z).toEqual(centered.z)
+  })
+
   test('previews seating and asks before making a linked model independent', async ({ app }) => {
     const { page } = app
     await importBox(page)
@@ -279,7 +305,7 @@ test.describe('imported model placement', () => {
     }, seed)
 
     await openOrientationSection(page)
-    await page.locator('.properties-panel').getByRole('button', { name: 'Center in stock' }).click()
+    await page.locator('.properties-panel').getByRole('button', { name: 'Center X/Y' }).click()
     const liftField = page.locator('.properties-field').filter({ hasText: 'Lift' }).locator('input')
     await liftField.fill('0.2')
     await liftField.press('Enter')
@@ -327,7 +353,7 @@ test.describe('touch model placement', () => {
     await page.getByRole('button', { name: 'Open project panel' }).tap()
     await page.locator('.tree-row--feature').first().tap()
     const before = await placementState(page)
-    await page.getByRole('button', { name: 'Position model', exact: true }).tap()
+    await page.locator('#panel-left').getByRole('button', { name: 'Position model', exact: true }).tap()
     const position = page.getByRole('dialog', { name: 'Position model' })
     await expect(position).toBeVisible()
     const closeDrawer = page.getByRole('button', { name: 'Close project panel' })
@@ -341,7 +367,7 @@ test.describe('touch model placement', () => {
 
 async function placementState(page: Page) {
   const project = await getProject(page)
-  const stock = project.stock as { profile: { start: PlacementPoint; segments: Array<{ to: PlacementPoint }> } }
+  const stock = project.stock as { thickness: number; profile: { start: PlacementPoint; segments: Array<{ to: PlacementPoint }> } }
   const stockPoints = [stock.profile.start, ...stock.profile.segments.map((segment) => segment.to)]
   const left = Math.min(...stockPoints.map((point) => point.x))
   const bottom = Math.max(...stockPoints.map((point) => point.y))
@@ -354,7 +380,7 @@ async function placementState(page: Page) {
   const centerX = (minX + maxX) / 2
   const centerY = (minY + maxY) / 2
   return {
-    stock: { left, bottom, width, height, center: { x: left + width / 2, y: bottom - height / 2 } },
+    stock: { left, bottom, width, height, thickness: stock.thickness, center: { x: left + width / 2, y: bottom - height / 2 } },
     center: { x: matrix.a * centerX + matrix.c * centerY + matrix.e, y: matrix.b * centerX + matrix.d * centerY + matrix.f },
     matrix,
     z: [model.zBottom, model.zTop],

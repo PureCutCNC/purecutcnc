@@ -14,9 +14,13 @@
  * limitations under the License.
  */
 
-import { serializeImportedMesh } from '../../engine/importedMesh'
+import { Euler, MathUtils, Quaternion, Vector3 } from 'three'
+import { computeMeshBounds, orientImportedMesh, serializeImportedMesh, type ImportedTriangleMesh } from '../../engine/importedMesh'
+import { normalizeModelOrientation } from '../../engine/importedModelTransform'
 import { gcOrphanedDefinitions } from '../../store/helpers/featureDefinitions'
-import { layFlatModelMeshes, type ModelLayFlatDraft, type ModelPlane } from '../../store/helpers/modelLayFlat'
+import {
+  alignModelZMeshes, layFlatModelMeshes, type ModelAxisTarget, type ModelLayFlatDraft, type ModelPlane, type ModelPoseMeshes,
+} from '../../store/helpers/modelLayFlat'
 import { modelPlacementFeatures, modelPlacementOverhang } from '../../store/helpers/modelPlacement'
 import { pruneUnusedModelAssets } from '../../store/helpers/modelAssets'
 import { IDENTITY_MATRIX, type Project } from '../../types/project'
@@ -25,10 +29,51 @@ import { deriveImportedModelArtifacts, recommendedSilhouetteZSteps } from './imp
 export async function prepareModelLayFlat(
   source: Project, ids: readonly string[], plane: ModelPlane, signal: AbortSignal,
 ): Promise<ModelLayFlatDraft | null> {
-  const geometry = layFlatModelMeshes(source, ids, plane)
+  return prepareModelPose(source, ids, layFlatModelMeshes(source, ids, plane), signal)
+}
+
+export async function prepareModelAxisAlignment(
+  source: Project, ids: readonly string[], referenceId: string, target: ModelAxisTarget, signal: AbortSignal,
+): Promise<ModelLayFlatDraft | null> {
+  return prepareModelPose(source, ids, alignModelZMeshes(source, ids, referenceId, target), signal)
+}
+
+function storePosedMesh(mesh: ImportedTriangleMesh, direction: Vector3 | undefined) {
+  if (!direction) return { asset: mesh, oriented: mesh, orientation: undefined, transform: IDENTITY_MATRIX }
+  const rotation = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), direction)
+  const angles = new Euler().setFromQuaternion(rotation, 'ZYX')
+  const orientation = normalizeModelOrientation({
+    rx: MathUtils.radToDeg(angles.x),
+    ry: MathUtils.radToDeg(angles.y),
+    rz: MathUtils.radToDeg(angles.z),
+  }) ?? undefined
+  if (!orientation) return { asset: mesh, oriented: mesh, orientation, transform: IDENTITY_MATRIX }
+
+  // Persist the aligned +Z as an ordinary model orientation. Store the mesh
+  // in that basis so subsequent alignment still sees the same local axis,
+  // even when the original instance was mirrored or had its Z height fitted.
+  rotation.invert()
+  const vertex = new Vector3()
+  const positions = new Float32Array(mesh.positions.length)
+  for (let i = 0; i < positions.length; i += 3) {
+    vertex.fromArray(mesh.positions, i).applyQuaternion(rotation).toArray(positions, i)
+  }
+  const asset = { positions, index: mesh.index, bounds: computeMeshBounds(positions) }
+  const oriented = orientImportedMesh(asset, orientation)
+  const transform = {
+    ...IDENTITY_MATRIX,
+    e: mesh.bounds.minX - oriented.bounds.minX,
+    f: mesh.bounds.minY - oriented.bounds.minY,
+  }
+  return { asset, oriented, orientation, transform }
+}
+
+async function prepareModelPose(
+  source: Project, ids: readonly string[], geometry: ModelPoseMeshes | null, signal: AbortSignal,
+): Promise<ModelLayFlatDraft | null> {
   const models = modelPlacementFeatures(source, ids)
   if (!geometry || !models) return null
-  const zOverhang = geometry.height > source.stock.thickness + 1e-6
+  const { zOverhang } = geometry
   if (!geometry.changed) {
     return { project: source, needsIndependentCopies: false, overhang: zOverhang || modelPlacementOverhang(source, models, IDENTITY_MATRIX) }
   }
@@ -47,8 +92,9 @@ export async function prepareModelLayFlat(
     const mesh = geometry.bodies.get(row.id)
     if (!mesh) continue
     const definition = featureDefinitions[row.definitionId]
+    const stored = storePosedMesh(mesh, geometry.directions?.get(row.id))
     const height = mesh.bounds.maxZ - mesh.bounds.minZ
-    const artifacts = await deriveImportedModelArtifacts(mesh, {
+    const artifacts = await deriveImportedModelArtifacts(stored.oriented, {
       silhouetteZSteps: recommendedSilhouetteZSteps(height, source.meta.units),
       onProgress: () => signal.throwIfAborted(),
     })
@@ -62,7 +108,7 @@ export async function prepareModelLayFlat(
     // The current-format asset stores the exact rigidly posed mesh, even when
     // the instance or its Z range previously scaled it. Its pose becomes the
     // reference for future edits to model orientation.
-    modelAssets[assetId] = serializeImportedMesh(mesh, definition.stl.format)
+    modelAssets[assetId] = serializeImportedMesh(stored.asset, definition.stl.format)
     featureDefinitions[definitionId] = {
       ...definition,
       id: definitionId,
@@ -72,6 +118,7 @@ export async function prepareModelLayFlat(
         meshAssetId: assetId,
         scale: 1,
         axisSwap: 'none',
+        orientation: stored.orientation,
         silhouettePaths: artifacts.silhouettePaths,
         topViewDataUrl: artifacts.topViewDataUrl,
       },
@@ -79,7 +126,7 @@ export async function prepareModelLayFlat(
     prepared.set(row.id, {
       ...row,
       definitionId,
-      transform: IDENTITY_MATRIX,
+      transform: stored.transform,
       z_top: mesh.bounds.maxZ,
       z_bottom: mesh.bounds.minZ,
     })

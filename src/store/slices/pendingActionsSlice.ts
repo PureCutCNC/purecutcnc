@@ -27,7 +27,7 @@ import { cannedShapeTransformRefusal } from '../helpers/cannedShapeActions'
 import { getStockBounds } from '../../types/project'
 import { cloneProject } from '../helpers/normalize'
 import {
-  footprintCenter, modelMoveDelta, modelPlacementBounds, modelPlacementFeatures,
+  centerModelInstancesZ, footprintCenter, modelMoveDelta, modelPlacementBounds, modelPlacementFeatures,
   modelPlacementOverhang, placeModelInstances,
 } from '../helpers/modelPlacement'
 
@@ -109,6 +109,21 @@ export function createPendingActionsSlice(
       const state = get()
       const features = modelPlacementFeatures(state.project, featureIds)
       if (!features || features.some((feature) => feature.locked)) return 'unavailable'
+      if (action === 'centerZ') {
+        const centered = centerModelInstancesZ(state.project, features)
+        if (!centered) return 'unavailable'
+        if (centered.project !== state.project) {
+          set({
+            project: centered.project,
+            history: {
+              past: [...state.history.past, cloneProject(state.project)].slice(-100),
+              future: [],
+              transactionStart: null,
+            },
+          })
+        }
+        return centered.overhang ? 'overhangZ' : 'fits'
+      }
       const bounds = modelPlacementBounds(state.project, features)
       if (!bounds) return 'unavailable'
 

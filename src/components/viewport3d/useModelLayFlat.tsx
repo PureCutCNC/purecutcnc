@@ -15,17 +15,24 @@
  */
 
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
-import { BufferGeometry, Points, PointsMaterial, Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera, type Scene } from 'three'
+import { ArrowHelper, BufferGeometry, Points, PointsMaterial, Raycaster, Vector2, Vector3, type Object3D, type PerspectiveCamera, type Scene } from 'three'
 import type { ModelLayFlatRequest } from '../../app/useModelPlacementCommands'
 import { useWindowEvent } from '../../hooks/useEventListener'
 import { useI18n } from '../../i18n/i18nContext'
-import type { ModelLayFlatDraft, ModelPlane } from '../../store/helpers/modelLayFlat'
+import { modelZAxisMarker, type ModelAxisTarget, type ModelLayFlatDraft, type ModelPlane } from '../../store/helpers/modelLayFlat'
 import { useProjectStore } from '../../store/projectStore'
 import { CanvasWorkflowAction } from '../canvas/CanvasWorkflowAction'
-import { prepareModelLayFlat } from '../project/prepareModelLayFlat'
+import { prepareModelAxisAlignment, prepareModelLayFlat } from '../project/prepareModelLayFlat'
 
 type PickedPoint = ModelPlane[number]
-type DraftState = { request: ModelLayFlatRequest; points: readonly PickedPoint[]; preview?: ModelLayFlatDraft; failure?: boolean }
+type DraftState = {
+  request: ModelLayFlatRequest
+  points: readonly PickedPoint[]
+  axis?: { referenceId: string; target?: ModelAxisTarget }
+  preview?: ModelLayFlatDraft
+  failure?: boolean
+}
+const TARGETS = ['+X', '−X', '+Y', '−Y'] as const
 const EMPTY_POINTS: readonly PickedPoint[] = []
 
 interface Inputs {
@@ -46,8 +53,12 @@ export function useModelLayFlat({ request, onClose, cameraRef, sceneRef, feature
   const live = request && draft?.request === request ? draft : null
   const points = live?.points ?? EMPTY_POINTS
   const preview = live?.preview
-  const preparing = points.length === 3 && !preview && !live?.failure
-  const picking = !!request && points.length < 3 && webglReady
+  const aligningZ = request?.mode === 'alignZ'
+  const referenceId = live?.axis?.referenceId ?? request?.ids[0]
+  const target = live?.axis?.target
+  const axisProject = aligningZ ? preview?.project ?? request?.source : undefined
+  const preparing = (points.length === 3 || !!target) && !preview && !live?.failure
+  const picking = request?.mode === 'layFlat' && points.length < 3 && webglReady
 
   useEffect(() => () => prepare.current?.abort(), [request])
 
@@ -66,6 +77,24 @@ export function useModelLayFlat({ request, onClose, cameraRef, sceneRef, feature
       material.dispose()
     }
   }, [markerColor, points, preview, sceneRef, webglReady])
+
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!scene || !axisProject || !referenceId || !webglReady) return
+    const marker = modelZAxisMarker(axisProject, referenceId)
+    if (!marker) return
+    const direction = new Vector3(marker.direction.x, marker.direction.z, marker.direction.y)
+    const origin = new Vector3(marker.origin.x, marker.origin.z, marker.origin.y)
+    const arrow = new ArrowHelper(direction, origin, marker.length, markerColor)
+    for (const material of [arrow.line.material, arrow.cone.material].flat()) material.depthTest = false
+    arrow.line.renderOrder = 10
+    arrow.cone.renderOrder = 10
+    scene.add(arrow)
+    return () => {
+      scene.remove(arrow)
+      arrow.dispose()
+    }
+  }, [axisProject, markerColor, referenceId, sceneRef, webglReady])
 
   function reset() {
     prepare.current?.abort()
@@ -95,17 +124,34 @@ export function useModelLayFlat({ request, onClose, cameraRef, sceneRef, feature
     }
 
     const plane: ModelPlane = [points[0], points[1], point]
+    await preparePreview({ request, points: plane }, (signal) =>
+      prepareModelLayFlat(request.source, request.ids, plane, signal))
+  }
+
+  async function preparePreview(nextState: DraftState, build: (signal: AbortSignal) => Promise<ModelLayFlatDraft | null>) {
+    prepare.current?.abort()
     const controller = new AbortController()
     prepare.current = controller
-    setDraft({ request, points: plane })
+    setDraft(nextState)
     // Let the preparing status paint before deriving the projected outlines.
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
     try {
       controller.signal.throwIfAborted()
-      const next = await prepareModelLayFlat(request.source, request.ids, plane, controller.signal)
-      if (!controller.signal.aborted) setDraft({ request, points: plane, preview: next ?? undefined, failure: !next })
+      const next = await build(controller.signal)
+      if (!controller.signal.aborted) setDraft({ ...nextState, preview: next ?? undefined, failure: !next })
     } catch {
-      if (!controller.signal.aborted) setDraft({ request, points: plane, failure: true })
+      if (!controller.signal.aborted) setDraft({ ...nextState, failure: true })
+    }
+  }
+
+  function chooseAxis(id: string, nextTarget?: ModelAxisTarget) {
+    if (!request) return
+    const nextState = { request, points: EMPTY_POINTS, axis: { referenceId: id, target: nextTarget } }
+    if (nextTarget) {
+      void preparePreview(nextState, (signal) =>
+        prepareModelAxisAlignment(request.source, request.ids, id, nextTarget, signal))
+    } else {
+      setDraft(nextState)
     }
   }
 
@@ -146,20 +192,46 @@ export function useModelLayFlat({ request, onClose, cameraRef, sceneRef, feature
     if (!request || !preview) return
     const ok = useProjectStore.getState().applyModelLayFlat(request.source, preview, preview.needsIndependentCopies)
     if (ok) close()
-    else setDraft({ request, points, failure: true })
+    else setDraft({ request, points, axis: live?.axis, failure: true })
   }
 
-  const title = t('featureTree.modelPlacement.layFlat')
+  const title = t(aligningZ ? 'featureTree.modelPlacement.alignZ' : 'featureTree.modelPlacement.layFlat')
   const panel = request ? (
     <div className="canvas-workflow-panel model-lay-flat-panel" role="dialog" aria-label={title} aria-modal={false}>
       <div className="canvas-workflow-panel__body">
         <strong>{title}</strong>
         <div className="canvas-workflow-panel__summary" role="status">
-          {live?.failure ? t('featureTree.modelPlacement.layFailed')
+          {live?.failure ? t(aligningZ ? 'featureTree.modelPlacement.alignZFailed' : 'featureTree.modelPlacement.layFailed')
             : preparing ? t('featureTree.modelPlacement.layPreparing')
-              : preview ? t('featureTree.modelPlacement.layPreview')
-                : t('featureTree.modelPlacement.layPick', { count: points.length })}
+              : aligningZ ? t('featureTree.modelPlacement.alignZGuide')
+                : preview ? t('featureTree.modelPlacement.layPreview')
+                  : t('featureTree.modelPlacement.layPick', { count: points.length })}
         </div>
+        {aligningZ && referenceId && (
+          <>
+            {request.ids.length > 1 && (
+              <label className="canvas-workflow-panel__field">
+                <span>{t('featureTree.modelPlacement.alignZReference')}</span>
+                <select value={referenceId} onChange={(event) => chooseAxis(event.target.value, target)}>
+                  {request.source.features.filter((feature) => request.ids.includes(feature.id)).map((feature) => (
+                    <option key={feature.id} value={feature.id}>{feature.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="canvas-workflow-panel__meta">
+              {TARGETS.map((axis) => (
+                <button
+                  className="tablet-cmd-btn"
+                  type="button"
+                  key={axis}
+                  aria-pressed={target === axis}
+                  onClick={() => chooseAxis(referenceId, axis)}
+                >{axis}</button>
+              ))}
+            </div>
+          </>
+        )}
         {preview?.overhang && <div className="properties-warning" role="status">{t('featureTree.modelPlacement.layOverhang')}</div>}
         {preview?.needsIndependentCopies && <div className="properties-warning">{t('featureTree.modelPlacement.layIndependent')}</div>}
         <div className="canvas-workflow-panel__actions">

@@ -16,6 +16,7 @@
 
 import ClipperLib from 'clipper-lib'
 import { loadSTLTransformedGeometry } from '../../engine/csg'
+import { computeMeshBounds } from '../../engine/importedMesh'
 import { flattenProfile, normalizeWinding, toClipperPath } from '../../engine/toolpaths/geometry'
 import type { Matrix2D, Point, Project } from '../../types/project'
 import { getStockBounds } from '../../types/project'
@@ -27,8 +28,8 @@ import { resolveFeatureInstances } from './resolveFeatures'
 import type { SnapSettings } from '../../sketch/snapping'
 import type { PendingMoveTool } from '../types'
 
-export type ModelPlacementAction = 'center' | 'position' | 'align' | 'layFlat'
-export type ModelPlacementResult = 'unavailable' | 'fits' | 'overhang'
+export type ModelPlacementAction = 'center' | 'centerZ' | 'position' | 'align' | 'alignZ' | 'layFlat'
+export type ModelPlacementResult = 'unavailable' | 'fits' | 'overhang' | 'overhangZ'
 export type StockAlignmentAxis = 'x' | 'y'
 type Bounds = ReturnType<typeof getStockBounds>
 
@@ -61,6 +62,40 @@ export function modelPlacementBounds(project: Project, features: NonNullable<Ret
     }
   }
   return Object.values(bounds).every(Number.isFinite) ? bounds : null
+}
+
+export function centerModelInstancesZ(
+  project: Project, features: NonNullable<ReturnType<typeof modelPlacementFeatures>>,
+): { project: Project; overhang: boolean } | null {
+  const spans = new Map<string, { minZ: number; maxZ: number }>()
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const feature of features) {
+    const mesh = loadSTLTransformedGeometry(feature, project)
+    if (!mesh?.positions.length) return null
+    const span = computeMeshBounds(mesh.positions)
+    spans.set(feature.id, span)
+    minZ = Math.min(minZ, span.minZ)
+    maxZ = Math.max(maxZ, span.maxZ)
+  }
+  const thickness = project.stock.thickness
+  if (![minZ, maxZ, thickness].every(Number.isFinite)) return null
+
+  const tolerance = 1e-7 * Math.max(1, Math.abs(minZ), Math.abs(maxZ), thickness)
+  const overhang = maxZ - minZ > thickness + tolerance
+  const delta = (thickness - minZ - maxZ) / 2
+  if (Math.abs(delta) <= tolerance) return { project, overhang }
+  return {
+    overhang,
+    project: {
+      ...project,
+      features: project.features.map((instance) => {
+        const span = spans.get(instance.id)
+        return span ? { ...instance, z_bottom: span.minZ + delta, z_top: span.maxZ + delta } : instance
+      }),
+      meta: { ...project.meta, modified: new Date().toISOString() },
+    },
+  }
 }
 
 export function footprintCenter(bounds: Bounds): Point {

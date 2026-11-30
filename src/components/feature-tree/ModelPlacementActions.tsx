@@ -25,7 +25,7 @@ interface Props {
   onAction: (ids: readonly string[], action: ModelPlacementAction) => void
 }
 
-const ACTIONS = ['center', 'position', 'align', 'layFlat'] as const
+const ACTIONS = ['center', 'centerZ', 'position', 'align', 'alignZ', 'layFlat'] as const
 
 export function ModelPlacementActions({ project, ids, menu, onAction }: Props) {
   const { t } = useI18n()

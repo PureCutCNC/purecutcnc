@@ -29,8 +29,8 @@ import { switchWorkspaceFace } from '../store/workspaceFace'
 import { defaultTool } from '../types/project'
 import { canonicalToSetupPoint, setupFrame } from './setupOrientation'
 import { computeOperationToolpath } from './toolpaths/generateOperation'
-import { prepareModelLayFlat } from '../components/project/prepareModelLayFlat'
-import { layFlatModelMeshes, type ModelPlane } from '../store/helpers/modelLayFlat'
+import { prepareModelAxisAlignment, prepareModelLayFlat } from '../components/project/prepareModelLayFlat'
+import { alignModelZMeshes, layFlatModelMeshes, modelZAxisMarker, type ModelPlane } from '../store/helpers/modelLayFlat'
 import { footprintCenter, modelPlacementBounds, modelPlacementFeatures, modelPlacementOverhang, stockAxisTarget } from '../store/helpers/modelPlacement'
 import { moveDelta, rotateDelta } from '../store/helpers/instanceTransforms'
 import { useProjectStore } from '../store/projectStore'
@@ -607,3 +607,71 @@ function checkPlacedToolpath() {
 
 checkBottomSeating()
 checkPlacedToolpath()
+
+function checkCenterZ() {
+  const input = placementFixture()
+  useProjectStore.getState().loadProject(input)
+  const before = useProjectStore.getState().project
+  const ids = ['model', 'second']
+  const original = ids.map((id) => computeMeshBounds(placedGeometry(before, id).positions))
+  assert(useProjectStore.getState().startModelPlacement(ids, 'centerZ') === 'fits', 'Z centered model fits')
+  const after = useProjectStore.getState().project
+  const spans = ids.map((id) => computeMeshBounds(placedGeometry(after, id).positions))
+  assertApprox((Math.min(...spans.map((b) => b.minZ)) + Math.max(...spans.map((b) => b.maxZ))) / 2,
+    after.stock.thickness / 2, 'combined height is centered')
+  assertApprox(spans[0].minZ - original[0].minZ, spans[1].minZ - original[1].minZ, 'bodies get one Z offset')
+  for (const [index, span] of spans.entries()) {
+    assert(after.features[index].transform === before.features[index].transform, 'Center Z preserves XY transform')
+    assertApprox(span.maxZ - span.minZ, original[index].maxZ - original[index].minZ, 'Center Z preserves body height')
+  }
+  useProjectStore.getState().startModelPlacement(ids, 'centerZ')
+  assert(useProjectStore.getState().history.past.length === 1, 'Center Z is one undo step and a second center is a no-op')
+  useProjectStore.getState().undo()
+  assertApprox(placedGeometry(useProjectStore.getState().project, ids[0]).positions[2],
+    placedGeometry(before, ids[0]).positions[2], 'undo returns the original model height')
+}
+
+async function checkModelAxisAlignment() {
+  for (const face of ['top', 'bottom'] as const) {
+    const fixture = placementFixture()
+    for (const feature of fixture.features) feature.authoringFace = face
+    useProjectStore.getState().loadProject(fixture)
+    assert(switchWorkspaceFace(face), 'active setup selected')
+    const before = useProjectStore.getState().project
+    const ids = ['model', 'second']
+    const reference = 'second'
+    const frame = setupFrame(activeSetup(before).orientation, before.stock)
+    for (const [target, expected] of [['+X', { x: 1, y: 0 }], ['−Y', { x: 0, y: 1 }]] as const) {
+      const geometry = alignModelZMeshes(before, ids, reference, target)
+      assert(geometry?.changed, 'tilted body rotates toward requested axis')
+      const result = await prepareModelAxisAlignment(before, ids, reference, target, new AbortController().signal)
+      assert(result?.needsIndependentCopies, 'linked bodies require confirmation')
+      const pose = result.project
+      const marker = modelZAxisMarker(pose, reference)
+      assert(marker, 'aligned local +Z remains available on the placed body')
+      const axis = canonicalToSetupPoint(marker.direction, frame)
+      const base = canonicalToSetupPoint({ x: 0, y: 0, z: 0 }, frame)
+      assertApprox(axis.x - base.x, expected.x, 'stock X direction')
+      assertApprox(axis.y - base.y, expected.y, 'signed stock Y direction')
+      assertApprox(axis.z - base.z, 0, 'model Z lies in the stock plane')
+      for (const id of ids) {
+        const after = placedGeometry(pose, id).positions
+        const wanted = geometry.bodies.get(id)?.positions
+        assert(wanted && after.length === wanted.length, 'real mesh and draft contain the same vertices')
+        assert(after.every((value, i) => Math.abs(value - wanted[i]) < 1e-5), 'saving the pose preserves the complete rigid group transform')
+      }
+      const repeat = alignModelZMeshes(pose, ids, reference, target)
+      assert(repeat && !repeat.changed, 'aligning to the same axis again is a no-op')
+      assert(pose.features[2].definitionId === before.features[2].definitionId, 'unselected linked model retains its definition')
+      useProjectStore.getState().loadProject(JSON.parse(JSON.stringify(pose)) as Project)
+      const reloaded = useProjectStore.getState().project
+      assert(switchWorkspaceFace(face), 'reopened setup selected')
+      const persistedMarker = modelZAxisMarker(useProjectStore.getState().project, reference)
+      assert(persistedMarker && persistedMarker.direction.distanceTo(marker.direction) < 1e-6, 'model Z persists on reload')
+      assert(reloaded.version === before.version, 'pose uses the current project format')
+    }
+  }
+}
+
+checkCenterZ()
+await checkModelAxisAlignment()

@@ -678,7 +678,7 @@ export interface ProjectStore {
   placePendingSlotAt: (p3: Point) => void
   placePendingNgonAt: (point: Point) => void
   startMoveFeature: (featureId: string) => void
-  startModelPlacement: (ids: readonly string[], action: Exclude<import('./helpers/modelPlacement').ModelPlacementAction, 'layFlat'>) => import('./helpers/modelPlacement').ModelPlacementResult
+  startModelPlacement: (ids: readonly string[], action: Exclude<import('./helpers/modelPlacement').ModelPlacementAction, 'layFlat' | 'alignZ'>) => import('./helpers/modelPlacement').ModelPlacementResult
   applyModelLayFlat: (source: Project, draft: import('./helpers/modelLayFlat').ModelLayFlatDraft, confirmIndependence: boolean) => boolean
   startCopyFeature: (featureId: string, copyMode?: 'reference' | 'independent') => void
   startResizeFeature: (featureId: string) => void

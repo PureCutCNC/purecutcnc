@@ -17,13 +17,14 @@
 import { useCallback, useState } from 'react'
 import { useI18n } from '../i18n/i18nContext'
 import { isFaceEditInProgress } from '../store/helpers/activeFace'
-import { modelPlacementFeatures, type ModelPlacementAction } from '../store/helpers/modelPlacement'
+import { modelPlacementFeatures, type ModelPlacementAction, type ModelPlacementResult } from '../store/helpers/modelPlacement'
 import { useProjectStore } from '../store/projectStore'
 import type { Project } from '../types/project'
 
 export interface ModelLayFlatRequest {
   source: Project
   ids: readonly string[]
+  mode: 'layFlat' | 'alignZ'
 }
 
 export function useModelPlacementCommands(
@@ -33,7 +34,7 @@ export function useModelPlacementCommands(
 ) {
   const { t } = useI18n()
   const [layFlat, setLayFlat] = useState<ModelLayFlatRequest | null>(null)
-  const [notice, setNotice] = useState<{ project: Project; result: 'unavailable' | 'overhang' } | null>(null)
+  const [notice, setNotice] = useState<{ project: Project; result: Exclude<ModelPlacementResult, 'fits'> } | null>(null)
 
   const cancelLayFlat = useCallback(() => setLayFlat(null), [])
 
@@ -41,20 +42,20 @@ export function useModelPlacementCommands(
     const state = useProjectStore.getState()
     setNotice(null)
     closeContextMenu()
-    if (action === 'layFlat') {
+    if (action === 'layFlat' || action === 'alignZ') {
       const models = modelPlacementFeatures(state.project, ids)
       if (!models?.some((model) => model.visible) || models.some((model) => model.locked) || isFaceEditInProgress(state)) {
         setNotice({ project: state.project, result: 'unavailable' })
         return
       }
-      setLayFlat({ source: state.project, ids: [...ids] })
+      setLayFlat({ source: state.project, ids: [...ids], mode: action })
       setCenterTab('preview3d')
       return
     }
 
     setLayFlat(null)
     const result = state.startModelPlacement(ids, action)
-    if (result !== 'unavailable') setCenterTab('sketch')
+    if (result !== 'unavailable' && action !== 'centerZ') setCenterTab('sketch')
     if (result !== 'fits') setNotice({ result, project: useProjectStore.getState().project })
   }
 
