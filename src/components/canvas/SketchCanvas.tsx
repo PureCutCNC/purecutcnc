@@ -197,6 +197,7 @@ const CANVAS_TEST_SEAMS = import.meta.env.DEV
 export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(function SketchCanvas(
   {
     isActive,
+    modelPlacementBack,
     onFeatureContextMenu,
     onTabContextMenu,
     onClampContextMenu,
@@ -3495,6 +3496,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
           project={project}
           from={pendingMove.fromPoint}
           panel={move.moveWorkflowPanel}
+          back={modelPlacementBack}
           overhang={modelMoveWarning?.session === pendingMove.session && modelMoveWarning.overhang}
           onCancel={move.cancelMoveFromPanel}
           onPreview={(point) => {
@@ -3620,6 +3622,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
           project={project}
           pending={pendingTransform}
           panel={transformExact.transformWorkflowPanel}
+          back={modelPlacementBack}
           onCancel={transformExact.cancelTransformFromPanel}
           onPreview={(point) => setPendingTransformPreviewPointRef({ point, session: pendingTransform.session })}
           onApply={(point) => {

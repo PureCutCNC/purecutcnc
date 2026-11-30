@@ -619,7 +619,7 @@ export function FeatureContextMenu({
               <MenuItemText reason={editSketchReason}>{t('featureTree.contextMenu.editSketch')}</MenuItemText>
             </button>
           )}
-          {onModelPlacement && <ModelPlacementActions project={project} ids={ids} menu onAction={onModelPlacement} />}
+          {onModelPlacement && <ModelPlacementActions project={project} ids={ids} onAction={onModelPlacement} />}
           {cannedExpandable ? (
             <button
               className={menuItemClass(otherFaceEditingReason)}

@@ -25,6 +25,19 @@ import type { featureTreeEn } from '../en/featureTree'
  */
 export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   // ── Tree section labels ──
+  'featureTree.modelPlacement.edit': '编辑模型放置…',
+  'featureTree.modelPlacement.title': '模型放置',
+  'featureTree.modelPlacement.back': '返回',
+  'featureTree.modelPlacement.positionHeading': '定位',
+  'featureTree.modelPlacement.orientHeading': '定向',
+  'featureTree.modelPlacement.rotate': '绕 X/Y/Z 旋转',
+  'featureTree.modelPlacement.rotateDescription': '设置角度、旋转 90° 或重置方向。',
+  'featureTree.modelPlacement.centerDescription': '在毛坯上居中模型轮廓。',
+  'featureTree.modelPlacement.centerZDescription': '在毛坯厚度方向上居中模型。',
+  'featureTree.modelPlacement.positionDescription': '用取点或输入 X/Y 坐标来放置模型轮廓。',
+  'featureTree.modelPlacement.alignDescription': '在草图中将参考线对齐到毛坯的 X 或 Y 轴。',
+  'featureTree.modelPlacement.alignZDescription': '在三维视图中将模型的 Z 轴指向毛坯的 X 或 Y 轴。',
+  'featureTree.modelPlacement.layFlatDescription': '自动将模型底面放到毛坯底部。',
   'featureTree.modelPlacement.layFlat': '放平',
   'featureTree.modelPlacement.layPreparing': '正在准备预览…',
   'featureTree.modelPlacement.layPreview': '检查放在毛坯底部的模型。',

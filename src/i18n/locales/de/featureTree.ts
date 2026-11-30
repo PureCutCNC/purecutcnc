@@ -19,6 +19,19 @@ import type { featureTreeEn } from '../en/featureTree'
 /** German feature-tree / properties / context-menu translations. */
 export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   // ── Tree section labels ──
+  'featureTree.modelPlacement.edit': 'Modellplatzierung bearbeiten…',
+  'featureTree.modelPlacement.title': 'Modellplatzierung',
+  'featureTree.modelPlacement.back': 'Zurück',
+  'featureTree.modelPlacement.positionHeading': 'Positionieren',
+  'featureTree.modelPlacement.orientHeading': 'Ausrichten',
+  'featureTree.modelPlacement.rotate': 'Um X/Y/Z drehen',
+  'featureTree.modelPlacement.rotateDescription': 'Winkel eingeben, um 90° drehen oder Ausrichtung zurücksetzen.',
+  'featureTree.modelPlacement.centerDescription': 'Die Modellkontur auf dem Rohmaterial zentrieren.',
+  'featureTree.modelPlacement.centerZDescription': 'Das Modell in der Dicke des Rohmaterials zentrieren.',
+  'featureTree.modelPlacement.positionDescription': 'Die Modellkontur per Punkt oder X/Y-Koordinaten platzieren.',
+  'featureTree.modelPlacement.alignDescription': 'Eine Referenzlinie in der Skizze nach X oder Y des Rohmaterials ausrichten.',
+  'featureTree.modelPlacement.alignZDescription': 'Die Z-Achse des Modells in 3D nach X oder Y des Rohmaterials ausrichten.',
+  'featureTree.modelPlacement.layFlatDescription': 'Die Modellunterseite automatisch auf den Boden des Rohmaterials setzen.',
   'featureTree.modelPlacement.layFlat': 'Flach ausrichten',
   'featureTree.modelPlacement.layPreparing': 'Vorschau wird vorbereitet…',
   'featureTree.modelPlacement.layPreview': 'Prüfe das Modell am Boden des Rohmaterials.',

@@ -21,20 +21,19 @@ import { modelPlacementFeatures, type ModelPlacementAction } from '../../store/h
 interface Props {
   project: Project
   ids: readonly string[]
-  menu?: boolean
   onAction: (ids: readonly string[], action: ModelPlacementAction) => void
 }
 
 const ACTIONS = ['center', 'centerZ', 'position', 'align', 'alignZ', 'layFlat'] as const
 
-export function ModelPlacementActions({ project, ids, menu, onAction }: Props) {
+export function ModelPlacementActions({ project, ids, onAction }: Props) {
   const { t } = useI18n()
   const models = modelPlacementFeatures(project, ids)
   if (!models) return null
   const locked = models.some((model) => model.locked)
   const buttons = ACTIONS.map((action) => (
     <button
-      className={menu ? 'feature-context-menu__item' : 'feat-btn'}
+      className="feature-context-menu__item"
       type="button"
       key={action}
       disabled={locked}
@@ -43,7 +42,5 @@ export function ModelPlacementActions({ project, ids, menu, onAction }: Props) {
       {t(`featureTree.modelPlacement.${action}`)}
     </button>
   ))
-  return menu
-    ? <><div className="feature-context-menu__separator" />{buttons}</>
-    : <div className="properties-actions">{buttons}</div>
+  return <><div className="feature-context-menu__separator" />{buttons}</>
 }

@@ -24,6 +24,19 @@
  */
 export const featureTreeEn = {
   // ── Tree section labels ──
+  'featureTree.modelPlacement.edit': 'Edit model placement…',
+  'featureTree.modelPlacement.title': 'Model placement',
+  'featureTree.modelPlacement.back': 'Back',
+  'featureTree.modelPlacement.positionHeading': 'Position',
+  'featureTree.modelPlacement.orientHeading': 'Orient',
+  'featureTree.modelPlacement.rotate': 'Rotate X/Y/Z',
+  'featureTree.modelPlacement.rotateDescription': 'Set angles, turn by 90°, or reset orientation.',
+  'featureTree.modelPlacement.centerDescription': 'Center the footprint on the stock.',
+  'featureTree.modelPlacement.centerZDescription': 'Center through the stock thickness.',
+  'featureTree.modelPlacement.positionDescription': 'Place the footprint by point or X/Y coordinates.',
+  'featureTree.modelPlacement.alignDescription': 'Straighten a reference line to stock X or Y in the sketch.',
+  'featureTree.modelPlacement.alignZDescription': 'Point the model’s Z axis along stock X or Y in 3D.',
+  'featureTree.modelPlacement.layFlatDescription': 'Automatically seat the underside on the stock bottom.',
   'featureTree.modelPlacement.layFlat': 'Lay flat',
   'featureTree.modelPlacement.layPreparing': 'Preparing the preview…',
   'featureTree.modelPlacement.layPreview': 'Review the model seated at the base of the stock.',

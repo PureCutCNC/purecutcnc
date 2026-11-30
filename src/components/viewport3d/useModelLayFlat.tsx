@@ -34,13 +34,14 @@ type DraftState = {
 interface Inputs {
   request: ModelLayFlatRequest | null
   onClose?: () => void
+  back?: boolean
   containerRef: RefObject<HTMLDivElement | null>
   sceneRef: RefObject<Scene | null>
   markerColor: number
   webglReady: boolean
 }
 
-export function useModelLayFlat({ request, onClose, containerRef, sceneRef, markerColor, webglReady }: Inputs) {
+export function useModelLayFlat({ request, onClose, back, containerRef, sceneRef, markerColor, webglReady }: Inputs) {
   const [draft, setDraft] = useState<DraftState | null>(null)
   const prepare = useRef<AbortController | null>(null)
   const live = request && draft?.request === request ? draft : null
@@ -125,6 +126,7 @@ export function useModelLayFlat({ request, onClose, containerRef, sceneRef, mark
       preview={preview}
       onChoose={chooseAxis}
       onClose={close}
+        back={back}
       onApply={apply}
     />
   ) : (
@@ -133,6 +135,7 @@ export function useModelLayFlat({ request, onClose, containerRef, sceneRef, mark
       failed={!!live?.failure}
       preview={preview}
       onClose={close}
+      back={back}
       onApply={apply}
     />
   ))

@@ -18,7 +18,7 @@ import { useEffect, useRef, type RefObject } from 'react'
 import { useWindowEvent } from '../../hooks/useEventListener'
 import { useI18n } from '../../i18n/i18nContext'
 import type { ModelAxisTarget, ModelLayFlatDraft } from '../../store/helpers/modelLayFlat'
-import { CanvasWorkflowCancel, CanvasWorkflowConfirm } from '../canvas/CanvasWorkflowAction'
+import { CanvasWorkflowBack, CanvasWorkflowCancel, CanvasWorkflowConfirm } from '../canvas/CanvasWorkflowAction'
 import { CanvasWorkflowPanel } from '../canvas/CanvasWorkflowPanel'
 import { useCanvasWorkflowPanel } from '../canvas/useCanvasWorkflowPanel'
 
@@ -34,11 +34,12 @@ interface Props {
   preview?: ModelLayFlatDraft
   onChoose: (id: string, target?: ModelAxisTarget) => void
   onClose: () => void
+  back?: boolean
   onApply: () => void
 }
 
 export function ModelAxisDialog({
-  containerRef, bodies, referenceId, target, preparing, failed, preview, onChoose, onClose, onApply,
+  containerRef, bodies, referenceId, target, preparing, failed, preview, onChoose, onClose, back, onApply,
 }: Props) {
   const { t } = useI18n()
   const initialControl = useRef<HTMLSelectElement | HTMLButtonElement | null>(null)
@@ -93,7 +94,9 @@ export function ModelAxisDialog({
             disabled={!preview}
             onClick={onApply}
           />
-          <CanvasWorkflowCancel label={t('canvas.common.cancel')} onClick={onClose} />
+          {back
+            ? <CanvasWorkflowBack label={t('featureTree.modelPlacement.back')} onClick={onClose} />
+            : <CanvasWorkflowCancel label={t('canvas.common.cancel')} onClick={onClose} />}
         </>
       )}
     >

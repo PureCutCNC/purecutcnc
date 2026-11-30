@@ -94,6 +94,7 @@ export interface Viewport3DHandle {
 
 interface Viewport3DProps {
   layFlatRequest?: ModelLayFlatRequest | null
+  modelPlacementBack?: boolean
   onLayFlatClose?: () => void
   toolpaths?: ToolpathResult[]
   /** False while another centre tab is showing. Gates the render loop only —
@@ -468,6 +469,7 @@ function buildToolpathOverlay(
 
 export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function Viewport3D({
   layFlatRequest = null,
+  modelPlacementBack,
   onLayFlatClose,
   toolpaths = [],
   isActive = true,
@@ -534,7 +536,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   const { project, selection, projectKey } = useProjectStore()
   const layFlat = useModelLayFlat({
     request: isActive && layFlatRequest?.source === project ? layFlatRequest : null,
-    onClose: onLayFlatClose, containerRef: mountRef, sceneRef,
+    onClose: onLayFlatClose, back: modelPlacementBack, containerRef: mountRef, sceneRef,
     markerColor: threePalette.meshFeatureSelected, webglReady: webglStatus === 'ok',
   })
   const sceneProject = layFlat.previewProject ?? project

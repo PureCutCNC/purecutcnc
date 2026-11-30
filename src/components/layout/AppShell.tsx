@@ -51,6 +51,8 @@ interface AppShellProps {
   propertiesPanel: ReactNode
   viewport3d: ReactNode
   workspaceDialogActive?: boolean
+  workspaceRef?: React.Ref<HTMLDivElement>
+  workspaceOverlay?: ReactNode
   simulationViewport: ReactNode
   camPanel?: ReactNode
   centerTab: 'sketch' | 'preview3d' | 'simulation'
@@ -104,6 +106,8 @@ export function AppShell({
   propertiesPanel,
   viewport3d,
   workspaceDialogActive = false,
+  workspaceRef,
+  workspaceOverlay,
   simulationViewport,
   camPanel,
   centerTab,
@@ -129,7 +133,7 @@ export function AppShell({
   const [rightDrawerRequested, setRightDrawerOpen] = useState(false)
   const [leftDrawerRequested, setLeftDrawerOpen] = useState(false)
   // Preserve the launcher's panel for focus return while letting the model
-  // dialog use the 3D workspace without a drawer or its scrim on top.
+  // dialog use the workspace without a drawer or its scrim on top.
   const rightDrawerOpen = rightDrawerRequested && !workspaceDialogActive
   const leftDrawerOpen = leftDrawerRequested && !workspaceDialogActive
   const [expandedPanel, setExpandedPanel] = useState<null | 'properties'>(null)
@@ -648,7 +652,8 @@ export function AppShell({
                 </button>
               </div>
             )}
-            <div className="centre-stage">
+            <div className="centre-stage" ref={workspaceRef}>
+              {workspaceOverlay}
               <div
                 id="workspace-panel-sketch"
                 className={`centre-view ${centerTab === 'sketch' ? 'centre-view--active' : ''}`}

@@ -18,6 +18,19 @@ import type { featureTreeEn } from '../en/featureTree'
 
 /** French feature-tree catalog. */
 export const featureTreeFr: Record<keyof typeof featureTreeEn, string> = {
+  'featureTree.modelPlacement.edit': 'Modifier le placement du modèle…',
+  'featureTree.modelPlacement.title': 'Placement du modèle',
+  'featureTree.modelPlacement.back': 'Retour',
+  'featureTree.modelPlacement.positionHeading': 'Positionner',
+  'featureTree.modelPlacement.orientHeading': 'Orienter',
+  'featureTree.modelPlacement.rotate': 'Tourner autour de X/Y/Z',
+  'featureTree.modelPlacement.rotateDescription': 'Réglez les angles, tournez de 90° ou réinitialisez l’orientation.',
+  'featureTree.modelPlacement.centerDescription': 'Centrez l’empreinte sur le brut.',
+  'featureTree.modelPlacement.centerZDescription': 'Centrez le modèle dans l’épaisseur du brut.',
+  'featureTree.modelPlacement.positionDescription': 'Placez l’empreinte par un point ou des coordonnées X/Y.',
+  'featureTree.modelPlacement.alignDescription': 'Alignez un trait de référence sur X ou Y du brut dans l’esquisse.',
+  'featureTree.modelPlacement.alignZDescription': 'Orientez l’axe Z du modèle selon X ou Y du brut en 3D.',
+  'featureTree.modelPlacement.layFlatDescription': 'Posez automatiquement la face inférieure au fond du brut.',
   'featureTree.modelPlacement.layFlat': 'Mettre à plat',
   'featureTree.modelPlacement.layPreparing': 'Préparation de l’aperçu…',
   'featureTree.modelPlacement.layPreview': 'Vérifiez le modèle posé au fond du brut.',

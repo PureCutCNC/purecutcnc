@@ -25,19 +25,20 @@ import {
 import type { PendingTransformTool } from '../../store/types'
 import { getStockBounds, type Point, type Project } from '../../types/project'
 import { formatLength, parseLengthInput } from '../../utils/units'
-import { CanvasWorkflowAction } from './CanvasWorkflowAction'
+import { CanvasWorkflowAction, CanvasWorkflowBack } from './CanvasWorkflowAction'
 import { CanvasWorkflowPanel } from './CanvasWorkflowPanel'
 import type { useCanvasWorkflowPanel } from './useCanvasWorkflowPanel'
 
 interface PanelProps {
   project: Project
   panel: ReturnType<typeof useCanvasWorkflowPanel>
+  back?: boolean
   onCancel: () => void
   onPreview: (point: Point) => void
   onApply: (point?: Point) => void
 }
 
-export function ModelPositionPanel({ project, from, panel, overhang, onCancel, onPreview, onApply }: PanelProps & {
+export function ModelPositionPanel({ project, from, panel, overhang, back, onCancel, onPreview, onApply }: PanelProps & {
   from: Point
   overhang: boolean
 }) {
@@ -84,7 +85,9 @@ export function ModelPositionPanel({ project, from, panel, overhang, onCancel, o
       className="canvas-workflow-panel--move"
       actions={<>
         <CanvasWorkflowAction label={t('featureTree.modelPlacement.apply')} variant="confirm" disabled={!canApply} onClick={() => onApply()} />
-        <CanvasWorkflowAction label={t('canvas.move.cancel')} variant="cancel" onClick={onCancel} />
+        {back
+          ? <CanvasWorkflowBack label={t('featureTree.modelPlacement.back')} onClick={onCancel} />
+          : <CanvasWorkflowAction label={t('canvas.move.cancel')} variant="cancel" onClick={onCancel} />}
       </>}
     >
       {overhang && <div className="properties-warning" role="status">{t('featureTree.modelPlacement.overhang')}</div>}
@@ -117,7 +120,7 @@ export function ModelPositionPanel({ project, from, panel, overhang, onCancel, o
   )
 }
 
-export function ModelAlignmentPanel({ project, pending, panel, onCancel, onPreview, onApply }: PanelProps & {
+export function ModelAlignmentPanel({ project, pending, panel, back, onCancel, onPreview, onApply }: PanelProps & {
   pending: PendingTransformTool
 }) {
   const { t } = useI18n()
@@ -152,7 +155,9 @@ export function ModelAlignmentPanel({ project, pending, panel, onCancel, onPrevi
       className="canvas-workflow-panel--transform"
       actions={<>
         <CanvasWorkflowAction label={t('featureTree.modelPlacement.apply')} variant="confirm" disabled={!target} onClick={() => target && onApply(target)} />
-        <CanvasWorkflowAction label={t('canvas.move.cancel')} variant="cancel" onClick={onCancel} />
+        {back
+          ? <CanvasWorkflowBack label={t('featureTree.modelPlacement.back')} onClick={onCancel} />
+          : <CanvasWorkflowAction label={t('canvas.move.cancel')} variant="cancel" onClick={onCancel} />}
       </>}
     >
       {overhang && <div className="properties-warning" role="status">{t('featureTree.modelPlacement.overhang')}</div>}

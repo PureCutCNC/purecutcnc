@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import { ModelPlacementEditor } from '../components/feature-tree/ModelPlacementEditor'
 import { useI18n } from '../i18n/i18nContext'
-import { isFaceEditInProgress } from '../store/helpers/activeFace'
+import { activeFace, isFaceEditInProgress } from '../store/helpers/activeFace'
 import { modelPlacementFeatures, type ModelPlacementAction, type ModelPlacementResult } from '../store/helpers/modelPlacement'
 import { useProjectStore } from '../store/projectStore'
 import type { Project } from '../types/project'
@@ -27,44 +28,141 @@ export interface ModelLayFlatRequest {
   mode: 'layFlat' | 'alignZ'
 }
 
+type EditorTool =
+  | { kind: 'position' | 'align'; session: number }
+  | { kind: '3d'; request: ModelLayFlatRequest }
+
+interface PlacementEditor {
+  ids: readonly string[]
+  orientationId?: string
+  projectKey: ReturnType<typeof useProjectStore.getState>['projectKey']
+  face: ReturnType<typeof activeFace>
+  launcher: HTMLButtonElement
+  tool?: EditorTool
+}
+
 export function useModelPlacementCommands(
   project: Project,
+  projectKey: ReturnType<typeof useProjectStore.getState>['projectKey'],
   setCenterTab: (tab: 'sketch' | 'preview3d') => void,
   closeContextMenu: () => void,
 ) {
   const { t } = useI18n()
+  const workspaceRef = useRef<HTMLDivElement>(null)
   const [layFlat, setLayFlat] = useState<ModelLayFlatRequest | null>(null)
+  const [editor, setEditor] = useState<PlacementEditor | null>(null)
   const [notice, setNotice] = useState<{ project: Project; result: Exclude<ModelPlacementResult, 'fits'> } | null>(null)
+  const moveSession = useProjectStore((state) => state.pendingMove?.session)
+  const alignSession = useProjectStore((state) => state.pendingTransform?.session)
+  const currentEditor = editor?.projectKey === projectKey && editor.face === activeFace(project)
+    && editor.ids.every((id) => project.features.some((row) => row.id === id))
+    ? editor : null
+  const request = layFlat?.source === project ? layFlat : null
+  const tool = currentEditor?.tool
+  const sketchToolActive = !!tool && (
+    (tool.kind === 'position' && tool.session === moveSession) || (tool.kind === 'align' && tool.session === alignSession)
+  )
+  const previewToolActive = tool?.kind === '3d' && tool.request === request
 
   const cancelLayFlat = useCallback(() => setLayFlat(null), [])
 
-  function run(ids: readonly string[], action: ModelPlacementAction) {
+  const onWorkspaceViewChange = useCallback((tab: 'sketch' | 'preview3d' | 'simulation') => {
+    if (tab !== 'preview3d') cancelLayFlat()
+    if (tab === 'sketch') return
+    const state = useProjectStore.getState()
+    if (tool?.kind === 'position' && state.pendingMove?.session === tool.session) state.cancelPendingMove()
+    if (tool?.kind === 'align' && state.pendingTransform?.session === tool.session) state.cancelPendingTransform()
+  }, [cancelLayFlat, tool])
+
+  function openEditor(ids: readonly string[], launcher: HTMLButtonElement, orientationId?: string) {
+    const state = useProjectStore.getState()
+    if (isFaceEditInProgress(state)) {
+      setNotice({ project: state.project, result: 'unavailable' })
+      return
+    }
+    cancelLayFlat()
+    setNotice(null)
+    setEditor({ ids, orientationId, launcher, projectKey, face: activeFace(project) })
+  }
+
+  function closeEditor() {
+    setEditor(null)
+    setNotice(null)
+    if (!currentEditor) return
+    const { launcher } = currentEditor
+    const target = launcher.dataset.modelPlacementTarget
+    requestAnimationFrame(() => {
+      // The expanded tablet Properties panel can remount its launcher.
+      const button = launcher.isConnected ? launcher : [...document.querySelectorAll<HTMLButtonElement>('[data-model-placement-target]')]
+        .find((candidate) => candidate.dataset.modelPlacementTarget === target && candidate.getClientRects().length > 0)
+      button?.focus({ preventScroll: true })
+    })
+  }
+
+  function run(ids: readonly string[], action: ModelPlacementAction, fromEditor = false) {
     const state = useProjectStore.getState()
     setNotice(null)
     closeContextMenu()
+    if (!fromEditor) setEditor(null)
     if (action === 'layFlat' || action === 'alignZ') {
       const models = modelPlacementFeatures(state.project, ids)
       if (!models?.some((model) => model.visible) || models.some((model) => model.locked) || isFaceEditInProgress(state)) {
         setNotice({ project: state.project, result: 'unavailable' })
         return
       }
-      setLayFlat({ source: state.project, ids: [...ids], mode: action })
+      const next: ModelLayFlatRequest = { source: state.project, ids: [...ids], mode: action }
+      setLayFlat(next)
+      if (fromEditor) setEditor((previous) => previous && { ...previous, tool: { kind: '3d', request: next } })
       setCenterTab('preview3d')
       return
     }
 
+    if (fromEditor && isFaceEditInProgress(state)) {
+      setNotice({ project: state.project, result: 'unavailable' })
+      return
+    }
     setLayFlat(null)
     const result = state.startModelPlacement(ids, action)
-    if (result !== 'unavailable' && action !== 'centerZ') setCenterTab('sketch')
-    if (result !== 'fits') setNotice({ result, project: useProjectStore.getState().project })
+    const updated = useProjectStore.getState()
+    if (result !== 'unavailable') {
+      if (action === 'position' || action === 'align') {
+        const session = action === 'position' ? updated.pendingMove?.session : updated.pendingTransform?.session
+        if (fromEditor && session !== undefined) {
+          setEditor((previous) => previous && { ...previous, tool: { kind: action, session } })
+        }
+        setCenterTab('sketch')
+      } else if (action === 'center' && !fromEditor) {
+        setCenterTab('sketch')
+      }
+    }
+    if (result !== 'fits') setNotice({ result, project: updated.project })
   }
+
+  const visibleNotice = notice?.project === project
+    ? <span className="properties-warning" role="status">{t(`featureTree.modelPlacement.${notice.result}`)}</span>
+    : null
+
+  const workspaceOverlay = currentEditor && (
+    <ModelPlacementEditor
+      project={project}
+      show={!sketchToolActive && !previewToolActive}
+      returnTo={tool?.kind === '3d' ? tool.request.mode : tool?.kind}
+      ids={currentEditor.ids}
+      orientationId={currentEditor.orientationId}
+      workspaceRef={workspaceRef}
+      notice={visibleNotice}
+      onSelect={(action) => run(currentEditor.ids, action, true)}
+      onClose={closeEditor}
+    />
+  )
 
   return {
     run,
-    request: layFlat?.source === project ? layFlat : null,
-    cancelLayFlat,
-    notice: notice?.project === project
-      ? <span className="properties-warning" role="status">{t(`featureTree.modelPlacement.${notice.result}`)}</span>
-      : null,
+    onWorkspaceViewChange,
+    openEditor,
+    sketchBack: sketchToolActive,
+    workspaceProps: { workspaceRef, workspaceOverlay, workspaceDialogActive: !!currentEditor || !!request },
+    previewProps: { layFlatRequest: request, onLayFlatClose: cancelLayFlat, modelPlacementBack: previewToolActive },
+    notice: currentEditor ? null : visibleNotice,
   }
 }

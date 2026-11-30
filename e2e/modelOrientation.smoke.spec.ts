@@ -88,14 +88,26 @@ function pitchedBox(degrees: number): string {
   })
 }
 
-async function openOrientationSection(page: Page): Promise<void> {
+function modelPlacementEditor(page: Page) {
+  return page.getByRole('dialog', { name: 'Model placement', exact: true })
+}
+
+async function openPlacementEditor(page: Page) {
   await page.locator('.tree-row--feature').first().click()
-  await expect(page.locator('.properties-panel')).toBeVisible()
-  const header = page.getByRole('button', { name: '3D orientation' })
-  await expect(header).toBeVisible()
-  if (await header.getAttribute('aria-expanded') !== 'true') {
-    await header.click()
-  }
+  const properties = page.locator('.properties-panel')
+  const launcher = properties.getByRole('button', { name: 'Edit model placement…', exact: true })
+  await expect(launcher).toHaveCount(1)
+  await expect(properties.getByRole('button', { name: 'Align model Z', exact: true })).toHaveCount(0)
+  await launcher.click()
+  const panel = modelPlacementEditor(page)
+  await expect(panel).toBeVisible()
+  return panel
+}
+
+async function openOrientationSection(page: Page): Promise<void> {
+  const panel = await openPlacementEditor(page)
+  await panel.getByRole('button', { name: 'Rotate X/Y/Z', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Rotate X/Y/Z', exact: true })).toBeVisible()
   await expect(page.locator('.properties-field').filter({ hasText: 'Rotate X' })).toBeVisible()
 }
 
@@ -178,7 +190,7 @@ test.describe('imported model 3D orientation', () => {
   test('lift moves the model without changing its height', async ({ app }) => {
     test.setTimeout(90_000)
     await importBox(app.page)
-    await openOrientationSection(app.page)
+    await openPlacementEditor(app.page)
 
     const before = readModelState(await getProject(app.page))
     const liftField = app.page.locator('.properties-field').filter({ hasText: 'Lift' }).locator('input')
@@ -233,8 +245,23 @@ test.describe('imported model placement', () => {
     expect(centered.center.x).toBeCloseTo(centered.stock.center.x)
     expect(centered.center.y).toBeCloseTo(centered.stock.center.y)
 
-    const properties = page.locator('.properties-panel')
-    await properties.getByRole('button', { name: 'Position model' }).click()
+    const editor = await openPlacementEditor(page)
+    const launchPosition = editor.getByRole('button', { name: 'Position model', exact: true })
+    await expect(launchPosition).toHaveAccessibleDescription('Place the footprint by point or X/Y coordinates.')
+    const initialPanel = await editor.boundingBox()
+    const grip = await editor.locator('.canvas-workflow-panel__grip').boundingBox()
+    expect(initialPanel).not.toBeNull()
+    expect(grip).not.toBeNull()
+    const dragX = grip!.x + grip!.width / 2
+    const dragY = grip!.y + grip!.height / 2
+    await page.mouse.move(dragX, dragY)
+    await page.mouse.down()
+    await page.mouse.move(dragX + 90, dragY + 30, { steps: 4 })
+    await page.mouse.up()
+    const movedPanel = await editor.boundingBox()
+    expect(movedPanel!.x).toBeGreaterThan(initialPanel!.x)
+    await launchPosition.click()
+    await expect(editor).not.toBeVisible()
     const position = page.getByRole('dialog', { name: 'Position model' })
     const x = position.getByRole('textbox', { name: /^X/ })
     const y = position.getByRole('textbox', { name: /^Y/ })
@@ -244,7 +271,9 @@ test.describe('imported model placement', () => {
     await expect(position).not.toBeVisible()
     expect((await placementState(page)).center).toEqual(centered.center)
 
-    await properties.getByRole('button', { name: 'Position model' }).click()
+    await expect(launchPosition).toBeFocused()
+    expect((await editor.boundingBox())?.x).toBeCloseTo(movedPanel!.x)
+    await launchPosition.click()
     const targetX = centered.stock.width * 0.3
     const targetY = centered.stock.height * 0.35
     await x.fill(targetX.toString())
@@ -254,7 +283,7 @@ test.describe('imported model placement', () => {
     await expect.poll(async () => (await placementState(page)).center.x).toBeCloseTo(centered.stock.left + targetX)
     await expect.poll(async () => (await placementState(page)).center.y).toBeCloseTo(centered.stock.bottom - targetY)
 
-    await properties.getByRole('button', { name: 'Align to stock axis' }).click()
+    await editor.getByRole('button', { name: 'Align to stock axis', exact: true }).click()
     const align = page.getByRole('dialog', { name: 'Align to stock axis' })
     const canvas = page.locator('canvas.sketch-canvas')
     const box = await canvas.boundingBox()
@@ -276,17 +305,19 @@ test.describe('imported model placement', () => {
   test('centers the height separately and aligns model Z in the 3D view', async ({ app }) => {
     const { page } = app
     await importBox(page)
-    const properties = page.locator('.properties-panel')
-    await expect(properties.getByRole('button', { name: 'Center Z', exact: true })).toBeVisible()
+    const editor = await openPlacementEditor(page)
+    await expect(editor.getByRole('heading', { name: 'Position', exact: true })).toBeVisible()
+    await expect(editor.getByRole('heading', { name: 'Orient', exact: true })).toBeVisible()
+    await expect(editor.getByRole('button', { name: 'Center Z', exact: true })).toHaveAccessibleDescription('Center through the stock thickness.')
     const before = await placementState(page)
-    await properties.getByRole('button', { name: 'Center Z', exact: true }).click()
+    await editor.getByRole('button', { name: 'Center Z', exact: true }).click()
     const centered = await placementState(page)
     expect(centered.matrix).toEqual(before.matrix)
     expect((centered.z[0] + centered.z[1]) / 2).toBeCloseTo(centered.stock.thickness / 2)
     expect(centered.z[1] - centered.z[0]).toBeCloseTo(before.z[1] - before.z[0])
     await expect(page.getByRole('status').filter({ hasText: 'Model is taller than the stock.' })).toBeVisible()
 
-    const openAxisDialog = properties.getByRole('button', { name: 'Align model Z', exact: true })
+    const openAxisDialog = editor.getByRole('button', { name: 'Align model Z', exact: true })
     await openAxisDialog.click()
     const align = page.getByRole('dialog', { name: 'Align model Z' })
     const actions = align.locator('.canvas-workflow-panel__actions')
@@ -294,7 +325,7 @@ test.describe('imported model placement', () => {
     const positiveX = align.getByRole('button', { name: '+X', exact: true })
     await expect(align).toHaveClass(/canvas-workflow-panel--edit/)
     await expect(align.locator('.canvas-workflow-panel__handle')).toContainText('Align model Z')
-    await expect(actions.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
+    await expect(actions.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
     await expect(positiveX).toBeFocused()
     await expect(applyAxis).toBeDisabled()
     await positiveX.click()
@@ -348,14 +379,14 @@ test.describe('imported model placement', () => {
       await w.__pcTest.loadProject(JSON.stringify(project))
     }, seed)
 
-    await openOrientationSection(page)
-    await page.locator('.properties-panel').getByRole('button', { name: 'Center X/Y' }).click()
+    const editor = await openPlacementEditor(page)
+    await editor.getByRole('button', { name: 'Center X/Y', exact: true }).click()
     const liftField = page.locator('.properties-field').filter({ hasText: 'Lift' }).locator('input')
     await liftField.fill('0.2')
     await liftField.press('Enter')
     await expect.poll(async () => (await placementState(page)).z[0]).toBeCloseTo(0.2)
 
-    await page.locator('.properties-panel').getByRole('button', { name: 'Lay flat' }).click()
+    await editor.getByRole('button', { name: 'Lay flat', exact: true }).click()
     const panel = page.getByRole('dialog', { name: 'Lay flat', exact: true })
     await expect(panel).toHaveClass(/canvas-workflow-panel--edit/)
     await expect(panel.getByText('Review the model seated at the base of the stock.')).toBeVisible()
@@ -377,25 +408,24 @@ test.describe('imported model placement', () => {
   test('Lay flat keeps the angle when there is no near-level underside', async ({ app }) => {
     const { page } = app
     await importBox(page, pitchedBox(45))
-    await openOrientationSection(page)
-    const properties = page.locator('.properties-panel')
-    const liftField = properties.locator('.properties-field').filter({ hasText: 'Lift' }).locator('input')
+    const editor = await openPlacementEditor(page)
+    const liftField = editor.locator('.properties-field').filter({ hasText: 'Lift' }).locator('input')
     await liftField.fill('0.2')
     await liftField.press('Enter')
     await expect.poll(async () => (await placementState(page)).z[0]).toBeCloseTo(0.2)
     const before = readModelState(await getProject(page))
 
-    await properties.getByRole('button', { name: 'Lay flat', exact: true }).click()
+    await editor.getByRole('button', { name: 'Lay flat', exact: true }).click()
     const panel = page.getByRole('dialog', { name: 'Lay flat', exact: true })
     await expect(panel.getByText(/No clear flat underside found/)).toBeVisible()
     const apply = panel.getByRole('button', { name: 'Apply', exact: true })
     await expect(apply).toBeEnabled()
     expect(readModelState(await getProject(page))).toEqual(before)
-    await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await panel.getByRole('button', { name: 'Back', exact: true }).click()
     await expect(panel).not.toBeVisible()
     expect(readModelState(await getProject(page))).toEqual(before)
 
-    await properties.getByRole('button', { name: 'Lay flat', exact: true }).click()
+    await editor.getByRole('button', { name: 'Lay flat', exact: true }).click()
     await expect(apply).toBeEnabled()
     await expect(panel.getByText(/No clear flat underside found/)).toBeFocused()
     await page.keyboard.press('Enter')
@@ -405,6 +435,30 @@ test.describe('imported model placement', () => {
     expect(after.zTop - after.zBottom).toBeCloseTo(before.zTop - before.zBottom)
     expect(after.silhouetteBounds).toEqual(before.silhouetteBounds)
   })
+
+  test('a multi-model selection shares one editor with group placement tools', async ({ app }) => {
+    const { page } = app
+    await importBox(page)
+    await importBox(page, pitchedBox(12))
+    const rows = page.locator('.tree-row--feature')
+    await rows.first().click()
+    await rows.nth(1).click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] })
+    await page.locator('.properties-panel').getByRole('button', { name: 'Edit model placement…', exact: true }).click()
+
+    const editor = modelPlacementEditor(page)
+    await expect(editor.getByRole('button', { name: 'Center X/Y', exact: true })).toBeVisible()
+    await expect(editor.getByRole('button', { name: 'Lay flat', exact: true })).toBeVisible()
+    await expect(editor.getByRole('button', { name: 'Rotate X/Y/Z', exact: true })).toHaveCount(0)
+    await expect(editor.getByRole('textbox', { name: 'Lift' })).toHaveCount(0)
+    const alignZ = editor.getByRole('button', { name: 'Align model Z', exact: true })
+    await alignZ.click()
+    const align = page.getByRole('dialog', { name: 'Align model Z', exact: true })
+    await expect(editor).toHaveCount(0)
+    await expect(align.getByRole('combobox', { name: 'Reference body' }).locator('option')).toHaveCount(2)
+    await align.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(alignZ).toBeFocused()
+  })
+
 })
 
 test.describe('touch model placement', () => {
@@ -416,18 +470,21 @@ test.describe('touch model placement', () => {
     await page.getByRole('button', { name: 'Open project panel' }).tap()
     await page.locator('.tree-row--feature').first().tap()
     const before = await placementState(page)
-    await page.locator('#panel-left').getByRole('button', { name: 'Position model', exact: true }).tap()
+    const launcher = page.locator('#panel-left').getByRole('button', { name: 'Edit model placement…', exact: true })
+    await launcher.tap()
+    const editor = modelPlacementEditor(page)
+    await expect(editor).toHaveClass(/canvas-workflow-panel--edit/)
+    await expect(page.locator('.app-shell')).not.toHaveAttribute('data-left-open', 'true')
+    await editor.getByRole('button', { name: 'Position model', exact: true }).tap()
     const position = page.getByRole('dialog', { name: 'Position model' })
     await expect(position).toBeVisible()
-    const closeDrawer = page.getByRole('button', { name: 'Close project panel' })
-    if (await closeDrawer.isVisible()) await closeDrawer.tap()
     const canvas = page.locator('canvas.sketch-canvas')
     await canvas.tap()
     await expect(position).not.toBeVisible()
     expect((await placementState(page)).center.x).not.toBeCloseTo(before.center.x)
 
-    await page.getByRole('button', { name: 'Open project panel' }).tap()
-    await page.locator('#panel-left').getByRole('button', { name: 'Align model Z', exact: true }).tap()
+    await expect(editor).toBeVisible()
+    await editor.getByRole('button', { name: 'Align model Z', exact: true }).tap()
     const align = page.getByRole('dialog', { name: 'Align model Z' })
     await expect(page.locator('.app-shell')).not.toHaveAttribute('data-left-open', 'true')
     const actions = align.locator('.canvas-workflow-panel__actions')
@@ -451,9 +508,12 @@ test.describe('touch model placement', () => {
     expect(moved!.x).toBeGreaterThan(panel!.x)
     expect(moved!.y).toBeGreaterThan(panel!.y)
     await expect(apply).toBeDisabled()
-    await actions.getByRole('button', { name: 'Cancel', exact: true }).tap()
+    await actions.getByRole('button', { name: 'Back', exact: true }).tap()
     await expect(align).not.toBeVisible()
+    await expect(page.locator('.app-shell')).not.toHaveAttribute('data-left-open', 'true')
+    await editor.getByRole('button', { name: 'Close', exact: true }).tap()
     await expect(page.locator('.app-shell')).toHaveAttribute('data-left-open', 'true')
+    await expect(launcher).toBeFocused()
   })
 })
 
