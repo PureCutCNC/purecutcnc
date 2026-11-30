@@ -26,7 +26,7 @@ import { CanvasWorkflowBack, CanvasWorkflowCancel } from '../canvas/CanvasWorkfl
 import { CanvasWorkflowPanel } from '../canvas/CanvasWorkflowPanel'
 import { useCanvasWorkflowPanel } from '../canvas/useCanvasWorkflowPanel'
 import { Icon } from '../Icon'
-import { liftImportedModel } from '../project/importedModelArtifacts'
+import { liftImportedModel, modelLiftPlacement } from '../project/importedModelArtifacts'
 import { ModelOrientationSection } from './ModelOrientationSection'
 
 const POSITION_ACTIONS = ['center', 'centerZ', 'position'] as const
@@ -67,7 +67,6 @@ export function ModelPlacementEditor({ project, ids, orientationId, workspaceRef
   const modelName = ids.length === 1 ? project.features.find((row) => row.id === ids[0])?.name : undefined
   const showRotation = !!manual && rotating
   const title = t(showRotation ? 'featureTree.modelPlacement.rotate' : 'featureTree.modelPlacement.title')
-  const units = project.meta.units
 
   useEffect(() => {
     if (!show) return
@@ -150,7 +149,7 @@ export function ModelPlacementEditor({ project, ids, orientationId, workspaceRef
             <section className="model-placement-section">
               <h3>{t('featureTree.modelPlacement.positionHeading')}</h3>
               {canPlace && <div className="model-placement-options">{POSITION_ACTIONS.map(action)}</div>}
-              {manual && <ModelLift feature={manual} units={units} />}
+              {manual && <ModelLift feature={manual} project={project} />}
             </section>
           )}
           {(canPlace || manual) && (
@@ -210,13 +209,13 @@ function PlacementOption({ option, icon, label, description, disabled, onClick }
   )
 }
 
-function ModelLift({ feature, units }: {
+function ModelLift({ feature, project }: {
   feature: NonNullable<ReturnType<typeof resolveFeatureInstance>>
-  units: Project['meta']['units']
+  project: Project
 }) {
   const { t } = useI18n()
-  const bottom = typeof feature.z_bottom === 'number' ? feature.z_bottom : 0
-  const top = typeof feature.z_top === 'number' ? feature.z_top : 0
+  const units = project.meta.units
+  const { bottom, height, signed } = modelLiftPlacement(project, feature)
   const displayed = formatLength(bottom, units)
 
   return (
@@ -230,11 +229,11 @@ function ModelLift({ feature, units }: {
           defaultValue={displayed}
           spellCheck={false}
           data-numeric-entry="true"
-          title={t('featureTree.properties.model.liftTooltip')}
+          title={t(signed ? 'featureTree.properties.model.liftStockTooltip' : 'featureTree.properties.model.liftTooltip')}
           onBlur={(event) => {
             const raw = event.currentTarget
             const value = parseLengthInput(raw.value, units)
-            if (value === null || value < 0 || value === bottom) {
+            if (value === null || (!signed && value < 0) || value === bottom) {
               raw.value = displayed
             } else {
               liftImportedModel(feature.id, value)
@@ -252,7 +251,7 @@ function ModelLift({ feature, units }: {
       </label>
       <div className="properties-model-hint">
         {t('featureTree.properties.model.heightHint', {
-          height: `${formatLength(Math.abs(top - bottom), units)} ${units === 'inch' ? 'in' : 'mm'}`,
+          height: `${formatLength(height, units)} ${units === 'inch' ? 'in' : 'mm'}`,
         })}
       </div>
     </div>

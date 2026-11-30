@@ -23,12 +23,15 @@
  * one, because the Z fit in `csg.ts` stretches the mesh to fill the band.
  */
 
+import { deepStrictEqual } from 'node:assert'
 import { defaultOperationForTarget } from '../store/helpers/operationDefaults'
 import { activeSetup } from '../store/helpers/activeFace'
+import { defaultSetupForFace } from '../store/helpers/provisionalSetup'
 import { switchWorkspaceFace } from '../store/workspaceFace'
 import { defaultTool } from '../types/project'
 import { canonicalToSetupPoint, setupFrame } from './setupOrientation'
 import { computeOperationToolpath } from './toolpaths/generateOperation'
+import { liftImportedModel, modelLiftPlacement } from '../components/project/importedModelArtifacts'
 import { prepareModelAxisAlignment, prepareModelLayFlat, prepareModelRotation } from '../components/project/prepareModelLayFlat'
 import { alignModelZMeshes, layFlatModelPlacement, modelRotationFrame, modelRotationToReference, modelZAxisMarker } from '../store/helpers/modelLayFlat'
 import { footprintCenter, modelPlacementBounds, modelPlacementFeatures, modelPlacementOverhang, stockAxisTarget } from '../store/helpers/modelPlacement'
@@ -37,7 +40,7 @@ import { useProjectStore } from '../store/projectStore'
 import { getStockBounds } from '../types/project'
 import { convertProjectUnits } from '../utils/units'
 import * as THREE from 'three'
-import { newProject, rectProfile, IDENTITY_MATRIX, type ModelOrientation, type Project } from '../types/project'
+import { newProject, rectProfile, IDENTITY_MATRIX, type ModelOrientation, type Operation, type Project } from '../types/project'
 import { resolveFeatureInstance } from '../store/helpers/resolveFeatures'
 import { buildFeatureMesh, buildFeatureSolid, getManifoldModule, loadSTLTransformedGeometry } from './csg'
 import { THEME_PALETTES } from '../theme/palette'
@@ -665,6 +668,84 @@ function checkPlacedToolpath() {
 checkBottomSeating()
 checkStraightDrop()
 checkPlacedToolpath()
+
+function checkSunkenModelToolpaths() {
+  const box = makeBoxMesh()
+  const positions = box.positions.map((value, index) => index % 3 === 2 ? value + box.positions[index - 2] * 0.8 : value)
+  const mesh = { ...box, positions, bounds: computeMeshBounds(positions) }
+  const strategies: Array<Pick<Operation, 'kind' | 'pocketPattern'>> = [
+    { kind: 'rough_surface', pocketPattern: 'offset' },
+    { kind: 'rough_surface', pocketPattern: 'seeded_offset' },
+    { kind: 'finish_surface', pocketPattern: 'parallel' },
+    { kind: 'finish_surface', pocketPattern: 'constant_scallop' },
+    { kind: 'finish_surface', pocketPattern: 'waterline' },
+    { kind: 'finish_surface_cleanup', pocketPattern: 'offset' },
+  ]
+
+  for (const face of ['top', 'bottom'] as const) {
+    const fixture = makeProject(undefined, 0, mesh.bounds.maxZ, 'model', mesh)
+    fixture.stock.thickness = 2
+    fixture.setups = [defaultSetupForFace('top'), defaultSetupForFace('bottom', fixture)]
+    fixture.features[0].authoringFace = face
+    fixture.tools = [{ ...defaultTool('mm', 1), type: 'ball_endmill', diameter: 0.25, maxCutDepth: 10 }]
+    useProjectStore.getState().loadProject(fixture)
+    assert(switchWorkspaceFace(face), `select the ${face} setup for Lift`)
+
+    const before = useProjectStore.getState().project
+    const frame = setupFrame(activeSetup(before).orientation, before.stock)
+    const beforeGeometry = placedGeometry(before, 'model')
+    liftImportedModel('model', -3.5)
+    const partiallySunken = useProjectStore.getState().project
+    const model = resolveFeatureInstance(partiallySunken, 'model')
+    assert(model, 'resolved model after lift')
+    assertApprox(modelLiftPlacement(partiallySunken, model).bottom, -3.5, `${face} Lift reads back in setup coordinates`)
+    deepStrictEqual(partiallySunken.featureDefinitions, before.featureDefinitions, 'Lift keeps the original mesh definition')
+    deepStrictEqual(partiallySunken.features[0].transform, before.features[0].transform, 'Lift preserves the XY transform')
+    const movedGeometry = placedGeometry(partiallySunken, 'model')
+    const zDelta = movedGeometry.positions[2] - beforeGeometry.positions[2]
+    for (let i = 0; i < movedGeometry.positions.length; i += 3) {
+      assertApprox(movedGeometry.positions[i], beforeGeometry.positions[i], 'Lift preserves mesh X')
+      assertApprox(movedGeometry.positions[i + 1], beforeGeometry.positions[i + 1], 'Lift preserves mesh Y')
+      assertApprox(movedGeometry.positions[i + 2], beforeGeometry.positions[i + 2] + zDelta, 'Lift is one Z translation')
+    }
+
+    const assertPaths = (project: Project, buried: boolean) => {
+      for (const strategy of strategies) {
+        const pass = strategy.kind === 'rough_surface' ? 'rough' : 'finish'
+        const op = {
+          ...defaultOperationForTarget(project, strategy.kind, pass, { source: 'features', featureIds: ['model'] }, 0),
+          ...strategy,
+          setupId: activeSetup(project).id,
+          stepdown: 0.5,
+          stepover: 0.35,
+        }
+        const label = `${face} ${strategy.kind} ${strategy.pocketPattern}`
+        const result = computeOperationToolpath(project, op)?.result
+        assert(result, `${label} returns a result`)
+        if (buried) {
+          assert(result.moves.length === 0, `${label} emits no moves for a fully buried model`)
+          assert(result.warnings.some((warning) => warning.code === 'surface3dModelBelowStock'), `${label} explains why it cannot cut`)
+        } else {
+          assert(result.moves.some((move) => move.kind === 'cut'),
+            `${label} cuts the exposed surface (${result.warnings.map((warning) => warning.code).join(', ')})`)
+          for (const move of result.moves) {
+            assert(canonicalToSetupPoint(move.from, frame).z >= -1e-9 && canonicalToSetupPoint(move.to, frame).z >= -1e-9,
+              `${label} keeps all moves at or above the setup stock bottom`)
+          }
+        }
+      }
+    }
+
+    assertPaths(partiallySunken, false)
+    liftImportedModel('model', -5)
+    assertPaths(useProjectStore.getState().project, true)
+    useProjectStore.getState().undo()
+    assertApprox(placedGeometry(useProjectStore.getState().project, 'model').positions[2], movedGeometry.positions[2],
+      'undo restores the previous sunken placement')
+  }
+}
+
+checkSunkenModelToolpaths()
 
 function checkCenterZ() {
   const input = placementFixture()

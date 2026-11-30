@@ -379,6 +379,7 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.model.rotateMinus90': 'Diese Achse eine Vierteldrehung zurück drehen',
   'featureTree.properties.model.rotatePlus90': 'Diese Achse eine Vierteldrehung vor drehen',
   'featureTree.properties.model.lift': 'Anheben',
+  'featureTree.properties.model.liftStockTooltip': 'Höhe der Modellunterseite relativ zur Rohteilunterseite. Negative Werte versenken das Modell unter die Rohteilunterseite.',
   'featureTree.properties.model.liftTooltip': 'Höhe der Modellunterseite. Verschiebt das gesamte Modell nach oben oder unten, ohne seine Größe zu ändern.',
   'featureTree.properties.model.heightHint': 'Modellhöhe: {height}',
   'featureTree.properties.model.linkedHint.one': 'Die Ausrichtung gehört zur gemeinsamen Form, daher dreht sich {count} Kopie mit.',

@@ -27,7 +27,7 @@
 
 import { test, expect } from './fixtures'
 import type { Locator, Page } from '@playwright/test'
-import { getProject } from './helpers'
+import { getProject, seedProject } from './helpers'
 import { openImportDialog, selectSourceUnitsMm, stlBox } from './importGeometry.helpers'
 
 /** Box dimensions chosen so X, Y, and Z are all distinguishable. */
@@ -181,7 +181,7 @@ test.describe('imported model 3D orientation', () => {
 
   })
 
-  test('lift moves the model without changing its height', async ({ app }) => {
+  test('signed Lift moves the model without changing its height', async ({ app }) => {
     test.setTimeout(90_000)
     await importBox(app.page)
     await openPlacementEditor(app.page)
@@ -201,6 +201,23 @@ test.describe('imported model 3D orientation', () => {
       before.zTop - before.zBottom,
       3,
     )
+
+    await liftField.fill('-0.1')
+    await liftField.press('Enter')
+    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(-0.1)
+    const saved = await getProject(app.page)
+    const sunk = readModelState(saved)
+    expect(sunk.zTop - sunk.zBottom).toBeCloseTo(before.zTop - before.zBottom, 3)
+    expect(sunk.orientation).toEqual(before.orientation)
+    expect(sunk.silhouetteBounds).toEqual(before.silhouetteBounds)
+
+    await modelPlacementEditor(app.page).getByRole('button', { name: 'Close', exact: true }).click()
+    await app.page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(7)
+
+    await seedProject(app.page, JSON.stringify(saved))
+    await openPlacementEditor(app.page)
+    await expect(liftField).toHaveValue(/^-0\.10*$/)
   })
 
   test('reset returns the model to its import orientation', async ({ app }) => {

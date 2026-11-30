@@ -385,6 +385,7 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.model.rotateMinus90': '将该轴反向旋转四分之一圈',
   'featureTree.properties.model.rotatePlus90': '将该轴正向旋转四分之一圈',
   'featureTree.properties.model.lift': '抬高',
+  'featureTree.properties.model.liftStockTooltip': '模型底面相对于毛坯底面的高度。负值会将模型沉到毛坯底面以下。',
   'featureTree.properties.model.liftTooltip': '模型底面的高度。整体上下移动模型，不改变其尺寸。',
   'featureTree.properties.model.heightHint': '模型高度：{height}',
   'featureTree.properties.model.linkedHint.one': '朝向属于共享形状，因此 {count} 个副本会一起旋转。',

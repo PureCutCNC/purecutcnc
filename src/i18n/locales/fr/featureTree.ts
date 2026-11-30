@@ -322,6 +322,7 @@ export const featureTreeFr: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.model.rotateMinus90': 'Faire pivoter cet axe d’un quart de tour vers l’arrière',
   'featureTree.properties.model.rotatePlus90': 'Faire pivoter cet axe d’un quart de tour vers l’avant',
   'featureTree.properties.model.lift': 'Élever',
+  'featureTree.properties.model.liftStockTooltip': 'Hauteur de la base du modèle par rapport au fond du brut. Les valeurs négatives enfoncent le modèle sous le fond du brut.',
   'featureTree.properties.model.liftTooltip': 'Hauteur de la base du modèle. Déplace tout le modèle vers le haut ou vers le bas sans changer sa taille.',
   'featureTree.properties.model.heightHint': 'Hauteur du modèle : {height}',
   'featureTree.properties.model.linkedHint.one': 'L’orientation fait partie de la forme partagée, donc {count} copie pivote avec elle.',

@@ -32,8 +32,12 @@ import {
 import { orientImportedMesh, loadPersistedTriangleMesh, type ImportedTriangleMesh } from '../../engine/importedMesh'
 import { normalizeModelOrientation } from '../../engine/importedModelTransform'
 import { useProjectStore } from '../../store/projectStore'
+import { resolveFeatureZSpan } from '../../engine/toolpaths/geometry'
+import { activeSetup } from '../../store/helpers/activeFace'
+import { modelPlacementFeatures } from '../../store/helpers/modelPlacement'
+import { resolveFeatureInstance } from '../../store/helpers/resolveFeatures'
 import type { Units } from '../../utils/units'
-import type { ModelOrientation, Point, SketchProfile } from '../../types/project'
+import type { ModelOrientation, Point, Project, SketchFeature, SketchProfile } from '../../types/project'
 
 function defaultSilhouetteZStepSize(units: Units): number {
   return units === 'inch' ? 0.02 : 0.5
@@ -185,14 +189,24 @@ export async function reorientImportedModel(
  * height. Editing either bound on its own — which is all the Z range slider can
  * do — changes the band height and therefore stretches the mesh.
  */
+export function modelLiftPlacement(project: Project, feature: SketchFeature) {
+  const { min, max, height } = resolveFeatureZSpan(project, feature)
+  const signed = modelPlacementFeatures(project, [feature.id]) !== null
+  // A half-turn puts the canonical stock top at Z zero in the active setup.
+  const flipped = signed && activeSetup(project).orientation.angleDeg === 180
+  const bottom = flipped ? project.stock.thickness - max : min
+  return { bottom, height, signed, flipped }
+}
+
 export function liftImportedModel(featureId: string, nextBottom: number): void {
   const { project, updateFeature } = useProjectStore.getState()
-  const instance = project.features.find((feature) => feature.id === featureId)
-  if (!instance) return
-  const currentTop = typeof instance.z_top === 'number' ? instance.z_top : 0
-  const currentBottom = typeof instance.z_bottom === 'number' ? instance.z_bottom : 0
-  const height = Math.abs(currentTop - currentBottom)
-  const bottom = Math.max(0, nextBottom)
-  if (bottom === currentBottom) return
-  updateFeature(featureId, { z_bottom: bottom, z_top: bottom + height })
+  const feature = resolveFeatureInstance(project, featureId)
+  if (!feature || !Number.isFinite(nextBottom)) return
+  const placement = modelLiftPlacement(project, feature)
+  const bottom = placement.signed ? nextBottom : Math.max(0, nextBottom)
+  if (bottom === placement.bottom) return
+  const top = bottom + placement.height
+  updateFeature(featureId, placement.flipped
+    ? { z_bottom: project.stock.thickness - top, z_top: project.stock.thickness - bottom }
+    : { z_bottom: bottom, z_top: top })
 }

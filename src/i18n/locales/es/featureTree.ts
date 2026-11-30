@@ -322,6 +322,7 @@ export const featureTreeEs: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.model.rotateMinus90': 'Girar este eje un cuarto de vuelta hacia atrás',
   'featureTree.properties.model.rotatePlus90': 'Girar este eje un cuarto de vuelta hacia adelante',
   'featureTree.properties.model.lift': 'Elevar',
+  'featureTree.properties.model.liftStockTooltip': 'Altura de la base del modelo respecto a la base del material. Los valores negativos hunden el modelo por debajo de la base del material.',
   'featureTree.properties.model.liftTooltip': 'Altura de la base del modelo. Mueve todo el modelo hacia arriba o hacia abajo sin cambiar su tamaño.',
   'featureTree.properties.model.heightHint': 'Altura del modelo: {height}',
   'featureTree.properties.model.linkedHint.one': 'La orientación forma parte de la forma compartida, por lo que {count} copia gira con ella.',

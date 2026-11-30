@@ -396,6 +396,7 @@ export const featureTreeEn = {
   'featureTree.properties.model.rotateMinus90': 'Rotate this axis a quarter turn backwards',
   'featureTree.properties.model.rotatePlus90': 'Rotate this axis a quarter turn forwards',
   'featureTree.properties.model.lift': 'Lift',
+  'featureTree.properties.model.liftStockTooltip': 'Height of the model base relative to the stock bottom. Negative values sink the model below the stock bottom.',
   'featureTree.properties.model.liftTooltip': 'Height of the model base. Moves the whole model up or down without changing its size.',
   'featureTree.properties.model.heightHint': 'Model height: {height}',
   'featureTree.properties.model.linkedHint.one': 'Orientation is part of the shared shape, so {count} copy rotates with it.',

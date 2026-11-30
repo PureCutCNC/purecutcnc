@@ -1597,6 +1597,7 @@ export function generateFinishSurfaceWaterline(
   relatedSubtracts: RelatedSubtractFeature[] = [],
   criticalFloorZs: Set<number> = new Set(),
   retainedCheck: RetainedMaterialCheck | null = null,
+  stockFloor = -Infinity,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const radialLeave = Math.max(0, operation.stockToLeaveRadial)
   const toolOffset = tool.radius + radialLeave
@@ -1938,7 +1939,7 @@ export function generateFinishSurfaceWaterline(
         },
       }
   if (sliceBudget.exceeded) return refuseMeshTooDense(sliceBudget, warnings)
-  const waterlineLevels = refinedLevelBuild.levels
+  const waterlineLevels = refinedLevelBuild.levels.filter((level) => level.z >= stockFloor)
   // Slice material at each level — kept around so we can geometrically classify
   // each ring as tool-inside (pocket cavity, centroid in empty space) vs
   // tool-outside (around a bump or outer wall, centroid in solid material).
@@ -2378,7 +2379,8 @@ export function generateFinishSurfaceWaterline(
           const distance = distanceToClipperPathsBoundary(meshBoundaryPaths, point)
           return Math.abs(distance - toolOffset) <= meshBoundaryTolerance
         }
-        const projectedZAtPoint = ringEntry.projectZAtPoint ?? (() => ringEntry.z)
+        const projectedZAtPoint = (point: XYPoint): number =>
+          Math.max(stockFloor, ringEntry.projectZAtPoint?.(point) ?? ringEntry.z)
         // A ball endmill offset horizontally by its full radius must run below
         // the original mesh-slice Z on a slope. Project zero-stock Waterline
         // rings onto the same swept-cutter contact surface used by Parallel;
@@ -2399,7 +2401,7 @@ export function generateFinishSurfaceWaterline(
               const sideContactFloorZ = tool.type === 'ball_endmill'
                 ? ringEntry.z - tool.radius
                 : Number.NEGATIVE_INFINITY
-              const minimumZ = Math.max(pocketFloorZ, sideContactFloorZ)
+              const minimumZ = Math.max(stockFloor, pocketFloorZ, sideContactFloorZ)
               return Math.max(projectedZ, minimumZ)
             }
           : projectedZAtPoint
