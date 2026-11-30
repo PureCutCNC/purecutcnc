@@ -534,7 +534,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   const { project, selection, projectKey } = useProjectStore()
   const layFlat = useModelLayFlat({
     request: isActive && layFlatRequest?.source === project ? layFlatRequest : null,
-    onClose: onLayFlatClose, cameraRef, sceneRef, featureMeshesRef,
+    onClose: onLayFlatClose, containerRef: mountRef, cameraRef, sceneRef, featureMeshesRef,
     markerColor: threePalette.meshFeatureSelected, webglReady: webglStatus === 'ok',
   })
   const sceneProject = layFlat.previewProject ?? project

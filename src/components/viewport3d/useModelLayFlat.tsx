@@ -38,6 +38,7 @@ const EMPTY_POINTS: readonly PickedPoint[] = []
 interface Inputs {
   request: ModelLayFlatRequest | null
   onClose?: () => void
+  containerRef: RefObject<HTMLDivElement | null>
   cameraRef: RefObject<PerspectiveCamera | null>
   sceneRef: RefObject<Scene | null>
   featureMeshesRef: RefObject<Map<string, Object3D>>
@@ -45,7 +46,7 @@ interface Inputs {
   webglReady: boolean
 }
 
-export function useModelLayFlat({ request, onClose, cameraRef, sceneRef, featureMeshesRef, markerColor, webglReady }: Inputs) {
+export function useModelLayFlat({ request, onClose, containerRef, cameraRef, sceneRef, featureMeshesRef, markerColor, webglReady }: Inputs) {
   const { t } = useI18n()
   const [draft, setDraft] = useState<DraftState | null>(null)
   const pointer = useRef<{ x: number; y: number; id: number } | null>(null)
@@ -197,6 +198,7 @@ export function useModelLayFlat({ request, onClose, cameraRef, sceneRef, feature
 
   const panel = request && (aligningZ && referenceId ? (
     <ModelAxisDialog
+      containerRef={containerRef}
       bodies={request.source.features.filter((feature) => request.ids.includes(feature.id))}
       referenceId={referenceId}
       target={target}

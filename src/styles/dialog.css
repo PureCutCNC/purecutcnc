@@ -38,31 +38,6 @@
   overflow: hidden;
 }
 
-/* The axis dialog shares the standard chrome and leaves the viewport usable. */
-.dialog--model-axis {
-  position: absolute;
-  inset: 12px auto auto 12px;
-  width: min(360px, calc(100% - 24px));
-  max-height: calc(100% - 24px);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  z-index: 3;
-}
-
-.dialog--model-axis .dialog-body {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-}
-
-.dialog--model-axis .dialog-body p {
-  margin: 0;
-}
-
-.model-axis-targets {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
-  gap: 8px;
-}
-
 .dialog--no-clip {
   overflow: visible;
 }
