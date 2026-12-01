@@ -120,7 +120,13 @@ export interface ModelDeviationRegion {
   bounds: { minX: number; minY: number; maxX: number; maxY: number }
   /** Mean of the cell centres. */
   centroid: { x: number; y: number }
-  /** Largest vertical deviation in the region, always positive: depth below the model for a gouge, height above it for a leftover. */
+  /**
+   * Largest deviation in the region, always positive: for a leftover its
+   * height above the model; for a gouge how far the cut is into the model —
+   * the shorter of straight down to the cut and sideways to where the model
+   * comes down to it ({@link gougeDepth}), so a nick in a steep wall reads as
+   * the nick, not as the wall's height.
+   */
   maxDeviation: number
   /** Where `maxDeviation` occurs. */
   maxDeviationAt: { x: number; y: number; simulatedZ: number; targetZ: number }
@@ -720,6 +726,39 @@ export function releaseScrap(
  * holds, per cell, an index into `operationIds` (or -1). Ordered by class
  * code, then by area, largest first.
  */
+/**
+ * How far a gouged cell's cut is into the model: the shorter of its depth
+ * below the model straight down and the plan distance to the nearest cell
+ * centre where the model is at or below the cut (issue #1269). On a floor the
+ * two agree on the vertical; in a steep wall the vertical is the wall's
+ * height, while the cut is only that sideways distance into it. Searched out
+ * to the vertical depth (at most the neighbourhood cap).
+ */
+export function gougeDepth(
+  target: Float32Array, topZ: Float32Array, cols: number, rows: number, cellSize: number,
+  col: number, row: number,
+): number {
+  const cell = row * cols + col
+  const cut = topZ[cell]
+  let best = Math.max(0, target[cell] - cut)
+  const rings = Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.ceil(best / cellSize))
+  for (let ring = 1; ring <= rings && ring * cellSize < best; ring += 1) {
+    for (let dr = -ring; dr <= ring; dr += 1) {
+      const r = row + dr
+      if (r < 0 || r >= rows) continue
+      const edge = dr === -ring || dr === ring
+      for (let dc = -ring; dc <= ring; dc += edge ? 1 : 2 * ring) {
+        const c = col + dc
+        if (c < 0 || c >= cols) continue
+        if (target[r * cols + c] > cut) continue
+        const distance = Math.hypot(dc, dr) * cellSize
+        if (distance < best) best = distance
+      }
+    }
+  }
+  return best
+}
+
 export function modelDeviationRegions(
   grid: Pick<SimulationGrid, 'topZ' | 'cols' | 'rows' | 'cellSize' | 'originX' | 'originY'>,
   target: Float32Array,
@@ -755,7 +794,9 @@ export function modelDeviationRegions(
       if (col > maxCol) maxCol = col
       if (row < minRow) minRow = row
       if (row > maxRow) maxRow = row
-      const size = Math.abs(deviation[cell])
+      const size = code === MODEL_DEVIATION_GOUGE
+        ? gougeDepth(target, topZ, cols, rows, cellSize, col, row)
+        : Math.abs(deviation[cell])
       if (size > maxDeviation) {
         maxDeviation = size
         maxCell = cell
