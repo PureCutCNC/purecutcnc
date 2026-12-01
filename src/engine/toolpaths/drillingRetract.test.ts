@@ -441,6 +441,61 @@ test('canned-cycle R plane carries the clamped retract height', () => {
   }
 })
 
+test('#1273 inch peck and chip-break cycles convert chip-break clearance to inches', () => {
+  const stockIn = 0.5
+  const base = newProject('retract-inch', 'inch')
+  const tool: Tool = { ...defaultTool('inch', 1), id: 't1', name: '1/8 in drill', type: 'drill', diameter: 0.125 }
+  const hole: SketchFeature = {
+    id: 'h1',
+    name: 'h1',
+    kind: 'circle',
+    folderId: null,
+    sketch: {
+      profile: circleProfile(1, 1, 0.0625),
+      origin: { x: 0, y: 0 },
+      orientationAngle: 0,
+      dimensions: [],
+      constraints: [],
+    },
+    operation: 'subtract',
+    z_top: stockIn,
+    z_bottom: 0,
+    visible: true,
+    locked: false,
+  }
+  const project = projectWithFeatures(
+    { ...base, stock: { ...base.stock, thickness: stockIn }, origin: { ...base.origin, z: stockIn }, tools: [tool] },
+    [hole],
+  )
+  const expectedClearanceIn = 0.5 / 25.4
+
+  for (const drillType of ['peck', 'chip_breaking'] as const) {
+    const operation = drillOp({
+      target: { source: 'features', featureIds: ['h1'] },
+      drillType,
+      peckDepth: 0.1,
+      retractHeight: 0.05,
+    })
+    const result = generateDrillingToolpath(project, operation)
+    const plunges = result.moves.filter((m) => m.kind === 'plunge')
+    assert(plunges.length >= 2, `${drillType}: expected multiple pecks in inch hole, got ${plunges.length}`)
+
+    // The second plunge starts from the first peck's bottom (0.4 in) plus clearance (~0.0197 in),
+    // staying inside the hole well below stock top (0.5 in), not jumping +0.5 in to 0.9 in.
+    const secondStartZ = plunges[1].from.z
+    const firstBottomZ = plunges[0].to.z
+    const clearance = secondStartZ - firstBottomZ
+    assert(
+      Math.abs(clearance - expectedClearanceIn) < EPS,
+      `${drillType}: expected inch clearance ${expectedClearanceIn}, got ${clearance}`,
+    )
+    assert(
+      secondStartZ < stockIn,
+      `${drillType}: second peck re-entry (${secondStartZ} in) should stay below stock top (${stockIn} in)`,
+    )
+  }
+})
+
 // ── Summary ──────────────────────────────────────────────────────────
 
 console.log(`\ndrilling retract plane: ${passed} passed, ${failed} failed`)
