@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { Matrix4, Vector3, type Object3D, type PerspectiveCamera } from 'three'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import {
+  ConeGeometry, CylinderGeometry, GreaterDepth, Group, Matrix4, Mesh, MeshBasicMaterial, Vector3,
+  type Object3D, type PerspectiveCamera, type Scene,
+} from 'three'
 import type { ModelLiftRequest } from '../../app/useModelPlacementCommands'
 import { useWindowEvent } from '../../hooks/useEventListener'
 import { useI18n } from '../../i18n/i18nContext'
@@ -35,12 +38,14 @@ interface Props {
   request: ModelLiftRequest
   containerRef: RefObject<HTMLDivElement | null>
   cameraRef: RefObject<PerspectiveCamera | null>
+  sceneRef: RefObject<Scene | null>
+  axisColor: number
   featureMeshes: RefObject<Map<string, Object3D>>
   onClose: (overhang?: boolean) => void
   back?: boolean
 }
 
-export function ModelLiftTool({ request, containerRef, cameraRef, featureMeshes, onClose, back }: Props) {
+export function ModelLiftTool({ request, containerRef, cameraRef, sceneRef, axisColor, featureMeshes, onClose, back }: Props) {
   const { t } = useI18n()
   const project = request.source
   const units = project.meta.units
@@ -100,9 +105,11 @@ export function ModelLiftTool({ request, containerRef, cameraRef, featureMeshes,
       {frame && feature?.visible && (
         <LiftAxisGuide
           cameraRef={cameraRef}
+          sceneRef={sceneRef}
+          color={axisColor}
           center={frame.center}
           axis={frame.axes.z}
-          radius={frame.radius}
+          halfSpan={Math.max(height * 0.7, frame.radius * 0.12)}
           offset={offset}
           value={value}
           onChange={(next) => setLift(Math.min(max, Math.max(min, Math.round(next / step) * step)))}
@@ -181,9 +188,11 @@ export function ModelLiftTool({ request, containerRef, cameraRef, featureMeshes,
 
 interface AxisGuideProps {
   cameraRef: Props['cameraRef']
+  sceneRef: Props['sceneRef']
+  color: number
   center: Vector3
   axis: Vector3
-  radius: number
+  halfSpan: number
   offset: number
   value: number
   onChange: (value: number) => void
@@ -195,64 +204,100 @@ interface ProjectedAxis {
   pixelsPerUnit: number
 }
 
-function LiftAxisGuide({ cameraRef, center, axis, radius, offset, value, onChange }: AxisGuideProps) {
+function LiftAxisGuide({ cameraRef, sceneRef, color, center, axis, halfSpan, offset, value, onChange }: AxisGuideProps) {
   const overlay = useRef<SVGSVGElement>(null)
   const basis = useRef<ProjectedAxis | null>(null)
   const drag = useRef<{ pointerId: number; x: number; y: number; value: number; basis: ProjectedAxis } | null>(null)
+  const liveOffset = useRef(offset)
+  useLayoutEffect(() => { liveOffset.current = offset }, [offset])
 
   useEffect(() => {
     const svg = overlay.current
     const group = svg?.querySelector('g')
     const label = group?.querySelector('text')
-    const lines = group?.querySelectorAll('line')
-    if (!svg || !group || !label || !lines?.length) return
-    const probe = Math.max(1e-6, radius / 50)
-    const anchor = center.clone().addScaledVector(axis, offset)
-    const origin = new Vector3()
-    const next = new Vector3()
+    const hitLine = group?.querySelector('line')
+    if (!svg || !group || !label || !hitLine || !(halfSpan > 0)) return
+
+    const guide = new Group()
+    guide.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), axis)
+    const headLength = halfSpan * 0.16
+    const shaftRadius = halfSpan * 0.014
+    const shaft = new CylinderGeometry(shaftRadius, shaftRadius, 2 * (halfSpan - headLength), 12)
+    const head = new ConeGeometry(halfSpan * 0.045, headLength, 16)
+    const material = new MeshBasicMaterial({ color, toneMapped: false })
+    // Show the shaft through the model at reduced contrast. The solid tips
+    // and visible shaft still depth-test against the rest of the scene.
+    const occludedMaterial = new MeshBasicMaterial({
+      color, opacity: 0.48, transparent: true, depthFunc: GreaterDepth, depthWrite: false, toneMapped: false,
+    })
+    guide.add(new Mesh(shaft, material), new Mesh(shaft, occludedMaterial))
+    for (const direction of [-1, 1]) {
+      const tip = new Mesh(head, material)
+      tip.position.y = direction * (halfSpan - headLength / 2)
+      tip.rotation.z = direction < 0 ? Math.PI : 0
+      guide.add(tip)
+    }
+
+    const lower = new Vector3()
+    const upper = new Vector3()
+    const viewDirection = new Vector3()
     let frame = 0
 
     function draw() {
       frame = requestAnimationFrame(draw)
+      const scene = sceneRef.current
       const camera = cameraRef.current
-      if (!camera || !svg || !group || !label || !lines) return
+      if (!scene || !camera || !svg || !group || !label || !hitLine) return
+      if (guide.parent !== scene) scene.add(guide)
+      guide.position.copy(center).addScaledVector(axis, liveOffset.current)
       const { clientWidth: width, clientHeight: height } = svg
       if (!width || !height) return
-      origin.copy(anchor).project(camera)
-      next.copy(anchor).addScaledVector(axis, probe).project(camera)
-      const dx = (next.x - origin.x) * width / 2
-      const dy = (origin.y - next.y) * height / 2
+
+      // Only the pointer target and the label are overlaid. Their endpoints
+      // come from the same world-space tips rendered by the scene.
+      lower.copy(guide.position).addScaledVector(axis, -halfSpan).project(camera)
+      upper.copy(guide.position).addScaledVector(axis, halfSpan).project(camera)
+      const dx = (upper.x - lower.x) * width / 2
+      const dy = (lower.y - upper.y) * height / 2
       const pixels = Math.hypot(dx, dy)
-      if (pixels < 1e-4 || Math.abs(origin.z) > 1 || !Number.isFinite(pixels)) {
+      camera.getWorldDirection(viewDirection)
+      const viewingAlongAxis = Math.abs(viewDirection.dot(axis)) > 0.995
+      guide.visible = !viewingAlongAxis
+      if (viewingAlongAxis || pixels < 12 || !Number.isFinite(pixels)
+        || Math.abs(lower.z) > 1 || Math.abs(upper.z) > 1) {
         basis.current = null
         group.setAttribute('visibility', 'hidden')
         return
       }
+
       group.removeAttribute('visibility')
       const x = dx / pixels
       const y = dy / pixels
-      basis.current = { x, y, pixelsPerUnit: pixels / probe }
-      const cx = (origin.x + 1) * width / 2
-      const cy = (1 - origin.y) * height / 2
-      const halfLength = 58
-      for (const line of lines) {
-        line.setAttribute('x1', String(cx - x * halfLength))
-        line.setAttribute('y1', String(cy - y * halfLength))
-        line.setAttribute('x2', String(cx + x * halfLength))
-        line.setAttribute('y2', String(cy + y * halfLength))
-      }
-      label.setAttribute('x', String(cx + x * (halfLength + 13)))
-      label.setAttribute('y', String(cy + y * (halfLength + 13)))
+      basis.current = { x, y, pixelsPerUnit: pixels / (2 * halfSpan) }
+      const x1 = (lower.x + 1) * width / 2
+      const y1 = (1 - lower.y) * height / 2
+      hitLine.setAttribute('x1', String(x1))
+      hitLine.setAttribute('y1', String(y1))
+      hitLine.setAttribute('x2', String(x1 + dx))
+      hitLine.setAttribute('y2', String(y1 + dy))
+      label.setAttribute('x', String(x1 + dx + x * 12))
+      label.setAttribute('y', String(y1 + dy + y * 12))
     }
 
     draw()
-    return () => cancelAnimationFrame(frame)
-  }, [axis, cameraRef, center, offset, radius])
+    return () => {
+      cancelAnimationFrame(frame)
+      guide.removeFromParent()
+      shaft.dispose()
+      head.dispose()
+      material.dispose()
+      occludedMaterial.dispose()
+    }
+  }, [axis, cameraRef, center, color, halfSpan, sceneRef])
 
   return (
     <svg ref={overlay} className="model-rotation-rings model-lift-axis" aria-hidden="true">
-      <g data-axis="z" data-selected="true" visibility="hidden">
-        <line className="model-rotation-ring-track" />
+      <g data-axis="z" visibility="hidden">
         <line
           className="model-rotation-ring-hit"
           data-model-lift-axis

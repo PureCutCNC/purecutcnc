@@ -1222,8 +1222,8 @@ useImperativeHandle(ref, () => ({
           featureMeshes={featureMeshesRef} onClose={onModelPoseClose} />
       )}
       {placement?.mode === 'lift' && onModelPoseClose && (
-        <ModelLiftTool request={placement} containerRef={mountRef} cameraRef={cameraRef}
-          featureMeshes={featureMeshesRef} onClose={onModelPoseClose} back={modelPlacementBack} />
+        <ModelLiftTool request={placement} containerRef={mountRef} cameraRef={cameraRef} sceneRef={sceneRef}
+          axisColor={threePalette.originAxisZ} featureMeshes={featureMeshesRef} onClose={onModelPoseClose} back={modelPlacementBack} />
       )}
       <WebglStatusOverlay status={webglStatus} view="view3d" />
       {zoomWindowActive && (

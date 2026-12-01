@@ -928,6 +928,7 @@
   cursor: grabbing;
 }
 
+.model-lift-axis [visibility='hidden'] .model-rotation-ring-hit,
 .model-rotation-rings[data-disabled='true'] .model-rotation-ring-hit,
 .model-rotation-rings [data-edge-on='true'] .model-rotation-ring-hit {
   pointer-events: none;

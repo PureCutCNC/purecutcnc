@@ -192,7 +192,7 @@ test.describe('imported model 3D orientation', () => {
 
   })
 
-  test('Lift previews the signed value, slider and stock Z drag before one undoable Apply', async ({ app }) => {
+  test('Lift previews the signed value, slider and stock Z drag before one undoable Apply', async ({ app, ui }) => {
     const { page } = app
     await importBox(page)
     const project = await getProject(page)
@@ -228,6 +228,37 @@ test.describe('imported model 3D orientation', () => {
     await expect(apply).toBeDisabled()
     await expect(warning).toHaveCount(0)
     await expect.poll(async () => Number(await guide.getAttribute('y1'))).toBeCloseTo(Number(guideStart))
+
+    const span = () => guide.evaluate((line: SVGLineElement) => Math.hypot(
+      line.x2.baseVal.value - line.x1.baseVal.value,
+      line.y2.baseVal.value - line.y1.baseVal.value,
+    ))
+    const isometricSpan = await span()
+    const view = await page.locator('.viewport-3d').boundingBox()
+    expect(view).not.toBeNull()
+    const orbitX = view!.x + view!.width * 0.78
+    const orbitY = view!.y + view!.height * 0.62
+    await page.mouse.move(orbitX, orbitY)
+    await page.mouse.down()
+    await page.mouse.move(orbitX + 82, orbitY - 50, { steps: 6 })
+    await page.mouse.up()
+    await expect.poll(async () => Math.abs((await span()) - isometricSpan)).toBeGreaterThan(1)
+    expect(readModelState(await getProject(page))).toEqual(before)
+
+    const guideGroup = page.locator('.model-lift-axis g')
+    await ui.viewMenu.trigger3d(page).click()
+    await ui.viewMenu.option3d(page, 'Top view').click()
+    await expect(guideGroup).toHaveAttribute('visibility', 'hidden')
+    await expect(guide).toHaveCSS('pointer-events', 'none')
+    await slider.press('ArrowRight')
+    await expect(field).toHaveValue('0.01')
+    expect(readModelState(await getProject(page))).toEqual(before)
+    await panel.getByRole('button', { name: 'Reset preview', exact: true }).click()
+
+    await ui.viewMenu.trigger3d(page).click()
+    await ui.viewMenu.option3d(page, 'Front view').click()
+    await expect(guideGroup).not.toHaveAttribute('visibility', 'hidden')
+    await expect.poll(async () => Math.abs((await span()) - isometricSpan)).toBeGreaterThan(1)
 
     const drag = await guide.evaluate((line: SVGLineElement) => {
       const matrix = line.getScreenCTM()!
