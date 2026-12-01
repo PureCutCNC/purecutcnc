@@ -800,7 +800,9 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       return
     }
 
-    const color = stockColor ? new THREE.Color(stockColor) : new THREE.Color(threePalette.stockDefault)
+    // Under the Verify overlay the stock is the theme's neutral default, so a
+    // project's stock colour can never be mistaken for a deviation class.
+    const color = stockColor && !verifyDisplay ? new THREE.Color(stockColor) : new THREE.Color(threePalette.stockDefault)
     const frame = wrappedFrameRef.current
     const parent = barTurnRef.current?.content ?? scene
     // Verify (issue #1269): each cell coloured by its class, from the theme.
@@ -1023,7 +1025,9 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       playbackControllerRef.current = controller
 
       const grid = controller.liveGrid
-      const color = stockColor ? new THREE.Color(stockColor) : new THREE.Color(threePalette.stockDefault)
+      // Under the Verify overlay the stock is the theme's neutral default, so a
+    // project's stock colour can never be mistaken for a deviation class.
+    const color = stockColor && !verifyDisplay ? new THREE.Color(stockColor) : new THREE.Color(threePalette.stockDefault)
       const frame = wrappedFrameRef.current
       const parent = barTurnRef.current?.content ?? scene
 
