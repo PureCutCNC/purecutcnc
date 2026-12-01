@@ -181,13 +181,18 @@ test.describe('imported model 3D orientation', () => {
 
   })
 
-  test('signed Lift moves the model without changing its height', async ({ app }) => {
+  test('signed Lift and its slider report overhang and preserve the model height', async ({ app }) => {
     test.setTimeout(90_000)
     await importBox(app.page)
-    await openPlacementEditor(app.page)
+    const stockProject = await getProject(app.page)
+    const stock = stockProject.stock as { thickness: number }
+    stock.thickness = 3
+    await seedProject(app.page, JSON.stringify(stockProject))
+    const editor = await openPlacementEditor(app.page)
 
     const before = readModelState(await getProject(app.page))
-    const liftField = app.page.locator('.properties-field').filter({ hasText: 'Lift' }).locator('input')
+    const liftField = editor.getByRole('textbox', { name: 'Lift', exact: true })
+    const stockWarning = editor.getByRole('status').filter({ hasText: 'Model extends beyond the stock in XY or Z.' })
     await liftField.fill('7')
     await liftField.press('Enter')
 
@@ -195,6 +200,7 @@ test.describe('imported model 3D orientation', () => {
       async () => readModelState(await getProject(app.page)).zBottom,
       { timeout: 10_000 },
     ).toBeCloseTo(7, 3)
+    await expect(stockWarning).toBeVisible()
 
     const after = readModelState(await getProject(app.page))
     expect(after.zTop - after.zBottom, 'height is unchanged by a lift').toBeCloseTo(
@@ -205,6 +211,7 @@ test.describe('imported model 3D orientation', () => {
     await liftField.fill('-0.1')
     await liftField.press('Enter')
     await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(-0.1)
+    await expect(stockWarning).toBeVisible()
     const saved = await getProject(app.page)
     const sunk = readModelState(saved)
     expect(sunk.zTop - sunk.zBottom).toBeCloseTo(before.zTop - before.zBottom, 3)
@@ -218,6 +225,29 @@ test.describe('imported model 3D orientation', () => {
     await seedProject(app.page, JSON.stringify(saved))
     await openPlacementEditor(app.page)
     await expect(liftField).toHaveValue(/^-0\.10*$/)
+    await expect(stockWarning).toBeVisible()
+
+    const slider = editor.getByRole('slider', { name: 'Lift', exact: true })
+    await expect(slider).toHaveValue('-0.1')
+    await slider.press('ArrowRight')
+    await expect(liftField).toHaveValue(/^-0\.09$/)
+    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(-0.09)
+
+    const track = await slider.boundingBox()
+    expect(track).not.toBeNull()
+    const y = track!.y + track!.height / 2
+    await app.page.mouse.move(track!.x + track!.width * 0.45, y)
+    await app.page.mouse.down()
+    await app.page.mouse.move(track!.x + track!.width * 0.55, y, { steps: 5 })
+    await expect(stockWarning).toHaveCount(0)
+    const draft = Number(await liftField.inputValue())
+    expect(draft).toBeGreaterThan(0)
+    expect(readModelState(await getProject(app.page)).zBottom).toBeCloseTo(-0.09)
+    await app.page.mouse.up()
+    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(draft)
+    await editor.getByRole('button', { name: 'Close', exact: true }).click()
+    await app.page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(-0.09)
   })
 
   test('reset returns the model to its import orientation', async ({ app }) => {
@@ -353,8 +383,26 @@ test.describe('imported model placement', () => {
     const { page } = app
     await importBox(page)
     const row = page.locator('.tree-row--feature').first()
+    const menu = page.locator('.feature-context-menu').first()
+    const placement = menu.getByRole('button', { name: 'Edit model placement…', exact: true })
+    const submenu = menu.locator('.feature-context-menu__submenu')
     await row.click({ button: 'right' })
-    await page.locator('.feature-context-menu').getByRole('button', { name: 'Center X/Y' }).click()
+    await expect(placement).toHaveAttribute('aria-expanded', 'false')
+    await expect(menu.getByRole('button', { name: 'Center X/Y', exact: true })).toHaveCount(0)
+    await placement.hover()
+    await expect(submenu.getByRole('button')).toHaveText([
+      'Center X/Y', 'Center Z', 'Position model', 'Rotate model', 'Align to stock axis', 'Align model Z', 'Lay flat',
+    ])
+    await submenu.getByRole('button', { name: 'Rotate model', exact: true }).click()
+    const rotate = page.getByRole('dialog', { name: 'Rotate model', exact: true })
+    await expect(rotate).toBeVisible()
+    await rotate.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(rotate).not.toBeVisible()
+    await page.getByRole('tab', { name: 'Sketch', exact: true }).click()
+    await row.click({ button: 'right' })
+    await placement.focus()
+    await placement.press('Enter')
+    await submenu.getByRole('button', { name: 'Center X/Y', exact: true }).click()
     const centered = await placementState(page)
     expect(centered.center.x).toBeCloseTo(centered.stock.center.x)
     expect(centered.center.y).toBeCloseTo(centered.stock.center.y)
@@ -651,6 +699,43 @@ test.describe('touch model placement', () => {
     expect(await placementState(page)).toEqual(before)
     await rotate.getByRole('button', { name: 'Back', exact: true }).tap()
     await expect(modelPlacementEditor(page)).toBeVisible()
+  })
+
+  test('touch can open the placement submenu and drag Lift', async ({ app, ui }) => {
+    const { page } = app
+    await importBox(page)
+    await page.getByRole('button', { name: 'Open project panel' }).tap()
+    const row = page.locator('.tree-row--feature').first()
+    await ui.tree.rowMoreButton(row).tap()
+    const menu = page.locator('.feature-context-menu').first()
+    const trigger = menu.getByRole('button', { name: 'Edit model placement…', exact: true })
+    await trigger.tap()
+    const submenu = menu.locator('.feature-context-menu__submenu')
+    await expect(submenu.getByRole('button', { name: 'Rotate model', exact: true })).toBeVisible()
+    await trigger.tap()
+    await expect(submenu).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+
+    await row.tap()
+    await page.locator('#panel-left').getByRole('button', { name: 'Edit model placement…', exact: true }).tap()
+    const slider = modelPlacementEditor(page).getByRole('slider', { name: 'Lift', exact: true })
+    const track = await slider.boundingBox()
+    expect(track).not.toBeNull()
+    const y = track!.y + track!.height / 2
+    const touch = await page.context().newCDPSession(page)
+    try {
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart', touchPoints: [{ id: 1, x: track!.x + track!.width * 0.5, y }],
+      })
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove', touchPoints: [{ id: 1, x: track!.x + track!.width * 0.2, y }],
+      })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } finally {
+      await touch.detach()
+    }
+    await expect.poll(async () => readModelState(await getProject(page)).zBottom).toBeLessThan(0)
   })
 
   test('a tap places the model using the sketch', async ({ app }) => {

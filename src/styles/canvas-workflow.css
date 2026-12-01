@@ -818,6 +818,13 @@
   gap: 6px;
 }
 
+.model-placement-lift-slider {
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  accent-color: var(--accent-strong);
+}
+
 .canvas-workflow-panel--model-rotate {
   width: min(362px, calc(100% - 24px));
 }

@@ -14,33 +14,75 @@
  * limitations under the License.
  */
 
+import { useState } from 'react'
 import { useI18n } from '../../i18n/i18nContext'
+import type { QuickOpsSubmenuPosition } from '../../app/useTreeContextMenu'
 import type { Project } from '../../types/project'
 import { modelPlacementFeatures, type ModelPlacementAction } from '../../store/helpers/modelPlacement'
 
 interface Props {
   project: Project
   ids: readonly string[]
-  onAction: (ids: readonly string[], action: ModelPlacementAction) => void
+  tabletShell: boolean
+  onAction: (ids: readonly string[], action: ModelPlacementAction | 'rotate') => void
 }
 
-const ACTIONS = ['center', 'centerZ', 'position', 'align', 'alignZ', 'layFlat'] as const
+const ACTIONS = ['center', 'centerZ', 'position', 'rotate', 'align', 'alignZ', 'layFlat'] as const
 
-export function ModelPlacementActions({ project, ids, onAction }: Props) {
+export function ModelPlacementActions({ project, ids, tabletShell, onAction }: Props) {
   const { t } = useI18n()
+  const [position, setPosition] = useState<QuickOpsSubmenuPosition | null>(null)
   const models = modelPlacementFeatures(project, ids)
   if (!models) return null
   const locked = models.some((model) => model.locked)
-  const buttons = ACTIONS.map((action) => (
-    <button
-      className="feature-context-menu__item"
-      type="button"
-      key={action}
-      disabled={locked}
-      onClick={() => onAction(ids, action)}
-    >
-      {t(`featureTree.modelPlacement.${action}`)}
-    </button>
-  ))
-  return <><div className="feature-context-menu__separator" />{buttons}</>
+  const hasVisibleModel = models.some((model) => model.visible)
+
+  function open(trigger: HTMLElement) {
+    const rect = trigger.getBoundingClientRect()
+    const openLeft = rect.right + 200 > window.innerWidth
+    setPosition({ top: rect.top, left: openLeft ? rect.left : rect.right, side: openLeft ? 'left' : 'right' })
+  }
+
+  return (
+    <>
+      <div className="feature-context-menu__separator" />
+      <div
+        className="feature-context-menu__submenu-host"
+        onMouseEnter={tabletShell ? undefined : (event) => open(event.currentTarget)}
+        onMouseLeave={tabletShell ? undefined : () => setPosition(null)}
+      >
+        <button
+          className="feature-context-menu__item feature-context-menu__item--submenu"
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={position !== null}
+          onClick={(event) => {
+            if (tabletShell && position) setPosition(null)
+            else open(event.currentTarget)
+          }}
+        >
+          <span>{t('featureTree.modelPlacement.edit')}</span>
+          <span className="feature-context-menu__submenu-caret" aria-hidden="true">›</span>
+        </button>
+        {position && (
+          <div
+            className={`feature-context-menu feature-context-menu__submenu feature-context-menu__submenu--${position.side}`}
+            style={{ top: position.top, left: position.left }}
+          >
+            {ACTIONS.map((action) => (
+              <button
+                className="feature-context-menu__item"
+                type="button"
+                key={action}
+                disabled={locked || (!hasVisibleModel && (action === 'rotate' || action === 'alignZ' || action === 'layFlat'))}
+                onClick={() => onAction(ids, action)}
+              >
+                {t(action === 'rotate' ? 'featureTree.modelPlacement.stockRotate' : `featureTree.modelPlacement.${action}`)}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  )
 }
