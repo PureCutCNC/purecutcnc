@@ -50,6 +50,7 @@ import { finishScallopSpacing } from './scallopHeight'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
 import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
+import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
 import {
   buildGeodesicDistanceField,
   extractConstantDistanceContours,
@@ -272,14 +273,20 @@ function liftFragment(
   axialLeave: number,
   minCutZAtPoint: (point: Point) => number,
   hasMachinableSurface: (point: Point, liftedSurfaceZ: number) => boolean,
+  support: ExactCutterSupport | null,
 ): LiftedContour[] {
   const lifted: LiftedContour[] = []
+  // The map's drop, raised to the exact one where a cliff is in reach (issue #1295).
+  const tipZAt = (x: number, y: number): number => {
+    const mapped = smoothToolTipZAt(x, y, heightMap, tool)
+    return support && Number.isFinite(mapped) ? support.tipZAt(x, y, mapped) : mapped
+  }
   let current: ToolpathPoint[] = []
   let previousFloor: number | null = null
   // The Z this pass gives a vertex, for the cliff refinement to add its own
   // with (issue #938).
   const vertexZ = (x: number, y: number): number => {
-    const surfaceZ = smoothToolTipZAt(x, y, heightMap, tool)
+    const surfaceZ = tipZAt(x, y)
     return Number.isFinite(surfaceZ) ? Math.max(surfaceZ + axialLeave, minCutZAtPoint({ x, y })) : surfaceZ
   }
   const flush = (closed = false): void => {
@@ -290,7 +297,7 @@ function liftFragment(
     previousFloor = null
   }
   for (const point of fragment.points) {
-    const surfaceZ = smoothToolTipZAt(point.x, point.y, heightMap, tool)
+    const surfaceZ = tipZAt(point.x, point.y)
     if (!Number.isFinite(surfaceZ)) {
       flush()
       continue
@@ -385,6 +392,9 @@ function toCutMoves(contour: LiftedContour): ToolpathMove[] {
  */
 const LINK_REACH_IN_SPACINGS = 12
 
+/** `source` of the pieces of a keep-down link raised over the surface (issue #1295). */
+export const LIFTED_LINK_SOURCE = 'constant-scallop-link'
+
 /**
  * May the cutter travel from `from` to `to` without lifting to safe Z?
  *
@@ -397,15 +407,19 @@ const LINK_REACH_IN_SPACINGS = 12
  * never cut across a region the slope filter, an ordered region or model
  * protection removed.
  */
-function buildLinkCheck(
+export function buildLinkCheck(
   heightMap: HeightMap,
   tool: NormalizedTool,
   axialLeave: number,
   linkInside: (from: Point, to: Point) => boolean,
   retainedCheck: RetainedMaterialCheck | null,
+  support: ExactCutterSupport | null,
 ): (from: ToolpathPoint, to: ToolpathPoint) => boolean {
-  const sampleSpacing = Math.max(heightMap.cellSize, tool.radius * 0.5)
-  const cushion = Math.max(heightMap.cellSize * 0.5, 1e-3)
+  // Half a cell apart and with no cushion below the surface (issue #1295): a
+  // link kept down over a crest between two passes cut 0.0025 in into the
+  // crown of `work/busto-w-ops-2.camj` within the old half-cell cushion, sampled
+  // only every half radius.
+  const sampleSpacing = heightMap.cellSize / 2
   return (from: ToolpathPoint, to: ToolpathPoint): boolean => {
     if (!linkInside(from, to)) return false
     // Exact and without the height-map cushion: a link dipping half a cell into
@@ -417,11 +431,66 @@ function buildLinkCheck(
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / sampleSpacing))
     for (let step = 1; step < steps; step += 1) {
       const t = step / steps
-      const required = safeToolTipZAt(from.x + dx * t, from.y + dy * t, heightMap, tool)
-      if (!Number.isFinite(required)) continue
-      if (from.z + dz * t + cushion < required + axialLeave) return false
+      const x = from.x + dx * t
+      const y = from.y + dy * t
+      const mapped = safeToolTipZAt(x, y, heightMap, tool)
+      if (!Number.isFinite(mapped)) continue
+      const required = support ? support.tipZAt(x, y, mapped) : mapped
+      if (from.z + dz * t < required + axialLeave) return false
     }
     return true
+  }
+}
+
+/**
+ * A keep-down link from `from` to `to` that follows the cutter-location
+ * surface (issue #1295): the chord between two passes, sampled every half cell
+ * and raised wherever the surface is above it, the way a pass's own vertices
+ * are. `null` — leaving the straight link and its check to decide — when the
+ * link is beyond reach, leaves the domain, meets retained material, has no
+ * surface under part of it, or would climb to safe Z anyway.
+ */
+export function buildLiftedLink(
+  heightMap: HeightMap,
+  tool: NormalizedTool,
+  axialLeave: number,
+  minCutZAtPoint: (point: Point) => number,
+  linkInside: (from: Point, to: Point) => boolean,
+  retainedCheck: RetainedMaterialCheck | null,
+  support: ExactCutterSupport | null,
+  safeZ: number,
+  maxDistance: number,
+): (from: ToolpathPoint, to: ToolpathPoint) => ToolpathPoint[] | null {
+  const spacing = heightMap.cellSize / 2
+  return (from, to) => {
+    const length = Math.hypot(to.x - from.x, to.y - from.y)
+    if (length <= spacing || length > maxDistance) return null
+    if (!linkInside(from, to)) return null
+    const steps = Math.ceil(length / spacing)
+    const points: ToolpathPoint[] = [from]
+    let raised = false
+    for (let step = 1; step < steps; step += 1) {
+      const t = step / steps
+      const x = from.x + (to.x - from.x) * t
+      const y = from.y + (to.y - from.y) * t
+      const chordZ = from.z + (to.z - from.z) * t
+      const mapped = smoothToolTipZAt(x, y, heightMap, tool)
+      if (!Number.isFinite(mapped)) return null
+      const surfaceZ = support ? support.tipZAt(x, y, mapped) : mapped
+      const z = Math.max(chordZ, surfaceZ + axialLeave, minCutZAtPoint({ x, y }))
+      if (z >= safeZ) return null
+      if (z > chordZ) raised = true
+      points.push({ x, y, z })
+    }
+    // A link the surface never rises over is the straight one; leave it.
+    if (!raised) return null
+    points.push(to)
+    if (retainedCheck !== null) {
+      for (let i = 1; i < points.length; i += 1) {
+        if (!retainedCheck.segmentIsClear(points[i - 1], points[i])) return null
+      }
+    }
+    return points
   }
 }
 
@@ -497,13 +566,15 @@ function emitContours(
   minCutZAtPoint: (point: Point) => number,
   hasMachinableSurface: (point: Point, liftedSurfaceZ: number) => boolean,
   retainedCheck: RetainedMaterialCheck | null,
+  support: ExactCutterSupport | null,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const moves: ToolpathMove[] = []
   const stepLevels = new Set<number>()
   const domainCheck = createSurfaceDomainCheck(domain)
   const axialLeave = Math.max(0, operation.stockToLeaveAxial)
-  const safeLinkCheck = buildLinkCheck(heightMap, tool, axialLeave, domainCheck.linkInside, retainedCheck)
+  const safeLinkCheck = buildLinkCheck(heightMap, tool, axialLeave, domainCheck.linkInside, retainedCheck, support)
   const linkMaxDistance = spacing * LINK_REACH_IN_SPACINGS
+  const liftedLink = buildLiftedLink(heightMap, tool, axialLeave, minCutZAtPoint, domainCheck.linkInside, retainedCheck, support, safeZ, linkMaxDistance)
   // Every pass is lifted before any is emitted, because the travel order is
   // over the lifted pieces and a contour does not know how many it will produce.
   const pieces: LiftedContour[] = []
@@ -517,6 +588,7 @@ function emitContours(
         axialLeave,
         minCutZAtPoint,
         hasMachinableSurface,
+        support,
       )
       // Break a pass where the cutter body would enter retained 2.5D material
       // (issue #773). The distance field knows nothing of it, so a level set
@@ -533,6 +605,16 @@ function emitContours(
   for (const lifted of orderForTravel(pieces, () => position)) {
     const presented = presentToCutter(lifted, position)
     const entry = presented.points[0]
+    // A link kept down follows the surface rather than cutting the chord
+    // over a crest between two passes (issue #1295); it ends on the entry, so
+    // the transition below has nothing left to travel.
+    if (position && position.z < safeZ) {
+      const lifted = liftedLink(position, entry)
+      if (lifted) {
+        for (let i = 1; i < lifted.length; i += 1) moves.push({ kind: 'cut', from: lifted[i - 1], to: lifted[i], source: LIFTED_LINK_SOURCE })
+        position = lifted[lifted.length - 1]
+      }
+    }
     // `transitionToCutEntry`'s same-XY shortcut bypasses its own link
     // check, so an unsafe link from a position still down in the cut has to
     // be retracted here first — the same guard the parallel strategy uses.
@@ -641,5 +723,6 @@ export function generateFinishSurfaceConstantScallop(
   const contours = planContours(domain, extractConstantDistanceContours(field, spacing))
   return emitContours(
     contours, domain, heightMap, tool, operation, safeZ, spacing, minCutZAtPoint, hasMachinableSurface, retainedCheck,
+    buildExactCutterSupport(surface.mesh, heightMap, tool),
   )
 }
