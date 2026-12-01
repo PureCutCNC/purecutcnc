@@ -587,6 +587,21 @@ function testTabsAreIntended(): void {
   const grown = tabIntendedCeilings(grid, [{ x: 4, y: 0, w: 2, h: 1, z_top: 3 }], 1)
   assert(grown && grown[3] === 3 && grown[6] === 3 && grown[2] === Number.NEGATIVE_INFINITY, 'the footprint grows by the route\'s tool radius')
 }
+function testTerraceGrazesSlope(): void {
+  console.log('Testing a terrace whose cutter grazes a slope within a cell is not a gouge...')
+  // A 26.6° slope, 0.2 above the cell grid's levels, cut by a flat terrace at
+  // 2.3 that runs one column (col 5) past where the model rises above it.
+  const cols = 10
+  const grid = syntheticGrid(cols, 1, 10)
+  const target = new Float32Array(cols)
+  for (let col = 0; col < cols; col += 1) {
+    target[col] = col * 0.5 + 0.2
+    grid.topZ[col] = col <= 6 ? 2.3 : 10
+  }
+  const classes = classifyModelDeviation(grid, target, zeroAllowances(cols), { lateral: 1, vertical: 0.001 }).cellClasses
+  assert(classes[5] !== MODEL_DEVIATION_GOUGE, 'the model comes down to the terrace a cell away: the cutter grazed the slope')
+  assert(classes[6] === MODEL_DEVIATION_GOUGE, 'two cells into the slope is a gouge')
+}
 
 async function main(): Promise<void> {
   testSyntheticClasses()
@@ -594,6 +609,7 @@ async function main(): Promise<void> {
   testScrap()
   testSplitToleranceAndScallops()
   testSlopeScallops()
+  testTerraceGrazesSlope()
   testUncutSkinAllowance()
   testChordError()
   testTabsAreIntended()

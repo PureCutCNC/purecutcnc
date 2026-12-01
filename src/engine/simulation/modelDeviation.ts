@@ -482,9 +482,11 @@ export function classifyModelDeviation(
       const radial = allowances.radial[cell]
       const axial = allowances.axial[cell]
       if (s < t - vert) {
-        // Below the model: the wall a cell off, cut to a level the model (plus
-        // this cell's axial allowance) has beside it, or a gouge.
-        if (sideways > 0 && matchesNearbyModelLevel(target, cols, rows, cellSize, col, row, sideways, s, t, vert, axial)) shifted[cell] = 1
+        // Below the model: a gouge only if below the model everywhere within
+        // the sideways tolerance. The model surface reaching down to the cut a
+        // cell or so away is the same surface a little off: a wall a cell off,
+        // or a slope the cutter grazes (issue #1269).
+        if (sideways > 0 && modelReachesDownTo(target, cols, rows, cellSize, col, row, sideways, s, vert)) shifted[cell] = 1
         else cellClasses[cell] = MODEL_DEVIATION_GOUGE
         continue
       }
@@ -504,6 +506,32 @@ export function classifyModelDeviation(
   }
   extendRegionsOverShiftedCells(cellClasses, shifted, topZ, cols, rows, cellSize, Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.ceil(lat / cellSize)))
   return { cellClasses, deviation }
+}
+
+/**
+ * Whether the model, within `sideways` of the cell (in plan), comes down to
+ * the simulated height `s` (within `vert`): the model shrunk inward by the
+ * sideways tolerance does not reach above `s`, so the cut is not into it. The
+ * model is continuous between cell centres, so a neighbour at or below `s`
+ * means the surface passes through `s` within reach, on a wall or a slope.
+ */
+function modelReachesDownTo(
+  target: Float32Array, cols: number, rows: number, cellSize: number,
+  col: number, row: number, sideways: number, s: number, vert: number,
+): boolean {
+  const reach = Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.floor(sideways / cellSize))
+  const reachSq = sideways * sideways
+  for (let dr = -reach; dr <= reach; dr += 1) {
+    const r = row + dr
+    if (r < 0 || r >= rows) continue
+    for (let dc = -reach; dc <= reach; dc += 1) {
+      const c = col + dc
+      if (c < 0 || c >= cols) continue
+      if ((dc * dc + dr * dr) * cellSize * cellSize > reachSq) continue
+      if (target[r * cols + c] <= s + vert) return true
+    }
+  }
+  return false
 }
 
 /**

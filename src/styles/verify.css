@@ -141,6 +141,9 @@
   gap: 8px;
   min-height: 0;
   overflow-y: auto;
+  /* Keep the rows clear of the scrollbar, whether it takes space or overlays. */
+  scrollbar-gutter: stable;
+  padding-right: 6px;
 }
 
 .verify-panel__operation {
