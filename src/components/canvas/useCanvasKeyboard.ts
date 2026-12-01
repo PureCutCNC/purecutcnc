@@ -519,7 +519,19 @@ export function useCanvasKeyboard(ctx: CanvasKeyboardCtx): {
       }
     }
 
-    if (event.key === 'Tab' && pendingMove && pendingMove.fromPoint && !pendingMove.toPoint) {
+    if (event.key === 'Tab' && (pendingMove?.modelPlacementBounds || pendingTransform?.modelAlignment)) {
+      const panel = pendingMove?.modelPlacementBounds
+        ? move.moveWorkflowPanel.panelRef.current
+        : transformExact.transformWorkflowPanel.panelRef.current
+      const field = panel?.querySelector<HTMLElement>('input[type="text"], button[aria-pressed]')
+        ?? panel?.querySelector<HTMLElement>('button:not(:disabled)')
+      if (field) {
+        event.preventDefault()
+        field.focus({ preventScroll: true })
+      }
+      return
+    }
+    if (event.key === 'Tab' && pendingMove && !pendingMove.modelPlacementBounds && pendingMove.fromPoint && !pendingMove.toPoint) {
       event.preventDefault()
       const currentEdit = operationDimEditRef.current
       if (!currentEdit) {
@@ -552,7 +564,7 @@ export function useCanvasKeyboard(ctx: CanvasKeyboardCtx): {
       return
     }
 
-    if (event.key === 'Tab' && pendingTransform?.mode === 'rotate' && pendingTransform.referenceStart && pendingTransform.referenceEnd) {
+    if (event.key === 'Tab' && pendingTransform?.mode === 'rotate' && !pendingTransform.modelAlignment && pendingTransform.referenceStart && pendingTransform.referenceEnd) {
       event.preventDefault()
       const currentEdit = operationDimEditRef.current
       if (!currentEdit) {
@@ -782,7 +794,7 @@ export function useCanvasKeyboard(ctx: CanvasKeyboardCtx): {
         setPendingShapeActionKeepOriginals(!pendingShapeAction.keepOriginals)
         return
       }
-      const transformOffersKeepOriginals = !!pendingTransform && (
+      const transformOffersKeepOriginals = !!pendingTransform && !pendingTransform.modelAlignment && (
         (pendingTransform.mode === 'rotate' && !!pendingTransform.referenceStart && !!pendingTransform.referenceEnd)
         || (pendingTransform.mode === 'mirror' && !!pendingTransform.referenceStart)
       )

@@ -133,6 +133,7 @@ export const warningsEs: Record<keyof typeof warningsEn, string> = {
   'warnings.surface3dLoadFailed': 'Error al cargar la geometría del modelo.',
   'warnings.surface3dStockToLeaveTooLarge': 'El material axial a dejar excede la altura del modelo; no hay nada que cortar.',
   'warnings.surface3dDegenerateBoundary': 'El límite exterior calculado es degenerado; la silueta del modelo puede ser demasiado pequeña.',
+  'warnings.surface3dModelBelowStock': 'El modelo objetivo no tiene superficie por encima de la base del material.',
   'warnings.surface3dNoDepthInPocket': 'El elemento de sustracción que contiene el modelo no deja profundidad de mecanizado.',
   'warnings.surface3dNoStepLevels': 'No se generaron niveles de paso.',
   'warnings.surface3dOpenMesh': 'El modelo tiene cortes abiertos o no es estanco. Una operación de superficie utilizó protección de silueta conservadora.',

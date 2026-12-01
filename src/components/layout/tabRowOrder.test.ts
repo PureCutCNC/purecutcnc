@@ -54,8 +54,9 @@ function assert(condition: unknown, message: string): asserts condition {
 const shell = readFileSync(new URL('./AppShell.tsx', import.meta.url), 'utf8')
 const rowStart = shell.indexOf('<div className="panel-tabs-header">')
 assert(rowStart >= 0, 'the centre panel renders its tab row')
-// The next row closes the centre workspace; everything between is the row.
-const rowEnd = shell.indexOf('<div className="centre-stage">', rowStart)
+// The stage starts after the tab row, even when it has additional props.
+const stageOffset = shell.slice(rowStart).search(/<div className="centre-stage"[\s>]/)
+const rowEnd = stageOffset < 0 ? -1 : rowStart + stageOffset
 assert(rowEnd > rowStart, 'the tab row ends before the stage')
 const row = shell.slice(rowStart, rowEnd)
 

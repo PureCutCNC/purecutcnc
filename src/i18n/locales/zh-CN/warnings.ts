@@ -137,6 +137,7 @@ export const warningsZhCN: Record<keyof typeof warningsEn, string> = {
   'warnings.surface3dLoadFailed': '加载模型几何失败',
   'warnings.surface3dStockToLeaveTooLarge': '轴向留量超过模型高度 — 无可切削内容',
   'warnings.surface3dDegenerateBoundary': '计算出的外边界退化 — 模型轮廓可能过小',
+  'warnings.surface3dModelBelowStock': '目标模型在毛坯底面以上没有可加工的表面。',
   'warnings.surface3dNoDepthInPocket': '包含的减去特征没有为此模型留下加工深度',
   'warnings.surface3dNoStepLevels': '未生成分层切削层',
   'warnings.surface3dOpenMesh': '模型存在开放/非水密切片；表面加工使用了保守的轮廓保护',

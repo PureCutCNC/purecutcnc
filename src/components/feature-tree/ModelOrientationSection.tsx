@@ -33,13 +33,8 @@
 
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import { DisclosureSection } from '../common/DisclosureSection'
-import {
-  liftImportedModel,
-  reorientImportedModel,
-} from '../project/importedModelArtifacts'
+import { reorientImportedModel } from '../project/importedModelArtifacts'
 import { IDENTITY_MODEL_ORIENTATION, isIdentityModelOrientation } from '../../engine/importedModelTransform'
-import { formatLength, parseLengthInput } from '../../utils/units'
 import { useI18n } from '../../i18n/i18nContext'
 import type { ModelOrientation } from '../../types/project'
 import { STOCK_ANGLES } from '../../store/helpers/activeFace'
@@ -111,9 +106,6 @@ function AngleInput({ value, disabled, onCommit }: AngleInputProps) {
 interface ModelOrientationSectionProps {
   featureId: string
   orientation: ModelOrientation | undefined
-  zTop: number
-  zBottom: number
-  units: 'mm' | 'inch'
   /** How many instances share this definition; > 1 re-orients them together. */
   linkedInstanceCount: number
   /**
@@ -130,9 +122,6 @@ const STOCK_AXIS: Record<OrientationAxis, 'x' | 'y' | 'z'> = { rx: 'x', ry: 'y',
 export function ModelOrientationSection({
   featureId,
   orientation,
-  zTop,
-  zBottom,
-  units,
   linkedInstanceCount,
   face = STOCK_ANGLES,
 }: ModelOrientationSectionProps) {
@@ -148,7 +137,6 @@ export function ModelOrientationSection({
 
   const current = orientation ?? IDENTITY_MODEL_ORIENTATION
   const isDefaultOrientation = isIdentityModelOrientation(orientation)
-  const height = Math.abs(zTop - zBottom)
 
   async function applyOrientation(next: ModelOrientation | null) {
     if (busy) return
@@ -182,10 +170,7 @@ export function ModelOrientationSection({
   }
 
   return (
-    <DisclosureSection
-      title={t('featureTree.properties.model.orientation')}
-      storageKey="feature-model-orientation"
-    >
+    <div className="model-placement-fields">
       {AXES.map(({ axis, labelKey }) => (
         <label className="properties-field properties-field--axis" key={axis}>
           <span>{t(labelKey)}</span>
@@ -216,42 +201,6 @@ export function ModelOrientationSection({
           </div>
         </label>
       ))}
-      <label className="properties-field">
-        <span>{t('featureTree.properties.model.lift')}</span>
-        <input
-          key={`model-lift-${featureId}-${zBottom}`}
-          type="text"
-          inputMode="decimal"
-          defaultValue={formatLength(zBottom, units)}
-          disabled={busy}
-          spellCheck={false}
-          data-numeric-entry="true"
-          title={t('featureTree.properties.model.liftTooltip')}
-          onBlur={(event) => {
-            const parsed = parseLengthInput(event.currentTarget.value, units)
-            if (parsed === null || parsed < 0 || parsed === zBottom) {
-              event.currentTarget.value = formatLength(zBottom, units)
-              return
-            }
-            liftImportedModel(featureId, parsed)
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.currentTarget.blur()
-              return
-            }
-            if (event.key === 'Escape') {
-              event.currentTarget.value = formatLength(zBottom, units)
-              event.currentTarget.blur()
-            }
-          }}
-        />
-      </label>
-      <div className="properties-model-hint">
-        {t('featureTree.properties.model.heightHint', {
-          height: `${formatLength(height, units)} ${units === 'inch' ? 'in' : 'mm'}`,
-        })}
-      </div>
       {linkedInstanceCount > 1 ? (
         <div className="properties-model-hint">
           {tPlural(
@@ -291,6 +240,6 @@ export function ModelOrientationSection({
           {t('featureTree.properties.model.resetOrientation')}
         </button>
       </div>
-    </DisclosureSection>
+    </div>
   )
 }

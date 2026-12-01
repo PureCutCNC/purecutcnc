@@ -15,6 +15,7 @@
  */
 
 import { findOperationTool } from '../../toolPolicy'
+import { isBarStock } from '../../types/barStock'
 import type { CutDirection, Operation, Project, SketchFeature } from '../../types/project'
 import type { ClipperPath, NormalizedTool, PocketToolpathResult, ResolvedPocketRegion } from './types'
 import type { ToolpathWarning } from './warningCodes'
@@ -415,9 +416,18 @@ export function resolve3DSurfaceStepdown(
     }
   }
 
+  // Roughing and cleanup share setup coordinates and the same stock base.
+  const stockFloor = modelBottomZ < 0 && !isBarStock(project.stock) ? 0 : -Infinity
+  if (modelTopZ <= stockFloor) {
+    return {
+      ok: false,
+      result: emptyResult(operation, { code: 'surface3dModelBelowStock' }),
+    }
+  }
+
   const radialLeave = Math.max(0, operation.stockToLeaveRadial)
   const axialLeave = Math.max(0, operation.stockToLeaveAxial)
-  let effectiveBottom = modelBottomZ + axialLeave
+  let effectiveBottom = Math.max(stockFloor, modelBottomZ + axialLeave)
   if (effectiveBottom > modelTopZ + 1e-6) {
     return {
       ok: false,
@@ -567,7 +577,7 @@ export function resolve3DSurfaceStepdown(
     ...subtractFloorLevels,
     ...addTopLevels,
   ])
-  const roughLevels = dedupeZLevelsDescending([...stepLevels, ...criticalLevels])
+  const roughLevels = dedupeZLevelsDescending([...stepLevels, ...criticalLevels].filter((z) => z >= stockFloor))
     .filter((z) => z <= stockTop + 1e-9 && z >= effectiveBottom - 1e-9)
 
   if (roughLevels.length === 0) {

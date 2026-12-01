@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { stockAxisTarget } from '../../store/helpers/modelPlacement'
 import type { MouseEvent, MutableRefObject, RefObject } from 'react'
 import type {
   OpenProfileEndpoint,
@@ -906,6 +907,10 @@ export function useClickPlacement(ctx: ClickPlacementCtx): UseClickPlacementRetu
     }
 
     if (pendingMove) {
+      if (pendingMove.modelPlacementBounds && pendingMove.fromPoint) {
+        move.placeModelFromCanvas(resolvedSnap.point)
+        return
+      }
       if (!pickedPoint) {
         return
       }
@@ -926,6 +931,19 @@ export function useClickPlacement(ctx: ClickPlacementCtx): UseClickPlacementRetu
     }
 
     if (pendingTransform) {
+      if (pendingTransform.modelAlignment) {
+        const reference = resolvedSnap.point
+        if (!pendingTransform.referenceStart) {
+          setPendingTransformReferenceStart(reference)
+          setPendingTransformPreviewPointRef({ point: reference, session: pendingTransform.session })
+        } else if (!pendingTransform.referenceEnd) {
+          const target = stockAxisTarget(pendingTransform.referenceStart, reference, 'x', false)
+          if (!target) return
+          setPendingTransformReferenceEnd(reference)
+          setPendingTransformPreviewPointRef({ point: target, session: pendingTransform.session })
+        }
+        return
+      }
       if (!pickedPoint) {
         return
       }

@@ -23,8 +23,24 @@
  * one, because the Z fit in `csg.ts` stretches the mesh to fill the band.
  */
 
+import { deepStrictEqual } from 'node:assert'
+import { defaultOperationForTarget } from '../store/helpers/operationDefaults'
+import { activeSetup } from '../store/helpers/activeFace'
+import { defaultSetupForFace } from '../store/helpers/provisionalSetup'
+import { switchWorkspaceFace } from '../store/workspaceFace'
+import { defaultTool } from '../types/project'
+import { canonicalToSetupPoint, setupFrame } from './setupOrientation'
+import { computeOperationToolpath } from './toolpaths/generateOperation'
+import { liftImportedModel, modelLiftPlacement } from '../components/project/importedModelArtifacts'
+import { prepareModelAxisAlignment, prepareModelLayFlat, prepareModelRotation } from '../components/project/prepareModelLayFlat'
+import { alignModelZMeshes, layFlatModelPlacement, modelRotationFrame, modelRotationToReference, modelZAxisMarker } from '../store/helpers/modelLayFlat'
+import { footprintCenter, modelPlacementBounds, modelPlacementFeatures, modelPlacementOverhang, stockAxisTarget } from '../store/helpers/modelPlacement'
+import { moveDelta, rotateDelta } from '../store/helpers/instanceTransforms'
+import { useProjectStore } from '../store/projectStore'
+import { getStockBounds } from '../types/project'
+import { convertProjectUnits } from '../utils/units'
 import * as THREE from 'three'
-import { newProject, rectProfile, IDENTITY_MATRIX, type ModelOrientation, type Project } from '../types/project'
+import { newProject, rectProfile, IDENTITY_MATRIX, type ModelOrientation, type Operation, type Project } from '../types/project'
 import { resolveFeatureInstance } from '../store/helpers/resolveFeatures'
 import { buildFeatureMesh, buildFeatureSolid, getManifoldModule, loadSTLTransformedGeometry } from './csg'
 import { THEME_PALETTES } from '../theme/palette'
@@ -407,3 +423,448 @@ for (const [bodyIndex, source] of [
 }
 
 console.log('Model orientation tests passed')
+
+function placementFixture(): Project {
+  const project = makeProject({ rx: 22, ry: 11, rz: 37 }, 2, 5)
+  project.stock.profile = rectProfile(-10, -20, 40, 35)
+  const first = project.features[0]
+  first.transform = rotateDelta({ x: 0, y: 0 }, Math.PI / 6)
+  project.features.push({
+    ...first, id: 'second', transform: moveDelta(6, 4), z_top: 7, z_bottom: 4,
+  }, {
+    ...first, id: 'linked-outside-selection', transform: moveDelta(16, -14),
+  })
+  return project
+}
+
+function placedGeometry(project: Project, id: string) {
+  const row = resolveFeatureInstance(project, id)
+  const mesh = row && loadSTLTransformedGeometry(row, project)
+  assert(mesh, `mesh for ${id}`)
+  return mesh
+}
+
+function checkCenteredGroup() {
+  for (const units of ['mm', 'inch'] as const) {
+    const input = placementFixture()
+    useProjectStore.getState().loadProject(units === 'inch' ? convertProjectUnits(input, 'inch') : input)
+    const ids = ['model', 'second']
+    const before = useProjectStore.getState().project
+    const first = placedGeometry(before, ids[0])
+    const second = placedGeometry(before, ids[1])
+    const outside = placedGeometry(before, 'linked-outside-selection')
+    assert(useProjectStore.getState().startModelPlacement(ids, 'center') === 'fits', 'centered group fits')
+    const after = useProjectStore.getState().project
+    const models = modelPlacementFeatures(after, ids)
+    assert(models, 'centered group is still two imported bodies')
+    const bounds = modelPlacementBounds(after, models)
+    assert(bounds, 'centered mesh bounds')
+    const actual = footprintCenter(bounds)
+    const expected = footprintCenter(getStockBounds(after.stock))
+    assertApprox(actual.x, expected.x, 'center X')
+    assertApprox(actual.y, expected.y, 'center Y')
+    const afterFirst = placedGeometry(after, ids[0])
+    const afterSecond = placedGeometry(after, ids[1])
+    assert(afterFirst !== first, 'transformed mesh cache invalidated')
+    for (let i = 0; i < 3; i++) {
+      assertApprox(afterFirst.positions[i] - first.positions[i], afterSecond.positions[i] - second.positions[i], 'one translation for every body')
+    }
+    assertApprox(afterFirst.positions[2], first.positions[2], 'centering preserves Z')
+    assert(placedGeometry(after, 'linked-outside-selection').positions.every((n, i) => n === outside.positions[i]), 'unselected linked body stays put')
+    useProjectStore.getState().startModelPlacement(ids, 'center')
+    assert(useProjectStore.getState().history.past.length === 1, 'a second center adds no history')
+    useProjectStore.getState().undo()
+    assertApprox(placedGeometry(useProjectStore.getState().project, ids[0]).positions[0], first.positions[0], 'undo restores the first pose')
+    useProjectStore.getState().redo()
+    assertApprox(placedGeometry(useProjectStore.getState().project, ids[0]).positions[0], afterFirst.positions[0], 'redo restores the centered pose')
+    useProjectStore.getState().loadProject(JSON.parse(JSON.stringify(after)) as Project)
+    assertApprox(placedGeometry(useProjectStore.getState().project, ids[0]).positions[0], afterFirst.positions[0], 'center persists on reload')
+  }
+}
+
+function checkAxisAndOutline() {
+  const project = placementFixture()
+  useProjectStore.getState().loadProject(project)
+  const store = useProjectStore.getState()
+  const ids = ['model', 'second']
+  const start = { x: 2, y: 3 }
+  const end = { x: 9, y: 8 }
+  const target = stockAxisTarget(start, end, 'y', true)
+  assert(target && target.x === start.x && target.y < start.y, 'reversed target follows Y')
+  assert(stockAxisTarget(start, start, 'x', false) === null, 'coincident points are rejected')
+  const before = placedGeometry(store.project, ids[0]).positions
+  store.startModelPlacement(ids, 'align')
+  store.setPendingTransformReferenceStart(start)
+  store.setPendingTransformReferenceEnd(end)
+  store.completePendingTransform(target)
+  const after = useProjectStore.getState().project
+  const aligned = placedGeometry(after, ids[0]).positions
+  assertApprox(aligned[2], before[2], 'planar alignment preserves mesh height')
+  const oldPose = store.project.features[0].transform
+  const newPose = after.features[0].transform
+  const localX = oldPose.a * (end.x - start.x) + oldPose.b * (end.y - start.y)
+  const localY = oldPose.c * (end.x - start.x) + oldPose.d * (end.y - start.y)
+  assertApprox(newPose.a * localX + newPose.c * localY, 0, 'aligned reference X component')
+  assert(newPose.b * localX + newPose.d * localY < 0, 'aligned reference follows requested Y direction')
+
+  const shaped = makeProject(undefined, 0, 3)
+  shaped.stock.profile = {
+    start: { x: -2, y: -2 }, closed: true,
+    segments: [
+      { type: 'line', to: { x: 4, y: -2 } }, { type: 'line', to: { x: 4, y: 3 } },
+      { type: 'line', to: { x: 3, y: 3 } }, { type: 'line', to: { x: 3, y: -1 } },
+      { type: 'line', to: { x: -1, y: -1 } }, { type: 'line', to: { x: -1, y: 3 } },
+      { type: 'line', to: { x: -2, y: 3 } }, { type: 'line', to: { x: -2, y: -2 } },
+    ],
+  }
+  const models = modelPlacementFeatures(shaped, ['model'])
+  assert(models, 'shaped blank model')
+  assert(modelPlacementOverhang(shaped, models, IDENTITY_MATRIX), 'a concave blank warns even when its bounding box contains the footprint')
+  shaped.features[0].locked = true
+  store.loadProject(shaped)
+  assert(useProjectStore.getState().startModelPlacement(['model'], 'center') === 'unavailable', 'locked model is refused')
+}
+
+function modelPlane(mesh: { positions: Float32Array }, top = false) {
+  const { positions } = mesh
+  return (top ? [4, 5, 7] : [0, 1, 3]).map((i) => ({
+    x: positions[i * 3], y: positions[i * 3 + 1], z: positions[i * 3 + 2],
+  }))
+}
+
+function tiltedNeckFixture(): Project {
+  const mesh = makeBoxMesh()
+  const positions = Float32Array.from(mesh.positions, (value, i) => value * [40, 10, 2][i % 3])
+  // One thicker end and uneven triangulation on the broad underside.
+  positions[5 * 3 + 2] += 4
+  positions[6 * 3 + 2] += 4
+  const extended = Float32Array.from([...positions, 50, 5, 0])
+  const index = Uint32Array.from([0, 2, 8, 2, 1, 8, 1, 0, 8, ...mesh.index.slice(3)])
+  const neckMesh = { positions: extended, index, bounds: computeMeshBounds(extended) }
+  const orientation = { rx: 0, ry: -12, rz: 0 }
+  const bounds = orientImportedMesh(neckMesh, orientation).bounds
+  const project = makeProject(orientation, 7, 7 + bounds.maxZ - bounds.minZ, 'model', neckMesh)
+  project.stock.profile = rectProfile(-30, -20, 180, 80)
+  project.stock.thickness = 55
+  const first = project.features[0]
+  project.features.push({
+    ...first, id: 'second', transform: moveDelta(8, 18), z_bottom: 25, z_top: Number(first.z_top) + 18,
+  }, {
+    ...first, id: 'linked-outside-selection', transform: moveDelta(25, -14),
+  })
+  return project
+}
+
+async function checkLayFlatPlacement() {
+  const input = tiltedNeckFixture()
+  const store = useProjectStore.getState()
+  store.loadProject(input)
+  const source = useProjectStore.getState().project
+  const ids = ['model', 'second']
+  const first = placedGeometry(source, ids[0])
+  const second = placedGeometry(source, ids[1])
+  assert(Math.abs(modelPlane(first)[0].z - modelPlane(first)[1].z) > 10, 'neck starts visibly pitched')
+  const result = await prepareModelLayFlat(source, ids, new AbortController().signal)
+  assert(result && result.needsIndependentCopies, 'lay-flat draft requires approval to unlink shared definitions')
+  assert(!store.applyModelLayFlat(source, result, false), 'unconfirmed draft cannot alter a linked model')
+  assert(useProjectStore.getState().project === source, 'preview changes no project state')
+  assert(store.applyModelLayFlat(source, result, true), 'lay-flat draft commits')
+  const after = useProjectStore.getState().project
+  const aligned = placedGeometry(after, ids[0])
+  const alignedSecond = placedGeometry(after, ids[1])
+  const level = modelPlane(aligned)
+  assertApprox(level[0].z, level[1].z, 'lay flat removes pitch')
+  assertApprox(level[0].z, level[2].z, 'lay flat levels across the width')
+  assertApprox(level[0].z, 0, 'the broad underside makes contact with the stock')
+  assertApprox(level[0].y, level[1].y, 'lay flat keeps the stock X heading')
+  assertApprox(Math.min(computeMeshBounds(aligned.positions).minZ, computeMeshBounds(alignedSecond.positions).minZ), 0, 'whole selection seats at the base')
+  const gap = (a: Float32Array, b: Float32Array) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+  assertApprox(gap(aligned.positions, alignedSecond.positions), gap(first.positions, second.positions), 'rigid tilt preserves assembly spacing', 1e-5)
+  const centerX = (...bodies: ReturnType<typeof placedGeometry>[]) => {
+    const boxes = bodies.map((body) => computeMeshBounds(body.positions))
+    return (Math.min(...boxes.map((box) => box.minX)) + Math.max(...boxes.map((box) => box.maxX))) / 2
+  }
+  assertApprox(centerX(aligned, alignedSecond), centerX(first, second), 'layout retains the selection XY centre', 1e-5)
+  assert(after.features[2].definitionId === source.features[2].definitionId, 'unselected linked copy keeps its definition')
+  assert(after.features[0].definitionId !== source.features[0].definitionId, 'selected copy is independent')
+  assert(!store.applyModelLayFlat(source, result, true), 'stale draft cannot commit twice')
+  store.undo()
+  assert(useProjectStore.getState().project.features[0].definitionId === source.features[0].definitionId, 'one undo restores original linkage')
+  store.redo()
+  store.loadProject(JSON.parse(JSON.stringify(after)) as Project)
+  const reloaded = useProjectStore.getState().project
+  assertApprox(modelPlane(placedGeometry(reloaded, ids[0]))[0].z, level[0].z, 'laid-flat pose survives reload')
+
+}
+
+checkCenteredGroup()
+checkAxisAndOutline()
+await checkLayFlatPlacement()
+
+function checkBottomSeating() {
+  const project = makeProject({ rx: 0, ry: 15, rz: 0 }, 2, 5)
+  project.stock.thickness = 12
+  for (const feature of project.features) feature.authoringFace = 'bottom'
+  useProjectStore.getState().loadProject(project)
+  assert(switchWorkspaceFace('bottom'), 'Bottom can be selected')
+  const bottom = useProjectStore.getState().project
+  const frame = setupFrame(activeSetup(bottom).orientation, bottom.stock)
+  const placement = layFlatModelPlacement(bottom, ['model'])
+  assert(placement && 'pose' in placement, 'Bottom finds the broad supporting face')
+  const mesh = placement.pose.bodies.get('model')
+  assert(mesh, 'Bottom body geometry exists')
+  const alignedPlane = modelPlane(mesh, true).map((point) => canonicalToSetupPoint(point, frame))
+  assertApprox(alignedPlane[0].z, alignedPlane[1].z, 'Bottom resting plane aligns with stock')
+  assertApprox(alignedPlane[0].z, alignedPlane[2].z, 'Bottom resting plane aligns across the stock')
+  assertApprox(mesh.bounds.maxZ, bottom.stock.thickness, 'Bottom model seats at the active setup base')
+}
+
+function checkStraightDrop() {
+  const sphere = new THREE.SphereGeometry(12, 28, 14)
+  const positions = new Float32Array(sphere.getAttribute('position').array)
+  const index = new Uint32Array(sphere.index!.array)
+  sphere.dispose()
+  const initial = makeProject({ rx: 9, ry: 13, rz: 17 }, 9, 33, 'model',
+    { positions, index, bounds: computeMeshBounds(positions) })
+  const first = initial.features[0]
+  initial.features.push({ ...first, id: 'linked', z_bottom: 18, z_top: 42 })
+  for (const side of ['top', 'bottom'] as const) {
+    for (const feature of initial.features) feature.authoringFace = side
+    useProjectStore.getState().loadProject(initial)
+    if (side === 'bottom') assert(switchWorkspaceFace('bottom'), 'Bottom can be selected for straight drop')
+    const source = useProjectStore.getState().project
+    const placement = layFlatModelPlacement(source, ['model'])
+    assert(placement && 'draft' in placement && placement.draft.keptAngle, 'a curved underside keeps its current angle')
+    const { project, needsIndependentCopies } = placement.draft
+    assert(!needsIndependentCopies && project.featureDefinitions === source.featureDefinitions, 'a drop preserves the linked definition')
+    assert(project.features[1] === source.features[1], 'a drop leaves the unselected copy unchanged')
+    const before = computeMeshBounds(placedGeometry(source, 'model').positions)
+    const after = computeMeshBounds(placedGeometry(project, 'model').positions)
+    assertApprox(after.maxZ - after.minZ, before.maxZ - before.minZ, 'a drop does not change the model height', 1e-5)
+    assertApprox(after.minX, before.minX, 'a drop leaves the model XY position')
+    assertApprox(side === 'top' ? after.minZ : after.maxZ, side === 'top' ? 0 : project.stock.thickness,
+      'a drop stops at the active setup base')
+  }
+}
+
+function checkPlacedToolpath() {
+  const project = makeProject(undefined, 0, 3)
+  project.stock.profile = rectProfile(-4, -6, 24, 20)
+  project.stock.thickness = 5
+  project.tools = [{ ...defaultTool('mm', 1), diameter: 0.5, maxCutDepth: 10 }]
+  const op = defaultOperationForTarget(project, 'finish_surface', 'finish', { source: 'features', featureIds: ['model'] }, 0)
+  project.operations = [op]
+  useProjectStore.getState().loadProject(project)
+  const before = useProjectStore.getState().project
+  const firstPath = computeOperationToolpath(before, before.operations[0])?.result
+  assert(firstPath && firstPath.moves.length > 0 && firstPath.bounds, 'toolpath generates before placement')
+  assert(useProjectStore.getState().startModelPlacement(['model'], 'center') === 'fits', 'machining fixture centers')
+  const after = useProjectStore.getState().project
+  const nextPath = computeOperationToolpath(after, after.operations[0])?.result
+  assert(nextPath && nextPath.moves.length > 0 && nextPath.bounds, 'toolpath regenerates on the centered model')
+  assert(nextPath.bounds.minX - firstPath.bounds.minX > 5, 'regenerated finish follows the translated model')
+}
+
+checkBottomSeating()
+checkStraightDrop()
+checkPlacedToolpath()
+
+function checkSunkenModelToolpaths() {
+  const box = makeBoxMesh()
+  const positions = box.positions.map((value, index) => index % 3 === 2 ? value + box.positions[index - 2] * 0.8 : value)
+  const mesh = { ...box, positions, bounds: computeMeshBounds(positions) }
+  const strategies: Array<Pick<Operation, 'kind' | 'pocketPattern'>> = [
+    { kind: 'rough_surface', pocketPattern: 'offset' },
+    { kind: 'rough_surface', pocketPattern: 'seeded_offset' },
+    { kind: 'finish_surface', pocketPattern: 'parallel' },
+    { kind: 'finish_surface', pocketPattern: 'constant_scallop' },
+    { kind: 'finish_surface', pocketPattern: 'waterline' },
+    { kind: 'finish_surface_cleanup', pocketPattern: 'offset' },
+  ]
+
+  for (const face of ['top', 'bottom'] as const) {
+    const fixture = makeProject(undefined, 0, mesh.bounds.maxZ, 'model', mesh)
+    fixture.stock.thickness = 2
+    fixture.setups = [defaultSetupForFace('top'), defaultSetupForFace('bottom', fixture)]
+    fixture.features[0].authoringFace = face
+    fixture.tools = [{ ...defaultTool('mm', 1), type: 'ball_endmill', diameter: 0.25, maxCutDepth: 10 }]
+    useProjectStore.getState().loadProject(fixture)
+    assert(switchWorkspaceFace(face), `select the ${face} setup for Lift`)
+
+    const before = useProjectStore.getState().project
+    const frame = setupFrame(activeSetup(before).orientation, before.stock)
+    const beforeGeometry = placedGeometry(before, 'model')
+    liftImportedModel('model', -3.5)
+    const partiallySunken = useProjectStore.getState().project
+    const model = resolveFeatureInstance(partiallySunken, 'model')
+    assert(model, 'resolved model after lift')
+    assertApprox(modelLiftPlacement(partiallySunken, model).bottom, -3.5, `${face} Lift reads back in setup coordinates`)
+    deepStrictEqual(partiallySunken.featureDefinitions, before.featureDefinitions, 'Lift keeps the original mesh definition')
+    deepStrictEqual(partiallySunken.features[0].transform, before.features[0].transform, 'Lift preserves the XY transform')
+    const movedGeometry = placedGeometry(partiallySunken, 'model')
+    const zDelta = movedGeometry.positions[2] - beforeGeometry.positions[2]
+    for (let i = 0; i < movedGeometry.positions.length; i += 3) {
+      assertApprox(movedGeometry.positions[i], beforeGeometry.positions[i], 'Lift preserves mesh X')
+      assertApprox(movedGeometry.positions[i + 1], beforeGeometry.positions[i + 1], 'Lift preserves mesh Y')
+      assertApprox(movedGeometry.positions[i + 2], beforeGeometry.positions[i + 2] + zDelta, 'Lift is one Z translation')
+    }
+
+    const assertPaths = (project: Project, buried: boolean) => {
+      for (const strategy of strategies) {
+        const pass = strategy.kind === 'rough_surface' ? 'rough' : 'finish'
+        const op = {
+          ...defaultOperationForTarget(project, strategy.kind, pass, { source: 'features', featureIds: ['model'] }, 0),
+          ...strategy,
+          setupId: activeSetup(project).id,
+          stepdown: 0.5,
+          stepover: 0.35,
+        }
+        const label = `${face} ${strategy.kind} ${strategy.pocketPattern}`
+        const result = computeOperationToolpath(project, op)?.result
+        assert(result, `${label} returns a result`)
+        if (buried) {
+          assert(result.moves.length === 0, `${label} emits no moves for a fully buried model`)
+          assert(result.warnings.some((warning) => warning.code === 'surface3dModelBelowStock'), `${label} explains why it cannot cut`)
+        } else {
+          assert(result.moves.some((move) => move.kind === 'cut'),
+            `${label} cuts the exposed surface (${result.warnings.map((warning) => warning.code).join(', ')})`)
+          for (const move of result.moves) {
+            assert(canonicalToSetupPoint(move.from, frame).z >= -1e-9 && canonicalToSetupPoint(move.to, frame).z >= -1e-9,
+              `${label} keeps all moves at or above the setup stock bottom`)
+          }
+        }
+      }
+    }
+
+    assertPaths(partiallySunken, false)
+    liftImportedModel('model', -5)
+    assertPaths(useProjectStore.getState().project, true)
+    useProjectStore.getState().undo()
+    assertApprox(placedGeometry(useProjectStore.getState().project, 'model').positions[2], movedGeometry.positions[2],
+      'undo restores the previous sunken placement')
+  }
+}
+
+checkSunkenModelToolpaths()
+
+function checkCenterZ() {
+  const input = placementFixture()
+  useProjectStore.getState().loadProject(input)
+  const before = useProjectStore.getState().project
+  const ids = ['model', 'second']
+  const original = ids.map((id) => computeMeshBounds(placedGeometry(before, id).positions))
+  assert(useProjectStore.getState().startModelPlacement(ids, 'centerZ') === 'fits', 'Z centered model fits')
+  const after = useProjectStore.getState().project
+  const spans = ids.map((id) => computeMeshBounds(placedGeometry(after, id).positions))
+  assertApprox((Math.min(...spans.map((b) => b.minZ)) + Math.max(...spans.map((b) => b.maxZ))) / 2,
+    after.stock.thickness / 2, 'combined height is centered')
+  assertApprox(spans[0].minZ - original[0].minZ, spans[1].minZ - original[1].minZ, 'bodies get one Z offset')
+  for (const [index, span] of spans.entries()) {
+    assert(after.features[index].transform === before.features[index].transform, 'Center Z preserves XY transform')
+    assertApprox(span.maxZ - span.minZ, original[index].maxZ - original[index].minZ, 'Center Z preserves body height')
+  }
+  useProjectStore.getState().startModelPlacement(ids, 'centerZ')
+  assert(useProjectStore.getState().history.past.length === 1, 'Center Z is one undo step and a second center is a no-op')
+  useProjectStore.getState().undo()
+  assertApprox(placedGeometry(useProjectStore.getState().project, ids[0]).positions[2],
+    placedGeometry(before, ids[0]).positions[2], 'undo returns the original model height')
+}
+
+async function checkModelAxisAlignment() {
+  for (const face of ['top', 'bottom'] as const) {
+    const fixture = placementFixture()
+    for (const feature of fixture.features) feature.authoringFace = face
+    useProjectStore.getState().loadProject(fixture)
+    assert(switchWorkspaceFace(face), 'active setup selected')
+    const before = useProjectStore.getState().project
+    const ids = ['model', 'second']
+    const reference = 'second'
+    const frame = setupFrame(activeSetup(before).orientation, before.stock)
+    for (const [target, expected] of [['+X', { x: 1, y: 0 }], ['−Y', { x: 0, y: 1 }]] as const) {
+      const geometry = alignModelZMeshes(before, ids, reference, target)
+      assert(geometry?.changed, 'tilted body rotates toward requested axis')
+      const result = await prepareModelAxisAlignment(before, ids, reference, target, new AbortController().signal)
+      assert(result?.needsIndependentCopies, 'linked bodies require confirmation')
+      const pose = result.project
+      const marker = modelZAxisMarker(pose, reference)
+      assert(marker, 'aligned local +Z remains available on the placed body')
+      const axis = canonicalToSetupPoint(marker.direction, frame)
+      const base = canonicalToSetupPoint({ x: 0, y: 0, z: 0 }, frame)
+      assertApprox(axis.x - base.x, expected.x, 'stock X direction')
+      assertApprox(axis.y - base.y, expected.y, 'signed stock Y direction')
+      assertApprox(axis.z - base.z, 0, 'model Z lies in the stock plane')
+      for (const id of ids) {
+        const after = placedGeometry(pose, id).positions
+        const wanted = geometry.bodies.get(id)?.positions
+        assert(wanted && after.length === wanted.length, 'real mesh and draft contain the same vertices')
+        assert(after.every((value, i) => Math.abs(value - wanted[i]) < 1e-5), 'saving the pose preserves the complete rigid group transform')
+      }
+      const repeat = alignModelZMeshes(pose, ids, reference, target)
+      assert(repeat && !repeat.changed, 'aligning to the same axis again is a no-op')
+      assert(pose.features[2].definitionId === before.features[2].definitionId, 'unselected linked model retains its definition')
+      useProjectStore.getState().loadProject(JSON.parse(JSON.stringify(pose)) as Project)
+      const reloaded = useProjectStore.getState().project
+      assert(switchWorkspaceFace(face), 'reopened setup selected')
+      const persistedMarker = modelZAxisMarker(useProjectStore.getState().project, reference)
+      assert(persistedMarker && persistedMarker.direction.distanceTo(marker.direction) < 1e-6, 'model Z persists on reload')
+      assert(reloaded.version === before.version, 'pose uses the current project format')
+    }
+  }
+}
+
+checkCenterZ()
+await checkModelAxisAlignment()
+
+async function checkStockAxisTurns() {
+  for (const side of ['top', 'bottom'] as const) {
+    const project = makeProject(undefined, 2, 5)
+    project.features[0].authoringFace = side
+    project.stock.thickness = 12
+    project.features.push({ ...project.features[0], id: 'linked', transform: moveDelta(7, 4) })
+    useProjectStore.getState().loadProject(project)
+    assert(switchWorkspaceFace(side), 'stock-axis setup selected')
+    const source = useProjectStore.getState().project
+    const ids = ['model']
+    const frame = modelRotationFrame(source, ids)
+    assert(frame, 'stock-axis rings have a valid frame')
+    const { axes, center } = frame
+    const setup = setupFrame(activeSetup(source).orientation, source.stock)
+    const pivot = canonicalToSetupPoint({ x: center.x, y: center.z, z: center.y }, setup)
+    const rotation = new THREE.Quaternion()
+    for (const axis of ['x', 'y', 'x'] as const) {
+      rotation.premultiply(new THREE.Quaternion().setFromAxisAngle(axes[axis], Math.PI / 2))
+    }
+    const { positions } = placedGeometry(source, 'model')
+    const signal = new AbortController().signal
+    const posed = await prepareModelRotation(source, ids, rotation, signal)
+    assert(posed?.needsIndependentCopies, 'a shared definition requires confirmation before turning one instance')
+    assert(!useProjectStore.getState().applyModelLayFlat(source, posed, false), 'unconfirmed rotation cannot commit')
+    assert(useProjectStore.getState().applyModelLayFlat(source, posed, true), 'compound rotation commits')
+    const committed = useProjectStore.getState().project
+    assert(committed.features[1].definitionId === source.features[1].definitionId, 'a linked copy keeps its original definition')
+    const reloaded = JSON.parse(JSON.stringify(committed)) as Project
+    const after = placedGeometry(reloaded, 'model').positions
+    for (let index = 0; index < positions.length; index += 3) {
+      const start = canonicalToSetupPoint({ x: positions[index], y: positions[index + 1], z: positions[index + 2] }, setup)
+      const finish = canonicalToSetupPoint({ x: after[index], y: after[index + 1], z: after[index + 2] }, setup)
+      // A fixed-stock X/Y/X permutation swaps and negates the relative X and
+      // Y and reverses Z. Reusing local axes for the last turn does not.
+      assertApprox(finish.x - pivot.x, pivot.y - start.y, 'stock X/Y/X maps -Y to X')
+      assertApprox(finish.y - pivot.y, pivot.x - start.x, 'stock X/Y/X maps -X to Y')
+      assertApprox(finish.z - pivot.z, pivot.z - start.z, 'stock X/Y/X reverses Z')
+    }
+    const reset = modelRotationToReference(committed, 'model')
+    assert(reset, 'compound roll retains a reset to the import orientation')
+    const restored = await prepareModelRotation(committed, ids, reset, signal)
+    assert(restored, 'reset builds a valid pose')
+    const restoredVertices = placedGeometry(restored.project, 'model').positions
+    assert(restoredVertices.every((n, i) => Math.abs(n - positions[i]) < 1e-5), 'reset recovers the full original box orientation')
+
+    assert(useProjectStore.getState().history.past.length === 1, 'compound turns form one undo step')
+    useProjectStore.getState().undo()
+    assert(placedGeometry(useProjectStore.getState().project, 'model').positions.every((n, i) => n === positions[i]),
+      'one undo restores the original pose and position')
+  }
+}
+
+await checkStockAxisTurns()

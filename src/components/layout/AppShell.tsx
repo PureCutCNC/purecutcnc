@@ -50,6 +50,9 @@ interface AppShellProps {
   featureTree: ReactNode
   propertiesPanel: ReactNode
   viewport3d: ReactNode
+  workspaceDialogActive?: boolean
+  workspaceRef?: React.Ref<HTMLDivElement>
+  workspaceOverlay?: ReactNode
   simulationViewport: ReactNode
   camPanel?: ReactNode
   centerTab: 'sketch' | 'preview3d' | 'simulation'
@@ -102,6 +105,9 @@ export function AppShell({
   featureTree,
   propertiesPanel,
   viewport3d,
+  workspaceDialogActive = false,
+  workspaceRef,
+  workspaceOverlay,
   simulationViewport,
   camPanel,
   centerTab,
@@ -124,8 +130,12 @@ export function AppShell({
   const shellMode = useShellMode()
   const { t } = useI18n()
   const tabletShell = isTabletMode(shellMode)
-  const [rightDrawerOpen, setRightDrawerOpen] = useState(false)
-  const [leftDrawerOpen, setLeftDrawerOpen] = useState(false)
+  const [rightDrawerRequested, setRightDrawerOpen] = useState(false)
+  const [leftDrawerRequested, setLeftDrawerOpen] = useState(false)
+  // Preserve the launcher's panel for focus return while letting the model
+  // dialog use the workspace without a drawer or its scrim on top.
+  const rightDrawerOpen = rightDrawerRequested && !workspaceDialogActive
+  const leftDrawerOpen = leftDrawerRequested && !workspaceDialogActive
   const [expandedPanel, setExpandedPanel] = useState<null | 'properties'>(null)
   useEffect(() => usePlasmaStartPointPick.subscribe(({ request }) => {
     if (request) { setRightDrawerOpen(false); setLeftDrawerOpen(false) }
@@ -642,7 +652,8 @@ export function AppShell({
                 </button>
               </div>
             )}
-            <div className="centre-stage">
+            <div className="centre-stage" ref={workspaceRef}>
+              {workspaceOverlay}
               <div
                 id="workspace-panel-sketch"
                 className={`centre-view ${centerTab === 'sketch' ? 'centre-view--active' : ''}`}
@@ -920,7 +931,7 @@ export function AppShell({
       <CommandNoticeToast />
 
       {/* ── Expanded panel modal ── */}
-      {expandedPanel && (
+      {expandedPanel && !workspaceDialogActive && (
         <div className="dialog-backdrop" onClick={() => setExpandedPanel(null)}>
           <div className="dialog dialog--panel-expand" onClick={(event) => event.stopPropagation()}>
             <div className="dialog-header">

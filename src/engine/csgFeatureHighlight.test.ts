@@ -443,9 +443,15 @@ function assertColorsAreDistinct(a: number, b: number, label: string): void {
   )
 
   // 7. None of this may ride on the scene-build effect's dependency list.
+  // The temporary Lay flat scene is an additional geometry input. Neither
+  // selection nor hover should rebuild the scene while a pose is previewed.
+  assert(
+    viewportSource.includes('const sceneProject = layFlat.previewProject ?? project'),
+    'the Lay flat preview must fall back to the live project outside a draft',
+  )
   assert(
     viewportSource.includes(
-      '}, [clearRenderedObjects, disposeObjectMaterial, originVisible, project, rebuildGridHelpers])',
+      '}, [clearRenderedObjects, disposeObjectMaterial, originVisible, project, rebuildGridHelpers, sceneProject])',
     ),
     'the scene-build effect must stay keyed on geometry inputs only',
   )

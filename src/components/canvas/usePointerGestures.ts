@@ -759,6 +759,7 @@ export function usePointerGestures(ctx: PointerGesturesCtx): UsePointerGesturesR
       pendingSketchFilletRef.current = null
       setHoveredEditControl(null)
       hoverFeature(null)
+      if (pendingMove.modelPlacementBounds && pendingMove.toPoint) return
       const moveEdit = operationDimEditRef.current
       if ((moveEdit?.kind === 'move' || moveEdit?.kind === 'copy') && pendingMove.fromPoint) {
         const distance = parseLengthInput(moveEdit.distance, project.meta.units)
@@ -794,6 +795,7 @@ export function usePointerGestures(ctx: PointerGesturesCtx): UsePointerGesturesR
       pendingSketchFilletRef.current = null
       setHoveredEditControl(null)
       hoverFeature(null)
+      if (pendingTransform.modelAlignment && pendingTransform.referenceEnd) return
       const constrainedPoint =
         pendingTransform.mode === 'resize' && pendingTransform.referenceStart && pendingTransform.referenceEnd
           ? projectPointOntoLine(snapped, pendingTransform.referenceStart, pendingTransform.referenceEnd)
@@ -1177,13 +1179,16 @@ export function usePointerGestures(ctx: PointerGesturesCtx): UsePointerGesturesR
     }
     if (pendingMove?.fromPoint) {
       setPendingMovePreviewPointRef({
-        point: pendingMove.toPoint ?? pendingMove.fromPoint,
+        point: pendingMove.toPoint ?? (pendingMove.modelPlacementBounds && pendingMovePreviewPointRef.current?.session === pendingMove.session
+          ? pendingMovePreviewPointRef.current.point : pendingMove.fromPoint),
         session: pendingMove.session,
       })
     } else {
       setPendingMovePreviewPointRef(null)
     }
-    if (pendingTransform?.referenceStart) {
+    if (pendingTransform?.modelAlignment && pendingTransform.referenceEnd) {
+      // The chosen axis remains the preview while the pointer moves to Apply.
+    } else if (pendingTransform?.referenceStart) {
       setPendingTransformPreviewPointRef({
         point: pendingTransform.referenceEnd ?? pendingTransform.referenceStart,
         session: pendingTransform.session,

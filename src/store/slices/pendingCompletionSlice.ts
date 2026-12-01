@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { modelAlignmentDelta, modelMoveDelta, placeModelInstances } from '../helpers/modelPlacement'
 import type { StateCreator } from 'zustand'
 import type { Clamp, FeatureDefinition, FeatureFolder, FeatureInstance, Point, Project, SketchFeature, Tab } from '../../types/project'
 import {
@@ -137,6 +138,18 @@ export function createPendingCompletionSlice(
         }
 
         const { entityIds, entityType, fromPoint, mode } = s.pendingMove
+        if (s.pendingMove.modelPlacementBounds) {
+          const project = placeModelInstances(s.project, entityIds, modelMoveDelta(fromPoint, toPoint))
+          return project === s.project ? { pendingMove: null } : {
+            project,
+            pendingMove: null,
+            history: {
+              past: [...s.history.past, cloneProject(s.project)].slice(-100),
+              future: [],
+              transactionStart: null,
+            },
+          }
+        }
         let dx = toPoint.x - fromPoint.x
         let dy = toPoint.y - fromPoint.y
 
@@ -514,6 +527,19 @@ export function createPendingCompletionSlice(
           return {}
         }
 
+        if (pendingTransform.modelAlignment) {
+          const delta = modelAlignmentDelta(pendingTransform.referenceStart, pendingTransform.referenceEnd, previewPoint)
+          const project = placeModelInstances(s.project, pendingTransform.entityIds, delta)
+          return project === s.project ? { pendingTransform: null } : {
+            project,
+            pendingTransform: null,
+            history: {
+              past: [...s.history.past, cloneProject(s.project)].slice(-100),
+              future: [],
+              transactionStart: null,
+            },
+          }
+        }
         if (pendingTransform.entityType === 'backdrop') {
           if (!s.project.backdrop) {
             return { pendingTransform: null }

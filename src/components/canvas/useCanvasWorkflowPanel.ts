@@ -28,8 +28,8 @@ interface UseCanvasWorkflowPanelOptions {
   open: boolean
   phaseKey: string | null
   containerRef: RefObject<HTMLElement | null>
-  canvasRef: RefObject<HTMLElement | null>
-  clearTransientCanvasState: () => void
+  canvasRef?: RefObject<HTMLElement | null>
+  clearTransientCanvasState?: () => void
   focusCanvasOnOpen?: boolean
   margin?: number
   /**
@@ -95,11 +95,11 @@ export function useCanvasWorkflowPanel({
   }, [pageLevel, open, containerRef, margin])
 
   function focusCanvasAfterAction() {
-    callbacksRef.current.clearTransientCanvasState()
-    callbacksRef.current.canvasRef.current?.focus({ preventScroll: true })
+    callbacksRef.current.clearTransientCanvasState?.()
+    callbacksRef.current.canvasRef?.current?.focus({ preventScroll: true })
     window.requestAnimationFrame(() => {
-      callbacksRef.current.clearTransientCanvasState()
-      callbacksRef.current.canvasRef.current?.focus({ preventScroll: true })
+      callbacksRef.current.clearTransientCanvasState?.()
+      callbacksRef.current.canvasRef?.current?.focus({ preventScroll: true })
     })
   }
 

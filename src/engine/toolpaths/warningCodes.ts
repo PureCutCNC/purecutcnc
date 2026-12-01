@@ -188,6 +188,7 @@ export type ToolpathWarningCode =
   | 'surface3dLoadFailed'
   | 'surface3dStockToLeaveTooLarge'
   | 'surface3dDegenerateBoundary'
+  | 'surface3dModelBelowStock'
   | 'surface3dNoDepthInPocket'
   | 'surface3dNoStepLevels'
   | 'surface3dOpenMesh'
