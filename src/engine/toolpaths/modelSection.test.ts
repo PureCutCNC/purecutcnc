@@ -1,0 +1,108 @@
+/**
+ * Copyright 2026 Franja (Frank) Povazanj
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Cumulative model keep-outs cover undercuts between levels (issue #1292).
+ *
+ * Run with: npx tsx src/engine/toolpaths/modelSection.test.ts
+ */
+
+import type { STLTransformedData } from '../csg'
+import {
+  buildCumulativeModelKeepOuts,
+  modelSlabUndercutPaths,
+  resolveClosedModelSection,
+  type ImportedModelSection,
+} from './modelSection'
+import { pointInClipperPaths } from './modelProtection'
+import type { ToolpathWarning } from './warningCodes'
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(`Assertion failed: ${message}`)
+}
+
+type Corner = [number, number, number]
+
+/** A closed hexahedron from its bottom and top quads, each counter-clockwise seen from above. */
+function appendHexahedron(vertices: number[], indices: number[], bottom: Corner[], top: Corner[]): void {
+  const offset = vertices.length / 3
+  for (const corner of [...bottom, ...top]) vertices.push(...corner)
+  const faces = [
+    [0, 2, 1], [0, 3, 2],
+    [4, 5, 6], [4, 6, 7],
+    [0, 1, 5], [0, 5, 4],
+    [1, 2, 6], [1, 6, 5],
+    [2, 3, 7], [2, 7, 6],
+    [3, 0, 4], [3, 4, 7],
+  ]
+  for (const face of faces) indices.push(offset + face[0], offset + face[1], offset + face[2])
+}
+
+function box(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): [Corner[], Corner[]] {
+  return [
+    [[minX, minY, minZ], [maxX, minY, minZ], [maxX, maxY, minZ], [minX, maxY, minZ]],
+    [[minX, minY, maxZ], [maxX, minY, maxZ], [maxX, maxY, maxZ], [minX, maxY, maxZ]],
+  ]
+}
+
+function mesh(...solids: Array<[Corner[], Corner[]]>): STLTransformedData {
+  const vertices: number[] = []
+  const indices: number[] = []
+  for (const [bottom, top] of solids) appendHexahedron(vertices, indices, bottom, top)
+  return { positions: new Float32Array(vertices), index: new Uint32Array(indices), rawMinZ: 0, meshHeight: 1 }
+}
+
+const TOLERANCE = 0.002
+
+function section(geometry: STLTransformedData): ImportedModelSection {
+  return { featureId: 'model', geometry, silhouettePaths: [], decimationTolerance: TOLERANCE }
+}
+
+function testLipBetweenLevels(): void {
+  console.log('Testing a lip lying wholly between two levels is kept out at the lower one...')
+  // A stem to Z 0.47 carrying a 2 x 2 lip from Z 0.47 to 0.49: at Z 0.5 there is
+  // no model, at Z 0.45 only the stem, yet the lip overhangs both.
+  const model = mesh(box(0.8, 0.8, 0, 1.2, 1.2, 0.47), box(0, 0, 0.47, 2, 2, 0.49))
+  const warnings: ToolpathWarning[] = []
+  const keepOuts = buildCumulativeModelKeepOuts([section(model)], [0.5, 0.45], warnings)
+  const atLower = keepOuts.get(0.45) ?? []
+  assert(pointInClipperPaths(atLower, { x: 1, y: 1 }), 'the stem is kept out')
+  assert(pointInClipperPaths(atLower, { x: 1.8, y: 1.8 }), 'the lip over the lower level is kept out, though neither section holds it')
+  assert(pointInClipperPaths(atLower, { x: 0.01, y: 1 }), 'the lip is kept out to its edge')
+  assert(!pointInClipperPaths(atLower, { x: 2.05, y: 1 }), 'the keep-out ends a margin past the lip, not further')
+  assert((keepOuts.get(0.5) ?? []).length === 0, 'above the model nothing is kept out')
+  assert(warnings.length === 0, 'a closed mesh raises no warning')
+}
+
+function testNoUndercutAddsNothing(): void {
+  console.log('Testing a model without an undercut keeps its keep-outs unchanged...')
+  // A straight box and a frustum wider at the bottom: each slab lies within
+  // its lower section, so no undercut is added.
+  const straight = mesh(box(0, 0, 0, 2, 2, 1))
+  const frustum = mesh([
+    [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]],
+    [[0.5, 0.5, 1], [1.5, 0.5, 1], [1.5, 1.5, 1], [0.5, 1.5, 1]],
+  ])
+  for (const [name, model] of [['box', straight], ['frustum', frustum]] as const) {
+    const lower = resolveClosedModelSection(model, 0.4, TOLERANCE).paths
+    assert(lower.length > 0, `${name}: the lower section exists`)
+    assert(modelSlabUndercutPaths(model, 0.4, 0.6, lower, TOLERANCE).length === 0, `${name}: no undercut between 0.4 and 0.6`)
+  }
+}
+
+testLipBetweenLevels()
+testNoUndercutAddsNothing()
+console.log('modelSection tests passed')
