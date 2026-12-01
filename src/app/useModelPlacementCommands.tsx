@@ -34,7 +34,14 @@ export interface ModelRotateRequest {
   mode: 'rotate'
 }
 
-export type ModelPlacement3DRequest = ModelLayFlatRequest | ModelRotateRequest
+export interface ModelLiftRequest {
+  source: Project
+  ids: readonly string[]
+  mode: 'lift'
+}
+
+export type ModelPlacement3DRequest = ModelLayFlatRequest | ModelRotateRequest | ModelLiftRequest
+export type ModelPlacementCommand = ModelPlacementAction | 'rotate' | 'lift'
 
 type EditorTool =
   | { kind: 'position' | 'align'; session: number }
@@ -107,19 +114,20 @@ export function useModelPlacementCommands(
     })
   }
 
-  function closeRotation(overhang?: boolean) {
+  function closePoseTool(overhang?: boolean) {
     cancelLayFlat()
     if (overhang) setNotice({ project: useProjectStore.getState().project, result: 'layOverhang' })
   }
 
-  function run(ids: readonly string[], action: ModelPlacementAction | 'rotate', fromEditor = false) {
+  function run(ids: readonly string[], action: ModelPlacementCommand, fromEditor = false) {
     const state = useProjectStore.getState()
     setNotice(null)
     closeContextMenu()
     if (!fromEditor) setEditor(null)
-    if (action === 'layFlat' || action === 'alignZ' || action === 'rotate') {
+    if (action === 'layFlat' || action === 'alignZ' || action === 'rotate' || action === 'lift') {
       const models = modelPlacementFeatures(state.project, ids)
-      if (!models?.some((model) => model.visible) || models.some((model) => model.locked) || isFaceEditInProgress(state)) {
+      const available = action === 'lift' ? models?.length === 1 : models?.some((model) => model.visible)
+      if (!available || models?.some((model) => model.locked) || isFaceEditInProgress(state)) {
         setNotice({ project: state.project, result: 'unavailable' })
         return
       }
@@ -175,7 +183,7 @@ export function useModelPlacementCommands(
     openEditor,
     sketchBack: sketchToolActive,
     workspaceProps: { workspaceRef, workspaceOverlay, workspaceDialogActive: !!currentEditor || !!request },
-    previewProps: { layFlatRequest: request, onLayFlatClose: cancelLayFlat, onModelRotateClose: closeRotation, modelPlacementBack: previewToolActive },
+    previewProps: { layFlatRequest: request, onLayFlatClose: cancelLayFlat, onModelPoseClose: closePoseTool, modelPlacementBack: previewToolActive },
     notice: currentEditor ? null : visibleNotice,
   }
 }

@@ -14,20 +14,21 @@
  * limitations under the License.
  */
 
+import type { ModelPlacementCommand } from '../../app/useModelPlacementCommands'
 import { useState } from 'react'
 import { useI18n } from '../../i18n/i18nContext'
 import type { QuickOpsSubmenuPosition } from '../../app/useTreeContextMenu'
 import type { Project } from '../../types/project'
-import { modelPlacementFeatures, type ModelPlacementAction } from '../../store/helpers/modelPlacement'
+import { modelPlacementFeatures } from '../../store/helpers/modelPlacement'
 
 interface Props {
   project: Project
   ids: readonly string[]
   tabletShell: boolean
-  onAction: (ids: readonly string[], action: ModelPlacementAction | 'rotate') => void
+  onAction: (ids: readonly string[], action: ModelPlacementCommand) => void
 }
 
-const ACTIONS = ['center', 'centerZ', 'position', 'rotate', 'align', 'alignZ', 'layFlat'] as const
+const ACTIONS = ['center', 'centerZ', 'position', 'lift', 'rotate', 'align', 'alignZ', 'layFlat'] as const
 
 export function ModelPlacementActions({ project, ids, tabletShell, onAction }: Props) {
   const { t } = useI18n()
@@ -69,7 +70,7 @@ export function ModelPlacementActions({ project, ids, tabletShell, onAction }: P
             className={`feature-context-menu feature-context-menu__submenu feature-context-menu__submenu--${position.side}`}
             style={{ top: position.top, left: position.left }}
           >
-            {ACTIONS.map((action) => (
+            {ACTIONS.filter((action) => action !== 'lift' || models.length === 1).map((action) => (
               <button
                 className="feature-context-menu__item"
                 type="button"

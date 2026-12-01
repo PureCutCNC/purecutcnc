@@ -39,6 +39,8 @@ export const featureTreeEs: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.rotateDescription': 'Ajusta los ángulos, gira 90° o restablece la orientación.',
   'featureTree.modelPlacement.centerDescription': 'Centra la huella en el bruto.',
   'featureTree.modelPlacement.centerZDescription': 'Centra el modelo en el espesor del bruto.',
+  'featureTree.modelPlacement.lift': 'Elevar',
+  'featureTree.modelPlacement.liftDescription': 'Arrastra la guía Z del material o fija la altura desde su base.',
   'featureTree.modelPlacement.positionDescription': 'Coloca la huella por punto o por coordenadas X/Y.',
   'featureTree.modelPlacement.alignDescription': 'Alinea una línea de referencia con X o Y del bruto en el boceto.',
   'featureTree.modelPlacement.alignZDescription': 'Orienta el eje Z del modelo en 3D según X o Y del bruto.',

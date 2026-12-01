@@ -46,6 +46,8 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.rotateDescription': '设置角度、旋转 90° 或重置方向。',
   'featureTree.modelPlacement.centerDescription': '在毛坯上居中模型轮廓。',
   'featureTree.modelPlacement.centerZDescription': '在毛坯厚度方向上居中模型。',
+  'featureTree.modelPlacement.lift': '抬高',
+  'featureTree.modelPlacement.liftDescription': '拖动毛坯的 Z 轴指引线，或设置相对毛坯底面的抬升高度。',
   'featureTree.modelPlacement.positionDescription': '用取点或输入 X/Y 坐标来放置模型轮廓。',
   'featureTree.modelPlacement.alignDescription': '在草图中将参考线对齐到毛坯的 X 或 Y 轴。',
   'featureTree.modelPlacement.alignZDescription': '在三维视图中将模型的 Z 轴指向毛坯的 X 或 Y 轴。',

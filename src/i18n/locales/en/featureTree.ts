@@ -45,6 +45,8 @@ export const featureTreeEn = {
   'featureTree.modelPlacement.rotateDescription': 'Set angles, turn by 90°, or reset orientation.',
   'featureTree.modelPlacement.centerDescription': 'Center the footprint on the stock.',
   'featureTree.modelPlacement.centerZDescription': 'Center through the stock thickness.',
+  'featureTree.modelPlacement.lift': 'Lift',
+  'featureTree.modelPlacement.liftDescription': 'Drag the stock Z guide or set the lift from the stock bottom.',
   'featureTree.modelPlacement.positionDescription': 'Place the footprint by point or X/Y coordinates.',
   'featureTree.modelPlacement.alignDescription': 'Straighten a reference line to stock X or Y in the sketch.',
   'featureTree.modelPlacement.alignZDescription': 'Point the model’s Z axis along stock X or Y in 3D.',

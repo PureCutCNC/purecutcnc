@@ -40,6 +40,8 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.rotateDescription': 'Winkel eingeben, um 90° drehen oder Ausrichtung zurücksetzen.',
   'featureTree.modelPlacement.centerDescription': 'Die Modellkontur auf dem Rohmaterial zentrieren.',
   'featureTree.modelPlacement.centerZDescription': 'Das Modell in der Dicke des Rohmaterials zentrieren.',
+  'featureTree.modelPlacement.lift': 'Anheben',
+  'featureTree.modelPlacement.liftDescription': 'Ziehe an der Z-Führung des Rohteils oder gib den Abstand zur Rohteilunterseite ein.',
   'featureTree.modelPlacement.positionDescription': 'Die Modellkontur per Punkt oder X/Y-Koordinaten platzieren.',
   'featureTree.modelPlacement.alignDescription': 'Eine Referenzlinie in der Skizze nach X oder Y des Rohmaterials ausrichten.',
   'featureTree.modelPlacement.alignZDescription': 'Die Z-Achse des Modells in 3D nach X oder Y des Rohmaterials ausrichten.',

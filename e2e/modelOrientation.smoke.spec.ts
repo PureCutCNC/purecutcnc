@@ -104,6 +104,17 @@ async function openPlacementEditor(page: Page) {
   return panel
 }
 
+function modelLiftDialog(page: Page) {
+  return page.getByRole('dialog', { name: 'Lift', exact: true })
+}
+
+async function openLift(page: Page) {
+  await modelPlacementEditor(page).getByRole('button', { name: 'Lift', exact: true }).click()
+  const panel = modelLiftDialog(page)
+  await expect(panel).toBeVisible()
+  return panel
+}
+
 async function openRotate(page: Page) {
   await modelPlacementEditor(page).getByRole('button', { name: 'Rotate model', exact: true }).click()
   const rotate = page.getByRole('dialog', { name: 'Rotate model', exact: true })
@@ -181,73 +192,110 @@ test.describe('imported model 3D orientation', () => {
 
   })
 
-  test('signed Lift and its slider report overhang and preserve the model height', async ({ app }) => {
-    test.setTimeout(90_000)
-    await importBox(app.page)
-    const stockProject = await getProject(app.page)
-    const stock = stockProject.stock as { thickness: number }
+  test('Lift previews the signed value, slider and stock Z drag before one undoable Apply', async ({ app }) => {
+    const { page } = app
+    await importBox(page)
+    const project = await getProject(page)
+    const stock = project.stock as { thickness: number }
     stock.thickness = 3
-    await seedProject(app.page, JSON.stringify(stockProject))
-    const editor = await openPlacementEditor(app.page)
+    await seedProject(page, JSON.stringify(project))
+    const editor = await openPlacementEditor(page)
+    const panel = await openLift(page)
+    await expect(panel).toHaveClass(/canvas-workflow-panel--edit/)
+    await expect(panel.locator('.canvas-workflow-panel__grip')).toBeVisible()
 
-    const before = readModelState(await getProject(app.page))
-    const liftField = editor.getByRole('textbox', { name: 'Lift', exact: true })
-    const stockWarning = editor.getByRole('status').filter({ hasText: 'Model extends beyond the stock in XY or Z.' })
-    await liftField.fill('7')
-    await liftField.press('Enter')
+    const before = readModelState(await getProject(page))
+    const field = panel.getByRole('textbox', { name: 'Lift', exact: true })
+    const slider = panel.getByRole('slider', { name: 'Lift', exact: true })
+    const apply = panel.getByRole('button', { name: 'Apply', exact: true })
+    const warning = panel.getByRole('status').filter({ hasText: 'Model extends beyond the stock in XY or Z.' })
+    const guide = page.locator('[data-model-lift-axis]')
+    await expect(guide).toHaveAttribute('y1', /.+/)
+    const guideStart = await guide.getAttribute('y1')
+    await expect(apply).toBeDisabled()
 
-    await expect.poll(
-      async () => readModelState(await getProject(app.page)).zBottom,
-      { timeout: 10_000 },
-    ).toBeCloseTo(7, 3)
-    await expect(stockWarning).toBeVisible()
+    await field.fill('7')
+    await expect(warning).toBeVisible()
+    await field.fill('-0.1')
+    await expect(warning).toBeVisible()
+    await expect(slider).toHaveValue('-0.1')
+    await expect.poll(() => guide.getAttribute('y1')).not.toBe(guideStart)
+    expect(readModelState(await getProject(page))).toEqual(before)
 
-    const after = readModelState(await getProject(app.page))
-    expect(after.zTop - after.zBottom, 'height is unchanged by a lift').toBeCloseTo(
-      before.zTop - before.zBottom,
-      3,
-    )
+    await slider.press('ArrowRight')
+    await expect(field).toHaveValue('-0.09')
+    await panel.getByRole('button', { name: 'Reset preview', exact: true }).click()
+    await expect(apply).toBeDisabled()
+    await expect(warning).toHaveCount(0)
+    await expect.poll(async () => Number(await guide.getAttribute('y1'))).toBeCloseTo(Number(guideStart))
 
-    await liftField.fill('-0.1')
-    await liftField.press('Enter')
-    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(-0.1)
-    await expect(stockWarning).toBeVisible()
-    const saved = await getProject(app.page)
+    const drag = await guide.evaluate((line: SVGLineElement) => {
+      const matrix = line.getScreenCTM()!
+      const start = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(matrix)
+      const end = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(matrix)
+      return {
+        x: (start.x + end.x) / 2, y: (start.y + end.y) / 2,
+        dx: (end.x - start.x) / 4, dy: (end.y - start.y) / 4,
+      }
+    })
+    await page.mouse.move(drag.x, drag.y)
+    await page.mouse.down()
+    await page.mouse.move(drag.x + drag.dx, drag.y + drag.dy, { steps: 4 })
+    await page.mouse.up()
+    await expect.poll(async () => Number(await field.inputValue())).toBeGreaterThan(before.zBottom)
+    expect(readModelState(await getProject(page))).toEqual(before)
+    await page.keyboard.press('Escape')
+    await expect(panel).not.toBeVisible()
+    await expect(guide).toHaveCount(0)
+    await expect(editor.getByRole('button', { name: 'Lift', exact: true })).toBeFocused()
+    expect(readModelState(await getProject(page))).toEqual(before)
+
+    await openLift(page)
+    await field.fill('-0.1')
+    await apply.click()
+    await expect(panel).not.toBeVisible()
+    await expect.poll(async () => readModelState(await getProject(page)).zBottom).toBeCloseTo(-0.1)
+    const saved = await getProject(page)
     const sunk = readModelState(saved)
     expect(sunk.zTop - sunk.zBottom).toBeCloseTo(before.zTop - before.zBottom, 3)
     expect(sunk.orientation).toEqual(before.orientation)
     expect(sunk.silhouetteBounds).toEqual(before.silhouetteBounds)
 
-    await modelPlacementEditor(app.page).getByRole('button', { name: 'Close', exact: true }).click()
-    await app.page.getByRole('button', { name: 'Undo', exact: true }).click()
-    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(7)
-
-    await seedProject(app.page, JSON.stringify(saved))
-    await openPlacementEditor(app.page)
-    await expect(liftField).toHaveValue(/^-0\.10*$/)
-    await expect(stockWarning).toBeVisible()
-
-    const slider = editor.getByRole('slider', { name: 'Lift', exact: true })
-    await expect(slider).toHaveValue('-0.1')
-    await slider.press('ArrowRight')
-    await expect(liftField).toHaveValue(/^-0\.09$/)
-    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(-0.09)
-
-    const track = await slider.boundingBox()
-    expect(track).not.toBeNull()
-    const y = track!.y + track!.height / 2
-    await app.page.mouse.move(track!.x + track!.width * 0.45, y)
-    await app.page.mouse.down()
-    await app.page.mouse.move(track!.x + track!.width * 0.55, y, { steps: 5 })
-    await expect(stockWarning).toHaveCount(0)
-    const draft = Number(await liftField.inputValue())
-    expect(draft).toBeGreaterThan(0)
-    expect(readModelState(await getProject(app.page)).zBottom).toBeCloseTo(-0.09)
-    await app.page.mouse.up()
-    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(draft)
     await editor.getByRole('button', { name: 'Close', exact: true }).click()
-    await app.page.getByRole('button', { name: 'Undo', exact: true }).click()
-    await expect.poll(async () => readModelState(await getProject(app.page)).zBottom).toBeCloseTo(-0.09)
+    await page.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect.poll(async () => readModelState(await getProject(page))).toEqual(before)
+
+    await seedProject(page, JSON.stringify(saved))
+    await openPlacementEditor(page)
+    await openLift(page)
+    await expect(field).toHaveValue('-0.1')
+    await expect(warning).toBeVisible()
+  })
+
+  test('Lift uses the active stock bottom when the stock is flipped', async ({ app, ui }) => {
+    const { page } = app
+    await importBox(page)
+    const seed = await getProject(page)
+    const stock = seed.stock as { thickness: number }
+    stock.thickness = 3
+    const model = (seed.features as Array<{ authoringFace: string; z_top: number; z_bottom: number }>)[0]
+    const height = model.z_top - model.z_bottom
+    model.authoringFace = 'bottom'
+    model.z_top = stock.thickness
+    model.z_bottom = stock.thickness - height
+    await seedProject(page, JSON.stringify(seed))
+    await ui.face.switchTo(page, 'Bottom')
+    await openPlacementEditor(page)
+    const panel = await openLift(page)
+    const field = panel.getByRole('textbox', { name: 'Lift', exact: true })
+    await expect(field).toHaveValue('0')
+    await field.fill('-0.25')
+    await expect(panel.getByRole('status')).toHaveText('Model extends beyond the stock in XY or Z.')
+    expect(readModelState(await getProject(page)).zTop).toBeCloseTo(3)
+    await panel.getByRole('button', { name: 'Apply', exact: true }).click()
+    const result = readModelState(await getProject(page))
+    expect(result.zTop).toBeCloseTo(3.25)
+    expect(result.zTop - result.zBottom).toBeCloseTo(height)
   })
 
   test('reset returns the model to its import orientation', async ({ app }) => {
@@ -391,7 +439,7 @@ test.describe('imported model placement', () => {
     await expect(menu.getByRole('button', { name: 'Center X/Y', exact: true })).toHaveCount(0)
     await placement.hover()
     await expect(submenu.getByRole('button')).toHaveText([
-      'Center X/Y', 'Center Z', 'Position model', 'Rotate model', 'Align to stock axis', 'Align model Z', 'Lay flat',
+      'Center X/Y', 'Center Z', 'Position model', 'Lift', 'Rotate model', 'Align to stock axis', 'Align model Z', 'Lay flat',
     ])
     await submenu.getByRole('button', { name: 'Rotate model', exact: true }).click()
     const rotate = page.getByRole('dialog', { name: 'Rotate model', exact: true })
@@ -591,7 +639,8 @@ test.describe('imported model placement', () => {
 
     const editor = await openPlacementEditor(page)
     await editor.getByRole('button', { name: 'Center X/Y', exact: true }).click()
-    const liftField = page.locator('.properties-field').filter({ hasText: 'Lift' }).locator('input')
+    const lift = await openLift(page)
+    const liftField = lift.getByRole('textbox', { name: 'Lift', exact: true })
     await liftField.fill('0.2')
     await liftField.press('Enter')
     await expect.poll(async () => (await placementState(page)).z[0]).toBeCloseTo(0.2)
@@ -619,7 +668,8 @@ test.describe('imported model placement', () => {
     const { page } = app
     await importBox(page, pitchedBox(45))
     const editor = await openPlacementEditor(page)
-    const liftField = editor.locator('.properties-field').filter({ hasText: 'Lift' }).locator('input')
+    const lift = await openLift(page)
+    const liftField = lift.getByRole('textbox', { name: 'Lift', exact: true })
     await liftField.fill('0.2')
     await liftField.press('Enter')
     await expect.poll(async () => (await placementState(page)).z[0]).toBeCloseTo(0.2)
@@ -659,7 +709,7 @@ test.describe('imported model placement', () => {
     await expect(editor.getByRole('button', { name: 'Center X/Y', exact: true })).toBeVisible()
     await expect(editor.getByRole('button', { name: 'Lay flat', exact: true })).toBeVisible()
     await expect(editor.getByRole('button', { name: 'Rotate model', exact: true })).toBeVisible()
-    await expect(editor.getByRole('textbox', { name: 'Lift' })).toHaveCount(0)
+    await expect(editor.getByRole('button', { name: 'Lift', exact: true })).toHaveCount(0)
     const alignZ = editor.getByRole('button', { name: 'Align model Z', exact: true })
     await alignZ.click()
     const align = page.getByRole('dialog', { name: 'Align model Z', exact: true })
@@ -714,12 +764,11 @@ test.describe('touch model placement', () => {
     await expect(submenu.getByRole('button', { name: 'Rotate model', exact: true })).toBeVisible()
     await trigger.tap()
     await expect(submenu).toHaveCount(0)
-    await page.keyboard.press('Escape')
+    await trigger.tap()
+    await submenu.getByRole('button', { name: 'Lift', exact: true }).tap()
     await expect(menu).toHaveCount(0)
-
-    await row.tap()
-    await page.locator('#panel-left').getByRole('button', { name: 'Edit model placement…', exact: true }).tap()
-    const slider = modelPlacementEditor(page).getByRole('slider', { name: 'Lift', exact: true })
+    const panel = modelLiftDialog(page)
+    const slider = panel.getByRole('slider', { name: 'Lift', exact: true })
     const track = await slider.boundingBox()
     expect(track).not.toBeNull()
     const y = track!.y + track!.height / 2
@@ -735,6 +784,9 @@ test.describe('touch model placement', () => {
     } finally {
       await touch.detach()
     }
+    await expect.poll(async () => Number(await slider.inputValue())).toBeLessThan(0)
+    expect(readModelState(await getProject(page)).zBottom).toBeCloseTo(0)
+    await panel.getByRole('button', { name: 'Apply', exact: true }).tap()
     await expect.poll(async () => readModelState(await getProject(page)).zBottom).toBeLessThan(0)
   })
 

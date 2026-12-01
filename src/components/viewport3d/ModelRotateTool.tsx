@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { MathUtils, Quaternion, type Object3D, type PerspectiveCamera } from 'three'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { MathUtils, Matrix4, Quaternion, type Object3D, type PerspectiveCamera } from 'three'
 import type { ModelRotateRequest } from '../../app/useModelPlacementCommands'
 import { useWindowEvent } from '../../hooks/useEventListener'
 import { useI18n } from '../../i18n/i18nContext'
@@ -27,7 +27,7 @@ import { useCanvasWorkflowPanel } from '../canvas/useCanvasWorkflowPanel'
 import { Icon } from '../Icon'
 import { prepareModelRotation } from '../project/prepareModelLayFlat'
 import { ModelRotationRings } from './ModelRotationRings'
-import { useModelRotationPreview } from './useModelRotationPreview'
+import { useModelMeshPreview } from './useModelMeshPreview'
 
 const NO_ROTATION = new Quaternion()
 
@@ -56,7 +56,6 @@ export function ModelRotateTool({ request, containerRef, cameraRef, featureMeshe
   const dragTurn = useRef<Turn | null>(null)
   const preparing = useRef<AbortController | null>(null)
   const applied = useRef(false)
-  const rotationRef = useRef(NO_ROTATION)
   const frame = useMemo(() => modelRotationFrame(request.source, request.ids), [request])
   const reset = useMemo(() => request.ids.length === 1
     ? modelRotationToReference(request.source, request.ids[0]) : null, [request])
@@ -74,8 +73,13 @@ export function ModelRotateTool({ request, containerRef, cameraRef, featureMeshe
   const canApply = !!frame && !busy && !dragging && Math.abs(rotation.w) < 1 - 1e-12
   const available = !!frame && !busy && !dragging
 
-  useLayoutEffect(() => { rotationRef.current = rotation }, [rotation])
-  useModelRotationPreview(request.ids, frame?.center, rotationRef, featureMeshes, applied)
+  const transform = useMemo(() => {
+    if (!frame) return null
+    const matrix = new Matrix4().makeRotationFromQuaternion(rotation)
+    const offset = frame.center.clone().sub(frame.center.clone().applyMatrix4(matrix))
+    return matrix.setPosition(offset)
+  }, [frame, rotation])
+  useModelMeshPreview(request.ids, transform, featureMeshes, applied)
 
   useEffect(() => {
     focus.current?.focus({ preventScroll: true })

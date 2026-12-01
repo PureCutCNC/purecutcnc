@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import type { ModelPlacementCommand } from '../../app/useModelPlacementCommands'
+import { useEffect, useId, useState, type ReactNode, type RefObject } from 'react'
 import { useWindowEvent } from '../../hooks/useEventListener'
 import { useI18n } from '../../i18n/i18nContext'
 import { faceAngles } from '../../store/helpers/activeFace'
-import { modelPlacementFeatures, modelPlacementOverhang, type ModelPlacementAction } from '../../store/helpers/modelPlacement'
+import { modelPlacementFeatures, type ModelPlacementAction } from '../../store/helpers/modelPlacement'
 import { resolveFeatureInstance } from '../../store/helpers/resolveFeatures'
 import { formatLength, parseLengthInput } from '../../utils/units'
-import { IDENTITY_MATRIX, type Project } from '../../types/project'
+import type { Project } from '../../types/project'
 import { CanvasWorkflowBack, CanvasWorkflowCancel } from '../canvas/CanvasWorkflowAction'
 import { CanvasWorkflowPanel } from '../canvas/CanvasWorkflowPanel'
 import { useCanvasWorkflowPanel } from '../canvas/useCanvasWorkflowPanel'
@@ -46,9 +47,9 @@ interface Props {
   orientationId?: string
   workspaceRef: RefObject<HTMLDivElement | null>
   show: boolean
-  returnTo?: ModelPlacementAction | 'rotate'
+  returnTo?: ModelPlacementCommand
   notice: ReactNode
-  onSelect: (action: ModelPlacementAction | 'rotate') => void
+  onSelect: (action: ModelPlacementCommand) => void
   onClose: () => void
 }
 
@@ -148,8 +149,24 @@ export function ModelPlacementEditor({ project, ids, orientationId, workspaceRef
           {(canPlace || manual) && (
             <section className="model-placement-section">
               <h3>{t('featureTree.modelPlacement.positionHeading')}</h3>
-              {canPlace && <div className="model-placement-options">{POSITION_ACTIONS.map(action)}</div>}
-              {manual && <ModelLift key={manual.id} feature={manual} project={project} hasNotice={notice !== null} />}
+              {canPlace && (
+                <div className="model-placement-options">
+                  {POSITION_ACTIONS.map(action)}
+                  {models?.length === 1 && (
+                    <PlacementOption
+                      option="lift"
+                      icon="dim-vertical"
+                      label={t('featureTree.modelPlacement.lift')}
+                      description={t('featureTree.modelPlacement.liftDescription')}
+                      onClick={() => {
+                        setReturnFromRotation(false)
+                        onSelect('lift')
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+              {!canPlace && manual && <LegacyModelLift key={manual.id} feature={manual} project={project} />}
             </section>
           )}
           {(canPlace || manual) && (
@@ -182,7 +199,7 @@ export function ModelPlacementEditor({ project, ids, orientationId, workspaceRef
 }
 
 function PlacementOption({ option, icon, label, description, disabled, onClick }: {
-  option: ModelPlacementAction | 'rotate'
+  option: ModelPlacementCommand
   icon: string
   label: string
   description: string
@@ -209,32 +226,14 @@ function PlacementOption({ option, icon, label, description, disabled, onClick }
   )
 }
 
-function ModelLift({ feature, project, hasNotice }: {
+function LegacyModelLift({ feature, project }: {
   feature: NonNullable<ReturnType<typeof resolveFeatureInstance>>
   project: Project
-  hasNotice: boolean
 }) {
   const { t } = useI18n()
   const units = project.meta.units
   const { bottom, height, signed } = modelLiftPlacement(project, feature)
-  const dragging = useRef(false)
-  const [draft, setDraft] = useState<number | null>(null)
-  const value = draft ?? bottom
-  const displayed = formatLength(value, units)
-  const unitLabel = units === 'inch' ? 'in' : 'mm'
-  const step = units === 'inch' ? 0.01 : 0.1
-  const stockTop = project.stock.thickness
-  const tolerance = 1e-7 * Math.max(1, stockTop, height, Math.abs(value))
-  const overhangXY = useMemo(() => signed && modelPlacementOverhang(project, [feature], IDENTITY_MATRIX),
-    [project, feature, signed])
-  const overhang = signed && !hasNotice && (
-    overhangXY || value < -tolerance || value + height > stockTop + tolerance
-  )
-
-  function cancelDrag() {
-    dragging.current = false
-    setDraft(null)
-  }
+  const displayed = formatLength(bottom, units)
 
   return (
     <div className="model-placement-fields">
@@ -247,15 +246,12 @@ function ModelLift({ feature, project, hasNotice }: {
           defaultValue={displayed}
           spellCheck={false}
           data-numeric-entry="true"
-          title={t(signed ? 'featureTree.properties.model.liftStockTooltip' : 'featureTree.properties.model.liftTooltip')}
+          title={t('featureTree.properties.model.liftTooltip')}
           onBlur={(event) => {
-            const raw = event.currentTarget
-            const value = parseLengthInput(raw.value, units)
-            if (value === null || (!signed && value < 0) || value === bottom) {
-              raw.value = displayed
-            } else {
-              liftImportedModel(feature.id, value)
-            }
+            const field = event.currentTarget
+            const value = parseLengthInput(field.value, units)
+            if (value === null || (!signed && value < 0) || value === bottom) field.value = displayed
+            else liftImportedModel(feature.id, value)
           }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') event.currentTarget.blur()
@@ -267,38 +263,9 @@ function ModelLift({ feature, project, hasNotice }: {
           }}
         />
       </label>
-      {signed && (
-        <input
-          className="model-placement-lift-slider"
-          type="range"
-          min={Math.floor(Math.min(-height, bottom) / step) * step}
-          max={Math.ceil(Math.max(stockTop, bottom) / step) * step}
-          step={step}
-          value={value}
-          aria-label={t('featureTree.properties.model.lift')}
-          aria-valuetext={`${displayed} ${unitLabel}`}
-          onPointerDown={(event) => {
-            event.currentTarget.setPointerCapture(event.pointerId)
-            dragging.current = true
-          }}
-          onChange={(event) => {
-            const next = event.currentTarget.valueAsNumber
-            if (dragging.current) setDraft(next)
-            else liftImportedModel(feature.id, next)
-          }}
-          onPointerUp={() => {
-            if (!dragging.current) return
-            cancelDrag()
-            if (draft !== null) liftImportedModel(feature.id, draft)
-          }}
-          onPointerCancel={cancelDrag}
-          onLostPointerCapture={cancelDrag}
-        />
-      )}
-      {overhang && <span className="properties-warning" role="status">{t('featureTree.modelPlacement.layOverhang')}</span>}
       <div className="properties-model-hint">
         {t('featureTree.properties.model.heightHint', {
-          height: `${formatLength(height, units)} ${unitLabel}`,
+          height: `${formatLength(height, units)} ${units === 'inch' ? 'in' : 'mm'}`,
         })}
       </div>
     </div>

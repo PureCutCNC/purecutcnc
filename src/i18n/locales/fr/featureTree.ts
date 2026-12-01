@@ -39,6 +39,8 @@ export const featureTreeFr: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.modelPlacement.rotateDescription': 'Réglez les angles, tournez de 90° ou réinitialisez l’orientation.',
   'featureTree.modelPlacement.centerDescription': 'Centrez l’empreinte sur le brut.',
   'featureTree.modelPlacement.centerZDescription': 'Centrez le modèle dans l’épaisseur du brut.',
+  'featureTree.modelPlacement.lift': 'Élever',
+  'featureTree.modelPlacement.liftDescription': 'Faites glisser le guide Z du brut ou réglez la hauteur depuis le fond du brut.',
   'featureTree.modelPlacement.positionDescription': 'Placez l’empreinte par un point ou des coordonnées X/Y.',
   'featureTree.modelPlacement.alignDescription': 'Alignez un trait de référence sur X ou Y du brut dans l’esquisse.',
   'featureTree.modelPlacement.alignZDescription': 'Orientez l’axe Z du modèle selon X ou Y du brut en 3D.',

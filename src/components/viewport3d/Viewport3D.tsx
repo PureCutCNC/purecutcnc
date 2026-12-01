@@ -16,6 +16,7 @@
 
 import type { ModelPlacement3DRequest } from '../../app/useModelPlacementCommands'
 import { ModelRotateTool } from './ModelRotateTool'
+import { ModelLiftTool } from './ModelLiftTool'
 import { useModelLayFlat } from './useModelLayFlat'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -95,7 +96,7 @@ export interface Viewport3DHandle {
 
 interface Viewport3DProps {
   layFlatRequest?: ModelPlacement3DRequest | null
-  onModelRotateClose?: (overhang?: boolean) => void
+  onModelPoseClose?: (overhang?: boolean) => void
   modelPlacementBack?: boolean
   onLayFlatClose?: () => void
   toolpaths?: ToolpathResult[]
@@ -473,7 +474,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   layFlatRequest = null,
   modelPlacementBack,
   onLayFlatClose,
-  onModelRotateClose,
+  onModelPoseClose,
   toolpaths = [],
   isActive = true,
   selectedOperationId = null,
@@ -539,7 +540,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   const { project, selection, projectKey } = useProjectStore()
   const placement = isActive && layFlatRequest?.source === project ? layFlatRequest : null
   const layFlat = useModelLayFlat({
-    request: placement?.mode === 'rotate' ? null : placement,
+    request: placement?.mode === 'layFlat' || placement?.mode === 'alignZ' ? placement : null,
     onClose: onLayFlatClose, back: modelPlacementBack, containerRef: mountRef, sceneRef,
     markerColor: threePalette.meshFeatureSelected, webglReady: webglStatus === 'ok',
   })
@@ -1216,9 +1217,13 @@ useImperativeHandle(ref, () => ({
     >
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
       {layFlat.panel}
-      {placement?.mode === 'rotate' && onModelRotateClose && (
+      {placement?.mode === 'rotate' && onModelPoseClose && (
         <ModelRotateTool request={placement} containerRef={mountRef} cameraRef={cameraRef}
-          featureMeshes={featureMeshesRef} onClose={onModelRotateClose} />
+          featureMeshes={featureMeshesRef} onClose={onModelPoseClose} />
+      )}
+      {placement?.mode === 'lift' && onModelPoseClose && (
+        <ModelLiftTool request={placement} containerRef={mountRef} cameraRef={cameraRef}
+          featureMeshes={featureMeshesRef} onClose={onModelPoseClose} back={modelPlacementBack} />
       )}
       <WebglStatusOverlay status={webglStatus} view="view3d" />
       {zoomWindowActive && (

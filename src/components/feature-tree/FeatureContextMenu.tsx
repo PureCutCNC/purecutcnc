@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
+import type { ModelPlacementCommand } from '../../app/useModelPlacementCommands'
 import { ModelPlacementActions } from './ModelPlacementActions'
-import type { ModelPlacementAction } from '../../store/helpers/modelPlacement'
 import { Fragment, type ReactNode, type RefObject } from 'react'
 import type { QuickOperation } from '../cam/operationValidity'
 import type { RemoveFromOperationCandidate } from '../cam/operationTargetLists'
@@ -56,7 +56,7 @@ function MenuItemText({ reason, children }: { reason?: string; children: ReactNo
 }
 
 interface FeatureContextMenuProps {
-  onModelPlacement?: (ids: readonly string[], action: ModelPlacementAction | 'rotate') => void
+  onModelPlacement?: (ids: readonly string[], action: ModelPlacementCommand) => void
   menuRef: RefObject<HTMLDivElement | null>
   position: MenuPosition | null
   menuFeature: SketchFeature | null
