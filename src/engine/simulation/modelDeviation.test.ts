@@ -47,6 +47,7 @@ import {
   tabIntendedCeilings,
   expectedScallopHeight,
   modelDeviationRegions,
+  gougeDepth,
   modelWallReach,
   releaseScrap,
   replayItemsWithRemovalAttribution,
@@ -603,6 +604,28 @@ function testTerraceGrazesSlope(): void {
   assert(classes[6] === MODEL_DEVIATION_GOUGE, 'two cells into the slope is a gouge')
 }
 
+function testWallGougeDepth(): void {
+  console.log('Testing a nick in a steep wall is sized by how far it goes in, not by the wall height...')
+  // A 10-tall wall at col 5 (cell 1); the cut runs two columns into it, down to the floor.
+  const cols = 12
+  const grid = syntheticGrid(cols, 1, 10)
+  const target = new Float32Array(cols)
+  for (let col = 0; col < cols; col += 1) {
+    target[col] = col >= 5 ? 10 : 0
+    grid.topZ[col] = col <= 6 ? 0 : 10
+  }
+  const classification = classifyModelDeviation(grid, target, zeroAllowances(cols), { lateral: 0.5, vertical: 0.001 })
+  const regions = modelDeviationRegions(grid, target, classification, new Int32Array(cols).fill(0), ['op'])
+  const gouge = regions.find((region) => region.class === 'gouge')
+  assert(gouge && gouge.cellCount === 2, 'the two cells cut into the wall are one gouge')
+  assert(Math.abs(gouge.maxDeviation - 2) < 1e-9, `the nick is two cells into the wall, not the wall's 10 (got ${gouge.maxDeviation})`)
+  assert(gouge.maxDeviationAt.x === 6.5, 'the deepest point is the cell furthest into the wall')
+  // A gouge in a floor, with no lower model nearby, keeps its vertical depth.
+  const floor = syntheticGrid(3, 1, 0)
+  floor.topZ[1] = -2
+  assert(Math.abs(gougeDepth(new Float32Array(3), floor.topZ, 3, 1, 1, 1, 0) - 2) < 1e-9, 'a floor gouge is its depth below the floor')
+}
+
 async function main(): Promise<void> {
   testSyntheticClasses()
   testSyntheticWalls()
@@ -610,6 +633,7 @@ async function main(): Promise<void> {
   testSplitToleranceAndScallops()
   testSlopeScallops()
   testTerraceGrazesSlope()
+  testWallGougeDepth()
   testUncutSkinAllowance()
   testChordError()
   testTabsAreIntended()
