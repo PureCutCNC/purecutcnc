@@ -56,7 +56,9 @@ jobs:
   # Linux fails its PR instead of a branch desktop build (#1239). Lint, type
   # checks and e2e behave the same everywhere and stay on the Ubuntu jobs.
   # Each OS runs as three parallel shards (#1305); the aggregate jobs below
-  # keep the required check names.
+  # keep the required check names. The split is weighted by
+  # scripts/test-weights.json; refreshing it and changing the shard count are
+  # described under "Test shard weights" in scripts/INDEX.md.
   native-unit-test-shards:
     name: Unit tests - ${{ matrix.os }} (${{ matrix.shard }}/3)
     runs-on: ${{ matrix.os }}

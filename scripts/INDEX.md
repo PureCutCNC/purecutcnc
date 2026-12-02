@@ -15,11 +15,34 @@ available; do not treat one-off diagnostics as normal quality gates.
 - [`gcode-conformance/`](gcode-conformance/INDEX.md) — feed exported G-code to real controller interpreters instead of our own re-derivation of their rules. `npm run check:gcode` exports a corpus and runs GRBL's `gcode.c` and LinuxCNC's `rs274` over it (#450); SBP cases run through FabMo's pinned OpenSBP grammar with an explicit units-message exception (#966). `npm run check:gcode:qtplasmac` ([`gcode-conformance/qtplasmac/`](gcode-conformance/qtplasmac/README.md), #954) runs plasma programs through LinuxCNC's QtPlasmaC simulator in a container — load filter, interpreter, then a real run with the torch sequence judged from a servo-rate trace — and carries negative fixtures that must be rejected. Both are optional locally (no interpreter or container runtime means a plain "nothing was verified", not a silent pass) and run in CI outside `npm run build`.
 - [`run-build.ts`](run-build.ts) — run the build phases from [`build-phases.ts`](build-phases.ts) once, in order, with wall timings and an optional `BUILD_PHASE_REPORT` JSON artifact; `--skip-tests` (`npm run build:gates`) drops only the `test` phase, covered by [`build-phases.test.ts`](build-phases.test.ts), which `npm test` runs.
 - [`run-tests.ts`](run-tests.ts) — discover and run structural `src/**/*.test.ts` and `tools/**/*.test.ts` files in isolated processes; logs per-file timings and writes a machine-readable report when `RUN_TESTS_REPORT` is set; `RUN_TESTS_SHARD=<i>/<n>` runs one weighted shard (#1305).
-- [`test-shard.ts`](test-shard.ts) — the shard split for `run-tests.ts`, weighted by [`test-weights.json`](test-weights.json) (Linux CI per-file ms for files over 5 s; unknown files get a default weight), covered by [`test-shard.test.ts`](test-shard.test.ts), which `npm test` runs.
+- [`test-shard.ts`](test-shard.ts) — the shard split for `run-tests.ts`, weighted by this platform's table in [`test-weights.json`](test-weights.json) (CI per-file ms for files over 5 s on Linux, macOS and Windows; unknown files get the platform's mean), covered by [`test-shard.test.ts`](test-shard.test.ts), which `npm test` runs. See **Test shard weights** below.
+- [`update-test-weights.ts`](update-test-weights.ts) — regenerate `test-weights.json` from a finished PR-check run: `npx tsx scripts/update-test-weights.ts <run-id>` (or `--dir <folder>` of `structural-timings.json` reports).
 - [`build-summary.sh`](build-summary.sh) — run `npm run build` once and print a compact failing-stage + extracted-errors summary (full output saved to a log whose path is printed); `--from-log FILE` summarizes an existing build log instead of re-running. Agents should use this instead of re-running the build to grep for failures.
 - [`edit-lines.ts`](edit-lines.ts) — deterministic line-range file editor for agents (`show`/`replace`/`insert-after`/`delete`, `--expect` stale-line guard, prints a diff of exactly what changed, atomic writes, `--self-test`). The sanctioned fallback when an exact-match edit fails; replaces `sed -i` surgery.
 - [`build-icon-sprite.ts`](build-icon-sprite.ts) — generate `public/icons.svg` from editable SVG sources.
 - [`backlog-hygiene.ts`](backlog-hygiene.ts) — enforce the Backlog Contract (`AGENTS.md`): label unprioritized issues, decay quiet ones (`stale` → close after a grace period), and rewrite the pinned digest. Reads GitHub's native issue-level Priority field. Run weekly by [`backlog-hygiene.yml`](../.github/workflows/backlog-hygiene.yml); **defaults to a dry run**, pass `--apply` to mutate.
+
+### Test shard weights
+
+`pr-check.yml` runs the unit tests on Windows and macOS as 3 shards per OS (#1305). The split is only as even as `test-weights.json` is current; a new slow test file is unknown to it and lands wherever the greedy pass puts a default-weight file, so one shard grows while the others don't.
+
+**Signals that the table is stale.** Any of these means refresh it:
+
+- the PR checks summary shows a **Test shard weights** warning: a file took over 30 s on a native runner with no entry in the table;
+- one shard of an OS takes noticeably longer than its siblings (more than about 2 minutes apart);
+- you added or substantially grew a test file that takes more than about 30 s.
+
+**Refresh.** Pick a finished, green PR-check run on a branch that contains the new tests (its `build` job must have finished too, since it supplies the Linux report), then:
+
+```bash
+gh run list --workflow pr-check.yml --status success --limit 5
+npx tsx scripts/update-test-weights.ts <run-id>
+npx tsx scripts/test-shard.test.ts
+```
+
+The script refuses to write unless Linux, macOS and Windows reports are all present and cover every test file without failures, then prints the predicted shard loads per platform; they should be within a few percent of each other. Commit `scripts/test-weights.json` in the PR that adds the slow test, or in its own small PR.
+
+**When to add a shard.** If an OS's slowest shard stays over about 10 minutes after a refresh, raise `shard: [1, 2, 3]` and the `/3` in `RUN_TESTS_SHARD` and the aggregate job's expected count in `pr-check.yml` together, and `SHARDS` in `update-test-weights.ts`. A single file slower than the target sets the floor; shrinking that test is the only fix.
 
 ## Optional delegated-agent harness
 

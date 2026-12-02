@@ -16,44 +16,108 @@
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { DEFAULT_WEIGHT_MS, parseShard, partitionFiles } from './test-shard'
+import {
+  buildWeights,
+  DEFAULT_WEIGHT_MS,
+  parseShard,
+  partitionFiles,
+  unweightedSlowFiles,
+  weightOf,
+  weightsFor,
+  type WeightsTable,
+} from './test-shard'
 
-const weights = JSON.parse(readFileSync(new URL('./test-weights.json', import.meta.url), 'utf8')) as Record<string, number>
+const table = JSON.parse(readFileSync(new URL('./test-weights.json', import.meta.url), 'utf8')) as WeightsTable
 
-// The real weighted files plus a batch the table does not know about.
-const files = [
-  ...Object.keys(weights),
-  ...Array.from({ length: 40 }, (_, i) => `src/unknown/file${String(i).padStart(2, '0')}.test.ts`),
-]
+function testCheckedInTable(): void {
+  assert.equal(table.schemaVersion, 2)
+  for (const platform of ['linux', 'darwin', 'win32']) {
+    const weights = table.platforms[platform]
+    assert.ok(weights, `table has ${platform}`)
+    assert.ok(weights.defaultMs > 0, `${platform} defaultMs`)
+    assert.ok(Object.keys(weights.files).length > 0, `${platform} has weighted files`)
+    for (const key of Object.keys(weights.files)) assert.ok(!key.includes('\\'), `${platform} key ${key} uses forward slashes`)
+  }
+}
+
+function filesFor(platform: string): string[] {
+  // The real weighted files plus a batch the table does not know about.
+  return [
+    ...Object.keys(weightsFor(table, platform).files),
+    ...Array.from({ length: 40 }, (_, i) => `src/unknown/file${String(i).padStart(2, '0')}.test.ts`),
+  ]
+}
 
 function testEveryFileExactlyOnce(): void {
-  for (let count = 1; count <= 4; count += 1) {
-    const shards = partitionFiles(files, count, weights)
-    assert.equal(shards.length, count)
-    const all = shards.flat()
-    assert.equal(all.length, files.length, `count=${count}: total files`)
-    assert.equal(new Set(all).size, files.length, `count=${count}: no duplicates`)
-    for (const file of files) assert.ok(all.includes(file), `count=${count}: ${file} assigned`)
-    for (const shard of shards) assert.ok(shard.length > 0, `count=${count}: no empty shard`)
+  for (const platform of ['linux', 'darwin', 'win32']) {
+    const weights = weightsFor(table, platform)
+    const files = filesFor(platform)
+    for (let count = 1; count <= 4; count += 1) {
+      const shards = partitionFiles(files, count, weights)
+      assert.equal(shards.length, count)
+      const all = shards.flat()
+      assert.equal(all.length, files.length, `${platform} count=${count}: total files`)
+      assert.equal(new Set(all).size, files.length, `${platform} count=${count}: no duplicates`)
+      for (const file of files) assert.ok(all.includes(file), `${platform} count=${count}: ${file} assigned`)
+      for (const shard of shards) assert.ok(shard.length > 0, `${platform} count=${count}: no empty shard`)
+    }
   }
 }
 
 function testDeterministicAndOrderIndependent(): void {
+  const weights = weightsFor(table, 'win32')
+  const files = filesFor('win32')
   const forward = partitionFiles(files, 3, weights)
-  const reversed = partitionFiles([...files].reverse(), 3, weights)
-  assert.deepEqual(reversed, forward)
+  assert.deepEqual(partitionFiles([...files].reverse(), 3, weights), forward)
   // Windows separators map onto the same weights and the same assignment.
   const windows = partitionFiles(files.map((file) => file.split('/').join('\\')), 3, weights)
   assert.deepEqual(windows.map((shard) => shard.map((file) => file.split('\\').join('/'))), forward)
 }
 
 function testBalanced(): void {
-  const shards = partitionFiles(files, 3, weights)
-  const loads = shards.map((shard) => shard.reduce((sum, file) => sum + (weights[file] ?? DEFAULT_WEIGHT_MS), 0))
-  const heaviest = Math.max(...Object.values(weights))
-  // Greedy bound: no shard exceeds the average by more than the heaviest file.
-  const average = loads.reduce((a, b) => a + b, 0) / loads.length
-  for (const load of loads) assert.ok(load <= average + heaviest, `load ${load} within ${average} + ${heaviest}`)
+  for (const platform of ['linux', 'darwin', 'win32']) {
+    const weights = weightsFor(table, platform)
+    const shards = partitionFiles(filesFor(platform), 3, weights)
+    const loads = shards.map((shard) => shard.reduce((sum, file) => sum + weightOf(weights, file), 0))
+    const heaviest = Math.max(...Object.values(weights.files))
+    // Greedy bound: no shard exceeds the average by more than the heaviest file.
+    const average = loads.reduce((a, b) => a + b, 0) / loads.length
+    for (const load of loads) assert.ok(load <= average + heaviest, `${platform} load ${load} within ${average} + ${heaviest}`)
+  }
+}
+
+function testPlatformFallback(): void {
+  assert.equal(weightsFor(table, 'darwin'), table.platforms.darwin)
+  assert.equal(weightsFor(table, 'win32'), table.platforms.win32)
+  assert.equal(weightsFor(table, 'freebsd'), table.platforms.linux)
+  const empty: WeightsTable = { schemaVersion: 2, source: 'test', platforms: {} }
+  assert.deepEqual(weightsFor(empty, 'darwin'), { defaultMs: DEFAULT_WEIGHT_MS, files: {} })
+}
+
+function testBuildWeights(): void {
+  const built = buildWeights([
+    { runner: { platform: 'win32' }, files: [{ path: 'src\\a.test.ts', durationMs: 9000 }, { path: 'src\\b.test.ts', durationMs: 1000 }] },
+    { runner: { platform: 'win32' }, files: [{ path: 'src\\c.test.ts', durationMs: 3000 }, { path: 'src\\a.test.ts', durationMs: 7000 }] },
+    { runner: { platform: 'linux' }, files: [{ path: 'src/a.test.ts', durationMs: 4000 }] },
+  ], 'unit')
+  assert.deepEqual(built, {
+    schemaVersion: 2,
+    source: 'unit',
+    platforms: {
+      linux: { defaultMs: 4000, files: {} },
+      win32: { defaultMs: 2000, files: { 'src/a.test.ts': 9000 } },
+    },
+  })
+}
+
+function testUnweightedSlowFiles(): void {
+  const weights = { defaultMs: 1000, files: { 'src/known.test.ts': 40000 } }
+  const flagged = unweightedSlowFiles([
+    { rel: 'src\\known.test.ts', durationMs: 60000 },
+    { rel: 'src/new-heavy.test.ts', durationMs: 31000 },
+    { rel: 'src/new-light.test.ts', durationMs: 2000 },
+  ], weights)
+  assert.deepEqual(flagged.map((file) => file.rel), ['src/new-heavy.test.ts'])
 }
 
 function testParseShard(): void {
@@ -68,8 +132,12 @@ function testParseShard(): void {
   assert.throws(() => parseShard('2'))
 }
 
+testCheckedInTable()
 testEveryFileExactlyOnce()
 testDeterministicAndOrderIndependent()
 testBalanced()
+testPlatformFallback()
+testBuildWeights()
+testUnweightedSlowFiles()
 testParseShard()
 console.log('scripts/test-shard.test.ts: all assertions passed')

@@ -9,8 +9,10 @@
  * Concurrency: `RUN_TESTS_JOBS` env var, default `min(10, max(1, cores - 2))`.
  * Set `RUN_TESTS_JOBS=1` for the previous strictly sequential behavior.
  *
- * Sharding: `RUN_TESTS_SHARD=<i>/<n>` runs only shard `i` of `n`, split by the
- * weights in `test-weights.json` (see `test-shard.ts`, #1305). Unset runs all.
+ * Sharding: `RUN_TESTS_SHARD=<i>/<n>` runs only shard `i` of `n`, split by this
+ * platform's weights in `test-weights.json` (see `test-shard.ts`, #1305). Unset
+ * runs all. A sharded run emits a CI warning for any slow file the table does
+ * not know yet.
  *
  * Wired into `npm run build` and runnable directly via `npm test`.
  */
@@ -21,7 +23,7 @@ import { createRequire } from 'node:module'
 import { cpus, freemem, totalmem } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, relative, resolve } from 'node:path'
-import { parseShard, partitionFiles } from './test-shard'
+import { parseShard, partitionFiles, unweightedSlowFiles, weightsFor, type WeightsTable } from './test-shard'
 
 const require = createRequire(import.meta.url)
 const here = dirname(fileURLToPath(import.meta.url))
@@ -62,9 +64,11 @@ if (discoveredFiles.length === 0) {
 }
 
 const shard = parseShard(process.env.RUN_TESTS_SHARD)
+const weights = shard
+  ? weightsFor(JSON.parse(readFileSync(join(here, 'test-weights.json'), 'utf8')) as WeightsTable, process.platform)
+  : null
 let testFiles = discoveredFiles
-if (shard) {
-  const weights = JSON.parse(readFileSync(join(here, 'test-weights.json'), 'utf8')) as Record<string, number>
+if (shard && weights) {
   const byRel = new Map(discoveredFiles.map((file) => [relative(repoRoot, file), file]))
   const shards = partitionFiles([...byRel.keys()], shard.count, weights)
   testFiles = shards[shard.index - 1].map((rel) => byRel.get(rel) as string).sort()
@@ -165,6 +169,12 @@ const wallDurationMs = Math.round(Number(process.hrtime.bigint() - startedNs) / 
 const slowest = [...results].sort((a, b) => b.durationMs - a.durationMs).slice(0, 10)
 console.log(`run-tests: wall ${wallDurationMs}ms, ${jobs} jobs, ${failed} failed, ${skipped} skipped`)
 for (const result of slowest) console.log(`run-tests: SLOW ${result.rel} ${result.durationMs}ms`)
+if (weights) {
+  for (const result of unweightedSlowFiles(results, weights)) {
+    // GitHub annotation: shows on the PR's checks summary.
+    console.log(`::warning title=Test shard weights::${result.rel} took ${Math.round(result.durationMs / 1000)}s on ${process.platform} but has no entry in scripts/test-weights.json; refresh the table (scripts/INDEX.md, "Test shard weights").`)
+  }
+}
 
 const reportPath = process.env.RUN_TESTS_REPORT
 if (reportPath) {
