@@ -51,6 +51,7 @@ import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
 import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
+import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 import {
   buildGeodesicDistanceField,
   extractConstantDistanceContours,
@@ -392,8 +393,6 @@ function toCutMoves(contour: LiftedContour): ToolpathMove[] {
  */
 const LINK_REACH_IN_SPACINGS = 12
 
-/** `source` of the pieces of a keep-down link raised over the surface (issue #1295). */
-export const LIFTED_LINK_SOURCE = 'constant-scallop-link'
 
 /**
  * May the cutter travel from `from` to `to` without lifting to safe Z?
@@ -439,58 +438,6 @@ export function buildLinkCheck(
       if (from.z + dz * t < required + axialLeave) return false
     }
     return true
-  }
-}
-
-/**
- * A keep-down link from `from` to `to` that follows the cutter-location
- * surface (issue #1295): the chord between two passes, sampled every half cell
- * and raised wherever the surface is above it, the way a pass's own vertices
- * are. `null` — leaving the straight link and its check to decide — when the
- * link is beyond reach, leaves the domain, meets retained material, has no
- * surface under part of it, or would climb to safe Z anyway.
- */
-export function buildLiftedLink(
-  heightMap: HeightMap,
-  tool: NormalizedTool,
-  axialLeave: number,
-  minCutZAtPoint: (point: Point) => number,
-  linkInside: (from: Point, to: Point) => boolean,
-  retainedCheck: RetainedMaterialCheck | null,
-  support: ExactCutterSupport | null,
-  safeZ: number,
-  maxDistance: number,
-): (from: ToolpathPoint, to: ToolpathPoint) => ToolpathPoint[] | null {
-  const spacing = heightMap.cellSize / 2
-  return (from, to) => {
-    const length = Math.hypot(to.x - from.x, to.y - from.y)
-    if (length <= spacing || length > maxDistance) return null
-    if (!linkInside(from, to)) return null
-    const steps = Math.ceil(length / spacing)
-    const points: ToolpathPoint[] = [from]
-    let raised = false
-    for (let step = 1; step < steps; step += 1) {
-      const t = step / steps
-      const x = from.x + (to.x - from.x) * t
-      const y = from.y + (to.y - from.y) * t
-      const chordZ = from.z + (to.z - from.z) * t
-      const mapped = smoothToolTipZAt(x, y, heightMap, tool)
-      if (!Number.isFinite(mapped)) return null
-      const surfaceZ = support ? support.tipZAt(x, y, mapped) : mapped
-      const z = Math.max(chordZ, surfaceZ + axialLeave, minCutZAtPoint({ x, y }))
-      if (z >= safeZ) return null
-      if (z > chordZ) raised = true
-      points.push({ x, y, z })
-    }
-    // A link the surface never rises over is the straight one; leave it.
-    if (!raised) return null
-    points.push(to)
-    if (retainedCheck !== null) {
-      for (let i = 1; i < points.length; i += 1) {
-        if (!retainedCheck.segmentIsClear(points[i - 1], points[i])) return null
-      }
-    }
-    return points
   }
 }
 
@@ -574,7 +521,19 @@ function emitContours(
   const axialLeave = Math.max(0, operation.stockToLeaveAxial)
   const safeLinkCheck = buildLinkCheck(heightMap, tool, axialLeave, domainCheck.linkInside, retainedCheck, support)
   const linkMaxDistance = spacing * LINK_REACH_IN_SPACINGS
-  const liftedLink = buildLiftedLink(heightMap, tool, axialLeave, minCutZAtPoint, domainCheck.linkInside, retainedCheck, support, safeZ, linkMaxDistance)
+  const liftedLink = buildLiftedLink({
+    surfaceTipZ: (x, y) => {
+      const mapped = smoothToolTipZAt(x, y, heightMap, tool)
+      if (!Number.isFinite(mapped)) return mapped
+      const surfaceZ = support ? support.tipZAt(x, y, mapped) : mapped
+      return Math.max(surfaceZ + axialLeave, minCutZAtPoint({ x, y }))
+    },
+    spacing: heightMap.cellSize / 2,
+    linkInside: domainCheck.linkInside,
+    retainedCheck,
+    safeZ,
+    maxDistance: linkMaxDistance,
+  })
   // Every pass is lifted before any is emitted, because the travel order is
   // over the lifted pieces and a contour does not know how many it will produce.
   const pieces: LiftedContour[] = []
@@ -611,7 +570,7 @@ function emitContours(
     if (position && position.z < safeZ) {
       const lifted = liftedLink(position, entry)
       if (lifted) {
-        for (let i = 1; i < lifted.length; i += 1) moves.push({ kind: 'cut', from: lifted[i - 1], to: lifted[i], source: LIFTED_LINK_SOURCE })
+        appendAll(moves, liftedLinkMoves(lifted))
         position = lifted[lifted.length - 1]
       }
     }

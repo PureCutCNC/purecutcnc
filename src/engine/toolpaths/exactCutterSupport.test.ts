@@ -113,7 +113,8 @@ test('a cutter it cannot drop exactly gets no support', () => {
 })
 
 test('a keep-down link over a crest is refused straight and follows the surface lifted (issue #1295)', async () => {
-  const { buildLinkCheck, buildLiftedLink } = await import('./finishSurfaceConstantScallop')
+  const { buildLinkCheck } = await import('./finishSurfaceConstantScallop')
+  const { buildLiftedLink } = await import('./liftedLink')
   // A sphere cap of radius 20 peaking at Z 10 over (10, 10): a 4 mm chord
   // across its top sags 0.1 mm below the surface — less than the half-cell
   // (0.1 mm) cushion the link check used to allow, so it used to pass.
@@ -142,7 +143,14 @@ test('a keep-down link over a crest is refused straight and follows the surface 
   const check = buildLinkCheck(map, tool, 0, inside, null, null)
   assert.equal(check(from, to), false, 'a straight link through the crest is refused')
 
-  const lift = buildLiftedLink(map, tool, 0, () => -Infinity, inside, null, null, 100, 50)
+  const lift = buildLiftedLink({
+    surfaceTipZ: (x, y) => smoothToolTipZAt(x, y, map, tool),
+    spacing: map.cellSize / 2,
+    linkInside: inside,
+    retainedCheck: null,
+    safeZ: 100,
+    maxDistance: 50,
+  })
   const lifted = lift(from, to)
   assert(lifted, 'the link is lifted over the crest instead')
   let worst = 0

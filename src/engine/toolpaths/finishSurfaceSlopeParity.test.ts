@@ -69,11 +69,26 @@ import type { Project } from '../../types/project'
 // between height-map cell centres, and those dips are what filled in. Every
 // other row here is byte-identical, including both walled fixtures, whose
 // passes run beside vertical cliffs where the raise is capped.
+//
+// Every parallel row has moved since, deliberately, from #1301: near a cliff a
+// scan point takes the cutter's exact drop on the mesh (`exactCutterSupport.ts`),
+// a link between scanlines follows the surface where its chord would dip, and
+// the straight-link check has no cushion. Measured as the ball's 3D overlap with
+// a fine (radius / 40) map of the model along every cut move:
+// - `3d-imported-block-test3.camj` parallel (both ops): 3,990 -> 3,984 moves.
+//   Main overlapped the block's walls by up to 0.0146" at 305 sampled points;
+//   now 0.0013" at 8.
+// - `issue-401-cone-finish.camj` parallel (both ops): 28,245 -> 28,615 moves,
+//   links now raised over the cone's crest. Its 0.0023" overlap at the apex is
+//   unchanged: it is on a smooth surface, not a cliff.
+// - `model-in-pocket.camj` parallel: 786 -> 802 moves, raised links only; no
+//   overlap before or after.
+// Every waterline row is byte-identical.
 const baseline: Record<string, {moves: number; motion: string; gcode: string}> = {
   "3d-imported-block-test3.camj/op6792424/parallel": {
-    "moves": 3990,
-    "motion": "6da5830f50426c7f9ff513b39403c867f41d373f0ce2c08d1a2ba42f75834929",
-    "gcode": "87af0d9dbe5263995989911099ddfb43284b58f629a3040b2ec5325bc95bb10c"
+    "moves": 3984,
+    "motion": "51453e033c91823c1cf8e9e32a26494b424d173989a3c719bd789da3cc21141b",
+    "gcode": "d1e6594d112d368d37239cae1ecd2c8f08a59c16f9d9df73e911b6f2748e37ba"
   },
   "3d-imported-block-test3.camj/op6792424/waterline": {
     "moves": 3323,
@@ -81,9 +96,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "9b1a60cd5c72c34462057f278be6d96f2e2ba566ce25b60d80d8cbf494067aeb"
   },
   "3d-imported-block-test3.camj/op6792425/parallel": {
-    "moves": 3990,
-    "motion": "a92478eeb03c84cb5a2d005c3a3ed349aa39aaee43de7e1cda73a16976d22a7d",
-    "gcode": "8cc7b66eecd2b390667b87f284b98e41daa4ac5f6e267289a9963a70032f087f"
+    "moves": 3984,
+    "motion": "1e144cadd22f3d32589b6028a3e9d383d9f0e478eedae69d2b73ad60664fd071",
+    "gcode": "b184ce27c2c95f3c29b644401cdb44a6f0cb9b32c3ace58a515a81bf3b4113d7"
   },
   "3d-imported-block-test3.camj/op6792425/waterline": {
     "moves": 3323,
@@ -91,9 +106,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "350a707ef252724ab201da594e2f5ee8859417f637eb84182c72ac57f3d0ced1"
   },
   "issue-401-cone-finish.camj/op0925/parallel": {
-    "moves": 28245,
-    "motion": "ae3019dcf51f0c7bf69675f81b2f75b18fe747815068cdb2153f23938c2be10a",
-    "gcode": "fbd3bc4ca79feddb0cc70f5fb30f70744d09716e50a14aa3b40e41a6f363f0d9"
+    "moves": 28615,
+    "motion": "a07d47abca528d953c3d526cae8323641740030475c7e38f12e3aa0d607644a3",
+    "gcode": "2c3c83df58867b6bc824ed48a1cc610baafee0b3720946fdd83c879d6d9e6f25"
   },
   "issue-401-cone-finish.camj/op0925/waterline": {
     "moves": 5481,
@@ -101,9 +116,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "fa8f344e63ceb01036bc1263ec50cf52bc22c1a13d3e46ec5a0289be08b6e86a"
   },
   "issue-401-cone-finish.camj/op0927/parallel": {
-    "moves": 28245,
-    "motion": "66c66ac1530ad0ecdd269ec302177a420bd7b9d56d16ee44a627c31e33db7f36",
-    "gcode": "454d74b6bef2edb74ecc4c750fb47dad398581a6ed930cd6d6113caaa351dc0b"
+    "moves": 28615,
+    "motion": "af58d5099b2eec02072636695975b7d32d668dc13cf725a2becbaed74b8a7962",
+    "gcode": "b4ebff8dc9fe909bca0ad061773479b428994f5869548f4a89475c401e6e3a9a"
   },
   "issue-401-cone-finish.camj/op0927/waterline": {
     "moves": 5481,
@@ -111,9 +126,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "aa5559d91531f8cccc95f0c26eb7a15c0d3b53ee58cf22e0d8326569b695bd7e"
   },
   "model-in-pocket.camj/op6792442/parallel": {
-    "moves": 786,
-    "motion": "b7172e3a6f328fd188198a366eaf384b4ff74a2b12c1f204d2a468e3a3c6d6fc",
-    "gcode": "dc580bbad5da62283abb49e3cc20cdc1e3b594f712104213d5a56a970c5d49cf"
+    "moves": 802,
+    "motion": "dfecca802bcaaca18bb604c6209b10f1ee31b2df8ed87f59189bd34ba1f8b274",
+    "gcode": "91c07d836db354ccb3ca83d7ac20b22034bb40529da78c0751ed193e8fb3df66"
   },
   "model-in-pocket.camj/op6792442/waterline": {
     "moves": 3836,
