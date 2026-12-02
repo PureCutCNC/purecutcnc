@@ -20,9 +20,11 @@
  * Run with: npx tsx src/engine/toolpaths/roughSurface.test.ts
  */
 
+import { Box3, Ray, Vector3 } from 'three'
 import { defaultTool, newProject, rectProfile, type Operation, type PocketPattern, type Point, type Project, type SketchFeature, type Tool } from '../../types/project'
 import { serializeImportedMesh } from '../importedMesh'
 import { generateRoughSurfaceToolpath } from './roughSurface'
+import { computeOperationToolpath } from './generateOperation'
 import { transitionToCutEntry } from './pocket'
 import { offsetClipperPaths, segmentInsideClipperPaths } from './modelProtection'
 import { resolve3DSurfaceStepdown } from './surfaceStepdown3d'
@@ -787,6 +789,35 @@ function testRoughSurfaceCutsVerticalPocketAndOutsideWall(): void {
   assert(outsideWallCuts.length > 0, 'expected rough cuts around the outside wall')
 }
 
+function testRoughSurfaceProtectsWallTab(): void {
+  const { project, operation } = makePocketBlockProject()
+  const tab = {
+    id: 'wall-tab', name: 'Wall tab', x: 8, y: -1, w: 4, h: 2,
+    z_bottom: 0, z_top: 1.5, visible: true,
+  }
+  const interior = new Box3(
+    new Vector3(tab.x + 1e-6, tab.y + 1e-6, tab.z_bottom - 1e-6),
+    new Vector3(tab.x + tab.w - 1e-6, tab.y + tab.h - 1e-6, tab.z_top - 1e-6),
+  )
+  const cutsTab = (move: ToolpathMove): boolean => {
+    const start = new Vector3(move.from.x, move.from.y, move.from.z)
+    const end = new Vector3(move.to.x, move.to.y, move.to.z)
+    if (interior.containsPoint(start)) return true
+    const direction = end.clone().sub(start).normalize()
+    const hit = new Ray(start, direction).intersectBox(interior, new Vector3())
+    return hit !== null && hit.distanceToSquared(start) <= end.distanceToSquared(start)
+  }
+
+  const bare = computeOperationToolpath(project, operation)?.result
+  assert(bare !== undefined && cutMoves(bare.moves).some(cutsTab),
+    'without the tab, roughing should cut through its footprint')
+  const protectedResult = computeOperationToolpath({ ...project, tabs: [tab] }, operation)?.result
+  if (!protectedResult) throw new Error('Expected a rough toolpath with the wall tab')
+  assert(!cutMoves(protectedResult.moves).some(cutsTab), 'roughing must keep cuts above the wall tab')
+  assert(!protectedResult.warnings.some(({ code }) => code === 'tabOnlyEdgeRoute'),
+    'roughing must not warn that it ignores the wall tab')
+}
+
 function testRoughSurfaceKeepsEveryGenuineFloorLevel(): void {
   console.log('Testing rough_surface keeps a critical level at every genuine floor...')
   // The pocket block has three horizontal faces the cutter can sit on — the
@@ -1464,6 +1495,7 @@ testRoughSurfaceDefaultEntryMatchesExplicitPlunge()
 testRoughSurfaceFindsModelWhenRegionIsFirst()
   testRoughSurfaceDefaultsLegacyModelFormatToStl()
   testRoughSurfaceCutsVerticalPocketAndOutsideWall()
+  testRoughSurfaceProtectsWallTab()
   testRoughSurfaceKeepsEveryGenuineFloorLevel()
   testRoughSurfaceKeepsOuterWallEnvelopeTight()
   testRoughSurfaceProtectsOverhangingModelShadow()
