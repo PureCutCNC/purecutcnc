@@ -55,14 +55,17 @@ jobs:
   # The unit tests on the desktop platforms, so a test that only passes on
   # Linux fails its PR instead of a branch desktop build (#1239). Lint, type
   # checks and e2e behave the same everywhere and stay on the Ubuntu jobs.
-  native-unit-tests:
-    name: Unit tests - ${{ matrix.os }}
+  # Each OS runs as three parallel shards (#1305); the aggregate jobs below
+  # keep the required check names.
+  native-unit-test-shards:
+    name: Unit tests - ${{ matrix.os }} (${{ matrix.shard }}/3)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+        shard: [1, 2, 3]
 
     steps:
       - name: Checkout
@@ -82,6 +85,7 @@ jobs:
           # The runner's default (CPU count - 2) gives one or two workers on
           # these 3-4 core runners.
           RUN_TESTS_JOBS: '4'
+          RUN_TESTS_SHARD: ${{ matrix.shard }}/3
           RUN_TESTS_REPORT: test-results/structural-timings.json
         run: npm test
 
@@ -89,10 +93,44 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-timings-${{ matrix.os }}
+          name: unit-test-timings-${{ matrix.os }}-${{ matrix.shard }}
           path: test-results/structural-timings.json
           if-no-files-found: ignore
           retention-days: 14
+
+  native-unit-tests:
+    name: Unit tests - ${{ matrix.os }}
+    if: ${{ always() }}
+    needs: native-unit-test-shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      - name: Verify all shards for this OS passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OS: ${{ matrix.os }}
+        run: |
+          # needs.<job>.result covers both OSes, so read this OS's shard
+          # conclusions from the run's jobs instead (latest attempt of each,
+          # so a re-run of a failed shard counts).
+          gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?filter=latest&per_page=100" \
+            --jq ".jobs[] | select(.name | startswith(\"Unit tests - $OS (\")) | \"\(.name)\t\(.conclusion)\"" > shards.tsv
+          cat shards.tsv
+          if [ "$(wc -l < shards.tsv)" -ne 3 ]; then
+            echo "::error::Expected 3 shard jobs for $OS"
+            exit 1
+          fi
+          if grep -v -P '\tsuccess$' shards.tsv; then
+            echo "::error::One or more $OS unit-test shards did not pass"
+            exit 1
+          fi
 
   e2e-lanes:
     name: E2E - ${{ matrix.lane }}
