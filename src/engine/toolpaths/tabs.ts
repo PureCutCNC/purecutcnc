@@ -330,6 +330,7 @@ function isSupportedTabOperation(kind: Operation['kind']): boolean {
   return kind === 'edge_route_inside'
     || kind === 'edge_route_outside'
     || kind === 'pocket'
+    || kind === 'rough_surface'
     || kind === 'finish_surface'
     || kind === 'finish_surface_cleanup'
 }
