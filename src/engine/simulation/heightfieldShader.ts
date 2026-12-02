@@ -753,7 +753,7 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
       if (!skip && winnerSurface(vSheet, cellPos, uStockTopZ, uStockBottomZ, exactHeight, exactSlope)) {
         if (exactHeight <= threshold) discard;
         vec3 exactLighting = calcLighting(normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y)));
-        fragColor = vec4(uColor * exactLighting * depthDarken(exactHeight, uStockTopZ), 1.0);
+        fragColor = linearToOutputTexel(vec4(uColor * exactLighting * depthDarken(exactHeight, uStockTopZ), 1.0));
         return;
       }
     }
@@ -776,7 +776,8 @@ ${flatRoundBar ? `    // The flat top is part of the bar's silhouette: an outerm
     lighting = calcLighting(normalize(mat3(modelMatrix) * aroundSurfaceNormal(surfaceNormal(vCell, vLocal, wide), vAcross)));
 #endif
 
-    fragColor = vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ), 1.0);
+    // Stock colours and lighting are linear. Encode the lit result for the renderer's output.
+    fragColor = linearToOutputTexel(vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ), 1.0));
   }
 `
 

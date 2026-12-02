@@ -88,9 +88,9 @@ const EPSILON = 1e-4
 const COLOR = new THREE.Color('#b9a83c')
 /** The reported scene's detail slider: 4 in × 2 in at 240 cells along the long axis. */
 const REPORTED_DETAIL = 240
-/** Block and square boundary scenes from before the join change, byte for byte. */
-const BLOCK_SCENE_HASH = 'afc35f6f6f5f4259374e58f409702aad1dcd7f1f53a706de94250df95ed2de99'
-const SQUARE_SCENE_HASH = 'd763c33ed33b00b43a013e92d24101adbc1da7153b95557e48b9d47fd592cf91'
+/** Block and square boundary scenes with the output colour conversion from #1309. */
+const BLOCK_SCENE_HASH = '4f50814114ee252ec493c12d3d80cbea97d3682f2af53e67910884fc24f77406'
+const SQUARE_SCENE_HASH = '5f51617bdd8460cf68f6d470b06b81332d1c817f04a0b7e46d585983d1a28e64'
 
 
 function approx(actual: number, expected: number, label: string, epsilon = EPSILON): void {
