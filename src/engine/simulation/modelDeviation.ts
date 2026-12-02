@@ -447,11 +447,17 @@ export function spreadAllowancesToUncutCells(
  * sideways and `axial + vert` up. Only cells outside the straight-down band
  * pay for the neighbourhood.
  *
- * The sideways tolerance applies only within `lat` of a wall of the model or
- * of the cut ({@link modelWallReach}): where either steps, the two may step
- * at different places inside a cell. On a smooth surface the comparison
- * at the cell centre is exact, and a sideways reach would let a scallop on a
- * slope match the higher model beside it (issue #1269).
+ * The sideways tolerance applies only within `lat` of a wall
+ * ({@link modelWallReach}): where a surface steps, the two may step at
+ * different places inside a cell. On a smooth surface the comparison at the
+ * cell centre is exact, and a sideways reach would let a scallop on a slope
+ * match the higher model beside it (issue #1269). Below the model only a wall
+ * **of the model** counts: both rasters are exact at a cell centre, so a cut
+ * below a gentle model there removed real material, whatever wall the cut has
+ * beside it. Excusing it beside the cut's own terraces hid Surface clean's
+ * real 0.001 in nicks after a rough and showed them after the finish smoothed
+ * the terraces away (issue #1307). Above the model, the cut's walls count too:
+ * stock left standing a cell off a wall is the wall, a little off.
  */
 export function classifyModelDeviation(
   simulated: Pick<SimulationGrid, 'topZ' | 'cols' | 'rows' | 'cellSize'>,
@@ -473,6 +479,7 @@ export function classifyModelDeviation(
   const lat = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.lateral)
   const vert = Math.max(0, typeof tolerance === 'number' ? tolerance : tolerance.vertical)
   const nearWall = modelWallReach([target, topZ], cols, rows, cellSize, lat)
+  const nearModelWall = modelWallReach(target, cols, rows, cellSize, lat)
   /** Cells ok only because a model level within the sideways tolerance matches them. */
   const shifted = new Uint8Array(count)
   const cellClasses = new Uint8Array(count)
@@ -488,11 +495,10 @@ export function classifyModelDeviation(
       const radial = allowances.radial[cell]
       const axial = allowances.axial[cell]
       if (s < t - vert) {
-        // Below the model: a gouge only if below the model everywhere within
-        // the sideways tolerance. The model surface reaching down to the cut a
-        // cell or so away is the same surface a little off: a wall a cell off,
-        // or a slope the cutter grazes (issue #1269).
-        if (sideways > 0 && modelReachesDownTo(target, cols, rows, cellSize, col, row, sideways, s, vert)) shifted[cell] = 1
+        // Below the model: near a wall of the model, a gouge only if below the
+        // model everywhere within the sideways tolerance — the model coming
+        // down to the cut a cell or so away is that wall, a little off.
+        if (nearModelWall[cell] && modelReachesDownTo(target, cols, rows, cellSize, col, row, lat, s, vert)) shifted[cell] = 1
         else cellClasses[cell] = MODEL_DEVIATION_GOUGE
         continue
       }

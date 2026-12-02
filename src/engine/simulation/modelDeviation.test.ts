@@ -589,9 +589,12 @@ function testTabsAreIntended(): void {
   assert(grown && grown[3] === 3 && grown[6] === 3 && grown[2] === Number.NEGATIVE_INFINITY, 'the footprint grows by the route\'s tool radius')
 }
 function testTerraceGrazesSlope(): void {
-  console.log('Testing a terrace whose cutter grazes a slope within a cell is not a gouge...')
+  console.log('Testing a terrace cut into a gentle slope is a gouge, whatever wall the cut has beside it...')
   // A 26.6° slope, 0.2 above the cell grid's levels, cut by a flat terrace at
-  // 2.3 that runs one column (col 5) past where the model rises above it.
+  // 2.3 that runs one column (col 5) past where the model rises above it. The
+  // terrace's own step at col 6-7 is a wall of the cut, not of the model: at
+  // col 5's centre the cut is 0.4 below the model, which is material removed
+  // (issue #1307), and the verdict must not depend on the step beside it.
   const cols = 10
   const grid = syntheticGrid(cols, 1, 10)
   const target = new Float32Array(cols)
@@ -599,9 +602,25 @@ function testTerraceGrazesSlope(): void {
     target[col] = col * 0.5 + 0.2
     grid.topZ[col] = col <= 6 ? 2.3 : 10
   }
-  const classes = classifyModelDeviation(grid, target, zeroAllowances(cols), { lateral: 1, vertical: 0.001 }).cellClasses
-  assert(classes[5] !== MODEL_DEVIATION_GOUGE, 'the model comes down to the terrace a cell away: the cutter grazed the slope')
-  assert(classes[6] === MODEL_DEVIATION_GOUGE, 'two cells into the slope is a gouge')
+  const tolerance = { lateral: 1, vertical: 0.001 }
+  const beside = classifyModelDeviation(grid, target, zeroAllowances(cols), tolerance).cellClasses
+  assert(beside[5] === MODEL_DEVIATION_GOUGE, 'a cut into the slope beside the terrace\'s step is a gouge')
+  // The same cut with the terrace's step gone (the rest of the slope finished
+  // to the model) reads the same.
+  const finished = syntheticGrid(cols, 1, 10)
+  for (let col = 0; col < cols; col += 1) finished.topZ[col] = col <= 6 ? 2.3 : target[col]
+  const alone = classifyModelDeviation(finished, target, zeroAllowances(cols), tolerance).cellClasses
+  assert(alone[5] === MODEL_DEVIATION_GOUGE && alone[6] === MODEL_DEVIATION_GOUGE, 'and the same with no step beside it')
+
+  // Beside a wall of the model, the cut a cell off is that wall, a little off.
+  const step = new Float32Array(cols)
+  const cut = syntheticGrid(cols, 1, 10)
+  for (let col = 0; col < cols; col += 1) {
+    step[col] = col >= 5 ? 6 : 2
+    cut.topZ[col] = col >= 6 ? 6 : 2
+  }
+  const wall = classifyModelDeviation(cut, step, zeroAllowances(cols), tolerance).cellClasses
+  assert(wall[5] !== MODEL_DEVIATION_GOUGE, 'a model wall cut a cell off is excused')
 }
 
 function testWallGougeDepth(): void {
