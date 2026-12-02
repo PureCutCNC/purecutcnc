@@ -70,7 +70,7 @@ import { getOperationSafeZ } from './geometry'
 import type { Operation, Project } from '../../types/project'
 import type { ToolpathMove } from './types'
 import { spacingToScallopHeight } from './scallopHeight'
-import { LIFTED_LINK_SOURCE } from './finishSurfaceConstantScallop'
+import { LIFTED_LINK_SOURCE } from './liftedLink'
 
 const DEG = Math.PI / 180
 const TOOL_DIAMETER = 4
