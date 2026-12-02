@@ -30,16 +30,14 @@ import { createInstancedBoundaryGroup } from './instancedBoundary'
 import { createSimulationGrid } from './grid'
 import { createHeightfieldTexture, createStockPlaneGeometry } from './gpuMesh'
 
-// Frozen flat shader sources at 1a68980f: Around must add no flat GPU work.
-// The two wall vertex rows moved in #1049: the wall mesh can now stop at a
-// flat round bar's equator (`uWallFloorZ`). With that uniform at the stock
-// bottom — every block, square and Around grid — the clipped result is the
-// source it replaced; the surface and floor stages are still byte-identical.
+// Freeze the flat shader sources to guard against Around work on a flat grid.
+// The wall vertex stages include the round-bar equator join from #1049.
+// The fragment stages include the stock output colour conversion from #1309.
 const flatShaderHashes = [
-  ['303fe7c8aefe844b80ee688b2d0556e50d1f5e3ca134c87f1d104bb4ba0c2f72', '511ba49d58ec5a0ad1eeb83a2f96f4d3acf389768b0c2bc4c4d8cb338fa0e8e4'],
-  ['3af0e4628fac76beb5f9283cf6fc383e1a9d4ed2e000b12e674e69cbf4c053cb', 'b46a1ee312cfc6814ecaa77f9042d99d652ed5074f43b0e512f5e4a292bbbe39'],
-  ['3af0e4628fac76beb5f9283cf6fc383e1a9d4ed2e000b12e674e69cbf4c053cb', 'b46a1ee312cfc6814ecaa77f9042d99d652ed5074f43b0e512f5e4a292bbbe39'],
-  ['bb338c5aac5eb8fa279ba129dc52b3ea2766a48da0d083c89875bcfe5dcd043b', '5906875a207cbda8e8d0719747363ec96f4a40216b2689e9b67fbdc4f5029a2b'],
+  ['303fe7c8aefe844b80ee688b2d0556e50d1f5e3ca134c87f1d104bb4ba0c2f72', '5640cc690ca224cc688ad7b06b205738d8437fe32b2de698f52766e5925fc605'],
+  ['3af0e4628fac76beb5f9283cf6fc383e1a9d4ed2e000b12e674e69cbf4c053cb', 'd2cc4fa12d0e51d80d10fdd7e420e21c418c6e69587e5cba3c9b2def0fffd33d'],
+  ['3af0e4628fac76beb5f9283cf6fc383e1a9d4ed2e000b12e674e69cbf4c053cb', 'd2cc4fa12d0e51d80d10fdd7e420e21c418c6e69587e5cba3c9b2def0fffd33d'],
+  ['bb338c5aac5eb8fa279ba129dc52b3ea2766a48da0d083c89875bcfe5dcd043b', '117c717812a58ec70cdd17709551a95172d42c476c82c5c8bc4c2f3c22609318'],
 ]
 const shader = compileScalarGlsl(AROUND_WRAP_GLSL)
 const close = (actual: number, expected: number, label: string): void => assert(Math.abs(actual - expected) < 1e-8, `${label}: ${actual} != ${expected}`)

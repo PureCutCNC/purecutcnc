@@ -336,7 +336,7 @@ const wallFragmentShader = (flatRoundBar: boolean): string => /* glsl */ `
 #ifdef AROUND_WRAP
       lighting = calcLighting(normalize(mat3(modelMatrix) * aroundSurfaceNormal(surfaceNormal(vCell, vLocal, wide), vAcross)));
 #endif
-      fragColor = vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ), 1.0);
+      fragColor = linearToOutputTexel(vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ), 1.0));
       return;
     }
     if (vWallHeight < 0.0001) {
@@ -346,7 +346,7 @@ const wallFragmentShader = (flatRoundBar: boolean): string => /* glsl */ `
     vec3 lighting = calcLighting(normalize(vNormal));
 ${flatRoundBar ? `    // A flat round bar's step wall takes the same depth darkening as the lower
     // half it meets, so the equator join has no brightness step either (#1049).
-` : ''}    fragColor = vec4(uColor * lighting${flatRoundBar ? ' * depthDarken(vHeight, uStockTopZ)' : ''}, 1.0);
+` : ''}    fragColor = linearToOutputTexel(vec4(uColor * lighting${flatRoundBar ? ' * depthDarken(vHeight, uStockTopZ)' : ''}, 1.0));
   }
 `
 
@@ -402,7 +402,7 @@ ${outline ? `    // The cell whose top covers this point: a hole in the undersid
       discard;
     }
     vec3 lighting = calcLighting(normalize(vNormal));
-    fragColor = vec4(uColor * lighting, 1.0);
+    fragColor = linearToOutputTexel(vec4(uColor * lighting, 1.0));
   }
 `
 
