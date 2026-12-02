@@ -22,11 +22,13 @@
  * drop on it is within the lattice dip `smoothToolTipZAt` already fills; at a
  * cliff it is not: a lip or a wall's top edge narrower than a cell lies between
  * centres, and a ball beside it drops as if the edge stood a cell further away
- * — on `work/busto-w-ops-2.camj` about 0.05 in under an ear's lip. So where the
- * map has a step steeper than {@link STEEP_RISE_PER_CELL} within the cutter's
- * reach, the cutter is dropped exactly on every triangle that can touch it and
- * that reaches above the map's answer; everywhere else the map's answer stands
- * unchanged.
+ * — on `work/busto-w-ops-2.camj` about 0.05 in under an ear's lip. A crest
+ * sharper than a cell does the same on a gentle surface (issue #1303): its top
+ * falls between centres and the ball sits lower than it lets. So where the map
+ * has a step steeper than {@link STEEP_RISE_PER_CELL} or a crest bending more
+ * than {@link CREST_BEND_DEGREES} within the cutter's reach, the cutter is
+ * dropped exactly on every triangle that can touch it and that reaches above
+ * the map's answer; everywhere else the map's answer stands unchanged.
  *
  * Exact for a ball and a flat end mill (faces, edges and vertices). Other
  * cutters get no support and keep the map's answer.
@@ -41,6 +43,16 @@ import type { NormalizedTool } from './types'
  * it is read to within the lattice dip.
  */
 const STEEP_RISE_PER_CELL = Math.sqrt(3)
+
+/**
+ * A cell at or above both its neighbours (and above one) along a row, column
+ * or diagonal, where the surface bends by more than this, marks a crest whose top may lie between
+ * centres (issue #1303). A smooth surface bends by its curvature times a cell,
+ * and an ordinary mesh's facets by a few degrees, so neither is marked; a
+ * valley is not marked at all, since there the map over-reads and leaves
+ * material rather than cutting it.
+ */
+const CREST_BEND_DEGREES = 10
 
 export interface ExactCutterSupport {
   /**
@@ -162,9 +174,11 @@ export function buildExactCutterSupport(
 }
 
 /**
- * Whether a cliff of the map lies within the cutter's reach of (x, y): a step
- * between 4-neighbours taller than {@link STEEP_RISE_PER_CELL} cells, or the
- * edge of the sampled surface, grown by the radius plus a cell.
+ * Whether a cliff or a crest of the map lies within the cutter's reach of
+ * (x, y): a step between 4-neighbours taller than {@link STEEP_RISE_PER_CELL}
+ * cells, the edge of the sampled surface, or a cell standing at or above both
+ * neighbours along a line with a second difference beyond a
+ * {@link CREST_BEND_DEGREES} bend, grown by the radius plus a cell.
  */
 function cliffReach(heightMap: HeightMap, radius: number): ((x: number, y: number) => boolean) | null {
   const { width, height, data, cellSize, originX, originY } = heightMap
@@ -185,6 +199,36 @@ function cliffReach(heightMap: HeightMap, radius: number): ((x: number, y: numbe
       const cell = row * width + col
       if (col + 1 < width) mark(cell, cell + 1)
       if (row + 1 < height) mark(cell, cell + width)
+    }
+  }
+  // Crests. A ridge whose sides each tilt half the bend away from the cell
+  // drops by `d tan(bend / 2)` to each neighbour `d` away, so its second
+  // difference is twice that.
+  const halfBend = Math.tan((CREST_BEND_DEGREES / 2) * Math.PI / 180)
+  const directions: Array<[number, number, number]> = [
+    [1, 0, 2 * cellSize * halfBend],
+    [0, 1, 2 * cellSize * halfBend],
+    [1, 1, 2 * cellSize * Math.SQRT2 * halfBend],
+    [1, -1, 2 * cellSize * Math.SQRT2 * halfBend],
+  ]
+  for (let row = 1; row < height - 1; row += 1) {
+    for (let col = 1; col < width - 1; col += 1) {
+      const cell = row * width + col
+      if (cliff[cell]) continue
+      const z = data[cell]
+      if (!Number.isFinite(z)) continue
+      for (const [dc, dr, bend] of directions) {
+        const a = data[cell - dr * width - dc]
+        const b = data[cell + dr * width + dc]
+        // At or above both, and above one: a ridge lying exactly between two
+        // centres leaves them equal, and that is where its top hides best.
+        if (!(z >= a && z >= b && (z > a || z > b))) continue
+        if (2 * z - a - b > bend) {
+          cliff[cell] = 1
+          any = true
+          break
+        }
+      }
     }
   }
   if (!any) return null

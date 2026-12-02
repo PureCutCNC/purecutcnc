@@ -84,6 +84,13 @@ import type { Project } from '../../types/project'
 // - `model-in-pocket.camj` parallel: 786 -> 802 moves, raised links only; no
 //   overlap before or after.
 // Every waterline row is byte-identical.
+//
+// Two rows have moved since, deliberately, from #1303: the exact drop now also
+// covers a crest sharper than a cell (`exactCutterSupport.ts`'s
+// `CREST_BEND_DEGREES`). `issue-401-cone-finish.camj` parallel (both ops):
+// move counts unchanged at 28,615, and the apex overlap measured as above goes
+// from 0.0023" at 121 sampled points to 0.0003" at none over 0.0005". Every
+// other row is byte-identical.
 const baseline: Record<string, {moves: number; motion: string; gcode: string}> = {
   "3d-imported-block-test3.camj/op6792424/parallel": {
     "moves": 3984,
@@ -107,8 +114,8 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
   },
   "issue-401-cone-finish.camj/op0925/parallel": {
     "moves": 28615,
-    "motion": "a07d47abca528d953c3d526cae8323641740030475c7e38f12e3aa0d607644a3",
-    "gcode": "2c3c83df58867b6bc824ed48a1cc610baafee0b3720946fdd83c879d6d9e6f25"
+    "motion": "2de0a2598ecec19dce3ca77cc6760d9ba723ae0d639c015572ba68cdb2da4bd7",
+    "gcode": "302210ad61af8a79a426946a5756243bd1a21c48e33389634806df6a3a56977e"
   },
   "issue-401-cone-finish.camj/op0925/waterline": {
     "moves": 5481,
@@ -117,8 +124,8 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
   },
   "issue-401-cone-finish.camj/op0927/parallel": {
     "moves": 28615,
-    "motion": "af58d5099b2eec02072636695975b7d32d668dc13cf725a2becbaed74b8a7962",
-    "gcode": "b4ebff8dc9fe909bca0ad061773479b428994f5869548f4a89475c401e6e3a9a"
+    "motion": "e0f46f26cfeb07948b6830d04a9fe920ec520fbf08ec4c362b88a33accd72549",
+    "gcode": "3e7a4e07c27803633e021fcdbc755c548585bbb676f74762ab90e493f4751310"
   },
   "issue-401-cone-finish.camj/op0927/waterline": {
     "moves": 5481,
