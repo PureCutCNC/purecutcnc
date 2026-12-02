@@ -137,6 +137,7 @@ function modelPathsAtLevel(
   z: number,
   warnings: ToolpathWarning[],
   sectionsByFeatureId?: Map<string, ModelSection>,
+  growByDeviation = false,
 ): ClipperPath[] {
   return modelSections.flatMap(({ featureId, geometry, silhouettePaths, decimationTolerance }) => {
     // `modelSilhouetteClipperPaths` normalizes outlines clockwise for direct
@@ -154,7 +155,11 @@ function modelPathsAtLevel(
     const section = resolveClosedModelSection(geometry, z, decimationTolerance)
     sectionsByFeatureId?.set(featureId, section)
     if (section.paths.length > 0) {
-      return section.paths
+      // The simplified ring lies within `deviation` of the exact one on either
+      // side; grown by it, it contains the exact section (issue #1307).
+      return growByDeviation && section.deviation > 0
+        ? offsetClipperPaths(section.paths, section.deviation)
+        : section.paths
     }
     if (section.openChainCount > 0) {
       if (silhouettePaths.length > 0) {
@@ -390,11 +395,18 @@ function clipPolygonAtZ(polygon: Vec3[], level: number, above: boolean): Vec3[] 
  * ({@link modelSlabUndercutPaths}, issue #1292). The levels arrive
  * top-to-bottom, matching the 3D surface generators' cumulative protection
  * invariant.
+ *
+ * Each section is simplified (#674), which can pull its outline inside the
+ * model by up to the measured deviation. With `growByDeviation` each section is
+ * grown by its own deviation first, so the keep-out contains the exact section
+ * (issue #1307). The 3D rough calls this directly without it: it re-expands its
+ * own keep-out by the measured deviation (`appliedDecimation`).
  */
 export function buildCumulativeModelKeepOutPlan(
   modelSections: readonly ImportedModelSection[],
   levels: readonly number[],
   warnings: ToolpathWarning[],
+  growByDeviation = false,
 ): CumulativeModelKeepOutPlan {
   const keepOutsByLevel = new Map<number, ClipperPath[]>()
   const sectionsByLevel = new Map<number, ReadonlyMap<string, ModelSection>>()
@@ -403,7 +415,7 @@ export function buildCumulativeModelKeepOutPlan(
 
   for (const z of levels) {
     const sectionsAtLevel = new Map<string, ModelSection>()
-    const pathsAtLevel = modelPathsAtLevel(modelSections, z, warnings, sectionsAtLevel)
+    const pathsAtLevel = modelPathsAtLevel(modelSections, z, warnings, sectionsAtLevel, growByDeviation)
     if (pathsAtLevel.length > 0) {
       protectedAbovePaths = unionClipperPaths([
         ...protectedAbovePaths,
@@ -430,12 +442,14 @@ export function buildCumulativeModelKeepOutPlan(
 
 /**
  * A flat endmill removes a vertical column above its tip, so a cut at a lower
- * Z must avoid every model section already encountered above it.
+ * Z must avoid every model section already encountered above it. Surface clean
+ * and pocket around a model protect with this directly, so each section is
+ * grown by its simplification deviation (issue #1307).
  */
 export function buildCumulativeModelKeepOuts(
   modelSections: readonly ImportedModelSection[],
   levels: readonly number[],
   warnings: ToolpathWarning[],
 ): ReadonlyMap<number, ClipperPath[]> {
-  return buildCumulativeModelKeepOutPlan(modelSections, levels, warnings).keepOutsByLevel
+  return buildCumulativeModelKeepOutPlan(modelSections, levels, warnings, true).keepOutsByLevel
 }

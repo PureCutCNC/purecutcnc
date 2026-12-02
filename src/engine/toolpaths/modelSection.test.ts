@@ -22,12 +22,15 @@
 
 import type { STLTransformedData } from '../csg'
 import {
+  buildCumulativeModelKeepOutPlan,
   buildCumulativeModelKeepOuts,
   modelSlabUndercutPaths,
   resolveClosedModelSection,
   type ImportedModelSection,
 } from './modelSection'
-import { pointInClipperPaths } from './modelProtection'
+import { differenceClipperPaths, pointInClipperPaths } from './modelProtection'
+import { DEFAULT_CLIPPER_SCALE } from './geometry'
+import type { ClipperPath } from './types'
 import type { ToolpathWarning } from './warningCodes'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -103,6 +106,68 @@ function testNoUndercutAddsNothing(): void {
   }
 }
 
+function areaOf(paths: ClipperPath[]): number {
+  let twice = 0
+  for (const path of paths) {
+    for (let i = 0, j = path.length - 1; i < path.length; j = i, i += 1) {
+      twice += path[j].X * path[i].Y - path[i].X * path[j].Y
+    }
+  }
+  return Math.abs(twice) / 2 / (DEFAULT_CLIPPER_SCALE * DEFAULT_CLIPPER_SCALE)
+}
+
+/** A closed cylinder of `facets` sides around (cx, cy), Z 0 to `top`. */
+function cylinder(cx: number, cy: number, radius: number, top: number, facets: number): STLTransformedData {
+  const positions: number[] = []
+  const index: number[] = []
+  for (let i = 0; i < facets; i += 1) {
+    const angle = (2 * Math.PI * i) / facets
+    const x = cx + radius * Math.cos(angle), y = cy + radius * Math.sin(angle)
+    positions.push(x, y, 0, x, y, top)
+  }
+  const bottomCentre = positions.length / 3
+  positions.push(cx, cy, 0)
+  const topCentre = positions.length / 3
+  positions.push(cx, cy, top)
+  for (let i = 0; i < facets; i += 1) {
+    const a = 2 * i, b = 2 * ((i + 1) % facets)
+    index.push(a, b, b + 1, a, b + 1, a + 1)
+    index.push(bottomCentre, b, a)
+    index.push(topCentre, a + 1, b + 1)
+  }
+  return { positions: new Float32Array(positions), index: new Uint32Array(index), rawMinZ: 0, meshHeight: top }
+}
+
+function testSimplifiedSectionContainsExact(): void {
+  console.log('Testing a simplified section is grown to contain the exact one (issue #1307)...')
+  // A finely faceted round post: simplifying its slice at 0.002 merges facets,
+  // and each merged chord cuts inside the true outline.
+  const model = cylinder(2, 2, 1, 1, 400)
+  const exact = resolveClosedModelSection(model, 0.5, 0).paths
+  const simplified = resolveClosedModelSection(model, 0.5, TOLERANCE)
+  assert(simplified.deviation > 0.0005, `the simplification must move the outline for the test to mean anything (${simplified.deviation})`)
+  const inside = areaOf(differenceClipperPaths(exact, simplified.paths))
+  const keepOut = buildCumulativeModelKeepOuts([section(model)], [0.5], []).get(0.5) ?? []
+  const missed = areaOf(differenceClipperPaths(exact, keepOut))
+  // Measured: the simplified outline alone misses 5.0e-3, the grown keep-out
+  // 1.1e-6 — the Clipper grid's own rounding along the outline, far under a
+  // tenth of a grid unit wide across the post's 6.3 perimeter.
+  assert(inside > 1e-4, 'the simplified outline alone leaves part of the post outside it')
+  assert(missed < 1e-5, `the keep-out contains the exact section (missed ${missed.toExponential(2)} square units)`)
+}
+
+function testStraightSidesUnchanged(): void {
+  console.log('Testing a section with nothing to simplify keeps its keep-out unchanged...')
+  const model = mesh(box(0, 0, 0, 2, 2, 1))
+  const grown = buildCumulativeModelKeepOuts([section(model)], [0.8, 0.5], [])
+  const plain = buildCumulativeModelKeepOutPlan([section(model)], [0.8, 0.5], []).keepOutsByLevel
+  for (const z of [0.8, 0.5]) {
+    assert(JSON.stringify(grown.get(z)) === JSON.stringify(plain.get(z)), `level ${z} is unchanged`)
+  }
+}
+
 testLipBetweenLevels()
 testNoUndercutAddsNothing()
+testSimplifiedSectionContainsExact()
+testStraightSidesUnchanged()
 console.log('modelSection tests passed')
