@@ -86,7 +86,8 @@ function lowerHalfMaterial(stockColor: THREE.Color, grid: SimulationGrid): THREE
       ${DEPTH_DARKEN_GLSL}
 
       void main() {
-        fragColor = vec4(uColor * calcLighting(normalize(vNormal)) * depthDarken(vHeight, uStockTopZ), 1.0);
+        vec3 lighting = calcLighting(normalize(vNormal));
+        fragColor = linearToOutputTexel(vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ), 1.0));
       }
     `,
     glslVersion: THREE.GLSL3,

@@ -343,10 +343,10 @@ test('simulation shades a shallow ball finish smoothly at any zoom', async ({ ap
     scene.background = new THREE.Color(0x000000);
     scene.add(new THREE.Mesh(geometry, material));
     scene.add(boundary);
-    const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
-    renderer.setPixelRatio(1);
-    renderer.setSize(400, 400, false);
-    const gl = renderer.getContext();
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    const target = new THREE.WebGLRenderTarget(400, 400);
+    // Measure shading in linear RGB, the space where the shader applies lighting.
+    renderer.setRenderTarget(target);
 
     // Brightness statistics over a central square of pixels, small enough to lie
     // wholly on the finished surface at that zoom.
@@ -357,9 +357,8 @@ test('simulation shades a shallow ball finish smoothly at any zoom', async ({ ap
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
       renderer.render(scene, camera);
-      gl.finish();
       const pixels = new Uint8Array(size * size * 4);
-      gl.readPixels(200 - size / 2, 200 - size / 2, size, size, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      renderer.readRenderTargetPixels(target, 200 - size / 2, 200 - size / 2, size, size, pixels);
       const brightness = new Float32Array(size * size);
       for (let i = 0; i < size * size; i += 1) {
         brightness[i] = pixels[i * 4] + pixels[i * 4 + 1] + pixels[i * 4 + 2];
@@ -428,9 +427,8 @@ test('simulation shades a shallow ball finish smoothly at any zoom', async ({ ap
       const mesh = new THREE.Mesh(rampGeometry, rampMaterial);
       scene.add(mesh);
       renderer.render(scene, rampCamera);
-      gl.finish();
       const pixel = new Uint8Array(4);
-      gl.readPixels(200, 200, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      renderer.readRenderTargetPixels(target, 200, 200, 1, 1, pixel);
       scene.remove(mesh);
       rampGeometry.dispose();
       rampMaterial.dispose();
@@ -445,6 +443,7 @@ test('simulation shades a shallow ball finish smoothly at any zoom', async ({ ap
       minusZ: ramp(0, 1),
     };
 
+    target.dispose();
     renderer.dispose();
     document.body.dataset.scallop939 = JSON.stringify({ close, far, facing });
   ` })
@@ -923,10 +922,8 @@ test('simulation shades the exact cut inside a cell from its winner moves', asyn
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x000000);
     scene.add(built.group);
-    const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
-    renderer.setPixelRatio(1);
-    renderer.setSize(400, 400, false);
-    const gl = renderer.getContext();
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    const target = new THREE.WebGLRenderTarget(400, 400);
     const above = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 100);
     above.up.set(0, 0, -1);
     above.position.set(6, 60, 10);
@@ -935,12 +932,13 @@ test('simulation shades the exact cut inside a cell from its winner moves', asyn
     above.updateMatrixWorld();
     built.outline?.update(renderer);
     built.winners?.update(renderer);
+    // Read linear RGB so the lighting assertions use the shader's working space.
+    renderer.setRenderTarget(target);
     renderer.render(scene, above);
-    gl.finish();
     const brightnessAt = (x, z) => {
       const point = new THREE.Vector3(x, 7, z).project(above);
       const pixel = new Uint8Array(4);
-      gl.readPixels(Math.floor((point.x + 1) * 200), Math.floor((point.y + 1) * 200), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      renderer.readRenderTargetPixels(target, Math.floor((point.x + 1) * 200), Math.floor((point.y + 1) * 200), 1, 1, pixel);
       return pixel[0] + pixel[1] + pixel[2];
     };
     const result = {
@@ -963,6 +961,7 @@ test('simulation shades the exact cut inside a cell from its winner moves', asyn
     built.outline?.dispose();
     built.winners?.dispose();
     built.heightfieldTexture.dispose();
+    target.dispose();
     renderer.dispose();
     document.body.dataset.winners1209 = JSON.stringify(result);
   ` })
