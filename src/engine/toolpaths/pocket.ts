@@ -3231,12 +3231,18 @@ function checkTrochoidalCutWidth(
   if (!(cutWidth >= toolDiameter * TROCHOIDAL_MIN_WIDTH_RATIO)) {
     appendUniqueWarning(warnings, {
       code: 'pocketTrochoidalWidthTooSmall',
-      params: { width: cutWidth, minimum: toolDiameter * TROCHOIDAL_MIN_WIDTH_RATIO },
+      params: {
+        width: Number(cutWidth.toFixed(4)),
+        minimum: Number((toolDiameter * TROCHOIDAL_MIN_WIDTH_RATIO).toFixed(4)),
+      },
     })
     return false
   }
   if (cutWidth > toolDiameter * TROCHOIDAL_CORE_WIDTH_RATIO) {
-    appendUniqueWarning(warnings, { code: 'pocketTrochoidalWidthLeavesCore', params: { width: cutWidth } })
+    appendUniqueWarning(warnings, {
+      code: 'pocketTrochoidalWidthLeavesCore',
+      params: { width: Number(cutWidth.toFixed(4)) },
+    })
   }
   return true
 }
