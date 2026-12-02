@@ -17,6 +17,7 @@
 import { findOperationTool } from '../../toolPolicy'
 import { defaultRetractOffset } from '../../types/project'
 import type { DrillType, Operation, Point, Project, SketchFeature, SketchProfile } from '../../types/project'
+import { convertLength } from '../../utils/units'
 import type { ToolpathWarning } from './warningCodes'
 import type { DrillCycle, NormalizedTool, ToolpathBounds, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
 import {
@@ -34,7 +35,11 @@ import {
 } from './entry'
 import { appendAll } from './appendAll'
 
-const CHIP_BREAK_CLEARANCE = 0.5    // tiny retract between pecks in chip-breaking mode (project units)
+const CHIP_BREAK_CLEARANCE_MM = 0.5    // tiny retract between pecks in chip-breaking mode (mm)
+
+function chipBreakClearance(units: Project['meta']['units']): number {
+  return convertLength(CHIP_BREAK_CLEARANCE_MM, 'mm', units)
+}
 
 /**
  * Largest hole a centred helical bore can clear, as a multiple of the flat
@@ -385,6 +390,7 @@ function emitDrillCycle(
   retractZ: number,
   drillType: DrillType,
   peckDepth: number,
+  reEntryClearance: number,
 ): ToolpathPoint {
   // Establish { hole centre, safeZ } before any descent. When this is the first
   // hole `current` is null, so the postprocessor has no known machine location
@@ -432,12 +438,12 @@ function emitDrillCycle(
       // G83 — full retract to safe Z to clear chips, then rapid back to just above last cut
       const retract: ToolpathPoint = { x: center.x, y: center.y, z: safeZ }
       moves.push({ kind: 'rapid', from: plungeTo, to: retract })
-      const reEntry: ToolpathPoint = { x: center.x, y: center.y, z: nextZ + CHIP_BREAK_CLEARANCE }
+      const reEntry: ToolpathPoint = { x: center.x, y: center.y, z: nextZ + reEntryClearance }
       moves.push({ kind: 'rapid', from: retract, to: reEntry })
       prev = reEntry
     } else {
       // G73 chip breaking — small retract to break the chip
-      const chipBreak: ToolpathPoint = { x: center.x, y: center.y, z: nextZ + CHIP_BREAK_CLEARANCE }
+      const chipBreak: ToolpathPoint = { x: center.x, y: center.y, z: nextZ + reEntryClearance }
       moves.push({ kind: 'rapid', from: plungeTo, to: chipBreak })
       prev = chipBreak
     }
@@ -719,6 +725,7 @@ export function generateDrillingToolpath(project: Project, operation: Operation)
         retractZ,
         effectiveDrillType,
         peckDepth,
+        chipBreakClearance(project.meta.units),
       )
 
       drillCycles.push({
