@@ -771,10 +771,18 @@ export function modelDeviationRegions(
   classification: ModelDeviationClassification,
   cellOperation: Int32Array,
   operationIds: readonly string[],
+  /**
+   * How far apart two regions of the same class and operation may lie and
+   * still be one finding: the operation's tool radius (issue #1269). Absent:
+   * every connected region stands alone.
+   */
+  groupReach?: (operationId: string | null) => number,
 ): ModelDeviationRegion[] {
   const { cols, rows, cellSize, originX, originY, topZ } = grid
   const { cellClasses, deviation } = classification
   const visited = new Uint8Array(cols * rows)
+  // Each classified cell's region, for grouping.
+  const label = groupReach ? new Int32Array(cols * rows).fill(-1) : null
   const stack: number[] = []
   const regions: ModelDeviationRegion[] = []
   for (let start = 0; start < cellClasses.length; start += 1) {
@@ -793,6 +801,7 @@ export function modelDeviationRegions(
       const cell = stack.pop()!
       const col = cell % cols
       const row = (cell - col) / cols
+      if (label) label[cell] = regions.length
       cellCount += 1
       sumCol += col
       sumRow += row
@@ -865,9 +874,115 @@ export function modelDeviationRegions(
       operationId: operation >= 0 ? operationIds[operation] ?? null : null,
     })
   }
+  const grouped = label && groupReach ? groupNearbyRegions(regions, label, grid, groupReach) : regions
   const order = (region: ModelDeviationRegion) => MODEL_DEVIATION_CLASSES.indexOf(region.class)
-  regions.sort((a, b) => order(a) - order(b) || b.cellCount - a.cellCount)
-  return regions
+  grouped.sort((a, b) => order(a) - order(b) || b.cellCount - a.cellCount)
+  return grouped
+}
+
+/**
+ * Regions of the same class and operation within that operation's reach of
+ * each other, joined (issue #1269). A scallop ridge or a strip along a wall
+ * reads as many regions where cells between the passes are within the
+ * tolerance; one feature should be one finding. Every region of a class floods
+ * outward at once for half its operation's reach, in 4-neighbour steps and
+ * through cells of any other class (a scallop's peaks are separated by the
+ * intended cells between them); two floods of the same operation that meet
+ * are one finding. The joined region
+ * sums cells and area, takes the union of the bounds, the cell-weighted
+ * centroid and the deepest point.
+ */
+function groupNearbyRegions(
+  regions: ModelDeviationRegion[],
+  label: Int32Array,
+  grid: Pick<SimulationGrid, 'cols' | 'rows' | 'cellSize'>,
+  groupReach: (operationId: string | null) => number,
+): ModelDeviationRegion[] {
+  const { cols, rows, cellSize } = grid
+  const count = regions.length
+  const parent = new Int32Array(count)
+  for (let i = 0; i < count; i += 1) parent[i] = i
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]]
+      i = parent[i]
+    }
+    return i
+  }
+  const steps = regions.map((region) => Math.min(MAX_NEIGHBOURHOOD_CELLS, Math.floor(Math.max(0, groupReach(region.operationId)) / cellSize / 2)))
+  if (steps.every((n) => n === 0)) return regions
+  const owner = new Int32Array(cols * rows)
+  const distance = new Uint16Array(cols * rows)
+  const joinable = (a: number, b: number): boolean => regions[a].operationId === regions[b].operationId
+  for (const cls of new Set(regions.map((region) => region.class))) {
+    owner.fill(-1)
+    distance.fill(0)
+    let frontier: number[] = []
+    for (let cell = 0; cell < owner.length; cell += 1) {
+      const region = label[cell]
+      if (region < 0 || regions[region].class !== cls) continue
+      owner[cell] = region
+      if (steps[region] > 0) frontier.push(cell)
+    }
+    while (frontier.length > 0) {
+      const next: number[] = []
+      for (const cell of frontier) {
+        const mine = owner[cell]
+        if (distance[cell] >= steps[mine]) continue
+        const col = cell % cols
+        const row = (cell - col) / cols
+        const neighbours = [
+          col > 0 ? cell - 1 : -1,
+          col < cols - 1 ? cell + 1 : -1,
+          row > 0 ? cell - cols : -1,
+          row < rows - 1 ? cell + cols : -1,
+        ]
+        for (const n of neighbours) {
+          if (n < 0) continue
+          const theirs = owner[n]
+          if (theirs < 0) {
+            owner[n] = mine
+            distance[n] = distance[cell] + 1
+            next.push(n)
+          } else if (theirs !== mine && joinable(mine, theirs)) {
+            const a = find(mine), b = find(theirs)
+            if (a !== b) parent[Math.max(a, b)] = Math.min(a, b)
+          }
+        }
+      }
+      frontier = next
+    }
+  }
+  const joined = new Map<number, ModelDeviationRegion>()
+  const weight = new Map<number, number>()
+  regions.forEach((region, index) => {
+    const root = find(index)
+    const into = joined.get(root)
+    if (!into) {
+      joined.set(root, { ...region, bounds: { ...region.bounds }, centroid: { ...region.centroid }, maxDeviationAt: { ...region.maxDeviationAt } })
+      weight.set(root, region.cellCount)
+      return
+    }
+    const total = (weight.get(root) ?? 0) + region.cellCount
+    into.centroid = {
+      x: (into.centroid.x * (total - region.cellCount) + region.centroid.x * region.cellCount) / total,
+      y: (into.centroid.y * (total - region.cellCount) + region.centroid.y * region.cellCount) / total,
+    }
+    weight.set(root, total)
+    into.cellCount += region.cellCount
+    into.area += region.area
+    into.bounds = {
+      minX: Math.min(into.bounds.minX, region.bounds.minX),
+      minY: Math.min(into.bounds.minY, region.bounds.minY),
+      maxX: Math.max(into.bounds.maxX, region.bounds.maxX),
+      maxY: Math.max(into.bounds.maxY, region.bounds.maxY),
+    }
+    if (region.maxDeviation > into.maxDeviation) {
+      into.maxDeviation = region.maxDeviation
+      into.maxDeviationAt = { ...region.maxDeviationAt }
+    }
+  })
+  return [...joined.values()]
 }
 
 // ── The whole comparison ────────────────────────────────────────────────────
@@ -1014,7 +1129,14 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
   const classification = classifyModelDeviation(grid, target, allowances, tolerance, tabCeilings ?? undefined)
   const swept = cellsSweptByCutter(grid, localItems)
   const scrapCells = releaseScrap(grid, target, classification, lastItem, swept, tolerance.vertical)
-  const regions = modelDeviationRegions(grid, target, classification, lastItem, operationIds)
+  // A region joins its neighbours of the same kind within its operation's tool
+  // radius: what one pass could have left is one finding.
+  const toolRadiusByOperation = new Map<string, number>()
+  for (const item of localItems) {
+    toolRadiusByOperation.set(item.operationId, Math.max(toolRadiusByOperation.get(item.operationId) ?? 0, item.toolRadius))
+  }
+  const regions = modelDeviationRegions(grid, target, classification, lastItem, operationIds,
+    (operationId) => (operationId === null ? 0 : toolRadiusByOperation.get(operationId) ?? 0))
   const summary: ModelDeviationSummary = { gougeCells: 0, intendedLeftoverCells: 0, unintendedLeftoverCells: 0, scrapCells }
   for (const code of classification.cellClasses) {
     if (code === MODEL_DEVIATION_GOUGE) summary.gougeCells += 1

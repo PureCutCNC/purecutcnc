@@ -645,6 +645,37 @@ function testWallGougeDepth(): void {
   assert(Math.abs(gougeDepth(new Float32Array(3), floor.topZ, 3, 1, 1, 1, 0) - 2) < 1e-9, 'a floor gouge is its depth below the floor')
 }
 
+function testNearbyRegionsGroup(): void {
+  console.log('Testing fragments of one feature within the tool radius are one finding...')
+  // One row: unintended fragments (3) at cols 2, 4 and 6 with intended cells (2)
+  // between them, the way a scallop's peaks stand between its valleys, then a
+  // fragment at col 14 well beyond the reach.
+  const cols = 18
+  const grid = syntheticGrid(cols, 1, 0)
+  const classes = new Uint8Array(cols)
+  for (const col of [2, 4, 6, 14]) classes[col] = MODEL_DEVIATION_UNINTENDED_LEFTOVER
+  for (const col of [3, 5]) classes[col] = MODEL_DEVIATION_INTENDED_LEFTOVER
+  const deviation = new Float32Array(cols).fill(0)
+  deviation[4] = 0.5
+  const classification = { cellClasses: classes, deviation }
+  const target = new Float32Array(cols)
+  const cut = new Int32Array(cols).fill(0)
+  const unintended = (regions: ReturnType<typeof modelDeviationRegions>) => regions.filter((region) => region.class === 'unintendedLeftover')
+
+  assert(unintended(modelDeviationRegions(grid, target, classification, cut, ['finish'])).length === 4, 'ungrouped, each fragment stands alone')
+  const grouped = unintended(modelDeviationRegions(grid, target, classification, cut, ['finish'], () => 4))
+  assert(grouped.length === 2, `fragments within reach join through the intended cells between them (got ${grouped.length})`)
+  const feature = grouped.find((region) => region.cellCount === 3)
+  assert(feature && feature.bounds.minX === 2 && feature.bounds.maxX === 7 && Math.abs(feature.maxDeviation - 0.5) < 1e-9, 'the joined finding spans its fragments and keeps the deepest')
+  assert(Math.abs(feature.area - 3) < 1e-9 && Math.abs(feature.centroid.x - 4.5) < 1e-9, 'its area sums and its centroid weighs the cells')
+
+  // Another operation's fragment beside them is not joined.
+  const otherCut = new Int32Array(cols).fill(0)
+  otherCut[6] = 1
+  const split = unintended(modelDeviationRegions(grid, target, classification, otherCut, ['finish', 'rough'], () => 4))
+  assert(split.length === 3, `a fragment another operation left stays its own (got ${split.length})`)
+}
+
 async function main(): Promise<void> {
   testSyntheticClasses()
   testSyntheticWalls()
@@ -653,6 +684,7 @@ async function main(): Promise<void> {
   testSlopeScallops()
   testTerraceGrazesSlope()
   testWallGougeDepth()
+  testNearbyRegionsGroup()
   testUncutSkinAllowance()
   testChordError()
   testTabsAreIntended()
