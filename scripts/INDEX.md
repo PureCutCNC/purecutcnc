@@ -24,7 +24,7 @@ available; do not treat one-off diagnostics as normal quality gates.
 
 ### Test shard weights
 
-`pr-check.yml` runs the unit tests on Windows and macOS as 3 shards per OS (#1305). The split is only as even as `test-weights.json` is current; a new slow test file is unknown to it and lands wherever the greedy pass puts a default-weight file, so one shard grows while the others don't.
+`pr-check.yml` runs the unit tests on Windows and macOS as 3 shards per OS through [`native-unit-tests.yml`](../.github/workflows/native-unit-tests.yml) (#1305). The split is only as even as `test-weights.json` is current; a new slow test file is unknown to it and lands wherever the greedy pass puts a default-weight file, so one shard grows while the others don't.
 
 **Signals that the table is stale.** Any of these means refresh it:
 
@@ -42,7 +42,7 @@ npx tsx scripts/test-shard.test.ts
 
 The script refuses to write unless Linux, macOS and Windows reports are all present and cover every test file without failures, then prints the predicted shard loads per platform; they should be within a few percent of each other. Commit `scripts/test-weights.json` in the PR that adds the slow test, or in its own small PR.
 
-**When to add a shard.** If an OS's slowest shard stays over about 10 minutes after a refresh, raise `shard: [1, 2, 3]` and the `/3` in `RUN_TESTS_SHARD` and the aggregate job's expected count in `pr-check.yml` together, and `SHARDS` in `update-test-weights.ts`. A single file slower than the target sets the floor; shrinking that test is the only fix.
+**When to add a shard.** If an OS's slowest shard stays over about 10 minutes after a refresh, raise `shard: [1, 2, 3]`, the `/3` in `RUN_TESTS_SHARD` and the `/3` in the job name in `native-unit-tests.yml` together, and `SHARDS` in `update-test-weights.ts`. A single file slower than the target sets the floor; shrinking that test is the only fix.
 
 ## Optional delegated-agent harness
 
