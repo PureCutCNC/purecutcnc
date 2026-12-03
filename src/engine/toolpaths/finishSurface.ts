@@ -22,6 +22,7 @@
  */
 
 import { findOperationTool } from '../../toolPolicy'
+import { isBarStock } from '../../types/barStock'
 import { surfaceSlopeRange } from './finishSurfaceSlope'
 import type { Operation, Point, Project } from '../../types/project'
 import type { ToolpathWarning } from './warningCodes'
@@ -271,6 +272,18 @@ export function generateFinishSurfaceToolpath(
     if (z < modelBottomZ) modelBottomZ = z
   }
 
+  // Surface generators run in setup coordinates, with the flat stock base at Z zero.
+  const stockFloor = modelBottomZ < 0 && !isBarStock(project.stock) ? 0 : -Infinity
+  if (modelTopZ <= stockFloor) {
+    return {
+      operationId: operation.id,
+      moves: [],
+      warnings: [{ code: 'surface3dModelBelowStock' }],
+      bounds: null,
+      stepLevels: [],
+    }
+  }
+
   // Detect horizontal model surfaces (triangles whose three vertices share Z).
   // For waterline these become "critical" levels — the contour right at the
   // floor of a bump or the top of a pocket has to be included as a stepdown,
@@ -289,7 +302,7 @@ export function generateFinishSurfaceToolpath(
     : new Set<number>()
 
   const axialLeave = Math.max(0, operation.stockToLeaveAxial)
-  let effectiveBottom = modelBottomZ + axialLeave
+  let effectiveBottom = Math.max(stockFloor, modelBottomZ + axialLeave)
   if (effectiveBottom >= modelTopZ) {
     return {
       operationId: operation.id,
@@ -384,7 +397,7 @@ export function generateFinishSurfaceToolpath(
   const tabFootprints = buildExpandedTabFootprints(project, tool.radius)
   /** The depth limit at a point, ignoring tabs — a subtract's floor, or the operation's own. */
   const subtractFloorAtPoint = (point: Point): number =>
-    safeSubtractBottomZAtPoint(relatedSubtracts, point) ?? effectiveBottom
+    Math.max(stockFloor, safeSubtractBottomZAtPoint(relatedSubtracts, point) ?? effectiveBottom)
   const minCutZAtPoint = (point: Point): number => {
     const floor = subtractFloorAtPoint(point)
     const tabTop = tabTopZAtPoint(tabFootprints, point)
@@ -406,14 +419,8 @@ export function generateFinishSurfaceToolpath(
    *   riding at the tab top is the point: it machines down to the tab and
    *   preserves it. Skipping there would leave a hole in the finish over every
    *   tab, so a tab-raised floor always stays machinable.
-   * - **The operation's own `effectiveBottom` can never trigger this.**
-   *   `safeToolTipZAt` is a maximum over the cutter footprint that includes
-   *   `d = 0`, so `surfaceZ >= modelBottomZ` and therefore
-   *   `surfaceZ + axialLeave >= modelBottomZ + axialLeave = effectiveBottom`.
-   *   Measured: zero clamped points on the guitar and hills fixtures for either
-   *   strategy, with and without axial stock. So a floor that *is* below the
-   *   surface came from a related subtract, and no extra plumbing is needed to
-   *   tell the two apart.
+   * - A related subtract or the stock base can put a portion of the target
+   *   surface out of reach. Skip that portion instead of adding a flat pass.
    */
   const hasMachinableSurface = (point: Point, liftedSurfaceZ: number): boolean =>
     tabTopZAtPoint(tabFootprints, point) !== null
@@ -458,6 +465,7 @@ export function generateFinishSurfaceToolpath(
       relatedSubtracts,
       horizontalFloorZs,
       retainedCheck,
+      stockFloor,
     )
     : isConstantScallop
       ? generateFinishSurfaceConstantScallop(

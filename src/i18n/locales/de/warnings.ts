@@ -144,6 +144,7 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.surface3dLoadFailed': 'Modellgeometrie konnte nicht geladen werden',
   'warnings.surface3dStockToLeaveTooLarge': 'Axiales Aufmaß überschreitet die Modellhöhe – nichts zu schneiden',
   'warnings.surface3dDegenerateBoundary': 'Berechnete Außenbegrenzung ist entartet – Modellsilhouette ist möglicherweise zu klein',
+  'warnings.surface3dModelBelowStock': 'Das Zielmodell hat keine Oberfläche oberhalb der Rohteilunterseite.',
   'warnings.surface3dNoDepthInPocket': 'Umschließendes Abzieh-Feature lässt keine Bearbeitungstiefe für dieses Modell',
   'warnings.surface3dNoStepLevels': 'Keine Stufenebenen erzeugt',
   'warnings.surface3dOpenMesh': 'Modell hat offene/nicht wasserdichte Schnitte; ein Oberflächenvorgang verwendete konservativen Silhouettenschutz',

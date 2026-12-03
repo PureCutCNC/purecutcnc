@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { ModelPlacementCommand } from '../../app/useModelPlacementCommands'
+import { ModelPlacementActions } from './ModelPlacementActions'
 import { Fragment, type ReactNode, type RefObject } from 'react'
 import type { QuickOperation } from '../cam/operationValidity'
 import type { RemoveFromOperationCandidate } from '../cam/operationTargetLists'
@@ -54,6 +56,7 @@ function MenuItemText({ reason, children }: { reason?: string; children: ReactNo
 }
 
 interface FeatureContextMenuProps {
+  onModelPlacement?: (ids: readonly string[], action: ModelPlacementCommand) => void
   menuRef: RefObject<HTMLDivElement | null>
   position: MenuPosition | null
   menuFeature: SketchFeature | null
@@ -96,6 +99,7 @@ interface FeatureContextMenuProps {
 }
 
 export function FeatureContextMenu({
+  onModelPlacement,
   menuRef,
   position,
   menuFeature,
@@ -614,6 +618,15 @@ export function FeatureContextMenu({
             >
               <MenuItemText reason={editSketchReason}>{t('featureTree.contextMenu.editSketch')}</MenuItemText>
             </button>
+          )}
+          {onModelPlacement && (
+            <ModelPlacementActions
+              key={primaryId}
+              project={project}
+              ids={ids}
+              tabletShell={tabletShell}
+              onAction={onModelPlacement}
+            />
           )}
           {cannedExpandable ? (
             <button

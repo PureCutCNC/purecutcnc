@@ -67,6 +67,8 @@ function testShader(): void {
   assert(tinted.fragmentShader.includes('texelFetch(uCellTint, vCell, 0)'), 'the tint is fetched per cell')
   assert(tinted.fragmentShader.includes('surfaceColor(lighting'), 'the lit colour is the tinted one')
   assert(tinted.fragmentShader.includes('/ calcLighting(vec3(0.0, 1.0, 0.0))'), 'the tint is shaded relative to a flat top, so a flat top shows the theme colour')
+  assert(tinted.fragmentShader.includes('sRGBTransferEOTF(vec4(cellTint.rgb'), 'the sRGB texel is decoded to linear before it meets the linear stock colour')
+  assert(tinted.fragmentShader.includes('linearToOutputTexel(vec4(surfaceColor('), 'the mixed colour is encoded for output like the stock')
   assert(tinted.uniforms.uCellTint.value === tint, 'the tint texture is bound')
   const scene = buildSimulationStockScene(g, new THREE.Color(0xffffff), undefined, undefined, undefined, tint)
   const surface = scene.surface as THREE.Mesh

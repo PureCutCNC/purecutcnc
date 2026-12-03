@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { ModelAlignmentPanel, ModelPositionPanel } from './ModelPlacementPanels'
+import { modelMoveOverhang } from '../../store/helpers/modelPlacement'
 import { drawAroundChuck } from './aroundChuck'
 import { PlasmaStartPointPicker } from './PlasmaStartPointPicker'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
@@ -195,6 +197,7 @@ const CANVAS_TEST_SEAMS = import.meta.env.DEV
 export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(function SketchCanvas(
   {
     isActive,
+    modelPlacementBack,
     onFeatureContextMenu,
     onTabContextMenu,
     onClampContextMenu,
@@ -657,6 +660,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
     canvasRef,
     clearTransientCanvasState,
   })
+  const [modelMoveWarning, setModelMoveWarning] = useState<{ session: number; overhang: boolean } | null>(null)
   const setPendingMovePreviewPointRef = useStableEvent((nextPoint: PendingPreviewPoint | null) => {
     // Every way a move preview point arrives — the pointer drag, a typed
     // distance, a resnap after typing — publishes through here, so the canned
@@ -676,6 +680,12 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
         }
       : nextPoint
     pendingMovePreviewPointRef.current = projected
+    if (pendingMove?.modelPlacementBounds && projected && projected.session === pendingMove.session) {
+      const overhang = modelMoveOverhang(projectRef.current, pendingMove, projected.point)
+      const session = pendingMove.session
+      setModelMoveWarning((previous) => previous?.session === session && previous.overhang === overhang
+        ? previous : { session, overhang })
+    }
     // Publish the point the move preview is drawn at, for the browser specs
     // (issue #1112 rt6-d): a spec asserts what the drag and a typed distance
     // show instead of the store it has not written yet. Dev-only, like the
@@ -2510,6 +2520,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
     }
 
     if (pendingMove) {
+      if (pendingMove.modelPlacementBounds && pendingMove.toPoint) return
       const moveEdit = operationDimEditRef.current
       if ((moveEdit?.kind === 'move' || moveEdit?.kind === 'copy') && pendingMove.fromPoint) {
         const distance = parseLengthInput(moveEdit.distance, project.meta.units)
@@ -2527,6 +2538,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
     }
 
     if (pendingTransform) {
+      if (pendingTransform.modelAlignment && pendingTransform.referenceEnd) return
       const constrainedPoint =
         pendingTransform.mode === 'resize' && pendingTransform.referenceStart && pendingTransform.referenceEnd
           ? projectPointOntoLine(snapped, pendingTransform.referenceStart, pendingTransform.referenceEnd)
@@ -3478,7 +3490,29 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
           )}
         </CanvasWorkflowPanel>
       )}
-      {pendingMove && (
+      {pendingMove?.modelPlacementBounds && pendingMove.fromPoint && (
+        <ModelPositionPanel
+          key={pendingMove.session}
+          project={project}
+          from={pendingMove.fromPoint}
+          panel={move.moveWorkflowPanel}
+          back={modelPlacementBack}
+          overhang={modelMoveWarning?.session === pendingMove.session && modelMoveWarning.overhang}
+          onCancel={move.cancelMoveFromPanel}
+          onPreview={(point) => {
+            setPendingMoveTo(point)
+            setPendingMovePreviewPointRef({ point, session: pendingMove.session })
+          }}
+          onApply={(point) => {
+            const current = pendingMovePreviewPointRef.current
+            const target = point ?? pendingMove.toPoint ?? (current?.session === pendingMove.session ? current.point : pendingMove.fromPoint)
+            if (target) completePendingMove(target)
+            setPendingMovePreviewPointRef(null)
+            move.moveWorkflowPanel.focusCanvasAfterAction()
+          }}
+        />
+      )}
+      {pendingMove && !pendingMove.modelPlacementBounds && (
         <CanvasWorkflowPanel
           title={pendingMove.mode === 'copy' ? t('canvas.move.title.copy') : t('canvas.move.title.move')}
           step={move.moveDistanceEditActive
@@ -3582,7 +3616,23 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
           )}
         </CanvasWorkflowPanel>
       )}
-      {pendingTransform && (
+      {pendingTransform?.modelAlignment && (
+        <ModelAlignmentPanel
+          key={pendingTransform.session}
+          project={project}
+          pending={pendingTransform}
+          panel={transformExact.transformWorkflowPanel}
+          back={modelPlacementBack}
+          onCancel={transformExact.cancelTransformFromPanel}
+          onPreview={(point) => setPendingTransformPreviewPointRef({ point, session: pendingTransform.session })}
+          onApply={(point) => {
+            if (point) completePendingTransform(point)
+            setPendingTransformPreviewPointRef(null)
+            transformExact.transformWorkflowPanel.focusCanvasAfterAction()
+          }}
+        />
+      )}
+      {pendingTransform && !pendingTransform.modelAlignment && (
         <CanvasWorkflowPanel
           title={pendingTransform.mode === 'resize' ? t('canvas.transform.title.resize') : pendingTransform.mode === 'mirror' ? t('canvas.transform.title.mirror') : t('canvas.transform.title.rotate')}
           step={transformExact.transformExactEditActive

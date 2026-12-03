@@ -55,44 +55,54 @@ jobs:
   # The unit tests on the desktop platforms, so a test that only passes on
   # Linux fails its PR instead of a branch desktop build (#1239). Lint, type
   # checks and e2e behave the same everywhere and stay on the Ubuntu jobs.
-  native-unit-tests:
-    name: Unit tests - ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
+  # Each OS runs as three parallel shards in native-unit-tests.yml (#1305);
+  # the jobs below keep the required check names and pass only when all of
+  # their own OS's shards passed.
+  windows-unit-test-shards:
+    name: Unit tests - windows-latest shards
+    uses: ./.github/workflows/native-unit-tests.yml
+    with:
+      os: windows-latest
+
+  macos-unit-test-shards:
+    name: Unit tests - macos-latest shards
+    uses: ./.github/workflows/native-unit-tests.yml
+    with:
+      os: macos-latest
+
+  windows-unit-tests:
+    name: Unit tests - windows-latest
+    if: ${{ always() }}
+    needs: windows-unit-test-shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Unit tests
+      - name: Verify all Windows shards passed
         env:
-          # The runner's default (CPU count - 2) gives one or two workers on
-          # these 3-4 core runners.
-          RUN_TESTS_JOBS: '4'
-          RUN_TESTS_REPORT: test-results/structural-timings.json
-        run: npm test
+          SHARDS_RESULT: ${{ needs.windows-unit-test-shards.result }}
+        run: |
+          if [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::One or more Windows unit-test shards did not pass: $SHARDS_RESULT"
+            exit 1
+          fi
 
-      - name: Upload test timing report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-timings-${{ matrix.os }}
-          path: test-results/structural-timings.json
-          if-no-files-found: ignore
-          retention-days: 14
+  macos-unit-tests:
+    name: Unit tests - macos-latest
+    if: ${{ always() }}
+    needs: macos-unit-test-shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+
+    steps:
+      - name: Verify all macOS shards passed
+        env:
+          SHARDS_RESULT: ${{ needs.macos-unit-test-shards.result }}
+        run: |
+          if [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::One or more macOS unit-test shards did not pass: $SHARDS_RESULT"
+            exit 1
+          fi
 
   e2e-lanes:
     name: E2E - ${{ matrix.lane }}

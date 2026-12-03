@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { useModelPlacementCommands } from './app/useModelPlacementCommands'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CAMPanel } from './components/cam/CAMPanel'
 import { operationOnActiveSetup } from './components/cam/setupSections'
@@ -180,13 +181,15 @@ function App() {
 
   const selectedClampId = selection.selectedNode?.type === 'clamp' ? selection.selectedNode.clampId : null
 
+  const { onWorkspaceViewChange, ...modelPlacement } = useModelPlacementCommands(project, projectKey, setCenterTab, closeTreeContextMenu)
   const handleCenterTabChange = useCallback((tab: 'sketch' | 'preview3d' | 'simulation') => {
     // The tab update is deliberately urgent: the simulation hook commits the
     // panel with a loading state and builds its heightfield afterwards, so a
     // transition here would only keep the panel aria-hidden for no benefit
     // (issue #1112 review P1).
+    onWorkspaceViewChange(tab)
     setCenterTab(tab)
-  }, [])
+  }, [onWorkspaceViewChange])
 
   // Selecting another operation while the simulation panel is open is the
   // hook's input changing; it drops the old build and shows the overlay until
@@ -367,6 +370,7 @@ function App() {
   return (
     <>
       <AppShell
+        {...modelPlacement.workspaceProps}
         globalToolbar={
           <GlobalToolbar
             onZoomToModel={handleZoomToModel}
@@ -391,6 +395,7 @@ function App() {
           <>
             <SketchCanvas
               isActive={centerTab === 'sketch'}
+              modelPlacementBack={modelPlacement.sketchBack}
               ref={sketchCanvasRef}
               onFeatureContextMenu={openFeatureContextMenu}
               onTabContextMenu={openTabContextMenu}
@@ -426,6 +431,7 @@ function App() {
         viewport3d={
           <Viewport3D
             ref={viewport3dRef}
+            {...modelPlacement.previewProps}
             toolpaths={visibleToolpaths}
             isActive={centerTab === 'preview3d'}
             selectedOperationId={effectiveSelectedOperationId}
@@ -471,7 +477,7 @@ function App() {
           />
         }
         featureTree={<FeatureTree onFeatureContextMenu={openFeatureContextMenu} onTabContextMenu={openTabContextMenu} onClampContextMenu={openClampContextMenu} />}
-        propertiesPanel={<PropertiesPanel />}
+        propertiesPanel={<PropertiesPanel onEditModelPlacement={modelPlacement.openEditor} />}
         camPanel={
           <CAMPanel
             mode={rightTab === 'tools' ? 'tools' : 'operations'}
@@ -503,10 +509,13 @@ function App() {
         rightTab={rightTab}
         onRightTabChange={setRightTab}
         statusBarExtras={(
-          <StatusBarExtras
+          <>
+            {modelPlacement.notice}
+            <StatusBarExtras
             showDepthLegend={centerTab === 'sketch' && depthLegendCollapsed}
             onExpandDepthLegend={() => setDepthLegendCollapsed(false)}
-          />
+            />
+          </>
         )}
         onZoomToModel={handleZoomToModel}
         onZoomWindow={onZoomWindow}
@@ -520,7 +529,6 @@ function App() {
         onToggleSnapMode={onToggleSnapMode}
         onShowAbout={() => setShowAboutDialog(true)}
       />
-
       {showAboutDialog && <AboutDialog onClose={() => setShowAboutDialog(false)} />}
 
       {showImportDialog && (
@@ -580,6 +588,7 @@ function App() {
       )}
 
       <FeatureContextMenu
+        onModelPlacement={modelPlacement.run}
         menuRef={menuRef}
         position={resolvedMenuPosition}
         menuFeature={menuFeature}

@@ -730,13 +730,15 @@ ${WINNER_SURFACE_GLSL}
   ${SURFACE_NORMAL_GLSL}
 ${flatRoundBar ? `  ${ROUND_BAR_SILHOUETTE_GLSL}
 ` : ''}${tint ? `
-  // The tint is a theme colour, and the shader writes its colour to the screen
-  // as is. Lit like the stock, a flat top (about 1.5x) would clip it pale, so
-  // it keeps only the shading relative to a flat top: a flat top shows the
-  // theme colour exactly, a wall or slope darkens it as it does the stock.
+  // The tint is a theme colour, stored as sRGB bytes. Decoded to linear like
+  // the stock colour, it is encoded back for output with it. Lit like the
+  // stock, a flat top (about 1.5x) would wash it out, so it keeps only the
+  // shading relative to a flat top: a flat top shows the theme colour exactly,
+  // a wall or slope darkens it as it does the stock.
   vec3 surfaceColor(vec3 shade) {
     vec4 cellTint = texelFetch(uCellTint, vCell, 0);
-    vec3 tinted = cellTint.rgb * shade / calcLighting(vec3(0.0, 1.0, 0.0));
+    vec3 tintLinear = sRGBTransferEOTF(vec4(cellTint.rgb, 1.0)).rgb;
+    vec3 tinted = tintLinear * shade / calcLighting(vec3(0.0, 1.0, 0.0));
     return mix(uColor * shade, tinted, cellTint.a);
   }
 ` : ''}
@@ -765,7 +767,7 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
       if (!skip && winnerSurface(vSheet, cellPos, uStockTopZ, uStockBottomZ, exactHeight, exactSlope)) {
         if (exactHeight <= threshold) discard;
         vec3 exactLighting = calcLighting(normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y)));
-        fragColor = vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ))' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ)'}, 1.0);
+        fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ))' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ)'}, 1.0));
         return;
       }
     }
@@ -788,7 +790,8 @@ ${flatRoundBar ? `    // The flat top is part of the bar's silhouette: an outerm
     lighting = calcLighting(normalize(mat3(modelMatrix) * aroundSurfaceNormal(surfaceNormal(vCell, vLocal, wide), vAcross)));
 #endif
 
-    fragColor = vec4(${tint ? 'surfaceColor(lighting * depthDarken(vHeight, uStockTopZ))' : 'uColor * lighting * depthDarken(vHeight, uStockTopZ)'}, 1.0);
+    // Stock colours and lighting are linear. Encode the lit result for the renderer's output.
+    fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(lighting * depthDarken(vHeight, uStockTopZ))' : 'uColor * lighting * depthDarken(vHeight, uStockTopZ)'}, 1.0));
   }
 `
 

@@ -248,7 +248,7 @@ function mount(): Mounted {
       React.createElement(
         UnitConversionContext.Provider,
         { value: () => undefined },
-        React.createElement(PropertiesPanel),
+        React.createElement(PropertiesPanel, { onEditModelPlacement: () => undefined }),
       ),
     ))
   })
@@ -477,14 +477,14 @@ async function renderSingle(featureId: string): Promise<Mounted> {
   // rt7-e: a generated model gets no 3D orientation section at all. Rotating it
   // about X, Y or Z could only tip it off the bar axis, and turning about the
   // bar is the Polygon editor's Rotation field.
-  assert.equal(mounted.hasSection('3D orientation'), false, 'a generated model has no 3D orientation section')
+  assert.equal(mounted.html().includes('Edit model placement'), false, 'a generated model has no placement editor')
   const html = mounted.html()
   assert.equal(html.includes('Rotate X'), false, 'nor Rotate X')
   assert.equal(html.includes('Rotate Y'), false, 'nor Rotate Y')
   assert.equal(html.includes('Rotate Z'), false, 'nor Rotate Z')
   assert.equal(html.includes('Lift'), false, 'nor a lift field')
   assert.equal(html.includes('Model height:'), false, 'nor a height figure')
-  assert.equal(html.includes('Reset to import orientation'), false, 'nor a reset action')
+  assert.equal(html.includes('Reset orientation'), false, 'nor a reset action')
   mounted.unmount()
 }
 
@@ -515,7 +515,7 @@ async function renderSingle(featureId: string): Promise<Mounted> {
   )
   // "same for the hex" (rt7-e): the section is absent for it too, and the
   // rotation about the bar stays the editor's own Rotation field.
-  assert.equal(mounted.hasSection('3D orientation'), false, 'a generated Polygon has no 3D orientation section')
+  assert.equal(mounted.html().includes('Edit model placement'), false, 'a generated Polygon has no placement editor')
   assert.equal(mounted.html().includes('Rotate X'), false, 'and no Rotate X to tip it off the bar axis')
   mounted.unmount()
 }
@@ -561,7 +561,7 @@ async function renderSingle(featureId: string): Promise<Mounted> {
   mounted.unmount()
 }
 
-// ── an imported model keeps the whole orientation section ───
+// ── an imported model offers one placement editor ────────────
 
 {
   loadWithShapes()
@@ -570,18 +570,10 @@ async function renderSingle(featureId: string): Promise<Mounted> {
   const mounted = await renderSingle(modelId)
   assert.equal(hasZSlider(mounted), true, 'an imported model keeps its Z range control')
   assert.equal(zSourceLine(mounted), null, 'and shows no read-only line')
-  // rt7-e hides the section for a *generated* model only. An imported mesh still
-  // gets the rotations, the lift, the height it can be lifted within, and reset.
-  assert.equal(mounted.hasSection('3D orientation'), true, 'an imported model still has its 3D orientation section')
-  mounted.openSection('3D orientation')
-  await flush()
   const html = mounted.html()
-  assert.equal(html.includes('Rotate X'), true, 'it keeps Rotate X')
-  assert.equal(html.includes('Rotate Y'), true, 'Rotate Y')
-  assert.equal(html.includes('Rotate Z'), true, 'Rotate Z')
-  assert.equal(html.includes('Lift'), true, 'its lift field')
-  assert.equal(html.includes('Model height:'), true, 'its height figure')
-  assert.equal(html.includes('Reset to import orientation'), true, 'and the reset action')
+  assert.equal((html.match(/Edit model placement…/g) ?? []).length, 1, 'one launcher opens the model editor')
+  assert.equal(html.includes('Rotate X'), false, 'rotation fields live in the editor')
+  assert.equal(html.includes('Center X/Y'), false, 'centering actions live in the editor')
   mounted.unmount()
 }
 

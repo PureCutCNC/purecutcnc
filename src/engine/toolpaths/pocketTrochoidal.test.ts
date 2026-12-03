@@ -486,6 +486,16 @@ test('#676 a channel below 1.15 x D refuses the operation and names the width', 
   assert(result.moves.length === 0, `a refused operation must emit nothing, got ${result.moves.length} moves`)
 })
 
+test('#1277 pocketTrochoidalWidthTooSmall rounds minimum without floating-point noise', () => {
+  // 6 * 1.15 === 6.8999999999999995 in IEEE 754; the warning param must report 6.9.
+  const { project, operation } = buildPocket({ trochoidalCutWidth: 5 })
+  const result = generatePocketToolpath(project, operation)
+  const warning = result.warnings.find((w) => w.code === 'pocketTrochoidalWidthTooSmall')
+  assert(warning !== undefined, 'expected pocketTrochoidalWidthTooSmall warning')
+  assert(warning.params?.width === 5, `expected width 5, got ${warning.params?.width}`)
+  assert(warning.params?.minimum === 6.9, `expected rounded minimum 6.9, got ${warning.params?.minimum}`)
+})
+
 test('#676 a channel at or below the tool diameter refuses rather than emitting an empty floor', () => {
   // orbitRadius = (W - D) / 2 is not positive here. Before the width check this
   // reached the sampler and came back as an invalid guide, which named the

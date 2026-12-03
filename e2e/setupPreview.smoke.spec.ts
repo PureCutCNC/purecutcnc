@@ -22,7 +22,8 @@
  * one setup at a time in its own frame, on fresh stock, and says so.
  */
 
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import { Color } from 'three'
 import { test, expect } from './fixtures'
 import { seedGcodeExportProject } from './gcodeExport.helpers'
 import { getProject, seedProject, allowSoftwareToolpathWebgl } from './helpers'
@@ -34,12 +35,13 @@ const BOTTOM_DEPTH = 0.5
 const TOP_FLOOR = 1
 
 /** Top pocket and Bottom pocket on a 6 × 4 × 2 in block, one operation each. */
-async function seedTwoSetups(page: Page, withBottom = true): Promise<Project> {
+async function seedTwoSetups(page: Page, withBottom = true, stockColor?: string): Promise<Project> {
   await seedGcodeExportProject(page)
   const project = await getProject(page) as unknown as Project
   project.meta.name = 'Two sides'
   project.stock.profile = rectProfile(0, 0, 6, 4)
   project.stock.thickness = THICKNESS
+  if (stockColor !== undefined) project.stock.color = stockColor
   project.origin = { ...project.origin, x: 0, y: 4, z: THICKNESS }
   const template = project.features[0]
   const definition = project.featureDefinitions[template.definitionId]
@@ -75,6 +77,32 @@ async function simStats(page: Page) {
     removed: Number(await viewport.getAttribute('data-simulation-removed-cells')),
     minZ: Number(await viewport.getAttribute('data-simulation-min-z')),
   }
+}
+
+// The pocket is off centre, so a patch at the centre of each face-on
+// view samples uninterrupted stock. Read the composited canvas from a PNG
+// because the WebGL drawing buffer need not survive between frames.
+async function stockCentreRgb(page: Page, canvas: Locator): Promise<number[]> {
+  const png = await canvas.screenshot({ scale: 'css' })
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (byte) => byte.charCodeAt(0))
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+    const patch = new OffscreenCanvas(5, 5).getContext('2d')!
+    patch.drawImage(bitmap, Math.floor(bitmap.width / 2) - 2, Math.floor(bitmap.height / 2) - 2, 5, 5, 0, 0, 5, 5)
+    bitmap.close()
+    const pixels = patch.getImageData(0, 0, 5, 5).data
+    return [0, 1, 2].map((channel) => {
+      let sum = 0
+      for (let index = channel; index < pixels.length; index += 4) sum += pixels[index]
+      return Math.round(sum / 25)
+    })
+  }, png.toString('base64'))
+}
+
+function expectedStockRgb(swatch: string, lighting: Color): number[] {
+  // Three.js decodes the swatch before lighting and encodes the result for display.
+  const rgb = new Color(swatch).multiply(lighting).getHex()
+  return [rgb >> 16, (rgb >> 8) & 255, rgb & 255]
 }
 
 /**
@@ -199,6 +227,55 @@ test('a single-setup project simulates as before, with no info button and no not
   await expect(ui.simSetup.info(page)).toHaveCount(0)
   await expect(ui.simSetup.note(page)).toHaveCount(0)
 })
+
+for (const swatch of ['#bd7f16', '#35779e']) {
+  test(`simulation displays lit stock colour ${swatch} in static and Play tool views`, async ({ app, ui }) => {
+    const { page } = app
+    await seedTwoSetups(page, false, swatch)
+    await ui.operations.rowByName(page, 'Top pass').click()
+    await ui.viewMenu.tabSimulation(page).click()
+    await expect.poll(async () => (await simStats(page)).removed, { timeout: 30_000 }).toBeGreaterThan(0)
+    await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-simulation-surface', 'heightfield')
+
+    // For an upward normal, the key and fill contributions are their Y components.
+    const ambientAndKey = 0.7 + 0.9 * 180 / Math.hypot(120, 180, 120)
+    const fill = 0.35 * 80 / Math.hypot(120, 80, 80)
+    const topLighting = new Color(0.588, 0.714, 1).multiplyScalar(fill).addScalar(ambientAndKey)
+    // The front wall and underside both face the camera in their respective
+    // presets, so their camera-space normals point along +Z.
+    const keyAlongZ = 0.7 + 0.9 * 120 / Math.hypot(120, 180, 120)
+    const faceOnLighting = new Color(keyAlongZ, keyAlongZ, keyAlongZ)
+    const checkFace = async (face: 'Top' | 'Front' | 'Bottom', mode: string, lighting: Color) => {
+      await ui.viewMenu.triggerSim(page).click()
+      await ui.viewMenu.optionSim(page, `${face} view`).click()
+      const expected = expectedStockRgb(swatch, lighting)
+      await expect(async () => {
+        const pixels = await stockCentreRgb(page, ui.simSetup.canvas(page))
+        for (const [channel, value] of pixels.entries()) {
+          expect(Math.abs(value - expected[channel]), `${mode} ${face} RGB ${pixels}, expected ${expected}`).toBeLessThanOrEqual(3)
+        }
+      }).toPass({ timeout: 5_000 })
+    }
+
+    await checkFace('Top', 'Static', topLighting)
+    await checkFace('Front', 'Static', faceOnLighting)
+    await checkFace('Bottom', 'Static', faceOnLighting)
+
+    await ui.simSetup.playTool(page).click()
+    const viewport = ui.simSetup.viewport(page)
+    await expect(viewport).toHaveAttribute('data-simulation-playback-surface', 'heightfield')
+    const progress = ui.simSetup.progressSlider(page)
+    await progress.press('Home')
+    await expect(viewport).toHaveAttribute('data-simulation-playback-removed-cells', '0')
+    await checkFace('Top', 'Fresh stock', topLighting)
+    await progress.press('End')
+    await expect(viewport).toHaveAttribute('data-simulation-playback-progress', '1.000000')
+    await expect.poll(async () => Number(await viewport.getAttribute('data-simulation-playback-removed-cells'))).toBeGreaterThan(0)
+    await checkFace('Top', 'Play tool', topLighting)
+    await checkFace('Front', 'Play tool', faceOnLighting)
+    await checkFace('Bottom', 'Play tool', faceOnLighting)
+  })
+}
 
 test('the sketch draws both setups, the other muted, on Canvas and on GPU in a mirrored Bottom view', async ({ app }, testInfo) => {
   await allowSoftwareToolpathWebgl(app.page)

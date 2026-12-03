@@ -1,0 +1,57 @@
+name: Native unit-test shards
+
+# Called by pr-check.yml once per desktop OS (#1239, #1305). Runs that OS's
+# unit tests as three parallel shards, weighted by scripts/test-weights.json.
+# One call per OS gives each OS its own `needs` result, so pr-check.yml's
+# required "Unit tests - <os>" checks depend only on their own OS's shards.
+# Refreshing the weights and changing the shard count are described under
+# "Test shard weights" in scripts/INDEX.md.
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: Runner label, e.g. windows-latest
+        required: true
+        type: string
+
+jobs:
+  shard:
+    name: Shard ${{ matrix.shard }}/3
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        env:
+          # The runner's default (CPU count - 2) gives one or two workers on
+          # these 3-4 core runners.
+          RUN_TESTS_JOBS: '4'
+          RUN_TESTS_SHARD: ${{ matrix.shard }}/3
+          RUN_TESTS_REPORT: test-results/structural-timings.json
+        run: npm test
+
+      - name: Upload test timing report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-timings-${{ inputs.os }}-${{ matrix.shard }}
+          path: test-results/structural-timings.json
+          if-no-files-found: ignore
+          retention-days: 14

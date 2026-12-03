@@ -34,6 +34,7 @@ import { projectToMachinePoint } from '../../engine/gcode/utils'
 import { getBundledMachine } from '../../machine/registry'
 import { StepImportError } from '../../import/stepProtocol'
 import type { StepBody, TessellateStepFileOptions } from '../../import/stepImportClient'
+import { footprintCenter, modelPlacementBounds, modelPlacementFeatures } from '../../store/helpers/modelPlacement'
 import { decodeProjectFormat } from '../../store/helpers/projectFormat'
 import { useProjectStore } from '../../store/projectStore'
 import type { ProjectStore, SelectionState } from '../../store/types'
@@ -276,6 +277,30 @@ await test('a multi-body STEP file becomes a folder of named model features carr
   }
   const plate = featureOf(ids[0]).instance
   assert(plate.z_bottom === 0 && plate.z_top === 5, `plate Z band: ${plate.z_bottom}..${plate.z_top}`)
+})
+
+await test('centering an imported STEP folder moves all bodies by the same XY distance', async () => {
+  useProjectStore.getState().loadProject(newProject('STEP assembly placement', 'mm'))
+  const ids = await importModelFile(stepParams([
+    stepBody('Neck', [0, 0, 0], [40, 10, 4]),
+    stepBody('Heel', [46, 2, 1], [58, 16, 8]),
+  ]))
+  const folderId = featureOf(ids[0]).instance.folderId
+  assert(folderId, 'the assembly has a folder')
+  const members = project().features.filter((feature) => feature.folderId === folderId).map((feature) => feature.id)
+  assert(members.length === 2, 'both STEP bodies are placement subjects')
+  const before = members.map((id) => featureOf(id).instance)
+  assert(useProjectStore.getState().startModelPlacement(members, 'center') === 'fits', 'assembly fits after centering')
+  const after = members.map((id) => featureOf(id).instance)
+  assert(after.every((row, i) => row.z_top === before[i].z_top && row.z_bottom === before[i].z_bottom), 'centering keeps both Z spans')
+  assert(after[0].transform.e === after[1].transform.e && after[0].transform.f === after[1].transform.f, 'both bodies have one common offset')
+  const placed = project()
+  const features = modelPlacementFeatures(placed, members)
+  const bounds = features && modelPlacementBounds(placed, features)
+  assert(bounds, 'centered assembly has a footprint')
+  const footprint = footprintCenter(bounds)
+  const stock = footprintCenter(getStockBounds(placed.stock))
+  assert(footprint.x === stock.x && footprint.y === stock.y, 'assembly and stock share a center')
 })
 
 await test('unnamed STEP bodies take the numbered file name', async () => {

@@ -124,6 +124,18 @@ export function CanvasWorkflowCancel({ label, onClick, disabled }: StandardActio
   )
 }
 
+/** Return from a child tool without applying its preview. */
+export function CanvasWorkflowBack({ label, onClick }: StandardActionProps) {
+  return (
+    <CanvasWorkflowAction
+      icon="chevrons-left"
+      shortcut={CANVAS_SHORTCUT.cancel}
+      label={label}
+      onClick={onClick}
+    />
+  )
+}
+
 /** The Enter/✓ counterpart to {@link CanvasWorkflowCancel}. */
 export function CanvasWorkflowConfirm({ label, onClick, disabled, className }: StandardActionProps) {
   return (

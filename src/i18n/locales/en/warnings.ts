@@ -144,6 +144,7 @@ export const warningsEn = {
   'warnings.surface3dLoadFailed': 'Failed to load model geometry',
   'warnings.surface3dStockToLeaveTooLarge': 'Axial stock-to-leave exceeds model height — nothing to cut',
   'warnings.surface3dDegenerateBoundary': 'Computed outer boundary is degenerate — model silhouette may be too small',
+  'warnings.surface3dModelBelowStock': 'The target model has no surface above the stock bottom.',
   'warnings.surface3dNoDepthInPocket': 'Containing subtract feature leaves no machining depth for this model',
   'warnings.surface3dNoStepLevels': 'No step levels generated',
   'warnings.surface3dOpenMesh': 'Model has open/non-watertight slices; a surface operation used conservative silhouette protection',

@@ -20,9 +20,10 @@
  * One RGBA8 texel per heightfield cell, laid out like `grid.topZ` (column =
  * x, row = y). The surface shader mixes the texel's rgb over the lit stock
  * colour by its alpha, so a cell with alpha 0 draws exactly as before. The
- * texel holds the theme's sRGB bytes unchanged: the shader writes its colour
- * to the screen as is and shades the tint relative to a flat top, so a flat
- * top shows the theme colour exactly, in either theme. The codes are the
+ * texel holds the theme's sRGB bytes unchanged: the shader decodes it to
+ * linear, mixes it with the linear stock colour, encodes the result for output
+ * and shades the tint relative to a flat top, so a flat top shows the theme
+ * colour exactly, in either theme. The codes are the
  * caller's (the Verify view's cell classes); the caller supplies the colour of
  * each code, so the colours stay the theme's.
  */

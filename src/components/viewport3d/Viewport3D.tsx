@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+import type { ModelPlacement3DRequest } from '../../app/useModelPlacementCommands'
+import { ModelRotateTool } from './ModelRotateTool'
+import { ModelLiftTool } from './ModelLiftTool'
+import { useModelLayFlat } from './useModelLayFlat'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
@@ -91,6 +95,10 @@ export interface Viewport3DHandle {
 }
 
 interface Viewport3DProps {
+  layFlatRequest?: ModelPlacement3DRequest | null
+  onModelPoseClose?: (overhang?: boolean) => void
+  modelPlacementBack?: boolean
+  onLayFlatClose?: () => void
   toolpaths?: ToolpathResult[]
   /** False while another centre tab is showing. Gates the render loop only —
    *  the scene stays built so a tab switch shows the current state at once. */
@@ -463,6 +471,10 @@ function buildToolpathOverlay(
 }
 
 export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function Viewport3D({
+  layFlatRequest = null,
+  modelPlacementBack,
+  onLayFlatClose,
+  onModelPoseClose,
   toolpaths = [],
   isActive = true,
   selectedOperationId = null,
@@ -526,6 +538,13 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   const zoomWindowBoxRef = useRef<{ startX: number; startY: number; currentX: number; currentY: number } | null>(null)
 
   const { project, selection, projectKey } = useProjectStore()
+  const placement = isActive && layFlatRequest?.source === project ? layFlatRequest : null
+  const layFlat = useModelLayFlat({
+    request: placement?.mode === 'layFlat' || placement?.mode === 'alignZ' ? placement : null,
+    onClose: onLayFlatClose, back: modelPlacementBack, containerRef: mountRef, sceneRef,
+    markerColor: threePalette.meshFeatureSelected, webglReady: webglStatus === 'ok',
+  })
+  const sceneProject = layFlat.previewProject ?? project
   const workspaceFace = activeFace(project)
   const workspaceFaceRef = useRef(workspaceFace)
   workspaceFaceRef.current = workspaceFace
@@ -855,7 +874,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
 
     const timeout = window.setTimeout(() => {
       void (async () => {
-        const nextSceneObjects = await buildScene(project, threePaletteRef.current)
+        const nextSceneObjects = await buildScene(sceneProject, threePaletteRef.current)
 
         if (cancelled || buildRequestRef.current !== buildRequestId) {
           nextSceneObjects.stockMesh.geometry.dispose()
@@ -1018,7 +1037,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
     // the CSG model — separate effects recolor fixtures and feature meshes via
     // applyFixtureHighlights / applyFeatureHighlights (issues #261, #1112 F5).
     // Both ...Ref helpers are stable refs, so they are omitted.
-  }, [clearRenderedObjects, disposeObjectMaterial, originVisible, project, rebuildGridHelpers])
+  }, [clearRenderedObjects, disposeObjectMaterial, originVisible, project, rebuildGridHelpers, sceneProject])
 
   useEffect(() => {
     const scene = sceneRef.current
@@ -1194,8 +1213,18 @@ useImperativeHandle(ref, () => ({
       // The model mesh's triangle count, absent when there is no model (issue
       // #395 review of the Around model).
       data-model-triangles={modelTriangles === null ? undefined : modelTriangles}
+      data-model-placement-preview={layFlat.previewProject ? 'true' : undefined}
     >
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
+      {layFlat.panel}
+      {placement?.mode === 'rotate' && onModelPoseClose && (
+        <ModelRotateTool request={placement} containerRef={mountRef} cameraRef={cameraRef}
+          featureMeshes={featureMeshesRef} onClose={onModelPoseClose} />
+      )}
+      {placement?.mode === 'lift' && onModelPoseClose && (
+        <ModelLiftTool request={placement} containerRef={mountRef} cameraRef={cameraRef} sceneRef={sceneRef}
+          axisColor={threePalette.originAxisZ} featureMeshes={featureMeshesRef} onClose={onModelPoseClose} back={modelPlacementBack} />
+      )}
       <WebglStatusOverlay status={webglStatus} view="view3d" />
       {zoomWindowActive && (
         <div

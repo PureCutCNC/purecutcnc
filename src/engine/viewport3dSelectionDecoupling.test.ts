@@ -163,15 +163,15 @@ assert(
 
 // The model-rebuild path in Viewport3D calls buildScene with project + threePalette.
 assert(
-  /await buildScene\(project,/.test(viewportSource),
-  'Viewport3D scene-build must call buildScene(project, threePalette) with no selection arguments',
+  /await buildScene\(sceneProject, threePaletteRef\.current\)/.test(viewportSource),
+  'Viewport3D must build the live or preview project without selection arguments',
 )
 
 // The scene-build effect must be keyed on geometry inputs only — selection is
 // explicitly excluded so it can never re-trigger the rebuild.
 assert(
   viewportSource.includes(
-    '}, [clearRenderedObjects, disposeObjectMaterial, originVisible, project, rebuildGridHelpers])',
+    '}, [clearRenderedObjects, disposeObjectMaterial, originVisible, project, rebuildGridHelpers, sceneProject])',
   ),
   'Viewport3D scene-build effect must be keyed on geometry inputs only (no selection.selectedNode)',
 )

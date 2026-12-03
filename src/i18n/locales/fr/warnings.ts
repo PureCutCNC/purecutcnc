@@ -133,6 +133,7 @@ export const warningsFr: Record<keyof typeof warningsEn, string> = {
   'warnings.surface3dLoadFailed': 'Impossible de charger la géométrie du modèle',
   'warnings.surface3dStockToLeaveTooLarge': 'La surépaisseur axiale dépasse la hauteur du modèle — rien à couper',
   'warnings.surface3dDegenerateBoundary': 'La limite extérieure calculée est dégénérée — la silhouette du modèle est peut-être trop petite',
+  'warnings.surface3dModelBelowStock': 'Le modèle cible ne présente aucune surface au-dessus du fond du brut.',
   'warnings.surface3dNoDepthInPocket': 'L’entité de soustraction contenante ne laisse aucune profondeur d’usinage pour ce modèle',
   'warnings.surface3dNoStepLevels': 'Aucun niveau de passe généré',
   'warnings.surface3dOpenMesh': 'Le modèle comporte des tranches ouvertes/non étanches ; une opération de surface a utilisé une protection de silhouette prudente',

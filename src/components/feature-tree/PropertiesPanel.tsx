@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { ModelPlacementButton } from './ModelPlacementButton'
 import { memo, useCallback, useContext, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { ExpandedPanelContext } from '../layout/expandedPanelContext'
@@ -21,7 +22,6 @@ import { Select } from '../Select'
 import { DisclosureSection } from '../common/DisclosureSection'
 import { ZRangeSlider } from './ZRangeSlider'
 import { clampDomainMax, validateZEdits } from './mixedValue'
-import { ModelOrientationSection } from './ModelOrientationSection'
 import { BulkTabProperties } from './BulkTabProperties'
 import { BulkClampProperties } from './BulkClampProperties'
 import { ChuckProperties } from './ChuckProperties'
@@ -85,7 +85,9 @@ import { rotaryProjectNeedsMm } from '../export/rotaryUnitsNotice'
  * Without this the selectors below are inert: a 30-event canvas drag produced
  * 30 panel renders both before and after converting them. With it, 0.
  */
-export const PropertiesPanel = memo(function PropertiesPanel() {
+export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacement }: {
+  onEditModelPlacement?: (ids: readonly string[], launcher: HTMLButtonElement, orientationId?: string) => void
+}) {
   const project = useProjectStore((s) => s.project)
   const selection = useProjectStore((s) => s.selection)
   const addFeatureFolder = useProjectStore((s) => s.addFeatureFolder)
@@ -1145,6 +1147,13 @@ export const PropertiesPanel = memo(function PropertiesPanel() {
 
     return (
       <div className="properties-panel">
+        {onEditModelPlacement && (
+          <ModelPlacementButton
+            project={project}
+            ids={project.features.filter((feature) => feature.folderId === selectedFolder.id).map((feature) => feature.id)}
+            onOpen={onEditModelPlacement}
+          />
+        )}
         <div className="properties-group">
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
@@ -1359,6 +1368,7 @@ export const PropertiesPanel = memo(function PropertiesPanel() {
     if (selectedFeatureIds.length > 1) {
       return (
         <div className="properties-panel">
+          {onEditModelPlacement && <ModelPlacementButton project={project} ids={selectedFeatureIds} onOpen={onEditModelPlacement} />}
           {selection.groupFolderId ? (() => {
             const groupFolder = project.featureFolders.find(f => f.id === selection.groupFolderId)
             if (!groupFolder) return null
@@ -1889,17 +1899,15 @@ export const PropertiesPanel = memo(function PropertiesPanel() {
             </p>
           ) : null}
         </DisclosureSection>
-        {selectedFeature.operation === 'model' && selectedFeature.stl?.meshAssetId && !isGeneratedModel ? (
-          <ModelOrientationSection
-            face={face}
-            featureId={selectedFeature.id}
-            orientation={selectedFeature.stl.orientation}
-            zTop={zTop}
-            zBottom={zBottom}
-            units={units}
-            linkedInstanceCount={linkedInstanceCount}
+        {onEditModelPlacement && (
+          <ModelPlacementButton
+            project={project}
+            ids={[selectedFeature.id]}
+            orientationId={selectedFeature.operation === 'model' && selectedFeature.stl?.meshAssetId && !isGeneratedModel
+              ? selectedFeature.id : undefined}
+            onOpen={onEditModelPlacement}
           />
-        ) : null}
+        )}
         <FindCavitiesSection featureId={selectedFeature.id} />
         <DisclosureSection title={t('featureTree.properties.instance')} storageKey="feature-instance">
           <label className="properties-field">
