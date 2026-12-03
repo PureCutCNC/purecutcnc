@@ -229,8 +229,7 @@ function App() {
 
   const {
     requestToolpath,
-    generatingOperationIds,
-    warningOperationIds,
+    generatingOperationIds, warningOperationIds,
     selectedToolpath,
     visibleToolpaths,
     collidingClampIds,

@@ -378,15 +378,6 @@ const ALL_OK_ROUTER = 'ok ok ok ok ok ok ok'
 const ALL_OK_ROTARY = 'ok ok ok ok ok ok'
 /** grbl-rotary and grbl-rotary-a are millimetre-only: an inch rotary program is refused (`postRotaryInchUnits`). */
 const ROTARY_INCH = 'failed failed ok ok ok ok'
-/**
- * Peck (G83) and chip-break (G73) on the canned-cycle posts in inches. Not an
- * exporter fault: the internal toolpath re-enters every peck 0.5 project units
- * above the last depth (`CHIP_BREAK_CLEARANCE` in `toolpaths/drilling.ts` is
- * not unit-aware: 0.5 mm, but 0.5 in = 12.7 mm on an inch project), so it
- * feeds through the air above the retract plane, while the controller's cycle
- * re-enters 0.010 in above the last depth. The hole is the same.
- */
-const PECK_INCH = 'ok ok ok DEV DEV DEV ok'
 
 /**
  * `row|setup|units` → one cell per column, in column order. Router rows are
@@ -396,10 +387,9 @@ const PECK_INCH = 'ok ok ok DEV DEV DEV ok'
 const EXPECTED: Record<string, string> = {}
 for (const units of ['mm', 'inch'] as const) {
   for (const face of ['top', 'bottom'] as const) {
-    for (const row of PLANAR_ROWS) {
-      const peck = row === 'drilling:peck' || row === 'drilling:chip_breaking'
-      EXPECTED[`${row}|${face}|${units}`] = peck && units === 'inch' ? PECK_INCH : ALL_OK_ROUTER
-    }
+    // Inch peck and chip-break rows read DEV until #1273 made the internal
+    // re-entry clearance unit-aware; they agree with the controller now.
+    for (const row of PLANAR_ROWS) EXPECTED[`${row}|${face}|${units}`] = ALL_OK_ROUTER
   }
 }
 Object.assign(EXPECTED, {
