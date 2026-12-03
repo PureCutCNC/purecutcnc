@@ -93,6 +93,16 @@ export async function runFaceTransitionProbe(
     return latest
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 100))
+  const releaseAndWaitForAcquisition = async () => {
+    const deadline = performance.now() + 5_000
+    release()
+    while (current().simulationInputPending) {
+      if (performance.now() >= deadline) {
+        throw new Error(`probe: acquisition remained pending for setup ${current().simulationSetup.id}`)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
   const snapshot = (): ProbeSnapshot => {
     const model = current()
     const playback = model.simulationPlaybackInput
@@ -113,8 +123,7 @@ export async function runFaceTransitionProbe(
   try {
     await settle()
     const initial = snapshot()
-    release()
-    await settle()
+    await releaseAndWaitForAcquisition()
     const acquired = snapshot()
     await switchTo(otherSetupId)
     const other = snapshot()
@@ -122,8 +131,7 @@ export async function runFaceTransitionProbe(
     // being produced: the acquisition starts over, so it is not ready.
     await switchTo(selectedSetupId)
     const backHeld = snapshot()
-    release()
-    await settle()
+    await releaseAndWaitForAcquisition()
     const backAcquired = snapshot()
     return { initial, acquired, other, backHeld, backAcquired }
   } finally {
