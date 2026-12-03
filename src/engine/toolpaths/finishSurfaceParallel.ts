@@ -29,6 +29,8 @@ import { finishScallopSpacing } from './scallopHeight'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
 import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
+import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
+import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 
 function computeContourBounds(
   contours: Iterable<Array<Array<[number, number]>>>,
@@ -1083,6 +1085,44 @@ function constrainedTipZ(sampleZ: number, dSq: number, tool: NormalizedTool, cot
 }
 
 /**
+ * Whether a link between two scanlines may stay down (issues #773, #1301): its
+ * straight 3D segment, sampled every half cell, never below the cutter's drop —
+ * the exact one near a cliff — with no cushion, inside the machinable domain
+ * and clear of retained material. The half-cell cushion it had, sampled every
+ * half radius, let a link sag into a crest.
+ */
+export function buildScanlineLinkCheck(
+  heightMap: HeightMap,
+  tool: NormalizedTool,
+  support: ExactCutterSupport | null,
+  linkInside: (from: Point, to: Point) => boolean,
+  retainedCheck: RetainedMaterialCheck | null,
+): (from: ToolpathPoint, to: ToolpathPoint) => boolean {
+  const spacing = heightMap.cellSize / 2
+  return (from, to) => {
+    if (!linkInside(from, to)) return false
+    // Exact: a link that dips half a height-map cell into a pocket wall or a
+    // plate is a gouge, not sampling noise (issue #773).
+    if (retainedCheck !== null && !retainedCheck.segmentIsClear(from, to)) return false
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    const dz = to.z - from.z
+    const length = Math.hypot(dx, dy)
+    if (length === 0) return true
+    const steps = Math.max(1, Math.ceil(length / spacing))
+    for (let i = 1; i < steps; i += 1) {
+      const t = i / steps
+      const x = from.x + dx * t
+      const y = from.y + dy * t
+      const mapped = safeToolTipZAt(x, y, heightMap, tool)
+      const required = support && Number.isFinite(mapped) ? support.tipZAt(x, y, mapped) : mapped
+      if (from.z + dz * t < required) return false
+    }
+    return true
+  }
+}
+
+/**
  * Minimum tool-tip Z at (x, y), free of the one-cell ripple `safeToolTipZAt`
  * carries (issue #1212).
  *
@@ -1227,6 +1267,8 @@ function applyGougeProtection(
   heightMap: HeightMap,
   tool: NormalizedTool,
   axialLeave: number,
+  /** The exact drop where the map has a cliff in reach (issue #1301); absent: the map alone. */
+  support: ExactCutterSupport | null = null,
 ): void {
   // The kinematic constraint is `safeToolTipZAt`'s, read through its smooth
   // form so a scanline does not carry the height map's one-cell ripple (issue
@@ -1238,7 +1280,8 @@ function applyGougeProtection(
   //   - Other:         fall back to flat (conservative — never gouges)
   for (let pi = 0; pi < scanPoints.length; pi++) {
     const sp = scanPoints[pi]
-    const constrained = smoothToolTipZAt(sp.x, sp.y, heightMap, tool)
+    const mapped = smoothToolTipZAt(sp.x, sp.y, heightMap, tool)
+    const constrained = support && Number.isFinite(mapped) ? support.tipZAt(sp.x, sp.y, mapped) : mapped
     const safeZ = constrained > sp.z ? constrained : sp.z
     // The leave lifts the cutter-location surface as a whole, so every point
     // rises by exactly it — matching `liftFragment`'s `surfaceZ + axialLeave`
@@ -1429,6 +1472,13 @@ export function generateFinishSurfaceParallel(
   if (slopeDomain !== null && slopeDomain.length === 0) return { moves: [], stepLevels: new Set() }
   let linkInSlopeDomain: ((from: Point, to: Point) => boolean) | null = null
   const topSurfaceSampleDistance = Math.max(heightMapCellSize, Math.min(stepoverDistance, tool.radius * 0.5))
+  // Where the map has a cliff in reach, the cutter dropped exactly on the mesh
+  // (issue #1301): a wall edge between cell centres is placed up to a cell off.
+  const support = buildExactCutterSupport(surface.mesh, heightMap, tool)
+  const tipZAt = (x: number, y: number): number => {
+    const mapped = smoothToolTipZAt(x, y, heightMap, tool)
+    return support && Number.isFinite(mapped) ? support.tipZAt(x, y, mapped) : mapped
+  }
 
   // Safe link check for scanline → scanline transitions. The straight 3D
   // segment from one scanline's end to the next scanline's start (already
@@ -1437,29 +1487,14 @@ export function generateFinishSurfaceParallel(
   // common flat-pocket-floor case: surface Z = link Z everywhere, link is
   // accepted, and the tool moves straight across at constant Z instead of
   // retracting and re-plunging on every scanline.
-  const linkSampleSpacing = Math.max(heightMapCellSize, tool.radius * 0.5)
-  const linkCushion = Math.max(heightMapCellSize * 0.5, 1e-3)
-  const safeLinkCheck = (from: ToolpathPoint, to: ToolpathPoint): boolean => {
-    if (slopeDomain !== null && (!linkInSlopeDomain || !linkInSlopeDomain(from, to))) return false
-    // Exact and without `linkCushion`: a link that dips half a height-map cell
-    // into a pocket wall or a plate is a gouge, not sampling noise (issue #773).
-    if (retainedCheck !== null && !retainedCheck.segmentIsClear(from, to)) return false
-    const dx = to.x - from.x
-    const dy = to.y - from.y
-    const dz = to.z - from.z
-    const length = Math.hypot(dx, dy)
-    if (length === 0) return true
-    const steps = Math.max(1, Math.ceil(length / linkSampleSpacing))
-    for (let i = 1; i < steps; i += 1) {
-      const t = i / steps
-      const sx = from.x + dx * t
-      const sy = from.y + dy * t
-      const sz = from.z + dz * t
-      const required = safeToolTipZAt(sx, sy, heightMap, tool)
-      if (sz + linkCushion < required) return false
-    }
-    return true
-  }
+  const linkSampleSpacing = heightMapCellSize / 2
+  const safeLinkCheck = buildScanlineLinkCheck(
+    heightMap,
+    tool,
+    support,
+    (from, to) => slopeDomain === null || (linkInSlopeDomain?.(from, to) ?? false),
+    retainedCheck,
+  )
   // Allow the link to extend up to a couple of stepovers — slightly more than
   // the natural Y jump between adjacent scanlines so segments with small X
   // misalignment still link. The kinematic check above is the real guard.
@@ -1472,10 +1507,18 @@ export function generateFinishSurfaceParallel(
    * have placed itself (issue #938).
    */
   const scanPointZ = (x: number, y: number): number => {
-    const lifted = Math.max(queryHeightMapTopZ(heightMap, x, y) ?? Number.NEGATIVE_INFINITY, smoothToolTipZAt(x, y, heightMap, tool))
+    const lifted = Math.max(queryHeightMapTopZ(heightMap, x, y) ?? Number.NEGATIVE_INFINITY, tipZAt(x, y))
     if (!Number.isFinite(lifted)) return lifted
     return Math.max(lifted + axialLeave, minCutZAtPoint({ x, y }))
   }
+  const liftedLink = buildLiftedLink({
+    surfaceTipZ: scanPointZ,
+    spacing: linkSampleSpacing,
+    linkInside: (from, to) => slopeDomain === null || (linkInSlopeDomain?.(from, to) ?? false),
+    retainedCheck,
+    safeZ,
+    maxDistance: linkMaxDistance,
+  })
 
   const angleRad = (angleDeg * Math.PI) / 180
   const cosNeg = Math.cos(-angleRad)
@@ -1554,7 +1597,7 @@ export function generateFinishSurfaceParallel(
         const segment = remainingSegments.splice(bestIdx, 1)[0]
         if (bestReverse) segment.reverse()
 
-        applyGougeProtection(segment, heightMap, tool, axialLeave)
+        applyGougeProtection(segment, heightMap, tool, axialLeave, support)
 
         // A scanline can now leave the surface part-way along it (issue #711),
         // so what used to be one emission is a run per machinable stretch.
@@ -1580,6 +1623,16 @@ export function generateFinishSurfaceParallel(
               outStepLevels.add(sp.z)
             }
             const entryPoint = cutPoints3D[0]
+
+            // A link kept down follows the surface rather than cutting the
+            // chord over a crest (issue #1301); it ends on the entry.
+            if (pos && pos.z < safeZ) {
+              const lifted = liftedLink(pos, entryPoint)
+              if (lifted) {
+                appendAll(moves, liftedLinkMoves(lifted))
+                pos = lifted[lifted.length - 1]
+              }
+            }
 
             // The transition helper's same-XY shortcut bypasses its link check.
             if (pos && pos.z < safeZ && (

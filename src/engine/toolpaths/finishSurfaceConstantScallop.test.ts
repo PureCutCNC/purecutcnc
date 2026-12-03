@@ -70,6 +70,7 @@ import { getOperationSafeZ } from './geometry'
 import type { Operation, Project } from '../../types/project'
 import type { ToolpathMove } from './types'
 import { spacingToScallopHeight } from './scallopHeight'
+import { LIFTED_LINK_SOURCE } from './liftedLink'
 
 const DEG = Math.PI / 180
 const TOOL_DIAMETER = 4
@@ -273,8 +274,10 @@ test('climb and conventional wind the same contours in opposite directions', () 
   // cleanly and without a magic number: a contour edge is at most one densify
   // step, which is the height-map cell size, which is at most the pass spacing —
   // while a link may reach twelve spacings.
+  // A link raised over the surface (#1295) is short pieces, so it is told
+  // apart by its source instead.
   const signedArea = (moves: ToolpathMove[]): number => cutMoves(moves)
-    .filter((move) => Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y) <= SPACING)
+    .filter((move) => move.source !== LIFTED_LINK_SOURCE && Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y) <= SPACING)
     .reduce((total, move) => total + (move.from.x * move.to.y - move.to.x * move.from.y) / 2, 0)
   const conventional = signedArea(generate(project, operation, { cutDirection: 'conventional' }).moves)
   const climb = signedArea(generate(project, operation, { cutDirection: 'climb' }).moves)
@@ -356,14 +359,20 @@ test('contours are linked at depth instead of retracting, and no link cuts into 
   let retracts = 0
   let links = 0
   let worstDip = 0
+  let previous: ToolpathMove | null = null
   for (const move of moves) {
+    const before = previous
+    previous = move
     if (move.kind !== 'cut') {
       if (move.to.z >= safeZ - 1e-9 && move.to.z > move.from.z) retracts += 1
       continue
     }
     const length = Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y)
-    // A contour edge is at most one densify step, so anything longer is a link.
-    if (length > SPACING) links += 1
+    // A contour edge is at most one densify step, so anything longer is a link;
+    // a link raised over the surface (#1295) is a run of tagged pieces.
+    if (move.source === LIFTED_LINK_SOURCE) {
+      if (before?.source !== LIFTED_LINK_SOURCE) links += 1
+    } else if (length > SPACING) links += 1
     // Sample along the whole move — a link that cut into the dome shows up here
     // and nowhere else, because it spans ground no contour passes over.
     const steps = Math.max(1, Math.ceil(length / 0.2))
@@ -382,6 +391,56 @@ test('contours are linked at depth instead of retracting, and no link cuts into 
   // A tenth of the pass spacing, the same bound the surface test uses. Measured
   // 0.0274 mm here, which is grid discretisation and not a link cutting in.
   assert(worstDip <= SPACING * 0.1, `a cut move dips ${worstDip.toFixed(4)} into the surface`)
+})
+
+test('a wall edge between the map\'s cell centres is not cut into (issue #1295)', () => {
+  // A plateau at Z 6 ending at x = 20.18 above a floor at Z 2. The finish's map
+  // has 0.4 mm cells centred at 19.8 and 20.2, so it ends the plateau at 20.0
+  // and a ball beside the wall would drop as if the edge stood 0.18 mm further
+  // off. Measured as the ball's overlap with the solid in 3D, since a vertical
+  // depth beside a wall reads the wall's height, not the overlap.
+  const edge = 20.18
+  const quads: Array<Array<[number, number, number]>> = [
+    [[0, 0, 6], [edge, 0, 6], [edge, 20, 6], [0, 20, 6]],
+    [[edge, 0, 2], [40, 0, 2], [40, 20, 2], [edge, 20, 2]],
+    [[edge, 0, 2], [edge, 20, 2], [edge, 20, 6], [edge, 0, 6]],
+  ]
+  const positions: number[] = []
+  const index: number[] = []
+  for (const quad of quads) {
+    const offset = positions.length / 3
+    for (const corner of quad) positions.push(...corner)
+    index.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3)
+  }
+  const { project, operation } = surfaceTestProject({ positions: new Float32Array(positions), index: new Uint32Array(index) }, TOOL_DIAMETER)
+  const moves = generate(project, operation).moves
+  // How far the ball, tip at (x, z), reaches into the plateau or the floor.
+  const overlap = (x: number, tipZ: number): number => {
+    const centreZ = tipZ + TOOL_RADIUS
+    const dx = Math.max(0, x - edge)
+    const dz = Math.max(0, centreZ - 6)
+    const inside = dx === 0 && dz === 0
+    const toPlateau = inside ? -Math.min(edge - x, 6 - centreZ) : Math.hypot(dx, dz)
+    return Math.max(TOOL_RADIUS - toPlateau, 2 - tipZ)
+  }
+  let worst = 0
+  let near = 0
+  for (const move of cutMoves(moves)) {
+    const length = Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y)
+    const steps = Math.max(1, Math.ceil(length / 0.01))
+    for (let step = 0; step <= steps; step += 1) {
+      const t = step / steps
+      const x = move.from.x + (move.to.x - move.from.x) * t
+      const y = move.from.y + (move.to.y - move.from.y) * t
+      if (y < TOOL_RADIUS || y > 20 - TOOL_RADIUS || x < TOOL_RADIUS || x > 40 - TOOL_RADIUS) continue
+      if (Math.abs(x - edge) < TOOL_RADIUS) near += 1
+      worst = Math.max(worst, overlap(x, move.from.z + (move.to.z - move.from.z) * t))
+    }
+  }
+  assert(near > 0, 'the finish passes beside the wall')
+  // Within the cliff refinement's own quarter-cell tolerance (0.1 mm here):
+  // measured 0.059 mm, against 0.40 mm with the map's drop alone.
+  assert(worst <= 0.1, `the ball overlaps the plateau by ${worst.toFixed(4)} mm`)
 })
 
 test('a link the budget would allow is still refused when it leaves the machinable domain', () => {
