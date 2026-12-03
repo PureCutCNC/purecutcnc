@@ -140,6 +140,7 @@ function testModelFindings(): void {
     class: kind, cellCount, area: cellCount, operationId, maxDeviation: max,
     bounds: { minX: x, minY: 0, maxX: x + 1, maxY: 1 }, centroid: { x: x + 0.5, y: 0.5 },
     maxDeviationAt: { x: x + 0.5, y: 0.5, simulatedZ: max, targetZ: 0 },
+    zRange: { min: 0, max },
   })
   const findings = modelFindings([
     region('gouge', 5, 'finish', 0.2, 0),

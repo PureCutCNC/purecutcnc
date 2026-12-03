@@ -130,6 +130,8 @@ export interface ModelDeviationRegion {
   maxDeviation: number
   /** Where `maxDeviation` occurs. */
   maxDeviationAt: { x: number; y: number; simulatedZ: number; targetZ: number }
+  /** The lowest and highest of the cut and the model over the region's cells: its height range. */
+  zRange: { min: number; max: number }
   /**
    * The operation responsible: for a gouge, the last operation that cut the
    * deepest cell; for a leftover, the operation that last cut most of the
@@ -795,6 +797,7 @@ export function modelDeviationRegions(
     let sumCol = 0, sumRow = 0
     let maxDeviation = -1
     let maxCell = start
+    let minZ = Infinity, maxZ = -Infinity
     const votes = new Map<number, number>()
     const borderVotes = new Map<number, number>()
     while (stack.length > 0) {
@@ -803,6 +806,11 @@ export function modelDeviationRegions(
       const row = (cell - col) / cols
       if (label) label[cell] = regions.length
       cellCount += 1
+      for (const z of [topZ[cell], target[cell]]) {
+        if (!Number.isFinite(z)) continue
+        if (z < minZ) minZ = z
+        if (z > maxZ) maxZ = z
+      }
       sumCol += col
       sumRow += row
       if (col < minCol) minCol = col
@@ -871,6 +879,7 @@ export function modelDeviationRegions(
         simulatedZ: topZ[maxCell],
         targetZ: target[maxCell],
       },
+      zRange: { min: minZ, max: maxZ },
       operationId: operation >= 0 ? operationIds[operation] ?? null : null,
     })
   }
@@ -959,7 +968,7 @@ function groupNearbyRegions(
     const root = find(index)
     const into = joined.get(root)
     if (!into) {
-      joined.set(root, { ...region, bounds: { ...region.bounds }, centroid: { ...region.centroid }, maxDeviationAt: { ...region.maxDeviationAt } })
+      joined.set(root, { ...region, bounds: { ...region.bounds }, centroid: { ...region.centroid }, maxDeviationAt: { ...region.maxDeviationAt }, zRange: { ...region.zRange } })
       weight.set(root, region.cellCount)
       return
     }
@@ -977,6 +986,7 @@ function groupNearbyRegions(
       maxX: Math.max(into.bounds.maxX, region.bounds.maxX),
       maxY: Math.max(into.bounds.maxY, region.bounds.maxY),
     }
+    into.zRange = { min: Math.min(into.zRange.min, region.zRange.min), max: Math.max(into.zRange.max, region.zRange.max) }
     if (region.maxDeviation > into.maxDeviation) {
       into.maxDeviation = region.maxDeviation
       into.maxDeviationAt = { ...region.maxDeviationAt }

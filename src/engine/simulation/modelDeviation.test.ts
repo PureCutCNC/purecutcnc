@@ -668,6 +668,7 @@ function testNearbyRegionsGroup(): void {
   const feature = grouped.find((region) => region.cellCount === 3)
   assert(feature && feature.bounds.minX === 2 && feature.bounds.maxX === 7 && Math.abs(feature.maxDeviation - 0.5) < 1e-9, 'the joined finding spans its fragments and keeps the deepest')
   assert(Math.abs(feature.area - 3) < 1e-9 && Math.abs(feature.centroid.x - 4.5) < 1e-9, 'its area sums and its centroid weighs the cells')
+  assert(feature.zRange.min === 0 && feature.zRange.max === 0, 'its height range spans its fragments\' cut and model')
 
   // Another operation's fragment beside them is not joined.
   const otherCut = new Int32Array(cols).fill(0)
