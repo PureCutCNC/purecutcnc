@@ -69,12 +69,20 @@ export function verifyKindColours(three: ThreeThemePalette): VerifyKindColours {
 /** Cells of margin around a framed finding, so a point deviation is not framed to nothing. */
 const FRAME_MARGIN_CELLS = 12
 
-/** The box a finding is framed and highlighted with, in three's frame. */
+/**
+ * The box a finding is framed and highlighted with, in three's frame. A region
+ * finding spans its own height range (`zRange`) plus the margin, so the box
+ * wraps the feature where it is; spanning the whole stock height, a finding
+ * low on a model stood in a pillar up to the stock top that seemed to drift as
+ * the view turned (issue #1269). A parity deviation, which has no range, keeps
+ * the stock's height.
+ */
 export function verifyFindingBox(finding: VerifyFinding, grid: Pick<SimulationGrid, 'cellSize' | 'stockBottomZ' | 'stockTopZ'>): THREE.Box3 {
   const margin = grid.cellSize * FRAME_MARGIN_CELLS
   const { minX, minY, maxX, maxY } = finding.bounds
-  const low = Math.min(grid.stockBottomZ, finding.at.z)
-  const high = Math.max(grid.stockTopZ, finding.at.z)
+  const range = finding.zRange
+  const low = range ? Math.max(grid.stockBottomZ, range.min - margin) : Math.min(grid.stockBottomZ, finding.at.z)
+  const high = range ? range.max + margin : Math.max(grid.stockTopZ, finding.at.z)
   return new THREE.Box3(
     new THREE.Vector3(minX - margin, low, minY - margin),
     new THREE.Vector3(maxX + margin, high, maxY + margin),

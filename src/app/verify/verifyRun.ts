@@ -94,6 +94,8 @@ export interface VerifyFinding {
   /** Where it is worst. */
   at: { x: number; y: number; z: number }
   bounds: { minX: number; minY: number; maxX: number; maxY: number }
+  /** A region's height range (lowest and highest of the cut and the model); absent for a parity deviation. */
+  zRange?: { min: number; max: number }
   expectedFeed?: number
   actualFeed?: number
   inverseTime?: boolean
@@ -348,6 +350,7 @@ export function modelFindings(regions: readonly ModelDeviationRegion[]): VerifyF
       area: region.area,
       at: { x: region.maxDeviationAt.x, y: region.maxDeviationAt.y, z: region.maxDeviationAt.simulatedZ },
       bounds: { ...region.bounds },
+      zRange: { ...region.zRange },
     }
     if (region.class !== 'intendedLeftover') {
       findings.push(finding)
@@ -368,6 +371,9 @@ export function modelFindings(regions: readonly ModelDeviationRegion[]): VerifyF
       minY: Math.min(merged.bounds.minY, finding.bounds.minY),
       maxX: Math.max(merged.bounds.maxX, finding.bounds.maxX),
       maxY: Math.max(merged.bounds.maxY, finding.bounds.maxY),
+    }
+    if (merged.zRange && finding.zRange) {
+      merged.zRange = { min: Math.min(merged.zRange.min, finding.zRange.min), max: Math.max(merged.zRange.max, finding.zRange.max) }
     }
   })
   return [...findings, ...intended.values()]
