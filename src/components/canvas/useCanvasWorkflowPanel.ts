@@ -39,6 +39,11 @@ interface UseCanvasWorkflowPanelOptions {
    * document.body with `position: fixed` — keep the two in sync.
    */
   pageLevel?: boolean
+  /**
+   * Page-level only: open below this element (a toolbar laid over the
+   * container's top edge) instead of over it.
+   */
+  openBelowRef?: RefObject<HTMLElement | null>
 }
 
 interface PanelDragState {
@@ -62,6 +67,7 @@ export function useCanvasWorkflowPanel({
   focusCanvasOnOpen = true,
   margin = DEFAULT_WORKFLOW_PANEL_MARGIN,
   pageLevel = false,
+  openBelowRef,
 }: UseCanvasWorkflowPanelOptions) {
   const [position, setPosition] = useState<CanvasWorkflowPanelPosition>({ x: margin, y: margin })
   const panelRef = useRef<HTMLDivElement>(null)
@@ -89,10 +95,11 @@ export function useCanvasWorkflowPanel({
         return
       }
       pagePositionInitializedRef.current = true
-      setPosition({ x: rect.left + margin, y: rect.top + margin })
+      const below = openBelowRef?.current?.getBoundingClientRect()
+      setPosition({ x: rect.left + margin, y: Math.max(rect.top, below?.bottom ?? rect.top) + margin })
     }
     anchorToContainer()
-  }, [pageLevel, open, containerRef, margin])
+  }, [pageLevel, open, containerRef, margin, openBelowRef])
 
   function focusCanvasAfterAction() {
     callbacksRef.current.clearTransientCanvasState?.()

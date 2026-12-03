@@ -1335,15 +1335,25 @@ export function replayItemsIntoGrid(
   } finally {
     DEFERRING_CROSSINGS.delete(grid)
   }
-  if (grid.edgeCrossings) {
-    const finalizer = new CrossingFinalizer(grid, grid.edgeCrossings)
-    for (const item of items) {
-      for (const move of item.toolpath.moves) {
-        if (moveIsMaterialRemoving(move)) finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle)
-      }
+  finalizeEdgeCrossings(grid, items)
+  return { processedMoveCount, warnings }
+}
+
+/**
+ * Work out the edge crossings of the grid's final outline from `items` — every
+ * item that cut it. `replayItemsIntoGrid` does this for its own items; a caller
+ * that replays a run in several calls (the Verify view's per-operation
+ * attribution, issue #1269) runs it once more over the whole run, or the walls
+ * an earlier call cut keep no crossings.
+ */
+export function finalizeEdgeCrossings(grid: SimulationGrid, items: readonly SimulationReplayItem[]): void {
+  if (!grid.edgeCrossings) return
+  const finalizer = new CrossingFinalizer(grid, grid.edgeCrossings)
+  for (const item of items) {
+    for (const move of item.toolpath.moves) {
+      if (moveIsMaterialRemoving(move)) finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle)
     }
   }
-  return { processedMoveCount, warnings }
 }
 
 /** Size the grid's move table for a whole replay at once. */

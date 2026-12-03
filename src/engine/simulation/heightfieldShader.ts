@@ -694,10 +694,12 @@ ${flatRoundBar ? `    vAcrossWorld = uBarAxis < 0.5 ? displaced.z : displaced.x;
   }
 `
 
-const fragmentShader = (flatRoundBar: boolean, winners: boolean): string => /* glsl */ `
+const fragmentShader = (flatRoundBar: boolean, winners: boolean, tint = false): string => /* glsl */ `
   uniform sampler2D uHeightfield;
   uniform vec3 uColor;
-  uniform float uStockBottomZ;
+${tint ? `  // Issue #1269: a per-cell colour (sRGB) mixed over the lit stock colour by its alpha.
+  uniform sampler2D uCellTint;
+` : ''}  uniform float uStockBottomZ;
   uniform float uStockTopZ;
   uniform float uCellSize;
 
@@ -727,6 +729,18 @@ ${WINNER_SURFACE_GLSL}
 
   ${SURFACE_NORMAL_GLSL}
 ${flatRoundBar ? `  ${ROUND_BAR_SILHOUETTE_GLSL}
+` : ''}${tint ? `
+  // The tint is a theme colour, stored as sRGB bytes. Decoded to linear like
+  // the stock colour, it is encoded back for output with it. Lit like the
+  // stock, a flat top (about 1.5x) would wash it out, so it keeps only the
+  // shading relative to a flat top: a flat top shows the theme colour exactly,
+  // a wall or slope darkens it as it does the stock.
+  vec3 surfaceColor(vec3 shade) {
+    vec4 cellTint = texelFetch(uCellTint, vCell, 0);
+    vec3 tintLinear = sRGBTransferEOTF(vec4(cellTint.rgb, 1.0)).rgb;
+    vec3 tinted = tintLinear * shade / calcLighting(vec3(0.0, 1.0, 0.0));
+    return mix(uColor * shade, tinted, cellTint.a);
+  }
 ` : ''}
   void main() {
     float threshold = uStockBottomZ + 0.000001;
@@ -753,7 +767,7 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
       if (!skip && winnerSurface(vSheet, cellPos, uStockTopZ, uStockBottomZ, exactHeight, exactSlope)) {
         if (exactHeight <= threshold) discard;
         vec3 exactLighting = calcLighting(normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y)));
-        fragColor = linearToOutputTexel(vec4(uColor * exactLighting * depthDarken(exactHeight, uStockTopZ), 1.0));
+        fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ))' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ)'}, 1.0));
         return;
       }
     }
@@ -777,7 +791,7 @@ ${flatRoundBar ? `    // The flat top is part of the bar's silhouette: an outerm
 #endif
 
     // Stock colours and lighting are linear. Encode the lit result for the renderer's output.
-    fragColor = linearToOutputTexel(vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ), 1.0));
+    fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(lighting * depthDarken(vHeight, uStockTopZ))' : 'uColor * lighting * depthDarken(vHeight, uStockTopZ)'}, 1.0));
   }
 `
 
@@ -790,6 +804,7 @@ export function createHeightfieldMaterial(
   squareBlankSide?: number,
   outlineCorners?: THREE.Texture,
   winnerShading?: WinnerShading | null,
+  cellTint?: THREE.Texture,
 ): THREE.ShaderMaterial {
   const roundBar = flatRoundBar !== undefined
   // Sub-cell walls (issue #973) are a flat-sheet feature: a wrapped grid's
@@ -821,9 +836,10 @@ export function createHeightfieldMaterial(
       ...(blankSide !== undefined ? { uBlankSide: { value: blankSide } } : {}),
       ...(outline ? { uOutlineCorners: { value: outline } } : {}),
       ...(winners ? winners.uniforms : {}),
+      ...(cellTint ? { uCellTint: { value: cellTint } } : {}),
     },
     vertexShader: aroundShader(vertexShader(roundBar, blankSide !== undefined, outline !== undefined, winners !== null), frame),
-    fragmentShader: aroundShader(fragmentShader(roundBar, winners !== null), frame),
+    fragmentShader: aroundShader(fragmentShader(roundBar, winners !== null, cellTint !== undefined), frame),
     glslVersion: THREE.GLSL3,
     side: THREE.DoubleSide,
   })
