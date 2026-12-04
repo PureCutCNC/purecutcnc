@@ -2479,29 +2479,34 @@ export function CAMPanel({
                               </svg>
                             </button>
                           ) : null}
-                          {hasPasses ? (
-                            <button
-                              type="button"
-                              className="tree-action-btn"
-                              aria-label={camT('cam.restOp.togglePasses')}
-                              aria-expanded={!collapsedChains.has(operation.id)}
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                setCollapsedChains((previous) => {
-                                  const next = new Set(previous)
-                                  if (next.has(operation.id)) next.delete(operation.id)
-                                  else next.add(operation.id)
-                                  return next
-                                })
-                              }}
-                            >
-                              <span aria-hidden="true">{collapsedChains.has(operation.id) ? '▸' : '▾'}</span>
-                            </button>
-                          ) : null}
-                          <span className="tree-label cam-operation-label">
-                            <span className="cam-operation-name">{operation.name}</span>
-                            {crossFaceTargets(project, operation).length > 0 ? <span className="face-chip face-chip--thru">{camT('cam.setup.crossFace')}</span> : null}
-                            {uncutWarning ? <UncutWorkBadge text={uncutWarning} /> : null}
+                          <span className="tree-label-wrap">
+                            {hasPasses ? (
+                              <button
+                                type="button"
+                                className="tree-action-btn cam-chain-toggle"
+                                aria-label={camT('cam.restOp.togglePasses')}
+                                aria-expanded={!collapsedChains.has(operation.id)}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  setCollapsedChains((previous) => {
+                                    const next = new Set(previous)
+                                    if (next.has(operation.id)) next.delete(operation.id)
+                                    else next.add(operation.id)
+                                    return next
+                                  })
+                                }}
+                              >
+                                <Icon
+                                  id="chevron-down"
+                                  className={collapsedChains.has(operation.id) ? 'tree-chevron-icon tree-chevron-icon--collapsed' : 'tree-chevron-icon'}
+                                />
+                              </button>
+                            ) : null}
+                            <span className="tree-label cam-operation-label">
+                              <span className="cam-operation-name">{operation.name}</span>
+                              {crossFaceTargets(project, operation).length > 0 ? <span className="face-chip face-chip--thru">{camT('cam.setup.crossFace')}</span> : null}
+                              {uncutWarning ? <UncutWorkBadge text={uncutWarning} /> : null}
+                            </span>
                           </span>
                           <span className="tree-row-actions">
                             {generatingOperationIds?.has(operation.id) ? (

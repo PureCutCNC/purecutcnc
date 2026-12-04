@@ -385,6 +385,16 @@ test.describe('CAM operation browser smoke', () => {
     const before = (await getProject(app.page)).operations as Project['operations']
     expect(before.slice(1).map((operation) => operation.chainLink?.rootId)).toEqual([before[0].id, before[0].id])
     const toggle = parent.getByRole('button', { name: 'Show or hide linked passes' })
+    await ui.panelHandles.rightPanel(app.page).evaluate((panel) => { panel.style.width = '340px' })
+    const name = parent.getByText('Edge route outside Rough', { exact: true })
+    const eye = parent.getByRole('button', { name: 'Hide toolpath for Edge route outside Rough', exact: true })
+    const [toggleBox, nameBox, eyeBox] = await Promise.all([toggle.boundingBox(), name.boundingBox(), eye.boundingBox()])
+    if (!toggleBox || !nameBox || !eyeBox) throw new Error('Expected visible controls in the linked parent row')
+    const centerY = (box: { y: number; height: number }) => box.y + box.height / 2
+    expect(Math.abs(centerY(toggleBox) - centerY(nameBox))).toBeLessThanOrEqual(1)
+    expect(Math.abs(centerY(eyeBox) - centerY(nameBox))).toBeLessThanOrEqual(1)
+    expect(toggleBox.x + toggleBox.width).toBeLessThanOrEqual(nameBox.x)
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(eyeBox.x)
     await toggle.click()
     await expect(ui.operations.rows(app.page)).toHaveCount(1)
     await toggle.click()
