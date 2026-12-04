@@ -412,6 +412,48 @@ test.describe('CAM operation browser smoke', () => {
     expect(after.map((operation) => operation.id)).toEqual([before[0].id, before[2].id])
   })
 
+  test('Flat-bottom V-carve edits a shared floor and keeps the V-bit finish after Rest', async ({ app, ui }) => {
+    await seedCamQuickOperationProject(app.page)
+    const fixture = await getProject(app.page)
+    const flat: Project['tools'][number] = {
+      id: 'flat-vcarve-clearance', name: 'Flat V-carve clearance', units: 'inch', type: 'flat_endmill',
+      diameter: 0.125, vBitAngle: null, flutes: 2, material: 'carbide', defaultRpm: 18000,
+      defaultFeed: 40, defaultPlungeFeed: 12, defaultStepdown: 0.1, defaultStepover: 0.4, maxCutDepth: 1,
+    }
+    fixture.tools = [flat, { ...flat, id: 'flat-vcarve-finisher', name: 'Flat V-carve finisher',
+      type: 'v_bit', diameter: 0.5, vBitAngle: 60 }]
+    await seedProject(app.page, JSON.stringify(fixture))
+
+    await selectFeatures(app.page, ['f-carve-target'])
+    await ui.operations.headerAddButton(app.page).click()
+    const menu = ui.operations.addMenu(app.page)
+    await expect(menu.getByText(/Select a pocket to bevel all its walls/)).toBeVisible()
+    await menu.getByRole('button', { name: 'Flat-bottom V-carve', exact: true }).click()
+    const rows = ui.operations.rows(app.page)
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(1)).toContainText('V-bit wall finishing')
+    const floor = ui.cam.operationField(app.page, 'Floor depth').locator('input')
+    await floor.fill('0.15')
+    await floor.press('Enter')
+    await expect(app.page.getByRole('img', { name: 'Flat clearance and walls to bevel' })).toBeVisible({ timeout: 20_000 })
+    const wall = app.page.getByRole('checkbox', { name: /Carve Target/ })
+    await expect(wall).toBeChecked()
+    await wall.uncheck()
+    await expect.poll(async () => ((await getProject(app.page)).operations as Project['operations'])[0].flatBottomVCarve)
+      .toMatchObject({ floorDepth: 0.15, excludedWallIds: ['f-carve-target'] })
+    await expect(app.page.locator('summary').filter({ hasText: /^Generated Regions$/ })).toBeVisible()
+    await rows.nth(1).click()
+    await expect(ui.cam.operationField(app.page, 'Max carve depth')).toBeVisible()
+    await rows.first().click()
+    await app.page.getByRole('button', { name: 'Add rest pass', exact: true }).click()
+    await expect(rows).toHaveCount(3)
+    const saved = (await getProject(app.page)).operations as Project['operations']
+    expect(saved.slice(1).map(({ chainLink }) => chainLink?.role)).toEqual(['rest', 'required'])
+    await rows.first().getByRole('button', { name: 'Delete operation' }).click()
+    await expect(rows).toHaveCount(0)
+    await expect(app.page.locator('summary').filter({ hasText: /^Generated Regions$/ })).toHaveCount(0)
+  })
+
   test('feature-row quick operation creates a CAM operation', async ({ app, ui }) => {
     await seedCamQuickOperationProject(app.page)
 

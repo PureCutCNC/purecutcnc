@@ -394,6 +394,17 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.treeRow.ghostAround': 'Auf der Rundum-Fläche. Zum Bearbeiten dorthin wechseln.',
 
   // ── Add operation menu ──
+  'cam.flatBottom.name': 'V-Schnitzen mit flachem Boden',
+  'cam.flatBottom.floorDepth': 'Bodentiefe',
+  'cam.flatBottom.clearance': 'Räumen',
+  'cam.flatBottom.walls': 'Wände zum Anfasen',
+  'cam.flatBottom.preview': 'Räumbereich und anzufasende Wände',
+  'cam.flatBottom.previewLegend': 'Die Schattierung zeigt den Räumbereich. Durchgezogene Linien zeigen anzufasende Wände.',
+  'cam.flatBottom.wall': '{index}. {name}',
+  'cam.flatBottom.outline': 'Kontur',
+  'cam.flatBottom.enclosingPocket': 'Räumtasche',
+  'cam.flatBottom.choosePocket': 'Tasche auswählen',
+  'cam.flatBottom.help': 'Eine Tasche auswählen, um alle Wände anzufasen, oder erhabenen Text auswählen, um nur die Buchstaben anzufasen. Die Vorschau zeigt den Räumbereich und die anzufasenden Wände. Auf einer offenen Fläche reicht der Räumbereich bis zum Rand der ebenen Fläche. Eine Region kann ihn begrenzen.',
   'cam.addMenu.operation': 'Operation',
   'cam.addMenu.roughPass': 'Schruppen',
   'cam.addMenu.finishPass': 'Schlichten',

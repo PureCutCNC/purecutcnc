@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '../../i18n/i18nContext'
 import type { OperationKind } from '../../types/project'
 import { OPERATION_DESCRIPTION_SEGMENT, operationDescriptions } from '../../types/operationDescriptions'
@@ -42,6 +42,7 @@ interface OperationButton {
 
 interface OperationAddMenuProps {
   setupName?: string
+  linkedOperation?: ReactNode
   operationButtons: OperationButton[]
   selectedNewOperationKind: OperationKind | null
   selectedNewOperationHint: string | null
@@ -62,6 +63,7 @@ interface OperationAddMenuProps {
 
 export function OperationAddMenu({
   setupName,
+  linkedOperation,
   operationButtons,
   selectedNewOperationKind,
   selectedNewOperationHint,
@@ -284,6 +286,7 @@ export function OperationAddMenu({
           </div>
         ) : null}
 
+        {linkedOperation}
         {availableButtons.length > 0 ? (
           <div className="cam-operations-list">
             {availableButtons.map((button) => renderOperationItem(button))}

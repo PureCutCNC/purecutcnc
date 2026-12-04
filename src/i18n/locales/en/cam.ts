@@ -397,6 +397,17 @@ export const camEn = {
   'cam.treeRow.ghostAround': 'On the around face. Switch to it to edit.',
 
   // ── Add operation menu ──
+  'cam.flatBottom.name': 'Flat-bottom V-carve',
+  'cam.flatBottom.floorDepth': 'Floor depth',
+  'cam.flatBottom.clearance': 'Clearance',
+  'cam.flatBottom.walls': 'Walls to bevel',
+  'cam.flatBottom.preview': 'Flat clearance and walls to bevel',
+  'cam.flatBottom.previewLegend': 'Shading shows the flat clearance. Solid lines show the walls to bevel.',
+  'cam.flatBottom.wall': '{index}. {name}',
+  'cam.flatBottom.outline': 'Outline',
+  'cam.flatBottom.enclosingPocket': 'Clearance pocket',
+  'cam.flatBottom.choosePocket': 'Choose a pocket',
+  'cam.flatBottom.help': 'Select a pocket to bevel all its walls, or select raised text to bevel only the letters. The preview shows the clearance area and the walls to bevel. On an open surface, clearance goes to the edge of the flat area. Use a region to limit it.',
   'cam.addMenu.operation': 'Operation',
   'cam.addMenu.roughPass': 'Rough',
   'cam.addMenu.finishPass': 'Finish',

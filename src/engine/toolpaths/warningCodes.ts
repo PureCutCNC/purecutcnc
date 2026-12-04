@@ -570,6 +570,14 @@ export type ToolpathWarningCode =
   | 'bookletNoToolpath'
   // store rest-operation creation
   | 'restOperationNotFound'
+  | 'flatBottomTargetUnavailable'
+  | 'flatBottomAmbiguousPocket'
+  | 'flatBottomWallDepthInvalid'
+  | 'flatBottomWallIncomplete'
+  | 'flatBottomNeedsVBit'
+  | 'flatBottomNeedsFlatTool'
+  | 'flatBottomClearanceToolDepth'
+  | 'flatBottomFloorUnreachable'
   | 'restChainInvalidLink'
   | 'restChainInvalidPass'
   | 'restChainSmallerTool'
@@ -667,6 +675,12 @@ const ERROR_CODES: ReadonlySet<ToolpathWarningCode> = new Set<ToolpathWarningCod
   'exportMachineTemplateInvalid',
   'postToolChangesDisabled',
   'postMixedSetups',
+  'flatBottomTargetUnavailable',
+  'flatBottomAmbiguousPocket',
+  'flatBottomWallDepthInvalid',
+  'flatBottomNeedsVBit',
+  'flatBottomNeedsFlatTool',
+  'flatBottomClearanceToolDepth',
   'restChainInvalidLink',
   'restChainInvalidPass',
   'restChainSmallerTool',

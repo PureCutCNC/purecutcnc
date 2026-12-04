@@ -601,20 +601,39 @@ export function decodeProjectFormat(
   const savedOperations = input.operations
   const owners = new Map(savedOperations.map((operation) => [operation.id, operation]))
   const operations = savedOperations.map((operation) => {
-    const { linkedPassToolRef, ...rest } = operation as typeof operation & { linkedPassToolRef?: unknown }
+    const { linkedPassToolRef, flatBottomVCarveEnabled, ...rest } = operation as typeof operation & {
+      linkedPassToolRef?: unknown
+      flatBottomVCarveEnabled?: unknown
+    }
     if ('chainLink' in operation && (!isRecord(operation.chainLink)
       || typeof operation.chainLink.rootId !== 'string'
       || (operation.chainLink.role !== 'rest' && operation.chainLink.role !== 'required'))) {
       throw new Error('Invalid operation chain link.')
     }
+    if ('flatBottomVCarve' in operation && (!isRecord(operation.flatBottomVCarve)
+      || typeof operation.flatBottomVCarve.floorDepth !== 'number'
+      || !Number.isFinite(operation.flatBottomVCarve.floorDepth)
+      || operation.flatBottomVCarve.floorDepth <= 0
+      || ('enclosingPocketId' in operation.flatBottomVCarve && typeof operation.flatBottomVCarve.enclosingPocketId !== 'string')
+      || ('excludedWallIds' in operation.flatBottomVCarve && (!Array.isArray(operation.flatBottomVCarve.excludedWallIds)
+        || operation.flatBottomVCarve.excludedWallIds.some((id) => typeof id !== 'string'))))) {
+      throw new Error('Invalid Flat-bottom V-carve settings.')
+    }
+    if (operation.flatBottomVCarve && (linkedPassToolRef !== undefined || flatBottomVCarveEnabled !== undefined)) {
+      if ((linkedPassToolRef !== null && typeof linkedPassToolRef !== 'string') || typeof flatBottomVCarveEnabled !== 'boolean') {
+        throw new Error('Invalid saved Flat-bottom V-carve clearance pass.')
+      }
+      return { ...rest, toolRef: linkedPassToolRef, enabled: flatBottomVCarveEnabled }
+    }
     if (!operation.chainLink || linkedPassToolRef === undefined) return rest
+    const owner = owners.get(operation.chainLink.rootId) as (typeof operation & { flatBottomVCarveEnabled?: unknown }) | undefined
     if (linkedPassToolRef !== null && typeof linkedPassToolRef !== 'string') {
       throw new Error('Invalid tool reference in an operation chain.')
     }
     return {
       ...rest,
       toolRef: linkedPassToolRef,
-      enabled: owners.get(operation.chainLink.rootId)?.enabled === true,
+      enabled: (owner?.flatBottomVCarveEnabled ?? owner?.enabled) === true,
     }
   })
   const project = normalizeProject({ ...input, operations, nests: undefined }, migrationInfo)

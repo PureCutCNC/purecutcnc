@@ -531,6 +531,7 @@ export interface ProjectStore {
     target: OperationTarget,
     libraryTools?: ToolLibraryEntry[],
   ) => string | null
+  addFlatBottomVCarve: (target: OperationTarget, libraryTools?: ToolLibraryEntry[]) => string | null
   updateOperation: (id: string, patch: Partial<Operation>) => void
   createRestOperation: (operationId: string) => { operationId: string | null; regionIds: string[]; warnings: ToolpathWarning[] }
   applyCamPlan: (plan: CamPlanDraft) => ApplyCamPlanResult
