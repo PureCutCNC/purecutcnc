@@ -2681,7 +2681,7 @@ export function CAMPanel({
                     aria-label={camT('cam.tools.addTool')}
                     onClick={handleAddTool}
                   >
-                    <Icon id="plus" size={18} />
+                    <Icon id="tool-add" size={18} />
                   </button>
                   <button
                     className="cam-header-action"
@@ -2691,7 +2691,7 @@ export function CAMPanel({
                     onClick={handleOpenLibraryDialog}
                     ref={importLibraryButtonRef}
                   >
-                    <Icon id="import" size={18} />
+                    <Icon id="tool-library-import" size={18} />
                   </button>
                   <button
                     className="cam-header-action"
@@ -2701,7 +2701,7 @@ export function CAMPanel({
                     onClick={handleExportToolLibrary}
                     disabled={exportingToolLibrary || project.tools.length === 0}
                   >
-                    <Icon id="export" size={18} />
+                    <Icon id="tool-library-export" size={18} />
                   </button>
                   {toolLibraryExportError?.documentKey === documentKey && (
                     <span className="tl-file-error" role="alert">

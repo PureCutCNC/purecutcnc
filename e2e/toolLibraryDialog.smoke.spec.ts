@@ -503,9 +503,9 @@ test.describe('Tool library import dialog — tablet', () => {
     await app.page.getByRole('button', { name: 'Open operations panel' }).click()
     await app.page.getByRole('tab', { name: 'Tools' }).click()
     const toolActions = [
-      ['Add tool', 'plus'],
-      ['Import from library…', 'import'],
-      ['Export project tools…', 'export'],
+      ['Add tool', 'tool-add'],
+      ['Import from library…', 'tool-library-import'],
+      ['Export project tools…', 'tool-library-export'],
     ]
     const actionRows: number[] = []
     for (const [name, icon] of toolActions) {
