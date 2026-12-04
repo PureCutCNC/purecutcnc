@@ -2392,6 +2392,7 @@ export function CAMPanel({
                           className={[
                             'tree-row',
                             'tree-row--feature',
+                            hasPasses ? 'cam-operation-row--chain-root' : '',
                             ghost ? 'tree-row--ghost' : '',
                             !ghost && operation.id === selectedOperationId ? 'tree-row--selected' : '',
                             !ghost && dragOperationId === operation.id ? 'tree-row--dragging' : '',
@@ -2424,14 +2425,16 @@ export function CAMPanel({
                           onDragOver={ghost || child ? undefined : (event) => handleOperationDragOver(event, operation.id)}
                           onDrop={ghost || child ? undefined : handleOperationDrop}
                         >
-                          <span
-                            className={
-                              generatingOperationIds?.has(operation.id)
-                                ? `tree-branch ${generationPaused ? 'tree-branch--paused' : 'tree-branch--generating'}`
-                                : 'tree-branch'
-                            }
-                            aria-hidden="true"
-                          />
+                          {hasPasses ? null : (
+                            <span
+                              className={
+                                generatingOperationIds?.has(operation.id)
+                                  ? `tree-branch ${generationPaused ? 'tree-branch--paused' : 'tree-branch--generating'}`
+                                  : 'tree-branch'
+                              }
+                              aria-hidden="true"
+                            />
+                          )}
                           {!ghost && !child && tabletShell && project.operations.length > 1 ? (
                             <button
                               className="tree-action-btn tree-drag-grip"

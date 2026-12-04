@@ -672,7 +672,19 @@
 
 .cam-operation-tree .cam-operation-label { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .cam-operation-tree .cam-operation-name { width: 100%; }
-.cam-operation-tree .cam-chain-toggle { flex-shrink: 0; }
+.cam-operation-tree .cam-operation-row--chain-root:not(:has(> .tree-drag-grip)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.cam-operation-tree .cam-chain-toggle {
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+:is([data-shell-mode="tablet"], [data-shell-mode="tablet-compact"]) .cam-operation-tree .cam-chain-toggle {
+  min-width: var(--touch-target, 44px);
+  min-height: var(--touch-target, 44px);
+}
 
 /* An operation of a setup the workspace is not on (issue #1102): listed like a
    feature-tree ghost — dimmed by `.tree-row--ghost` above — and, since the face

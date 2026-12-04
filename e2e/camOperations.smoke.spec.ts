@@ -366,7 +366,10 @@ test.describe('CAM operation browser smoke', () => {
     const edgeMenu = await openRowContextMenu(app.page, rowByName(app.page, 'Machinable Add'))
     await ui.contextMenu.item(edgeMenu, 'Create operation').hover()
     await clickMenuItem(ui.contextMenu.submenu(app.page), 'Create outside route')
-    const parent = ui.operations.rowByName(app.page, 'Edge route outside Rough')
+    const parent = ui.operations.rows(app.page).filter({
+      has: app.page.getByText('Edge route outside Rough', { exact: true }),
+    })
+    const name = parent.getByText('Edge route outside Rough', { exact: true })
     const add = app.page.getByRole('button', { name: 'Add rest pass', exact: true })
     await chooseTool(/Rest test rough/)
     await add.click()
@@ -385,8 +388,9 @@ test.describe('CAM operation browser smoke', () => {
     const before = (await getProject(app.page)).operations as Project['operations']
     expect(before.slice(1).map((operation) => operation.chainLink?.rootId)).toEqual([before[0].id, before[0].id])
     const toggle = parent.getByRole('button', { name: 'Show or hide linked passes' })
+    await expect(parent.locator('.tree-branch')).toHaveCount(0)
+    await expect(toggle).toHaveCSS('border-radius', '50%')
     await ui.panelHandles.rightPanel(app.page).evaluate((panel) => { panel.style.width = '340px' })
-    const name = parent.getByText('Edge route outside Rough', { exact: true })
     const eye = parent.getByRole('button', { name: 'Hide toolpath for Edge route outside Rough', exact: true })
     const [toggleBox, nameBox, eyeBox] = await Promise.all([toggle.boundingBox(), name.boundingBox(), eye.boundingBox()])
     if (!toggleBox || !nameBox || !eyeBox) throw new Error('Expected visible controls in the linked parent row')
@@ -395,10 +399,13 @@ test.describe('CAM operation browser smoke', () => {
     expect(Math.abs(centerY(eyeBox) - centerY(nameBox))).toBeLessThanOrEqual(1)
     expect(toggleBox.x + toggleBox.width).toBeLessThanOrEqual(nameBox.x)
     expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(eyeBox.x)
-    await toggle.click()
+    await toggle.press('Space')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(ui.operations.rows(app.page)).toHaveCount(1)
     await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await expect(ui.operations.rows(app.page)).toHaveCount(3)
+    await expect(ui.operations.rows(app.page).nth(1).locator('.tree-branch')).toBeVisible()
     await ui.operations.rows(app.page).nth(1).getByRole('button', { name: 'Remove rest pass' }).click()
     await expect(ui.operations.rows(app.page)).toHaveCount(2)
     const after = (await getProject(app.page)).operations as Project['operations']
@@ -1235,6 +1242,36 @@ test.describe('CAM operation browser smoke', () => {
   })
 })
 
+
+test.describe('linked Rest touch layout', () => {
+  test.use({ hasTouch: true, viewport: { width: 1180, height: 820 } })
+
+  test('the circular Rest disclosure stays beside the tablet drag grip', async ({ app, ui }) => {
+    const page = app.page
+    await seedCamQuickOperationProjectWithSmallCarveTarget(page)
+    await selectFeatures(page, ['f-carve-target'])
+    await ui.operations.openPanelButton(page).tap()
+    await ui.operations.headerAddButton(page).tap()
+    const pocket = ui.operations.addMenu(page).locator('.cam-operation-item')
+      .filter({ has: page.getByRole('button', { name: 'Pocket', exact: true }) })
+    await pocket.getByRole('button', { name: 'Rough', exact: true }).tap()
+    await page.getByRole('button', { name: 'Add rest pass', exact: true }).tap()
+
+    const name = page.getByText('Pocket Rough', { exact: true })
+    const parent = ui.operations.rows(page).filter({ has: name })
+    const toggle = parent.getByRole('button', { name: 'Show or hide linked passes' })
+    await expect(parent.locator('.tree-branch')).toHaveCount(0)
+    await expect(toggle).toHaveCSS('border-radius', '50%')
+    await expect(toggle).toHaveCSS('min-width', '44px')
+    await expect(toggle).toHaveCSS('min-height', '44px')
+    await expect(parent.locator('.tree-drag-grip')).toBeVisible()
+    await toggle.tap()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(ui.operations.rows(page)).toHaveCount(1)
+    await toggle.tap()
+    await expect(ui.operations.rows(page)).toHaveCount(2)
+  })
+})
 
 /** Load-project fitting uses the same viewport transform; no approximate screen coordinates. */
 async function plasmaCanvasPoint(page: Page, point: { x: number; y: number }) {
