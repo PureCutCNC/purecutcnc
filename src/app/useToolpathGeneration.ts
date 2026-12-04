@@ -117,12 +117,15 @@ export function buildDisplayToolpathMap(
 ): Map<string, ToolpathResult> {
   const next = new Map<string, ToolpathResult>()
   for (const id of neededOperationIds) {
-    if (!context.project.operations.some((operation) => operation.id === id)) continue
+    const operation = context.project.operations.find((candidate) => candidate.id === id)
+    if (!operation) continue
     const current = service.peekCurrent(context, id)
     if (current) {
       next.set(id, current)
       continue
     }
+    // The old path and generated Regions belong to a different upstream cut.
+    if (operation.chainLink) continue
     const stale = service.peekDisplayOnly(id)
     if (stale) next.set(id, stale)
   }

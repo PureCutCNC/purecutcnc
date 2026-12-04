@@ -3,6 +3,7 @@
 Pure-logic CAM core. No React, no DOM. Everything here is testable in isolation. New features here **must** have unit tests.
 
 ## Top-level files
+- operations/operationChains.ts — linked CAM pass membership, order validation, and selected-run prerequisites.
 - `clipperOpenPaths.ts` — typed seam for clipper-lib's open-path API (`addOpenSubject`, `openPathsFromPolyTree`); confines the casts the local clipper-lib typings force
 - `clipperOpenPaths.test.ts` — tests for the above
 - `clipperScale.ts` — the one Clipper integer scale (10,000 counts per unit). Lives outside `toolpaths/geometry.ts` so a Clipper-only analysis can use the internal scale without dragging `utils/units` → `cannedShapes` → Three.js into its worker; geometry re-exports it, so existing imports are unchanged

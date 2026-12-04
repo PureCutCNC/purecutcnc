@@ -46,7 +46,7 @@ declare module 'clipper-lib' {
   }
 
   interface ClipperOffsetStatic {
-    new (): ClipperOffsetLike
+    new (miterLimit?: number, arcTolerance?: number): ClipperOffsetLike
   }
 
   interface PolyTreeStatic {
@@ -90,6 +90,7 @@ declare module 'clipper-lib' {
     EndType: {
       etClosedPolygon: number
       etOpenSquare: number
+      etOpenRound: number
     }
   }
 

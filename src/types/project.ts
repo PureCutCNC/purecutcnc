@@ -825,8 +825,15 @@ export type OperationTarget =
   | { source: 'features'; featureIds: string[] }
   | { source: 'stock' }
 
+export interface OperationChainLink {
+  rootId: string
+  role: 'rest' | 'required'
+}
+
 export interface Operation {
   id: string
+  /** Present on a pass owned by an earlier operation in the ordered operation list. */
+  chainLink?: OperationChainLink
   name: string
   description?: string
   /**

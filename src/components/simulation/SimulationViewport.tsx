@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { ToolpathWarning } from '../../engine/toolpaths/warningCodes'
+import { toolpathWarningText } from '../../i18n/warningText'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { buildClampMesh, buildOriginTriad } from '../../engine/csg'
@@ -141,6 +143,7 @@ interface SimulationViewportProps {
   setup?: SimulationSetupView
   /** True while a new simulation result is being computed (e.g. detail slider change). */
   isComputing?: boolean
+  chainWarning?: ToolpathWarning | null
   /** True while the simulation tab is the active centre tab. When false the
    *  render loop skips drawing so switching to another tab isn't held up
    *  waiting for the next heavy GPU frame. */
@@ -329,6 +332,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   playbackInput,
   setup,
   isComputing = false,
+  chainWarning,
   isActive = true,
   projectKey,
   verify,
@@ -1489,6 +1493,9 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       )}
       <div className="viewport-presets" ref={presetsRef}>
         <div className="viewport-presets__group viewport-presets__group--status">
+          {chainWarning && !verifyActive ? (
+            <div className="cam-field-message" role="alert">{toolpathWarningText(chainWarning)}</div>
+          ) : null}
           <div className="simulation-mode-toggle" role="tablist" aria-label={t('viewport.sim.modeLabel')}>
             <button
               className={`simulation-mode-toggle__btn ${mode === 'selected' && !verifyActive ? 'simulation-mode-toggle__btn--active' : ''}`}

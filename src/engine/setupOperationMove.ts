@@ -72,6 +72,9 @@ export function planOperationMove(project: Project, operationId: string, toSetup
   if (!operation) {
     return { ...base, kept: [], removed: [], target: { source: 'stock' }, blocked: 'unknownOperation' }
   }
+  if (operation.chainLink) {
+    return { ...base, kept: [], removed: [], target: operation.target, blocked: 'noValidTargets' }
+  }
   if (!toSetup) {
     return { ...base, kept: [], removed: [], target: operation.target, blocked: 'unknownSetup' }
   }
@@ -107,7 +110,7 @@ export function applyOperationMove(project: Project, plan: OperationMovePlan): P
   return {
     ...project,
     operations: project.operations.map((operation) => (
-      operation.id === plan.operationId
+      operation.id === plan.operationId || operation.chainLink?.rootId === plan.operationId
         ? { ...operation, setupId: plan.toSetupId, target: plan.target }
         : operation
     )),

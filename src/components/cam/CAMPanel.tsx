@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { operationChain } from '../../engine/operations/operationChains'
+import { GeneratedRestRegions } from './GeneratedRestRegions'
 import { verticalOvercutFieldNotice } from './verticalOvercutNotice'
 import { isRotaryOperationKind } from '../../types/project'
 import { usePlasmaStartPointPick } from './plasmaStartPointPick'
@@ -85,7 +87,7 @@ import { Icon } from '../Icon'
 import { GenerationSettingsMenu, type GenerationSettingsMenuProps } from './GenerationSettingsMenu'
 import { isTabletMode, useShellMode } from '../layout/useShellMode'
 import { PanelSplit } from './PanelSplit'
-import { camT, camTPlural } from './camI18n'
+import { camT } from './camI18n'
 import { exportDialectLabels } from '../export/exportDialectLabels'
 import { getActiveMachineDefinition } from '../../engine/gcode/definitions'
 import {
@@ -113,6 +115,7 @@ interface CAMPanelProps {
   /** The document session the panel is looking at, so a booklet cannot span two. */
   documentKey: number
   toolpathWarnings?: ToolpathWarning[] | null
+  generatedRestRegions?: ToolpathResult['generatedRestRegions']
   generatingOperationIds?: Set<string>
   /** Operations whose toolpath has a warning or error; their rows take the warning colour. */
   warningOperationIds?: Set<string>
@@ -410,6 +413,7 @@ export function CAMPanel({
   requestToolpath,
   documentKey,
   toolpathWarnings,
+  generatedRestRegions,
   generatingOperationIds,
   warningOperationIds,
   generationPaused = false,
@@ -454,6 +458,7 @@ export function CAMPanel({
   const camPlanButtonRef = useRef<HTMLButtonElement>(null)
   const shellMode = useShellMode()
   const tabletShell = isTabletMode(shellMode)
+  const [collapsedChains, setCollapsedChains] = useState<ReadonlySet<string>>(new Set())
   const [dragOperationId, setDragOperationId] = useState<string | null>(null)
   const addOperationMenuRef = useRef<HTMLDivElement>(null)
   const dragOverOperationId = useRef<string | null>(null)
@@ -498,6 +503,7 @@ export function CAMPanel({
   const editingSetup = setupSections.sections.find((section) => section.setup.id === editingSetupId)?.setup
   const closeSetupProperties = useCallback(() => setEditingSetupId(null), [])
 
+  const rootIdsWithPasses = new Set(project.operations.flatMap((operation) => operation.chainLink ? [operation.chainLink.rootId] : []))
   const selectedToolId =
     selectedToolIdState && project.tools.some((tool) => tool.id === selectedToolIdState)
       ? selectedToolIdState
@@ -766,9 +772,12 @@ export function CAMPanel({
   function handleDeleteOperation(operationId: string) {
     // The next selection is a neighbour on the face in view (issue #1102):
     // an operation from the other face is never selected from here.
-    const onFace = project.operations.filter((operation) => operation.id === operationId || operationOnActiveSetup(project, operation))
+    const current = project.operations.find((operation) => operation.id === operationId)
+    const onFace = project.operations.filter((operation) => (
+      operationOnActiveSetup(project, operation) && !operation.chainLink
+    ))
     const currentIndex = onFace.findIndex((operation) => operation.id === operationId)
-    const fallback = onFace[currentIndex - 1]?.id ?? onFace[currentIndex + 1]?.id ?? null
+    const fallback = current?.chainLink?.rootId ?? onFace[currentIndex - 1]?.id ?? onFace[currentIndex + 1]?.id ?? null
     deleteOperation(operationId)
     onSelectedOperationIdChange(fallback)
   }
@@ -780,10 +789,16 @@ export function CAMPanel({
 
     const result = createRestOperation(selectedOperation.id)
     const text = result.operationId
-      ? camTPlural(result.regionIds.length, 'cam.restOp.created.one', 'cam.restOp.created.other')
+      ? camT('cam.restOp.added')
       : (result.warnings[0] ? toolpathWarningText(result.warnings[0]) : camT('cam.restOp.empty'))
     setOperationActionMessage({ operationId: result.operationId ?? selectedOperation.id, text })
     if (result.operationId) {
+      const rootId = selectedOperation.chainLink?.rootId ?? selectedOperation.id
+      setCollapsedChains((previous) => {
+        const next = new Set(previous)
+        next.delete(rootId)
+        return next
+      })
       onSelectedOperationIdChange(result.operationId)
     }
   }
@@ -832,7 +847,7 @@ export function CAMPanel({
       return
     }
 
-    const ids = project.operations.map((operation) => operation.id)
+    const ids = project.operations.filter((operation) => !operation.chainLink).map((operation) => operation.id)
     const fromIndex = ids.indexOf(dragOperationId)
     const toIndex = ids.indexOf(dragOverOperationId.current)
     if (fromIndex === -1 || toIndex === -1) {
@@ -851,7 +866,7 @@ export function CAMPanel({
   }
 
   function handleMoveOperation(operationId: string, direction: -1 | 1) {
-    const ids = project.operations.map((op) => op.id)
+    const ids = project.operations.filter((operation) => !operation.chainLink).map((operation) => operation.id)
     const index = ids.indexOf(operationId)
     const swapIndex = index + direction
     if (index === -1 || swapIndex < 0 || swapIndex >= ids.length) return
@@ -861,7 +876,7 @@ export function CAMPanel({
   }
 
   function handleApplySelectionToOperation() {
-    if (!selectedOperation) {
+    if (!selectedOperation || selectedOperation.chainLink) {
       return
     }
 
@@ -960,6 +975,7 @@ export function CAMPanel({
       return <div className="panel-empty">{camT('cam.panel.emptyOperation')}</div>
     }
     const operation = selectedOperation
+    const root = operation.chainLink ? project.operations.find((candidate) => candidate.id === operation.chainLink?.rootId) : null
     // The operation's own setup, not the workspace's face: a reference picture
     // describes where this operation cuts.
     const operationFace = setupFace(setupForOperation(project, operation) ?? currentSetup)
@@ -1078,7 +1094,12 @@ export function CAMPanel({
           <OperationParameterReference kind="maxDepth" />
         </label>
       ),
-      target: () => (
+      target: () => operation.chainLink ? (
+        <div className="properties-field">
+          <span>{camT('cam.operation.targetSource')}</span>
+          <span className="properties-value">{root?.name}</span>
+        </div>
+      ) : (
         <>
           {/* Two siblings in one fragment need distinct keys, or React reports
               a duplicated child for every selected operation. */}
@@ -1092,7 +1113,7 @@ export function CAMPanel({
           ) : null}
         </>
       ),
-      targetSource: () => (
+      targetSource: () => operation.chainLink ? null : (
         <>
           {/* #1096: the same target control every other operation has. For a
               rotary operation the selected model narrows the target and a
@@ -1199,6 +1220,7 @@ export function CAMPanel({
           <input
             type="checkbox"
             checked={operation.enabled}
+            disabled={Boolean(operation.chainLink)}
             onChange={(event) => updateOperation(operation.id, { enabled: event.target.checked })}
           />
           <span>{camT('cam.operation.enabled')}</span>
@@ -2006,6 +2028,9 @@ export function CAMPanel({
             ) : null}
           </div>
         ) : null}
+        {operation.chainLink && generatedRestRegions ? (
+          <GeneratedRestRegions key={operation.id} regions={generatedRestRegions} units={project.meta.units} />
+        ) : null}
         {rotaryHint ? <div className="cam-field-note">{rotaryHint}</div> : null}
         {/* Kept work that can no longer be cut (issue #1112 K): the operation
             stays listed and editable, and says in the user's terms why the
@@ -2015,6 +2040,7 @@ export function CAMPanel({
         <div className="properties-group">
           {OPERATION_FIELD_GROUPS.map((group) => {
             const fields = operationFieldsForGroup(group.id, operation, selectedOperationTool)
+              .filter((field) => !operation.chainLink || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
             // A group with nothing to show for this operation kind is not an
             // empty box — it does not render at all.
             if (fields.length === 0) return null
@@ -2349,7 +2375,11 @@ export function CAMPanel({
                         // `useOperationSelection`, issue #1112 F3), which is what
                         // keeps the header face control the one setup choice.
                         // It is never reordered or edited from here.
+                        const rootId = operation.chainLink?.rootId
+                        if (rootId && collapsedChains.has(rootId)) return null
                         const ghost = !operationOnActiveSetup(project, operation)
+                        const child = Boolean(rootId)
+                        const hasPasses = rootIdsWithPasses.has(operation.id)
                         const uncutWarning = uncutWarnings.get(operation.id)
                         const ghostTitle = ghost
                           ? camT(section.face === 'bottom'
@@ -2369,6 +2399,8 @@ export function CAMPanel({
                             uncutWarning ? 'cam-operation-row--uncut' : '',
                           ].join(' ')}
                           data-ghost={ghost ? 'true' : undefined}
+                          data-chain-pass={child || undefined}
+                          style={child ? { paddingInlineStart: '1.6rem' } : undefined}
                           title={ghostTitle}
                           onClick={() => handleSelectOperation(operation.id)}
                           onKeyDown={(event) => {
@@ -2386,11 +2418,11 @@ export function CAMPanel({
                           }}
                           role="button"
                           tabIndex={0}
-                          draggable={ghost ? undefined : true}
-                          onDragStart={ghost ? undefined : (event) => handleOperationDragStart(event, operation.id)}
-                          onDragEnd={ghost ? undefined : () => setDragOperationId(null)}
-                          onDragOver={ghost ? undefined : (event) => handleOperationDragOver(event, operation.id)}
-                          onDrop={ghost ? undefined : handleOperationDrop}
+                          draggable={ghost || child ? undefined : true}
+                          onDragStart={ghost || child ? undefined : (event) => handleOperationDragStart(event, operation.id)}
+                          onDragEnd={ghost || child ? undefined : () => setDragOperationId(null)}
+                          onDragOver={ghost || child ? undefined : (event) => handleOperationDragOver(event, operation.id)}
+                          onDrop={ghost || child ? undefined : handleOperationDrop}
                         >
                           <span
                             className={
@@ -2400,7 +2432,7 @@ export function CAMPanel({
                             }
                             aria-hidden="true"
                           />
-                          {!ghost && tabletShell && project.operations.length > 1 ? (
+                          {!ghost && !child && tabletShell && project.operations.length > 1 ? (
                             <button
                               className="tree-action-btn tree-drag-grip"
                               type="button"
@@ -2447,6 +2479,25 @@ export function CAMPanel({
                               </svg>
                             </button>
                           ) : null}
+                          {hasPasses ? (
+                            <button
+                              type="button"
+                              className="tree-action-btn"
+                              aria-label={camT('cam.restOp.togglePasses')}
+                              aria-expanded={!collapsedChains.has(operation.id)}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                setCollapsedChains((previous) => {
+                                  const next = new Set(previous)
+                                  if (next.has(operation.id)) next.delete(operation.id)
+                                  else next.add(operation.id)
+                                  return next
+                                })
+                              }}
+                            >
+                              <span aria-hidden="true">{collapsedChains.has(operation.id) ? '▸' : '▾'}</span>
+                            </button>
+                          ) : null}
                           <span className="tree-label cam-operation-label">
                             <span className="cam-operation-name">{operation.name}</span>
                             {crossFaceTargets(project, operation).length > 0 ? <span className="face-chip face-chip--thru">{camT('cam.setup.crossFace')}</span> : null}
@@ -2481,7 +2532,7 @@ export function CAMPanel({
                             {!operation.enabled ? <span className="cam-operation-badge">{camT('cam.treeRow.off')}</span> : null}
                             {!operationCutOnMachine(machine, operation.kind) ? <span className="cam-operation-badge">{camT('cam.treeRow.notForProjectType')}</span> : null}
                             {ghost ? null : <>
-                            <button
+                            {child ? null : <button
                               className="tree-action-btn"
                               type="button"
                               title={camT('cam.treeRow.duplicateOperation')}
@@ -2492,19 +2543,19 @@ export function CAMPanel({
                               }}
                             >
                               <Icon id="copy" size={14} />
-                            </button>
-                            <button
+                            </button>}
+                            {operation.chainLink?.role === 'required' ? null : <button
                               className="tree-action-btn tree-action-btn--delete"
                               type="button"
-                              title={camT('cam.treeRow.deleteOperation')}
-                              aria-label={camT('cam.treeRow.deleteOperation')}
+                              title={camT(child ? 'cam.restOp.removePass' : 'cam.treeRow.deleteOperation')}
+                              aria-label={camT(child ? 'cam.restOp.removePass' : 'cam.treeRow.deleteOperation')}
                               onClick={(event) => {
                                 event.stopPropagation()
                                 handleDeleteOperation(operation.id)
                               }}
                             >
                               <Icon id="trash" />
-                            </button>
+                            </button>}
                             </>}
                           </span>
                         </div>
@@ -2533,7 +2584,16 @@ export function CAMPanel({
                     disabled={!selectedOperation}
                     onClick={() => {
                       if (selectedOperation) {
-                        onExportOperation(selectedOperation.id)
+                        const rootId = selectedOperation.chainLink?.rootId ?? selectedOperation.id
+                        const chain = operationChain(project.operations, rootId)
+                        if (chain.length > 1) {
+                          const lastIndex = selectedOperation.chainLink
+                            ? chain.findIndex((operation) => operation.id === selectedOperation.id)
+                            : chain.length - 1
+                          onExport(chain.slice(0, lastIndex + 1).map((operation) => operation.id))
+                        } else {
+                          onExportOperation(selectedOperation.id)
+                        }
                       }
                     }}
                   >

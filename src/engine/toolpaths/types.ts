@@ -71,7 +71,14 @@ export interface DrillCycle {
   dwellTime?: number
 }
 
+/** Generated in the operation's top-down setup coordinates for CAM inspection. */
+export interface GeneratedRestRegion {
+  z: number
+  loops: Point[][]
+}
+
 export interface ToolpathResult {
+  generatedRestRegions?: GeneratedRestRegion[]
   operationId: string
   moves: ToolpathMove[]
   warnings: ToolpathWarning[]

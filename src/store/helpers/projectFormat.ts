@@ -598,7 +598,26 @@ export function decodeProjectFormat(
     rescueMachineDefinitions: rescue,
   }
   // Nest records are session state, never read from a file (#889).
-  const project = normalizeProject({ ...input, nests: undefined }, migrationInfo)
+  const savedOperations = input.operations
+  const owners = new Map(savedOperations.map((operation) => [operation.id, operation]))
+  const operations = savedOperations.map((operation) => {
+    const { linkedPassToolRef, ...rest } = operation as typeof operation & { linkedPassToolRef?: unknown }
+    if ('chainLink' in operation && (!isRecord(operation.chainLink)
+      || typeof operation.chainLink.rootId !== 'string'
+      || (operation.chainLink.role !== 'rest' && operation.chainLink.role !== 'required'))) {
+      throw new Error('Invalid operation chain link.')
+    }
+    if (!operation.chainLink || linkedPassToolRef === undefined) return rest
+    if (linkedPassToolRef !== null && typeof linkedPassToolRef !== 'string') {
+      throw new Error('Invalid tool reference in an operation chain.')
+    }
+    return {
+      ...rest,
+      toolRef: linkedPassToolRef,
+      enabled: owners.get(operation.chainLink.rootId)?.enabled === true,
+    }
+  })
+  const project = normalizeProject({ ...input, operations, nests: undefined }, migrationInfo)
   const machines = migrationInfo.machineNormalization
     ?? normalizeMachineDefinitions(input as unknown as Project)
   return {

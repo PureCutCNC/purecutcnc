@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { missingOperationChainPass, operationChainPrefix } from '../engine/operations/operationChains'
+import type { ToolpathWarning } from '../engine/toolpaths/warningCodes'
 import { findOperationTool } from '../toolPolicy'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SimulationPlaybackInput, SimulationSetupView } from '../components/simulation/SimulationViewport'
@@ -109,6 +111,7 @@ export function useSimulationModel({
   requestToolpath,
 }: UseSimulationModelArgs): {
   simulationResult: SimulationResult | null
+  simulationChainWarning: ToolpathWarning | null
   simulationOperationCount: number
   simulationPlaybackInput: SimulationPlaybackInput | null
   /** True while the paths simulation needs are still being produced. */
@@ -182,8 +185,24 @@ export function useSimulationModel({
     () => visibleReplayOperations(project, setupScopedOperations),
     [project, setupScopedOperations],
   )
+  const chainWarning = useMemo<ToolpathWarning | null>(() => {
+    if (centerTab !== 'simulation') return null
+    const requested = simulationMode === 'visible' ? visibleOperations : selectedInSetup ? [selectedInSetup] : []
+    const visible = new Set(visibleOperations.map((operation) => operation.id))
+    for (const operation of requested) {
+      if (!operation.chainLink) continue
+      if (operationChainPrefix(project.operations, operation) === null) return { code: 'restChainInvalidLink' }
+      const missing = missingOperationChainPass(project.operations, visible, operation)
+      if (missing) return {
+        code: 'restChainMissingPrerequisite',
+        params: { operation: operation.name, prerequisite: missing.name },
+      }
+    }
+    return null
+  }, [centerTab, project, selectedInSetup, simulationMode, visibleOperations])
+
   const requiredOperationIds = useMemo(() => {
-    if (centerTab !== 'simulation') return []
+    if (centerTab !== 'simulation' || chainWarning) return []
     // Only the simulated setup's operations: each setup starts from fresh
     // stock, so another setup's cuts are never part of its starting state.
     if (simulationMode === 'visible') {
@@ -195,7 +214,7 @@ export function useSimulationModel({
     // The prior replay drops exactly what the visible replay drops
     // (`buildPriorReplayItems` filters the same way), so both use one predicate.
     return visibleReplayOperations(project, prior).map((operation) => operation.id)
-  }, [centerTab, project, selectedInSetup, setupScopedOperations, simulationMode, visibleOperations])
+  }, [centerTab, chainWarning, project, selectedInSetup, setupScopedOperations, simulationMode, visibleOperations])
 
   const requiredKey = requiredOperationIds.join(',')
 
@@ -253,7 +272,7 @@ export function useSimulationModel({
   }, [paths, selectedCanonicalToolpath, selectedInSetup])
 
   const setupInput = useMemo<SimulationSetupInput | null>(() => {
-    if (centerTab !== 'simulation') return null
+    if (centerTab !== 'simulation' || chainWarning) return null
     try {
       return buildSimulationSetupInput(project, simulationSetup, canonicalPaths)
     } catch (error) {
@@ -263,7 +282,7 @@ export function useSimulationModel({
       if (isSquareStock(project.stock)) throw error
       return null
     }
-  }, [centerTab, canonicalPaths, project, simulationSetup])
+  }, [centerTab, canonicalPaths, chainWarning, project, simulationSetup])
 
   /**
    * The finished replays this panel may show again (issue #1112 rt2-h). Opening
@@ -313,7 +332,7 @@ export function useSimulationModel({
   // heavy selected operation never runs inside a render; the panel shows its
   // loading overlay until the build for *these* inputs lands.
   const simulationBuildInput = useMemo<SimulationResultInput | null>(() => {
-    if (centerTab !== 'simulation' || paths === null) {
+    if (centerTab !== 'simulation' || chainWarning || paths === null) {
       return null
     }
     return {
@@ -324,7 +343,7 @@ export function useSimulationModel({
       selectedInSetup,
       paths,
     }
-  }, [centerTab, paths, project, selectedInSetup, setupInput, simulationDetailCells, simulationMode])
+  }, [centerTab, chainWarning, paths, project, selectedInSetup, setupInput, simulationDetailCells, simulationMode])
 
   const [simulationBuild, setSimulationBuild] = useState<SimulationBuild | null>(null)
   /**
@@ -375,7 +394,7 @@ export function useSimulationModel({
 
   // A path acquisition and a build that has not produced this input's result
   // are both waits; the panel shows one spinner for either.
-  const simulationInputPending = centerTab === 'simulation' && simulationResult === null
+  const simulationInputPending = centerTab === 'simulation' && !chainWarning && simulationResult === null
 
   const simulationOperationCount = useMemo(() => {
     if (simulationMode === 'selected') {
@@ -519,7 +538,8 @@ export function useSimulationModel({
   )
 
   return {
-    simulationResult,
+    simulationResult: chainWarning ? null : simulationResult,
+    simulationChainWarning: chainWarning,
     simulationOperationCount,
     simulationPlaybackInput,
     simulationInputPending,

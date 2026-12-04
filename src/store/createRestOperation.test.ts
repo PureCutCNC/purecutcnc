@@ -31,7 +31,9 @@ import {
   type SketchFeature,
 } from '../types/project'
 import { projectWithFeatures } from '../test/projectFixtures'
-import { resolveFeatureInstance } from './helpers/resolveFeatures'
+import { decodeProjectFormat } from './helpers/projectFormat'
+import { mergeCamjFolders } from '../import/camj'
+import { operationChainPrefix } from '../engine/operations/operationChains'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -152,59 +154,71 @@ function makeProject(): { project: Project; operation: Operation; machiningId: s
   return { project, operation, machiningId, regionIds }
 }
 
-function testEdgeRestCreatesGeneratedRegionFilters(): void {
-  console.log('Testing edge rest operation creates generated region filters...')
-  const { project, operation, machiningId, regionIds } = makeProject()
+function testLinkedRestLifecycle(): void {
+  const { project, operation, regionIds } = makeProject()
+  const unrelated = { ...operation, id: 'unrelated', name: 'Standalone Rest' }
   useProjectStore.setState({
-    project,
+    project: { ...project, operations: [operation, unrelated] },
     history: { past: [], future: [], transactionStart: null },
   })
+  const store = useProjectStore.getState()
+  const first = store.createRestOperation(operation.id)
+  assert(first.operationId !== null, 'a Rest pass was created')
+  const second = store.createRestOperation(first.operationId)
+  assert(second.operationId !== null, 'another Rest pass can be appended from the first')
+  const firstId = first.operationId
+  const secondId = second.operationId
+  const before = useProjectStore.getState().project
+  assert(before.operations.map((pass) => pass.id).join() === [operation.id, firstId, secondId, unrelated.id].join(), 'chain stays contiguous')
+  assert(before.operations[1].toolRef === null && before.operations[1].chainLink?.rootId === operation.id, 'new pass requires its own tool')
+  assert(before.features.length === project.features.length && before.featureFolders.length === project.featureFolders.length, 'generated Regions stay out of the sketch')
+  assert(before.features.filter((feature) => regionIds.includes(feature.id)).length === 2, 'manual Regions stay in place')
+  store.updateOperation(secondId, { toolRef: 't1' })
 
-  const result = useProjectStore.getState().createRestOperation(operation.id)
-  assert(result.operationId !== null, 'expected a rest operation to be created')
-  assert(result.regionIds.length === 2, `expected 2 rest regions, got ${result.regionIds.length}`)
+  const saved = store.saveProject()
+  const wire = JSON.parse(saved) as Project
+  assert(wire.operations[2].toolRef === null && !wire.operations[2].enabled, 'older readers see no enabled cutter for a linked pass')
+  const reopened = decodeProjectFormat(wire).project
+  assert(reopened.operations[2].chainLink?.rootId === operation.id, 'chain survives save and reopen')
+  assert(reopened.operations[2].toolRef === 't1' && reopened.operations[2].enabled, 'assigned tools and enablement survive save and reopen')
+  assert(!reopened.operations[3].chainLink, 'existing standalone Rest stays standalone')
 
-  const nextProject = useProjectStore.getState().project
-  const restOperation = nextProject.operations.find((item) => item.id === result.operationId)
-  assert(restOperation !== undefined, 'expected created operation to exist')
-  assert(restOperation.toolRef === null, 'expected rest operation to clear toolRef')
-  assert(restOperation.target.source === 'features', 'expected rest operation target to stay feature-based')
-  assert(
-    restOperation.target.featureIds[0] === machiningId,
-    'expected machining feature to remain first in target',
-  )
-  assert(
-    restOperation.target.featureIds.length === 3,
-    `expected 3 target ids, got ${restOperation.target.featureIds.length}`,
-  )
+  const folderId = 'fixture-folder'
+  const source: Project = {
+    ...reopened,
+    featureFolders: [{ id: folderId, name: 'Fixture', collapsed: false }],
+    featureTree: [{ type: 'folder', folderId }],
+    features: reopened.features.map((feature) => ({ ...feature, folderId })),
+  }
+  const imported = mergeCamjFolders({
+    sourceProject: source,
+    currentProject: newProject('Import destination', source.meta.units),
+    selectedFolderIds: [folderId],
+  }).project
+  const [importedRoot, importedFirst, importedSecond] = imported.operations
+  assert(importedRoot?.id !== operation.id && importedFirst?.chainLink?.rootId === importedRoot?.id
+    && importedSecond?.chainLink?.rootId === importedRoot?.id, 'whole-chain import remaps the root ID')
 
-  const restFolder = nextProject.featureFolders.find((folder) => folder.name === 'Edge route inside rest regions')
-  assert(restFolder !== undefined, 'expected rest-region folder to exist')
-  assert(restFolder?.section === 'regions', 'expected rest-region folder to live in the Regions section')
+  const duplicateId = store.duplicateOperation(operation.id)
+  assert(duplicateId !== null, 'duplicate the root and its passes')
+  const duplicates = useProjectStore.getState().project.operations.slice(-3)
+  assert(duplicates[0].id === duplicateId && duplicates.slice(1).every((pass) => pass.chainLink?.rootId === duplicateId), 'duplicated passes refer to the duplicate root')
+  store.undo()
 
-  const restFeatures = result.regionIds.map((id) => resolveFeatureInstance(nextProject, id))
-  assert(restFeatures.every((feature) => feature !== null), 'expected all rest region features to exist')
-  assert(
-    restFeatures.every((feature) => feature?.folderId === restFolder?.id),
-    'expected rest regions to be placed in the rest-region folder',
-  )
-  assert(
-    restFeatures.every((feature) => feature?.operation === 'region'),
-    'expected rest region features to be region features',
-  )
-  assert(
-    restFeatures.every((feature) => feature?.regionMaskMode === 'include'),
-    'expected generated edge rest regions to default to include mask mode',
-  )
-  assert(
-    restFeatures.every((feature) => !regionIds.includes(feature!.id)),
-    'expected rest region IDs to differ from the source region IDs',
-  )
-  assert(
-    restOperation.target.featureIds[1] === result.regionIds[0]
-      && restOperation.target.featureIds[2] === result.regionIds[1],
-    'expected rest region IDs to be appended after machining features',
-  )
+  store.reorderOperations([unrelated.id, operation.id])
+  const ordered = useProjectStore.getState().project.operations
+  assert(ordered.map((pass) => pass.id).join() === [unrelated.id, operation.id, firstId, secondId].join(), 'reordering moves the whole chain')
+  store.updateOperation(operation.id, { enabled: false })
+  assert(useProjectStore.getState().project.operations.slice(1).every((pass) => !pass.enabled), 'root toggle disables every pass')
+  store.updateOperation(operation.id, { enabled: true })
+
+  store.deleteOperation(firstId)
+  const shortened = useProjectStore.getState().project
+  assert(operationChainPrefix(shortened.operations, shortened.operations[2])?.length === 1, 'later pass depends directly on root after middle removal')
+  store.deleteOperation(operation.id)
+  assert(useProjectStore.getState().project.operations.length === 1, 'delete removes the remaining child with the root')
+  store.undo()
+  assert(useProjectStore.getState().project.operations.length === 3, 'one undo restores root and child')
 }
 
 function testTrochoidalEdgeRestIsRejectedWithoutMutation(): void {
@@ -226,7 +240,7 @@ function testTrochoidalEdgeRestIsRejectedWithoutMutation(): void {
   assert(useProjectStore.getState().history.past.length === 0, 'trochoidal edge rest rejection must not add history')
 }
 
-testEdgeRestCreatesGeneratedRegionFilters()
+testLinkedRestLifecycle()
 testTrochoidalEdgeRestIsRejectedWithoutMutation()
 
 console.log('createRestOperation tests passed')

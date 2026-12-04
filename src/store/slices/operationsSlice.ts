@@ -16,29 +16,23 @@
 
 import { isToolCompatibleWithOperation, withCompatibleOperationTool } from '../../toolPolicy'
 import type { StateCreator } from 'zustand'
-import { generateEdgeRestRegionDrafts, generatePocketRestRegionDrafts } from '../../engine/toolpaths/restRegions'
+import { isRestSource, operationChain, operationChainPrefix } from '../../engine/operations/operationChains'
 import { selectToolForOperation, toolInUnits } from '../../engine/operations/toolSelection'
 import { materializeCamPlan } from '../helpers/camPlanApply'
 import { uniqueName } from '../../import'
-import { defaultTool, inferFeatureKind } from '../../types/project'
+import { defaultTool } from '../../types/project'
 import type {
-  FeatureFolder,
   Operation,
   OperationTarget,
   Project,
-  SketchFeature,
   Tool,
 } from '../../types/project'
 import { activeSetup } from '../helpers/activeFace'
 import { setupForOperation } from '../../engine/setupOrientation'
-import { isMachinable } from '../helpers/featureRoles'
 import { nextUniqueGeneratedId } from '../helpers/ids'
-import { cloneProject, normalizeFeatureZRange, projectsEqual, syncFeatureTreeProject } from '../helpers/normalize'
-import { uniqueFolderName } from '../helpers/naming'
-import { defaultOperationForTarget, defaultOperationName, isOperationTargetValid, toolMatchesTemplate, withCannedPatternTargetDepth } from '../helpers/operationDefaults'
+import { cloneProject, projectsEqual } from '../helpers/normalize'
+import { defaultOperationForTarget, isOperationTargetValid, toolMatchesTemplate, withCannedPatternTargetDepth } from '../helpers/operationDefaults'
 import { rejectedOperationTargets, targetAllowedInSetup } from '../../engine/setupTargets'
-import { createDefinitionForFeature, createFeatureInstance } from '../helpers/featureDefinitions'
-import { resolveFeatureInstance } from '../helpers/resolveFeatures'
 import type { ProjectStore } from '../types'
 
 export type OperationsSlice = Pick<
@@ -198,12 +192,14 @@ export function createOperationsSlice(
     updateOperation: (id, patch) =>
       set((s) => {
         const current = s.project.operations.find((operation) => operation.id === id)
-        if (current) {
-          const next = { ...current, ...patch }
-          const tool = s.project.tools.find((candidate) => candidate.id === next.toolRef)
-          if (tool && !isToolCompatibleWithOperation(tool, next.kind)
-            && (patch.toolRef !== undefined || patch.kind !== undefined)) return {}
-        }
+        if (!current) return {}
+        if (current.chainLink && (patch.target !== undefined || patch.kind !== undefined
+          || patch.setupId !== undefined || patch.enabled !== undefined)) return {}
+        if ('chainLink' in patch || 'id' in patch) return {}
+        const next = { ...current, ...patch }
+        const tool = s.project.tools.find((candidate) => candidate.id === next.toolRef)
+        if (tool && !isToolCompatibleWithOperation(tool, next.kind)
+          && (patch.toolRef !== undefined || patch.kind !== undefined)) return {}
         const nextProject = {
           ...s.project,
           operations: s.project.operations.map((operation) => {
@@ -236,6 +232,15 @@ export function createOperationsSlice(
           }),
           meta: { ...s.project.meta, modified: new Date().toISOString() },
         }
+        const owner = nextProject.operations.find((operation) => operation.id === id)
+        if (owner && owner !== current && !owner.chainLink
+          && (owner.target !== current.target || owner.setupId !== current.setupId || owner.enabled !== current.enabled)) {
+          nextProject.operations = nextProject.operations.map((operation) => (
+            operation.chainLink?.rootId === id
+              ? { ...operation, target: owner.target, setupId: owner.setupId, enabled: owner.enabled }
+              : operation
+          ))
+        }
         if (projectsEqual(nextProject, s.project)) {
           return {}
         }
@@ -250,222 +255,46 @@ export function createOperationsSlice(
       }),
 
     createRestOperation: (operationId) => {
-      const state = get()
-      const operation = state.project.operations.find((item) => item.id === operationId)
-      if (!operation) {
+      const { project } = get()
+      const selected = project.operations.find((operation) => operation.id === operationId)
+      if (!selected) {
         return { operationId: null, regionIds: [], warnings: [{ code: 'restOperationNotFound' as const }] }
       }
-      if ((operation.kind !== 'pocket' && operation.kind !== 'edge_route_inside' && operation.kind !== 'edge_route_outside') || operation.target.source !== 'features') {
+      const prefix = operationChainPrefix(project.operations, selected)
+      const root = selected.chainLink ? prefix?.[0] : selected
+      if (!root || !isRestSource(root)) {
         return { operationId: null, regionIds: [], warnings: [{ code: 'restOnlyPocketEdgeTargets' as const }] }
       }
-      // Still refused for a trochoidal EDGE route, which has no area to compute a
-      // leftover from. A trochoidal POCKET is supported: its channel is a virtual
-      // tool of known width, so `generatePocketRestRegionDrafts` derives the
-      // leftover from that width instead of the cutter's.
-      if (
-        (operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside')
-        && operation.edgeStrategy === 'trochoidal'
-      ) {
+      if (root.kind !== 'pocket' && root.edgeStrategy === 'trochoidal') {
         return { operationId: null, regionIds: [], warnings: [{ code: 'restTrochoidalUnsupported' as const }] }
       }
-
-      if (operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside') {
-        const result = generateEdgeRestRegionDrafts(state.project, operation)
-        if (result.drafts.length === 0) {
-          return { operationId: null, regionIds: [], warnings: result.warnings }
-        }
-
-        let nextProjectLike = state.project
-        const targetFeatures = operation.target.featureIds
-          .map((featureId) => resolveFeatureInstance(state.project, featureId))
-          .filter((feature) => feature !== null)
-        const machiningTargetIds = targetFeatures
-          .filter(isMachinable)
-          .map((feature) => feature.id)
-        const restFolderId = nextUniqueGeneratedId(nextProjectLike, 'fd')
-        const restFolder: FeatureFolder = {
-          id: restFolderId,
-          name: uniqueFolderName(`${operation.name || defaultOperationName(operation.kind, operation.pass, state.project.operations)} rest regions`, state.project.featureFolders),
-          collapsed: false,
-          section: 'regions',
-        }
-        nextProjectLike = {
-          ...nextProjectLike,
-          featureFolders: [...nextProjectLike.featureFolders, restFolder],
-        }
-        const createdFeatures: SketchFeature[] = result.drafts.map((draft, index) => {
-          const id = nextUniqueGeneratedId(nextProjectLike, 'f')
-          const feature = normalizeFeatureZRange({
-            id,
-            name: uniqueName(
-              `${operation.name || defaultOperationName(operation.kind, operation.pass, state.project.operations)} Rest Region${result.drafts.length > 1 ? ` ${index + 1}` : ''}`,
-              nextProjectLike.features.map((feature) => feature.name),
-            ),
-            kind: inferFeatureKind(draft.profile),
-            folderId: restFolderId,
-            sketch: {
-              profile: draft.profile,
-              origin: { x: 0, y: 0 },
-              orientationAngle: 0,
-              dimensions: [],
-              constraints: [],
-            },
-            operation: 'region',
-            regionMaskMode: draft.regionMaskMode ?? 'include',
-            z_top: state.project.stock.thickness,
-            z_bottom: 0,
-            visible: true,
-            locked: false,
-          })
-          return feature
-        })
-        const createdEntries = createdFeatures.map((feature) => {
-          const created = createDefinitionForFeature(nextProjectLike, feature)
-          return {
-            definition: created.definition,
-            instance: createFeatureInstance(feature, created.definitionId),
-          }
-        })
-        const createdIds = createdFeatures.map((feature) => feature.id)
-        const restTarget: OperationTarget = {
-          source: 'features',
-          featureIds: [...machiningTargetIds, ...createdIds],
-        }
-        const nextOperationId = nextUniqueGeneratedId(nextProjectLike, 'op')
-        const restOperation: Operation = {
-          ...operation,
-          id: nextOperationId,
-          name: uniqueName(`${operation.name || defaultOperationName(operation.kind, operation.pass, state.project.operations)} Rest`, state.project.operations.map((item) => item.name)),
-          showToolpath: true,
-          target: restTarget,
-          toolRef: null,
-        }
-
-        set((s) => {
-          const nextProject = syncFeatureTreeProject({
-            ...s.project,
-            featureFolders: [...s.project.featureFolders, restFolder],
-            features: [...s.project.features, ...createdEntries.map((entry) => entry.instance)],
-            featureDefinitions: {
-              ...s.project.featureDefinitions,
-              ...Object.fromEntries(createdEntries.map((entry) => [entry.definition.id, entry.definition])),
-            },
-            operations: [...s.project.operations, restOperation],
-            featureTree: [...s.project.featureTree, { type: 'folder', folderId: restFolder.id }],
-            meta: { ...s.project.meta, modified: new Date().toISOString() },
-          })
-
-          return {
-            project: nextProject,
-            history: {
-              past: [...s.history.past, cloneProject(s.project)].slice(-100),
-              future: [],
-              transactionStart: null,
-            },
-          }
-        })
-
-        return { operationId: nextOperationId, regionIds: createdIds, warnings: result.warnings }
-      }
-
-      const result = generatePocketRestRegionDrafts(state.project, operation)
-      if (result.drafts.length === 0) {
-        return { operationId: null, regionIds: [], warnings: result.warnings }
-      }
-
-      let nextProjectLike = state.project
-      const restFolderId = nextUniqueGeneratedId(nextProjectLike, 'fd')
-      const restFolder: FeatureFolder = {
-        id: restFolderId,
-        name: uniqueFolderName(`${operation.name || 'Pocket'} rest regions`, state.project.featureFolders),
-        collapsed: false,
-        section: 'regions',
-      }
-      nextProjectLike = {
-        ...nextProjectLike,
-        featureFolders: [...nextProjectLike.featureFolders, restFolder],
-      }
-      const createdFeatures: SketchFeature[] = result.drafts.map((draft, index) => {
-        const id = nextUniqueGeneratedId(nextProjectLike, 'f')
-        const feature = normalizeFeatureZRange({
-          id,
-          name: uniqueName(
-            `${operation.name || 'Pocket'} Rest Region${result.drafts.length > 1 ? ` ${index + 1}` : ''}`,
-            nextProjectLike.features.map((feature) => feature.name),
-          ),
-          kind: inferFeatureKind(draft.profile),
-          folderId: restFolderId,
-          sketch: {
-            profile: draft.profile,
-            origin: { x: 0, y: 0 },
-            orientationAngle: 0,
-            dimensions: [],
-            constraints: [],
-          },
-          operation: 'region',
-          regionMaskMode: draft.regionMaskMode ?? 'include',
-          z_top: state.project.stock.thickness,
-          z_bottom: 0,
-          visible: true,
-          locked: false,
-        })
-        return feature
-      })
-      const createdEntries = createdFeatures.map((feature) => {
-        const created = createDefinitionForFeature(nextProjectLike, feature)
-        return {
-          definition: created.definition,
-          instance: createFeatureInstance(feature, created.definitionId),
-        }
-      })
-      const createdIds = createdFeatures.map((feature) => feature.id)
-      const machiningTargetIds = operation.target.featureIds.filter((featureId) => {
-        const feature = resolveFeatureInstance(state.project, featureId)
-        return feature !== null && isMachinable(feature)
-      })
-      const restTarget: OperationTarget = {
-        source: 'features',
-        featureIds: [...machiningTargetIds, ...createdIds],
-      }
-      const nextOperationId = nextUniqueGeneratedId(nextProjectLike, 'op')
-      const restOperation: Operation = {
-        ...operation,
-        id: nextOperationId,
-        name: uniqueName(`${operation.name || 'Pocket'} Rest`, state.project.operations.map((item) => item.name)),
-        pass: 'rough',
+      const chain = operationChain(project.operations, root.id)
+      const insertAt = project.operations.indexOf(chain[chain.length - 1]) + 1
+      const id = nextUniqueGeneratedId(project, 'op')
+      const operation: Operation = {
+        ...root,
+        id,
+        name: uniqueName(root.name + ' Rest', project.operations.map((item) => item.name)),
         showToolpath: true,
-        target: restTarget,
         toolRef: null,
+        pass: root.kind === 'pocket' ? 'rough' : root.pass,
+        stockToLeaveAxial: 0,
+        stockToLeaveRadial: 0,
+        chainLink: { rootId: root.id, role: 'rest' },
       }
-
-      set((s) => {
-        const nextProject = syncFeatureTreeProject({
+      set((s) => ({
+        project: {
           ...s.project,
-          featureFolders: [...s.project.featureFolders, restFolder],
-          features: [...s.project.features, ...createdEntries.map((entry) => entry.instance)],
-          featureDefinitions: {
-            ...s.project.featureDefinitions,
-            ...Object.fromEntries(createdEntries.map((entry) => [entry.definition.id, entry.definition])),
-          },
-          operations: [...s.project.operations, restOperation],
-          featureTree: [
-            ...s.project.featureTree,
-            { type: 'folder', folderId: restFolderId },
-          ],
+          operations: [...project.operations.slice(0, insertAt), operation, ...project.operations.slice(insertAt)],
           meta: { ...s.project.meta, modified: new Date().toISOString() },
-        })
-
-        return {
-          project: nextProject,
-          history: {
-            past: [...s.history.past, cloneProject(s.project)].slice(-100),
-            future: [],
-            transactionStart: null,
-          },
-        }
-      })
-
-      return { operationId: nextOperationId, regionIds: createdIds, warnings: result.warnings }
+        },
+        history: {
+          past: [...s.history.past, cloneProject(s.project)].slice(-100),
+          future: [],
+          transactionStart: null,
+        },
+      }))
+      return { operationId: id, regionIds: [], warnings: [] }
     },
 
     setAllOperationToolpathVisibility: (visible) =>
@@ -521,9 +350,13 @@ export function createOperationsSlice(
 
     deleteOperation: (id) =>
       set((s) => {
+        const current = s.project.operations.find((operation) => operation.id === id)
+        if (!current || current.chainLink?.role === 'required') return {}
         const nextProject = {
           ...s.project,
-          operations: s.project.operations.filter((operation) => operation.id !== id),
+          operations: s.project.operations.filter((operation) => (
+            operation.id !== id && (current.chainLink || operation.chainLink?.rootId !== id)
+          )),
           meta: { ...s.project.meta, modified: new Date().toISOString() },
         }
         if (projectsEqual(nextProject, s.project)) {
@@ -546,18 +379,25 @@ export function createOperationsSlice(
         return null
       }
 
+      if (sourceOperation.chainLink) return null
+      const chain = operationChain(state.project.operations, sourceOperation.id)
+      const duplicates: Operation[] = []
       const nextId = nextUniqueGeneratedId(state.project, 'op')
-      const duplicate: Operation = {
-        ...withCompatibleOperationTool(state.project, sourceOperation),
-        id: nextId,
-        name: duplicateOperationName(sourceOperation.name, state.project.operations),
-        showToolpath: true,
+      for (const operation of chain) {
+        const existing = [...state.project.operations, ...duplicates]
+        duplicates.push({
+          ...withCompatibleOperationTool(state.project, operation),
+          id: operation === sourceOperation ? nextId : nextUniqueGeneratedId({ ...state.project, operations: existing }, 'op'),
+          name: duplicateOperationName(operation.name, existing),
+          showToolpath: true,
+          ...(operation.chainLink ? { chainLink: { ...operation.chainLink, rootId: nextId } } : {}),
+        })
       }
 
       set((s) => ({
         project: {
           ...s.project,
-          operations: [...s.project.operations, duplicate],
+          operations: [...s.project.operations, ...duplicates],
           meta: { ...s.project.meta, modified: new Date().toISOString() },
         },
         history: {
@@ -572,13 +412,12 @@ export function createOperationsSlice(
 
     reorderOperations: (ids) =>
       set((s) => {
-        const byId = new Map(s.project.operations.map((operation) => [operation.id, operation]))
-        const reordered = ids
-          .map((id) => byId.get(id))
-          .filter((operation): operation is Operation => Boolean(operation))
-
-        const untouched = s.project.operations.filter((operation) => !ids.includes(operation.id))
-        const nextOperations = [...reordered, ...untouched]
+        const operations = s.project.operations
+        const rootIds = new Set(operations.filter((operation) => !operation.chainLink).map((operation) => operation.id))
+        const orderedRootIds = [...new Set([...ids, ...rootIds])].filter((id) => rootIds.has(id))
+        const ordered = orderedRootIds.flatMap((id) => operationChain(operations, id))
+        const orderedIds = new Set(ordered.map((operation) => operation.id))
+        const nextOperations = [...ordered, ...operations.filter((operation) => !orderedIds.has(operation.id))]
         const nextProject = {
           ...s.project,
           operations: nextOperations,
