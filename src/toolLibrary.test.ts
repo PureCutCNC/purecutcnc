@@ -134,10 +134,29 @@ const mill = custom.tools.find((tool) => tool.type === 'flat_endmill')!
 const torch = custom.tools.find((tool) => tool.type === 'plasma')!
 const vBit = custom.tools.find((tool) => tool.type === 'v_bit')!
 
+const differentlyNamedTools = ['', '   ', mill.name].map((name, index) => ({
+  ...mill, id: String(index), name,
+}))
+const namesRoundTrip = readCustomToolLibrary(serializeProjectToolLibrary('Shop tools', differentlyNamedTools))
+deepStrictEqual(
+  namesRoundTrip.tools.map((tool) => tool.name),
+  differentlyNamedTools.map((tool) => tool.name),
+  'export/load preserves blank and whitespace-only project tool names',
+)
+
+for (const field of ['pierceHeight', 'cutHeight', 'pierceDelay'] as const) {
+  const { [field]: _omitted, ...incompleteTorch } = torch
+  throws(() => readCustomToolLibrary(toolFile([mill, incompleteTorch])), { reason: 'field', row: 2, field })
+  throws(() => readCustomToolLibrary(toolFile([{ ...torch, [field]: -1 }])), { reason: 'field', row: 1, field })
+  assert(readCustomToolLibrary(toolFile([{ ...torch, [field]: 0 }])).tools[0]?.[field] === 0,
+    'explicit zero remains a valid plasma setting')
+}
+
 throws(() => readCustomToolLibrary('{'), { name: 'Error', reason: 'json' })
 throws(() => readCustomToolLibrary('{"name":"Shop tools","version":"1"}'), { reason: 'format' })
 throws(() => readCustomToolLibrary(toolFile([], '2')), { reason: 'version' })
 throws(() => readCustomToolLibrary(toolFile([mill, {}])), { reason: 'field', row: 2, field: 'key' })
+throws(() => readCustomToolLibrary(toolFile([{ ...mill, name: undefined }])), { reason: 'field', row: 1, field: 'name' })
 throws(() => readCustomToolLibrary(toolFile([mill, mill])), { reason: 'duplicateKey', row: 2 })
 throws(() => readCustomToolLibrary(toolFile([{ ...mill, defaultStepdown: -1 }])), { reason: 'row', row: 1 })
 throws(() => readCustomToolLibrary(toolFile([{ ...mill, defaultRpm: 0.5 }])), { reason: 'field', row: 1, field: 'defaultRpm' })

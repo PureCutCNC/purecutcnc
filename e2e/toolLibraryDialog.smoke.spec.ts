@@ -20,6 +20,7 @@ import { getProject, seedProject, seedProjectType, openRowContextMenu, rowByName
 import { seedCamQuickOperationProject } from './camOperations.helpers'
 import { defaultTool, type Tool } from '../src/types/project'
 import { defaultPlasmaTool } from '../src/toolPolicy'
+import type { ToolLibraryFile } from '../src/toolLibrary'
 
 test.describe('Tool library import dialog smoke', () => {
   test('exports project tools and imports selected rows from that file in one undo', async ({ app }) => {
@@ -28,7 +29,8 @@ test.describe('Tool library import dialog smoke', () => {
     const inchTool = { ...defaultTool('inch'), name: 'Shop imperial mill', maxCutDepth: 0.8 }
     const metricTool = { ...defaultTool('mm', 2), name: 'Shop metric mill' }
     const torch = { ...defaultPlasmaTool('mm'), id: 't3', name: 'Shop plasma torch' }
-    await seedProject(page, JSON.stringify({ ...project, tools: [inchTool, metricTool, torch] }))
+    const unnamedTool = { ...defaultTool('mm', 4), name: '' }
+    await seedProject(page, JSON.stringify({ ...project, tools: [inchTool, metricTool, torch, unnamedTool] }))
     await page.getByRole('tab', { name: 'Tools' }).click()
     // Exercise the real browser download adapter without accessing the OS save picker.
     await page.evaluate(() => Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: undefined }))
@@ -38,7 +40,9 @@ test.describe('Tool library import dialog smoke', () => {
     const fileName = download.suggestedFilename()
     expect(fileName).toMatch(/-tools\.json$/)
     const exported = await readFile((await download.path())!)
-    expect(JSON.parse(exported.toString('utf8')).tools).toHaveLength(3)
+    const library = JSON.parse(exported.toString('utf8')) as ToolLibraryFile
+    expect(library.tools).toHaveLength(4)
+    expect(library.tools[3]?.name).toBe('')
 
     const existingTool = { ...inchTool, maxCutDepth: 0.4 }
     await seedProject(page, JSON.stringify({ ...project, tools: [existingTool] }))
@@ -54,6 +58,15 @@ test.describe('Tool library import dialog smoke', () => {
     }
     await openFile('broken.json', Buffer.from('{'))
     await expect(dialog.getByRole('alert')).toHaveText('The file is not valid JSON.')
+    await expect(dialog.getByText('Bundled tool library', { exact: true })).toBeVisible()
+    expect((await getProject(page)).tools).toEqual([existingTool])
+
+    const incomplete = {
+      ...library,
+      tools: library.tools.map((tool) => tool.type === 'plasma' ? { ...tool, pierceHeight: undefined } : tool),
+    }
+    await openFile('missing-height.json', Buffer.from(JSON.stringify(incomplete)))
+    await expect(dialog.getByRole('alert')).toHaveText(/pierceHeight.*tool row 3/)
     await expect(dialog.getByText('Bundled tool library', { exact: true })).toBeVisible()
     expect((await getProject(page)).tools).toEqual([existingTool])
 

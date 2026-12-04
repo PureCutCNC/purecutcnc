@@ -189,19 +189,25 @@ function validateCustomToolLibrary(value: unknown): ToolLibraryFile {
     const row = index + 1
     if (!isRecord(source)) throw new ToolLibraryFileError('row', row)
 
-    for (const field of ['key', 'name'] as const) {
-      if (!readString(source[field], '')) throw new ToolLibraryFileError('field', row, field)
-    }
+    if (!readString(source.key, '')) throw new ToolLibraryFileError('field', row, 'key')
+    if (typeof source.name !== 'string') throw new ToolLibraryFileError('field', row, 'name')
     for (const field of ['diameter', 'defaultFeed'] as const) {
       if (!isFiniteNumber(source[field])) throw new ToolLibraryFileError('field', row, field)
     }
     if (source.type === 'v_bit' && !isFiniteNumber(source.vBitAngle)) {
       throw new ToolLibraryFileError('field', row, 'vBitAngle')
     }
+    if (source.type === 'plasma') {
+      for (const field of ['pierceHeight', 'cutHeight', 'pierceDelay'] as const) {
+        const setting = source[field]
+        if (!isFiniteNumber(setting) || setting < 0) throw new ToolLibraryFileError('field', row, field)
+      }
+    }
     const parsed = parseToolLibraryEntry(source, index)
     if (!parsed) throw new ToolLibraryFileError('row', row)
 
-    const entry = toolLibraryEntry(parsed, parsed.key)
+    // Project tools may have blank names. Preserve the name as entered.
+    const entry = toolLibraryEntry({ ...parsed, name: source.name }, parsed.key)
     // The bundled parser supplies legacy defaults and can ignore invalid or
     // unfamiliar values. A shop file must never silently lose a supplied setting.
     for (const [field, setting] of Object.entries(source)) {
