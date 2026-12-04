@@ -497,7 +497,7 @@ function App() {
               onResume: resumeGeneration,
               onRetry: retryGeneration,
             }}
-            toolpathWarnings={selectedToolpath?.warnings ?? null} generatedRestRegions={selectedToolpath?.generatedRestRegions} flatBottomWalls={selectedToolpath?.flatBottomWalls}
+            toolpathWarnings={selectedToolpath?.warnings ?? null} generatedRestRegions={selectedToolpath?.generatedRestRegions} flatBottomPreview={selectedToolpath?.flatBottomPreview}
             generatingOperationIds={generatingOperationIds}
             warningOperationIds={warningOperationIds}
             onOperationHighlightChange={setOperationHighlightKind}

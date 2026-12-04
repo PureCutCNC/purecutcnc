@@ -831,8 +831,6 @@ export interface OperationChainLink {
 }
 
 export interface FlatBottomVCarveSettings {
-  /** Depth below the opening surface, in project units. */
-  floorDepth: number
   /** Unchecked wall contours in the group's target preview. */
   excludedWallIds?: string[]
   /** Disambiguates the containing pocket for a raised selection. */

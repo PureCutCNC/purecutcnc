@@ -120,14 +120,11 @@ function openSurfaceOpening(
   outlines: Outline[],
   raised: ClipperPath[],
   selectedIds: ReadonlySet<string>,
-  floorZ: number,
+  raisedBase: number,
   topZ: number,
-): ClipperPath[] {
+): { opening: ClipperPath[]; floorZ: number } | null {
   const stock = getEffectiveStockProfile(project.stock)
   const stockPaths = [toClipperPath(normalizeWinding(flattenProfile(stock).points, false))]
-  const raisedBase = Math.max(...outlines
-    .filter(({ feature }) => feature.operation === 'add' && selectedIds.has(feature.id))
-    .map(({ feature }) => resolveFeatureZSpan(project, feature).min))
   const supports = outlines.filter(({ feature, paths }) => {
     if (feature.operation !== 'add' || selectedIds.has(feature.id)) return false
     const { max } = resolveFeatureZSpan(project, feature)
@@ -137,15 +134,15 @@ function openSurfaceOpening(
   const smallest = supports.find(({ paths }) => (
     supports.every((other) => differenceClipperPaths(paths, other.paths).length === 0)
   ))
-  if (supports.length > 0 && !smallest) return []
-  if (smallest) {
-    const span = resolveFeatureZSpan(project, smallest.feature)
-    if (floorZ < span.min - GRID || floorZ > span.max + GRID) return []
-  } else if (floorZ > project.stock.thickness + GRID || raisedBase > project.stock.thickness + GRID) {
-    return []
-  }
+  if (supports.length > 0 && !smallest) return null
+  const support = smallest ? resolveFeatureZSpan(project, smallest.feature) : { min: 0, max: project.stock.thickness }
+  // Proud text ends at the surface it stands on. Text with a rim flush
+  // with the face acquires its relief by clearing down to its modeled base.
+  const floorZ = support.max < topZ - GRID ? support.max : raisedBase
+  if (floorZ < support.min - GRID || floorZ < raisedBase - GRID
+    || floorZ > project.stock.thickness + GRID) return null
   const surface = smallest ? intersectClipperPaths(stockPaths, smallest.paths) : stockPaths
-  if (differenceClipperPaths(raised, surface).length > 0) return []
+  if (differenceClipperPaths(raised, surface).length > 0) return null
 
   let protectedPaths: ClipperPath[] = []
   for (const { feature, paths } of outlines) {
@@ -160,7 +157,7 @@ function openSurfaceOpening(
       protectedPaths = differenceClipperPaths(protectedPaths, paths)
     }
   }
-  return differenceClipperPaths(surface, protectedPaths)
+  return { opening: differenceClipperPaths(surface, protectedPaths), floorZ }
 }
 
 export function flatBottomEnclosingPockets(
@@ -185,8 +182,7 @@ export function flatBottomTarget(
 ): FlatBottomTargetResult {
   const settings = root.flatBottomVCarve
   const invalid = (): FlatBottomTargetResult => ({ warning: { code: 'flatBottomTargetUnavailable' } })
-  if (!settings || root.target.source !== 'features'
-    || !Number.isFinite(settings.floorDepth) || settings.floorDepth <= GRID) return invalid()
+  if (!settings || root.target.source !== 'features') return invalid()
 
   const features = resolvedProjectFeatures(project)
   const selection = new Set(root.target.featureIds)
@@ -214,14 +210,19 @@ export function flatBottomTarget(
     return { warning: { code: 'flatBottomAmbiguousPocket' } }
   }
   const supported = enclosingOwner ? [enclosingOwner] : selected
-  const tops = supported.map((feature) => resolveFeatureZSpan(project, feature).max)
-  const topZ = Math.max(...tops)
-  const floorZ = topZ - settings.floorDepth
-  if (!Number.isFinite(topZ) || tops.some((top) => topZ - top > GRID) || floorZ < 0) return invalid()
+  const spans = supported.map((feature) => resolveFeatureZSpan(project, feature))
+  const topZ = spans[0].max
+  const commonFloor = spans[0].min
+  if (spans.some(({ max, min }) => !Number.isFinite(max) || !Number.isFinite(min)
+    || Math.abs(topZ - max) > GRID || Math.abs(commonFloor - min) > GRID)) return invalid()
 
   let opening: ClipperPath[]
+  let floorZ = commonFloor
   if (raised && !enclosingOwner) {
-    opening = openSurfaceOpening(project, outlines, raisedPaths, selectedParts, floorZ, topZ)
+    const surface = openSurfaceOpening(project, outlines, raisedPaths, selectedParts, commonFloor, topZ)
+    if (!surface) return invalid()
+    opening = surface.opening
+    floorZ = surface.floorZ
   } else {
     const targetIds = supported.map(({ id }) => id)
     // Children do not own separate subtracts. In particular, the finish's
@@ -237,7 +238,7 @@ export function flatBottomTarget(
     })
     opening = pocketOpening(resolved, topZ, floorZ)
   }
-  if (opening.length === 0) return invalid()
+  if (floorZ < 0 || topZ - floorZ <= GRID || opening.length === 0) return invalid()
 
   const regions = regionsForPaths(opening)
   const excluded = new Set(settings.excludedWallIds ?? [])

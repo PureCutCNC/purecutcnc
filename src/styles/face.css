@@ -707,8 +707,5 @@
   display: block;
   width: 100%;
   height: clamp(90px, 22vh, 200px);
-}
-
-.cam-flat-bottom-preview path[stroke] {
   cursor: pointer;
 }

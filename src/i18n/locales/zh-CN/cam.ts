@@ -398,9 +398,9 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
   'cam.treeRow.ghostAround': '位于环绕面。切换到该面后可编辑。',
 
   // ── Add operation menu ──
+  'cam.flatBottom.selectTarget': '请选择当前装夹中的闭合型腔或文字轮廓。',
   'cam.flatBottom.name': '平底 V 形雕刻',
   'cam.flatBottom.floorDepth': '底面深度',
-  'cam.flatBottom.clearance': '清料',
   'cam.flatBottom.walls': '需要加工斜面的侧壁',
   'cam.flatBottom.preview': '清料区域和加工斜面的侧壁',
   'cam.flatBottom.previewLegend': '阴影表示清料区域，实线表示加工斜面的侧壁。',

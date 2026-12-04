@@ -36,7 +36,7 @@ function feature(id: string, operation: SketchFeature['operation'], text?: strin
   return {
     id, name: id, kind: text ? 'text' : 'polygon',
     ...(text ? { text: { text, style: 'outline', fontId: getTextFontOptions('outline')[0].id, size: 26 } } : {}),
-    operation, folderId: null, visible: true, locked: false, z_top: 20, z_bottom: 14,
+    operation, folderId: null, visible: true, locked: false, z_top: 20, z_bottom: 18,
     sketch: {
       profile: text ? rectProfile(35, 30, 26, 28) : rectProfile(10, 10, 75, 60),
       origin: { x: 0, y: 0 }, orientationAngle: 0, dimensions: [], constraints: [],
@@ -58,7 +58,7 @@ function fixture(text: string, mode: 'recessed' | 'pocket' | 'raised' | 'open'):
     ...defaultOperationForTarget(project, 'pocket', 'rough', target, 0),
     id: 'clearance', name: 'Clearance', toolRef: tools[0].id, stepdown: 1, stepover: 0.4,
     stockToLeaveAxial: 0, stockToLeaveRadial: 0, arcFittingEnabled: false,
-    flatBottomVCarve: { floorDepth: 2 },
+    flatBottomVCarve: {},
   }
   const finish: Operation = {
     ...defaultOperationForTarget(project, 'v_carve_medial', 'finish', target, 1),
@@ -94,7 +94,7 @@ assert.equal(raisedTarget.walls.filter(({ bevel }) => bevel).length, 3)
 const pocketRoot = pocket.operations[0]
 const skipOuter = {
   ...pocket,
-  operations: [{ ...pocketRoot, flatBottomVCarve: { floorDepth: 2, excludedWallIds: ['Pocket'] } }, pocket.operations[1]],
+  operations: [{ ...pocketRoot, flatBottomVCarve: { excludedWallIds: ['Pocket'] } }, pocket.operations[1]],
 }
 const onlyLetter = targetFor(skipOuter)
 assert.deepEqual(onlyLetter.walls.map(({ id, bevel }) => [id, bevel]), raisedTarget.walls.map(({ id, bevel }) => [id, bevel]))
@@ -107,14 +107,22 @@ assert.equal(recessed.regions.length, 1)
 assert.equal(recessed.regions[0].islands.length, 2, 'the counters of recessed text are protected islands')
 const openProject = fixture('A', 'open')
 const openA = targetFor(openProject)
+assert.equal(openA.floorZ, 18, 'flush lettering clears down to its modeled base')
 assert.ok(pointInClipperPaths(openA.opening, { x: 1, y: 1 }))
 assert.equal(openA.regions.length, 2)
 assert.equal(openA.walls.filter(({ bevel }) => bevel).length, 2)
 const panel = { ...feature('Panel', 'add'), z_top: 19, z_bottom: 10 }
 const openPanel = projectWithFeatures(openProject, [panel, feature('Letter A', 'add', 'A')])
+assert.equal(targetFor(openPanel).floorZ, 19, 'proud lettering clears to the modeled panel surface')
 assert.ok(pointInClipperPaths(targetFor(openPanel).opening, { x: 11, y: 11 }))
 assert.ok(!pointInClipperPaths(targetFor(openPanel).opening, { x: 1, y: 1 }), 'use the modeled panel edge even when the letter rim is above it')
 
+const deeperPocket = {
+  ...raised,
+  features: raised.features.map((part) => part.id === 'Pocket' ? { ...part, z_bottom: 17 } : part),
+}
+assert.equal(targetFor(deeperPocket).floorZ, 17, 'raised text in a pocket follows the pocket floor')
+assert.ok(pathFor(deeperPocket, 0).moves.some(({ kind, to }) => kind === 'cut' && to.z === 17))
 const clearance = pathFor(raised, 0)
 const finishing = pathFor(raised, 1)
 assert.ok(clearance.moves.some(({ kind, to }) => kind === 'cut' && to.z === 18), JSON.stringify(clearance.warnings))
@@ -149,11 +157,13 @@ assert.ok(missing.warnings.some(({ code }) => code === 'restChainMissingPrerequi
 useProjectStore.setState({ project: raised })
 const encoded = JSON.parse(useProjectStore.getState().saveProject())
 assert.ok(encoded.operations.every((operation: Operation) => !operation.enabled && operation.toolRef === null))
+encoded.operations[0].flatBottomVCarve.floorDepth = 0.25
 const reopened = decodeProjectFormat(encoded).project
 assert.ok(reopened.operations.every((operation) => operation.enabled && operation.toolRef))
 assert.deepEqual(reopened.operations.map(({ chainLink }) => chainLink), raised.operations.map(({ chainLink }) => chainLink))
-assert.equal(reopened.operations[0].flatBottomVCarve?.floorDepth, 2)
-assert.equal(convertProjectUnits(reopened, 'inch').operations[0].flatBottomVCarve?.floorDepth, 2 / 25.4)
+assert.deepEqual(reopened.operations[0].flatBottomVCarve, {}, 'test-build depth overrides are discarded on reopen')
+assert.equal(targetFor(reopened).floorZ, 18)
+assert.equal(targetFor(convertProjectUnits(reopened, 'inch')).floorZ, 18 / 25.4)
 useProjectStore.getState().createRestOperation(raised.operations[0].id)
 assert.deepEqual(useProjectStore.getState().project.operations.map(({ chainLink }) => chainLink?.role), [undefined, 'rest', 'required'])
 useProjectStore.getState().deleteOperation(raised.operations[0].id)

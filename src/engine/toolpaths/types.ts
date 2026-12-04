@@ -82,12 +82,11 @@ export interface FlatBottomWallPreview {
   name: string
   bevel: boolean
   selectable: boolean
-  z: number
   points: readonly Point[]
 }
 
 export interface ToolpathResult {
-  flatBottomWalls?: FlatBottomWallPreview[]
+  flatBottomPreview?: { walls: FlatBottomWallPreview[]; floorDepth: number }
   generatedRestRegions?: GeneratedRestRegion[]
   operationId: string
   moves: ToolpathMove[]

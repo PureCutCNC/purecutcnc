@@ -394,9 +394,9 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.treeRow.ghostAround': 'Auf der Rundum-Fläche. Zum Bearbeiten dorthin wechseln.',
 
   // ── Add operation menu ──
+  'cam.flatBottom.selectTarget': 'Eine geschlossene Taschen- oder Buchstabenkontur in dieser Aufspannung auswählen.',
   'cam.flatBottom.name': 'V-Schnitzen mit flachem Boden',
   'cam.flatBottom.floorDepth': 'Bodentiefe',
-  'cam.flatBottom.clearance': 'Räumen',
   'cam.flatBottom.walls': 'Wände zum Anfasen',
   'cam.flatBottom.preview': 'Räumbereich und anzufasende Wände',
   'cam.flatBottom.previewLegend': 'Die Schattierung zeigt den Räumbereich. Durchgezogene Linien zeigen anzufasende Wände.',
