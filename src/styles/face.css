@@ -695,3 +695,20 @@
 .cam-operation-tree .tree-row--ghost {
   cursor: pointer;
 }
+
+.cam-flat-bottom-walls {
+  min-inline-size: 0;
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.cam-flat-bottom-preview {
+  display: block;
+  width: 100%;
+  height: clamp(90px, 22vh, 200px);
+}
+
+.cam-flat-bottom-preview path[stroke] {
+  cursor: pointer;
+}

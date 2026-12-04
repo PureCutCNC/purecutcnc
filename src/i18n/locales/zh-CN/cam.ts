@@ -398,6 +398,17 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
   'cam.treeRow.ghostAround': '位于环绕面。切换到该面后可编辑。',
 
   // ── Add operation menu ──
+  'cam.flatBottom.name': '平底 V 形雕刻',
+  'cam.flatBottom.floorDepth': '底面深度',
+  'cam.flatBottom.clearance': '清料',
+  'cam.flatBottom.walls': '需要加工斜面的侧壁',
+  'cam.flatBottom.preview': '清料区域和加工斜面的侧壁',
+  'cam.flatBottom.previewLegend': '阴影表示清料区域，实线表示加工斜面的侧壁。',
+  'cam.flatBottom.wall': '{index}. {name}',
+  'cam.flatBottom.outline': '轮廓',
+  'cam.flatBottom.enclosingPocket': '清料型腔',
+  'cam.flatBottom.choosePocket': '选择型腔',
+  'cam.flatBottom.help': '选择型腔可加工其所有侧壁的斜面，选择凸起文字则只加工文字的侧壁。预览会显示清料区域和加工斜面的侧壁。对于开放表面，清料会延伸到平坦区域边缘。可用区域限制清料范围。',
   'cam.addMenu.operation': '加工操作',
   'cam.addMenu.roughPass': '粗加工',
   'cam.addMenu.finishPass': '精加工',

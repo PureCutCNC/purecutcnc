@@ -303,10 +303,11 @@ export function createProjectLifecycleSlice(
       }
       const updated = {
         ...p,
-        // Older readers ignore the chain link. Persist linked passes without an
-        // active tool or enabled flag in that view so they cannot post a full cut.
-        operations: p.operations.map((operation) => operation.chainLink ? {
+        // Older readers ignore chain metadata. A flat-bottom clearance must
+        // never run as an ordinary Pocket over the un-inset opening.
+        operations: p.operations.map((operation) => operation.chainLink || operation.flatBottomVCarve ? {
           ...operation,
+          ...(operation.flatBottomVCarve ? { flatBottomVCarveEnabled: operation.enabled } : {}),
           linkedPassToolRef: operation.toolRef,
           toolRef: null,
           enabled: false,

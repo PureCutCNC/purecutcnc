@@ -38,6 +38,7 @@ import type {
   ClipperPath,
   PocketToolpathResult,
   ResolvedPocketBand,
+  ResolvedPocketResult,
   ResolvedPocketRegion,
   ToolpathBounds,
   ToolpathMove,
@@ -5232,7 +5233,10 @@ function appendPocketCornerRelief(
   appendAll(allMoves, reliefMoves)
 }
 
-export function generatePocketToolpath(project: Project, operation: Operation, restDomain?: LinkedRestDomain): PocketToolpathResult {
+export function generatePocketToolpath(project: Project, operation: Operation, restDomain?: LinkedRestDomain,
+  resolvedOverride?: ResolvedPocketResult,
+): PocketToolpathResult {
+  if (resolvedOverride) return generatePocketToolpathSingle(project, operation, undefined, undefined, restDomain, resolvedOverride)
   if (isFeatureFirst(operation)) {
     const parts = perFeatureOperations(operation, project)
     const sharedTelemetry = createSharedEngagementTelemetry(project, operation)
@@ -5295,8 +5299,9 @@ function generatePocketToolpathSingle(
   sharedTelemetry?: EngagementTelemetryAccumulator | null,
   sharedTrochoidalBudget?: TrochoidalOperationBudget | null,
   restDomain?: LinkedRestDomain,
+  resolvedOverride?: ResolvedPocketResult,
 ): PocketToolpathResult {
-  const resolved = resolvePocketRegions(project, operation)
+  const resolved = resolvedOverride ?? resolvePocketRegions(project, operation)
   const regionMask = operation.target.source === 'features'
     ? buildRegionMask(splitFeatureTargets(project, operation.target.featureIds).regionFeatures)
     : null
@@ -5436,7 +5441,7 @@ function generatePocketToolpathSingle(
     if (regionMask || clampKeepOut.length > 0) {
       const scale = DEFAULT_CLIPPER_SCALE
       const outerPaths = band.regions.map((r) => toClipperPath(normalizeWinding(r.outer, false), scale))
-      const bandDomain = unionClipperPaths(outerPaths)
+      const bandDomain = resolvedOverride ? regionAreaPaths(band.regions) : unionClipperPaths(outerPaths)
       if (bandDomain.length === 0) continue
 
       // Clamps constrain the domain the same way an exclude region does, but they
@@ -5459,7 +5464,7 @@ function generatePocketToolpathSingle(
       const islandPaths = band.regions.flatMap((r) =>
         r.islands.map((island) => toClipperPath(normalizeWinding(island, false), scale)),
       )
-      const polyTree = executeDifference(maskedDomain, islandPaths)
+      const polyTree = executeDifference(maskedDomain, resolvedOverride ? [] : islandPaths)
       band.regions = polyTreeToRegions(polyTree, band.targetFeatureIds, band.islandFeatureIds, scale)
       if (band.regions.length === 0) continue
     }

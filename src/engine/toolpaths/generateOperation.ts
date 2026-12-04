@@ -45,7 +45,8 @@
  */
 
 import { isRotaryOperationKind } from '../../types/project'
-import { operationChainPrefix } from '../operations/operationChains'
+import { flatBottomVCarveChain, operationChainPrefix } from '../operations/operationChains'
+import { generateFlatBottomVCarve } from './flatBottomVCarve'
 import { generateLinkedRest, type LinkedRestDomain } from './linkedRest'
 import { generateRotaryOperation, generateRotaryOperationAsync } from './rotaryOperation'
 import type { RotaryBatchFactory } from './rotaryModel'
@@ -64,7 +65,7 @@ import { generateRoughSurfaceToolpath } from './roughSurface'
 import { generateSurfaceCleanToolpath } from './surface'
 import { generateVCarveMedialToolpath } from './vcarveMedial'
 import { generateVCarveToolpath } from './vcarve'
-import type { ToolpathResult } from './types'
+import type { ResolvedPocketResult, ToolpathResult } from './types'
 import type { ToolpathWarning } from './warningCodes'
 import type { Operation, Project } from '../../types/project'
 import { formatLength } from '../../utils/units'
@@ -217,6 +218,14 @@ export function computeOperationToolpath(
     }
   }
   const root = prefix[0]
+  const flatBottomRoot = operation.flatBottomVCarve ? operation : root?.flatBottomVCarve ? root : undefined
+  const flatBottomChain = flatBottomRoot && flatBottomVCarveChain(project.operations, flatBottomRoot)
+  if (flatBottomRoot && !flatBottomChain) {
+    return { result: { operationId: operation.id, moves: [], warnings: [{ code: 'restChainInvalidLink' }], bounds: null }, raw: null }
+  }
+  if (flatBottomChain && (operationFace(project, operation) === 'around' || project.meta.projectType === 'plasma')) {
+    return { result: { operationId: operation.id, moves: [], warnings: [{ code: 'flatBottomTargetUnavailable' }], bounds: null }, raw: null }
+  }
   if (root && setupGenerationBlock(project, root)) {
     return {
       result: { operationId: operation.id, moves: [], warnings: [{ code: 'restChainInvalidPass', params: { operation: root.name } }], bounds: null },
@@ -228,6 +237,22 @@ export function computeOperationToolpath(
     materials?: AroundMaterialBands,
     canUsePrefixCut?: (path: ToolpathResult, pass: Operation) => boolean,
   ): OperationToolpathEnvelope | null => {
+    if (flatBottomChain) {
+      let raw: ToolpathResult | null = null
+      // Use the canonical list row; callers can pass a detached copy.
+      const requested = flatBottomChain.find((pass) => pass.id === operation.id) ?? operation
+      let result = generateFlatBottomVCarve(local, requested, flatBottomChain, (pass, resolved, restDomain) => {
+        const isRequested = pass.id === operation.id
+        const envelope = computeTopDownToolpath(local, pass, isRequested ? options : {}, materials, restDomain, resolved)
+        if (isRequested) raw = envelope?.raw ?? null
+        return envelope?.result ?? null
+      })
+      if (operation.chainLink?.role === 'required') {
+        if (options.trace) raw = result
+        result = applyClampWarnings(local, optimizeLinearMoves(result), operation)
+      }
+      return { result, raw }
+    }
     if (!operation.chainLink) return computeTopDownToolpath(local, operation, options, materials)
     let raw: ToolpathResult | null = null
     const result = generateLinkedRest(local, operation, prefix, (pass, restDomain) => {
@@ -397,6 +422,7 @@ function computeTopDownToolpath(
   /** Around only: the material standing on the unrolled sheet, see the call site. */
   materials?: AroundMaterialBands,
   restDomain?: LinkedRestDomain,
+  resolvedOverride?: ResolvedPocketResult,
 ): OperationToolpathEnvelope | null {
   let raw: ToolpathResult | null = null
 
@@ -412,7 +438,7 @@ function computeTopDownToolpath(
   if (operation.kind === 'plasma_profile') {
     result = applyClampWarnings(project, optimizeAndCapture(generatePlasmaProfileToolpath(project, operation)), operation)
   } else if (operation.kind === 'pocket') {
-    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain))), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain, resolvedOverride))), operation)
   } else if (operation.kind === 'v_carve') {
     result = applyClampWarnings(project, optimizeAndCapture(generateVCarveToolpath(project, operation)), operation)
   } else if (operation.kind === 'v_carve_medial') {

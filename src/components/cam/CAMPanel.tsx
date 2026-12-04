@@ -43,6 +43,9 @@ import { createCamPlan, type CamPlanDraft } from '../../engine/operations/camPla
 import { setupFace, setupForOperation } from '../../engine/setupOrientation'
 import { Select } from '../Select'
 import { OperationAddMenu } from './OperationAddMenu'
+import { FlatBottomWallPicker } from './FlatBottomWallPicker'
+import { isFlatBottomVCarveTarget } from '../../engine/operations/operationChains'
+import { flatBottomEnclosingPockets } from '../../engine/toolpaths/flatBottomVCarveTarget'
 import { OperationNoteField } from './OperationNoteField'
 import { OperationParameterReference } from './OperationParameterReference'
 import { allToolpathsToggle, allToolpathsToggleEnabled } from './toolpathToggle'
@@ -50,6 +53,7 @@ import { DisclosureSection } from '../common/DisclosureSection'
 import type {
   DrillType,
   EntryStrategy,
+  FlatBottomVCarveSettings,
   OperationKind,
   OperationPass,
   PocketPattern,
@@ -116,6 +120,7 @@ interface CAMPanelProps {
   documentKey: number
   toolpathWarnings?: ToolpathWarning[] | null
   generatedRestRegions?: ToolpathResult['generatedRestRegions']
+  flatBottomWalls?: ToolpathResult['flatBottomWalls']
   generatingOperationIds?: Set<string>
   /** Operations whose toolpath has a warning or error; their rows take the warning colour. */
   warningOperationIds?: Set<string>
@@ -414,6 +419,7 @@ export function CAMPanel({
   documentKey,
   toolpathWarnings,
   generatedRestRegions,
+  flatBottomWalls,
   generatingOperationIds,
   warningOperationIds,
   generationPaused = false,
@@ -480,6 +486,7 @@ export function CAMPanel({
     deleteTool,
     duplicateTool,
     addOperation,
+    addFlatBottomVCarve,
     updateOperation,
     setAllOperationToolpathVisibility,
     setSetupOperationToolpathVisibility,
@@ -729,6 +736,21 @@ export function CAMPanel({
     return importedIds
   }
 
+  const flatBottomTarget = {
+    source: 'features' as const,
+    featureIds: [...selection.selectedFeatureIds],
+  }
+  const canAddFlatBottom = isFlatBottomVCarveTarget(project, flatBottomTarget)
+
+  async function handleAddFlatBottom() {
+    const library = await ensureBundledLibraryLoaded()
+    const id = addFlatBottomVCarve(flatBottomTarget, library)
+    if (!id) return
+    onSelectedOperationIdChange(id)
+    setShowAddOperationMenu(false)
+    setSelectedNewOperationKind(null)
+  }
+
   async function handleAddOperation(kind: OperationKind, mode: OperationPass | 'pair' = 'rough') {
     const target = operationTargetFromSelection(project, selection, kind)
     if (!target) {
@@ -900,10 +922,12 @@ export function CAMPanel({
       return
     }
 
-    const target = operationTargetFromSelection(project, selection, selectedOperation.kind, {
-      requireSelection: true,
-      currentTarget: selectedOperation.target,
-    })
+    const target = selectedOperation.flatBottomVCarve
+      ? canAddFlatBottom ? flatBottomTarget : null
+      : operationTargetFromSelection(project, selection, selectedOperation.kind, {
+        requireSelection: true,
+        currentTarget: selectedOperation.target,
+      })
     if (!target) {
       setTargetUpdateMessage(
         {
@@ -1052,6 +1076,12 @@ export function CAMPanel({
     const countersinkExceedsTool = countersinkTool?.type === 'v_bit'
       && countersinkDiameter > countersinkTool.diameter
     const entryStrategy = resolvedEntryStrategy(operation)
+    const flatBottomSettings = operation.flatBottomVCarve
+    const flatBottomPocketChoices = flatBottomSettings ? flatBottomEnclosingPockets(project, operation.target) : []
+    const flatBottomPass = flatBottomSettings || root?.flatBottomVCarve
+    const updateFlatBottom = (patch: Partial<FlatBottomVCarveSettings>) => {
+      if (flatBottomSettings) updateOperation(operation.id, { flatBottomVCarve: { ...flatBottomSettings, ...patch } })
+    }
 
     // One renderer per registry row. The `Record<OperationFieldId, …>` makes the
     // pairing exhaustive: a field declared in `operationFields.ts` without a
@@ -1147,7 +1177,7 @@ export function CAMPanel({
             <button
               className="feat-btn"
               type="button"
-              title={getOperationTargetUpdateHint(project, selection, operation) ?? undefined}
+              title={operation.flatBottomVCarve ? camT('cam.flatBottom.help') : getOperationTargetUpdateHint(project, selection, operation) ?? undefined}
               onClick={handleApplySelectionToOperation}
             >
               {camT('cam.operation.useCurrentSelection')}
@@ -1201,6 +1231,7 @@ export function CAMPanel({
             options={[
               { value: '', label: camT('cam.operation.noTool') },
               ...project.tools.filter((tool) => isToolCompatibleWithOperation(tool, operation.kind)
+                && (!flatBottomPass || tool.type === (operation.chainLink?.role === 'required' ? 'v_bit' : 'flat_endmill'))
                 && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit')).map((tool) => ({ value: tool.id, label: tool.name })),
             ]}
             onChange={(newToolId) => {
@@ -2048,7 +2079,38 @@ export function CAMPanel({
             ) : null}
           </div>
         ) : null}
-        {operation.chainLink && generatedRestRegions ? (
+        {flatBottomSettings ? (
+          <div className="properties-group">
+            <div className="cam-field-note">{camT('cam.flatBottom.help')}</div>
+            <label className="properties-field">
+              <span>{camT('cam.flatBottom.floorDepth')}</span>
+              <DraftLengthInput value={flatBottomSettings.floorDepth} units={project.meta.units} min={0.0001}
+                onCommit={(floorDepth) => updateFlatBottom({ floorDepth })} />
+            </label>
+            {flatBottomPocketChoices.length > 1 ? (
+              <label className="properties-field">
+                <span>{camT('cam.flatBottom.enclosingPocket')}</span>
+                <Select value={flatBottomSettings.enclosingPocketId ?? ''} options={[
+                  { value: '', label: camT('cam.flatBottom.choosePocket') },
+                  ...flatBottomPocketChoices.map(({ id, name }) => ({ value: id, label: name })),
+                ]} onChange={(id) => updateFlatBottom({ enclosingPocketId: id || undefined, excludedWallIds: undefined })} />
+              </label>
+            ) : null}
+            {flatBottomWalls?.length ? (
+              <FlatBottomWallPicker walls={flatBottomWalls.map((wall) => ({
+                    ...wall,
+                    bevel: wall.selectable && !flatBottomSettings.excludedWallIds?.includes(wall.id),
+                  }))} floor={generatedRestRegions?.[0]?.loops ?? []}
+                onToggle={(wall) => {
+                  const excluded = new Set(flatBottomSettings.excludedWallIds ?? [])
+                  if (wall.bevel) excluded.add(wall.id)
+                  else excluded.delete(wall.id)
+                  updateFlatBottom({ excludedWallIds: [...excluded] })
+                }} />
+            ) : null}
+          </div>
+        ) : null}
+        {(operation.chainLink || flatBottomSettings) && generatedRestRegions ? (
           <GeneratedRestRegions key={operation.id} regions={generatedRestRegions} units={project.meta.units} />
         ) : null}
         {rotaryHint ? <div className="cam-field-note">{rotaryHint}</div> : null}
@@ -2060,7 +2122,9 @@ export function CAMPanel({
         <div className="properties-group">
           {OPERATION_FIELD_GROUPS.map((group) => {
             const fields = operationFieldsForGroup(group.id, operation, selectedOperationTool)
-              .filter((field) => !operation.chainLink || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
+              .filter((field) => !(operation.chainLink || flatBottomPass)
+                || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
+              .filter((field) => !flatBottomPass || !['stockToLeaveRadial', 'stockToLeaveAxial', 'machiningOrder', 'arcFittingEnabled'].includes(field.id))
             // A group with nothing to show for this operation kind is not an
             // empty box — it does not render at all.
             if (fields.length === 0) return null
@@ -2351,6 +2415,18 @@ export function CAMPanel({
                     {showAddOperationMenu ? (
                       <OperationAddMenu
                         setupName={setupSections.grouped ? currentSetup?.name : undefined}
+                        linkedOperation={showsMillingAuthoring(machine) && currentSetupFace !== 'around' ? (
+                          <div className="cam-operation-item">
+                            <div className="cam-operation-row">
+                              <span className="cam-operation-label">{camT('cam.flatBottom.name')}</span>
+                              <button type="button" className="feat-btn" disabled={!canAddFlatBottom}
+                                aria-label={camT('cam.flatBottom.name')} onClick={() => void handleAddFlatBottom()}>
+                                {camT('cam.addMenu.add')}
+                              </button>
+                            </div>
+                            <div className="cam-field-note">{camT('cam.flatBottom.help')}</div>
+                          </div>
+                        ) : null}
                         operationButtons={operationButtons}
                         selectedNewOperationKind={selectedNewOperationKind}
                         selectedNewOperationHint={selectedNewOperationHint}
@@ -2527,6 +2603,9 @@ export function CAMPanel({
                             ) : null}
                             <span className="tree-label cam-operation-label">
                               <span className="cam-operation-name">{operation.name}</span>
+                                {operation.flatBottomVCarve ? (
+                                  <span className="cam-field-note">{camT('cam.flatBottom.clearance')}</span>
+                                ) : null}
                               {crossFaceTargets(project, operation).length > 0 ? <span className="face-chip face-chip--thru">{camT('cam.setup.crossFace')}</span> : null}
                               {uncutWarning ? <UncutWorkBadge text={uncutWarning} /> : null}
                             </span>
