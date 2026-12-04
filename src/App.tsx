@@ -251,7 +251,7 @@ function App() {
 
   const toolpathLevelSelection = useToolpathLevelSelection(selectedOperation, selectedToolpath)
 
-  const { simulationResult, simulationOperationCount, simulationInputPending, simulationPlaybackInput, simulationSetup, simulationClamps, simulationStock, simulationBar, simulationFlatRoundBar } = useSimulationModel({
+  const { simulationResult, simulationChainWarning, simulationOperationCount, simulationInputPending, simulationPlaybackInput, simulationSetup, simulationClamps, simulationStock, simulationBar, simulationFlatRoundBar } = useSimulationModel({
     project,
     centerTab,
     simulationMode,
@@ -455,7 +455,7 @@ function App() {
             isActive={centerTab === 'simulation'}
             detailCells={simulationDetailCells}
             onDetailCellsChange={setSimulationDetailCells}
-            isComputing={simulationInputPending}
+            isComputing={simulationInputPending} chainWarning={simulationChainWarning}
             mode={simulationMode}
             onModeChange={setSimulationMode}
             operationCount={simulationOperationCount}
@@ -497,7 +497,7 @@ function App() {
               onResume: resumeGeneration,
               onRetry: retryGeneration,
             }}
-            toolpathWarnings={selectedToolpath?.warnings ?? null}
+            toolpathWarnings={selectedToolpath?.warnings ?? null} generatedRestRegions={selectedToolpath?.generatedRestRegions}
             generatingOperationIds={generatingOperationIds}
             warningOperationIds={warningOperationIds}
             onOperationHighlightChange={setOperationHighlightKind}

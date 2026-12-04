@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { linkedRestSettings, operationChainPrefix } from '../operations/operationChains'
 import { resolveVerticalOvercut, verticalOvercutCommentText, verticalOvercutWarning } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
 import type {
@@ -23,7 +24,7 @@ import type {
   OperationMotionTrace,
 } from './types'
 import { pinRotaryAxis, resolveMachineKind, resolveOutputDialect, rotaryBorrowedAxis, rotaryDirection, rotaryWord, machineCoordinateRapidCommand, machineExportDiagnostics } from './types'
-import type { ToolpathWarning } from '../toolpaths/warningCodes'
+import { warningSeverity, type ToolpathWarning } from '../toolpaths/warningCodes'
 import { formatGCodeNumber, projectToMachinePoint } from './utils'
 import type { ToolpathPoint } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
@@ -222,14 +223,41 @@ function templateHasMandatoryStop(content: string, outputDialect: string | undef
  * dialect and no dialect is special-cased inside another's emitter.
  */
 export function runPostProcessor(input: PostProcessorInput): PostProcessorResult {
-  const result = runPostProcessorUnchecked(input)
+  const complete = new Set<string>()
+  const warnings: ToolpathWarning[] = []
+  const operations = input.operations.map((row) => {
+    const { operation, toolpath } = row
+    if (!operation.chainLink) {
+      complete.add(operation.id)
+      return row
+    }
+    const prefix = operationChainPrefix(input.project.operations, operation)
+    if (prefix === null) warnings.push({ code: 'restChainInvalidLink' })
+    const missing = prefix?.find((pass) => !complete.has(pass.id))
+    if (missing) {
+      warnings.push({
+        code: 'restChainMissingPrerequisite',
+        params: { operation: operation.name, prerequisite: missing.name },
+      })
+    }
+    warnings.push(...toolpath.warnings.filter((warning) => warningSeverity(warning.code) === 'error'))
+    complete.add(operation.id)
+    const source = prefix?.[0]
+    return source && operation.chainLink.role === 'rest'
+      ? { ...row, operation: linkedRestSettings(source, operation) }
+      : row
+  })
+  if (warnings.length > 0) {
+    return { gcode: '', warnings, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
+  }
+  const result = runPostProcessorUnchecked({ ...input, operations })
   // Every Edge Route that overcuts into the spoilboard says so in the export,
   // and one whose overcut is refused blocks it (issue #834). This is decided
   // from the operation rows themselves, not from the toolpath's warnings, so
   // a refused value cannot reach a saved file even through a stale path.
   // An overcut with no target cut through to the stock bottom is not applied,
   // so the export says nothing about a spoilboard cut that does not happen.
-  const overcutWarnings = input.operations.flatMap(({ operation }) => {
+  const overcutWarnings = operations.flatMap(({ operation }) => {
     const status = resolveVerticalOvercut(input.project, operation)
     if (status.kind === 'ok' && !edgeRouteOvercutApplies(input.project, operation)) return []
     const warning = verticalOvercutWarning(input.project, operation, status)

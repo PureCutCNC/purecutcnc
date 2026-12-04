@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { operationChainPrefix } from '../engine/operations/operationChains'
 import { withCompatibleOperationTool } from '../toolPolicy'
 import {
   defaultOrigin,
@@ -611,9 +612,17 @@ export function mergeCamjFolders(input: MergeCamjFoldersInput): MergeCamjFolders
   }
   const existingOperationNames = currentProject.operations.map((o) => o.name)
   const reservedOperationNames: string[] = []
+  const operationIds = new Map(operationsToImport.map((operation) => [operation.id, nextId('op')]))
   const newOperations: Operation[] = []
   for (const operation of operationsToImport) {
-    const newOpId = nextId('op')
+    const newOpId = operationIds.get(operation.id)
+    if (newOpId === undefined) continue
+    const rootId = operation.chainLink && operationIds.get(operation.chainLink.rootId)
+    const prerequisites = operationChainPrefix(sourceProject.operations, operation)
+    if (prerequisites === null || prerequisites.some((pass) => !operationIds.has(pass.id))) {
+      warnings.push('Operation "' + operation.name + '" was not imported because its chain is incomplete.')
+      continue
+    }
     const opName = uniqueName(operation.name, [...existingOperationNames, ...reservedOperationNames])
     reservedOperationNames.push(opName)
     const target = operation.target.source === 'features'
@@ -635,6 +644,7 @@ export function mergeCamjFolders(input: MergeCamjFoldersInput): MergeCamjFolders
     newOperations.push({
       ...operation,
       id: newOpId,
+      ...(operation.chainLink && rootId ? { chainLink: { ...operation.chainLink, rootId } } : {}),
       name: opName,
       target,
       toolRef,

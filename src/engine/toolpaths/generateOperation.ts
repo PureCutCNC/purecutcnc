@@ -45,6 +45,8 @@
  */
 
 import { isRotaryOperationKind } from '../../types/project'
+import { operationChainPrefix } from '../operations/operationChains'
+import { generateLinkedRest, type LinkedRestDomain } from './linkedRest'
 import { generateRotaryOperation, generateRotaryOperationAsync } from './rotaryOperation'
 import type { RotaryBatchFactory } from './rotaryModel'
 import { generatePlasmaProfileToolpath, plasmaSetupIsTop } from './plasma'
@@ -207,6 +209,36 @@ export function computeOperationToolpath(
   operation: Operation,
   options: ComputeOperationOptions = {},
 ): OperationToolpathEnvelope | null {
+  const prefix = operationChainPrefix(project.operations, operation)
+  if (prefix === null) {
+    return {
+      result: { operationId: operation.id, moves: [], warnings: [{ code: 'restChainInvalidLink' }], bounds: null },
+      raw: null,
+    }
+  }
+  const root = prefix[0]
+  if (root && setupGenerationBlock(project, root)) {
+    return {
+      result: { operationId: operation.id, moves: [], warnings: [{ code: 'restChainInvalidPass', params: { operation: root.name } }], bounds: null },
+      raw: null,
+    }
+  }
+  const generateInFrame = (
+    local: Project,
+    materials?: AroundMaterialBands,
+    canUsePrefixCut?: (path: ToolpathResult, pass: Operation) => boolean,
+  ): OperationToolpathEnvelope | null => {
+    if (!operation.chainLink) return computeTopDownToolpath(local, operation, options, materials)
+    let raw: ToolpathResult | null = null
+    const result = generateLinkedRest(local, operation, prefix, (pass, restDomain) => {
+      const requested = pass.id === operation.id
+      const envelope = computeTopDownToolpath(local, pass, requested ? options : {}, materials, restDomain)
+      if (requested) raw = envelope?.raw ?? null
+      if (!requested && envelope && canUsePrefixCut && !canUsePrefixCut(envelope.result, pass)) return null
+      return envelope?.result ?? null
+    })
+    return { result, raw }
+  }
   // Plasma is Top-only: diagnose its original setup before target checks or
   // the Bottom transform, which makes every setup top-down for milling.
   if (operation.kind === 'plasma_profile' && !plasmaSetupIsTop(project, operation)) {
@@ -217,7 +249,7 @@ export function computeOperationToolpath(
   const block = setupGenerationBlock(project, operation)
   if (block) return blockedToolpath(project, operation, block)
 
-  if (isRotaryOperationKind(operation.kind)) {
+  if (isRotaryOperationKind(operation.kind) && !operation.chainLink) {
     return { result: generateRotaryOperation(project, operation), raw: null }
   }
 
@@ -230,7 +262,7 @@ export function computeOperationToolpath(
   // Work wholly on one Turn is planned across the bar at the Turn's radius
   // (#1131, Frank 2026-11-06): angles and heights are unchanged, only sheet
   // distances across shrink to the surface they are cut on.
-  const surfaceRadius = reference && operation.kind !== 'drilling' ? operationTurnSurfaceRadius(project, operation) : null
+  const surfaceRadius = reference && operation.kind !== 'drilling' ? operationTurnSurfaceRadius(project, root ?? operation) : null
   const around = reference && surfaceRadius !== null ? surfaceAroundFrame(reference, surfaceRadius) : reference
   const sheetProject = reference && surfaceRadius !== null
     ? acrossScaledAroundProject(project, reference, surfaceRadius / reference.radius)
@@ -240,11 +272,12 @@ export function computeOperationToolpath(
     // rt6-e). Computed from the real project, before the unroll drops the
     // models it is made of, and in the unrolled frame the generator reads.
     const materials = operation.kind === 'follow_line' ? aroundMaterialBands(sheetProject, around) : undefined
-    const envelope = computeTopDownToolpath(
+    const travelZ = squareSheetTravelZ(project)
+    const envelope = generateInFrame(
       withoutUnreachableSubtracts(unrolledProject(sheetProject, around), face),
-      operation,
-      options,
       materials,
+      (path, pass) => !reachesCentreline(path) && (travelZ === null
+        || !squareSheetPathBlock(project, pass, liftSquareSheetTravel(wrapToolpath(path, around), around.axis, travelZ))),
     )
     if (!envelope) return null
     // A depth the operation works out itself — an Engrave's carve depth, a
@@ -273,7 +306,6 @@ export function computeOperationToolpath(
     // A square blank's sheet work (#1131) travels above the standing corners
     // and must keep the cutter over the turned section. `travelZ` is null on a
     // round bar, whose path is returned exactly as before.
-    const travelZ = squareSheetTravelZ(project)
     const finish = <T extends typeof envelope.result>(path: T): T => {
       const wrapped = forward(wrapToolpath(path, around))
       return travelZ === null ? wrapped : liftSquareSheetTravel(wrapped, around.axis, travelZ)
@@ -299,14 +331,10 @@ export function computeOperationToolpath(
   const frame = setupFrameForOperation(project, operation)
   const flat = flatFaceProject(project)
   if (!frame) {
-    return computeTopDownToolpath(withoutUnreachableSubtracts(flat, face), operation, options)
+    return generateInFrame(withoutUnreachableSubtracts(flat, face))
   }
 
-  const envelope = computeTopDownToolpath(
-    withoutUnreachableSubtracts(projectInSetupFrame(flat, frame), face),
-    operation,
-    options,
-  )
+  const envelope = generateInFrame(withoutUnreachableSubtracts(projectInSetupFrame(flat, frame), face))
   if (!envelope) return null
   return {
     result: toolpathInStockFrame(envelope.result, frame),
@@ -331,7 +359,7 @@ export async function computeOperationToolpathAsync(
 ): Promise<OperationToolpathEnvelope | null> {
   // Every non-rotary kind -- plasma's setup diagnosis, the Around unwrap, the
   // face and setup frames -- stays on the synchronous path untouched.
-  if (!isRotaryOperationKind(operation.kind)) return computeOperationToolpath(project, operation, options)
+  if (!isRotaryOperationKind(operation.kind) || operation.chainLink) return computeOperationToolpath(project, operation, options)
   const block = setupGenerationBlock(project, operation)
   if (block) return blockedToolpath(project, operation, block)
   return {
@@ -368,6 +396,7 @@ function computeTopDownToolpath(
   options: ComputeOperationOptions,
   /** Around only: the material standing on the unrolled sheet, see the call site. */
   materials?: AroundMaterialBands,
+  restDomain?: LinkedRestDomain,
 ): OperationToolpathEnvelope | null {
   let raw: ToolpathResult | null = null
 
@@ -383,7 +412,7 @@ function computeTopDownToolpath(
   if (operation.kind === 'plasma_profile') {
     result = applyClampWarnings(project, optimizeAndCapture(generatePlasmaProfileToolpath(project, operation)), operation)
   } else if (operation.kind === 'pocket') {
-    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generatePocketToolpath(project, operation))), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain))), operation)
   } else if (operation.kind === 'v_carve') {
     result = applyClampWarnings(project, optimizeAndCapture(generateVCarveToolpath(project, operation)), operation)
   } else if (operation.kind === 'v_carve_medial') {
@@ -396,7 +425,7 @@ function computeTopDownToolpath(
     const warned = applyTabWarnings(
       project,
       operation,
-      generateEdgeRouteToolpath(project, operation),
+      generateEdgeRouteToolpath(project, operation, restDomain),
       () => edgeRouteTargetWalls(project, operation),
     )
     // applyEdgeRouteTabs, not applyTabsToEdgeRoute: trochoidal roughing owns

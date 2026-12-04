@@ -36,6 +36,7 @@
  * worker returns moves; it never returns the thing the cache remembers.
  */
 
+import { operationChainPrefix } from '../../engine/operations/operationChains'
 import {
   diffToolpathInputs,
   foldsNonTargetSubtracts,
@@ -137,6 +138,8 @@ export function operationComputationEquals(a: Operation, b: Operation): boolean 
   if (a === b) return true
   return (
     a.kind === b.kind
+    && a.chainLink?.rootId === b.chainLink?.rootId
+    && a.chainLink?.role === b.chainLink?.role
     && a.plasmaSide === b.plasmaSide
     && a.plasmaReverseDirection === b.plasmaReverseDirection
     && a.plasmaLeadIn === b.plasmaLeadIn
@@ -326,6 +329,22 @@ export function cacheInputsValid(
     || !sameOrientation(inputs.setupOrientation, operationSetupOrientation(project, operation))
   ) {
     return false
+  }
+
+  if (operation.chainLink && inputs.project !== project) {
+    const previous = operationChainPrefix(inputs.project.operations, inputs.operation)
+    const current = operationChainPrefix(project.operations, operation)
+    if (!previous || !current || previous.length !== current.length
+      || current.some((pass, index) => pass.id !== previous[index].id
+        || pass.name !== previous[index].name
+        || !operationComputationEquals(pass, previous[index]))
+      || inputs.tools !== project.tools
+      || inputs.project.features !== project.features
+      || inputs.project.featureDefinitions !== project.featureDefinitions
+      || inputs.project.featureTree !== project.featureTree
+      || inputs.project.modelAssets !== project.modelAssets
+      || inputs.project.meta.units !== project.meta.units
+      || inputs.project.meta.maxSpoilboardCutDepth !== project.meta.maxSpoilboardCutDepth) return false
   }
 
   // Tools are narrowed to the operation's own tool (issue #518, S5): every

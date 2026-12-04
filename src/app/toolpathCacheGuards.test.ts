@@ -75,6 +75,7 @@ type FieldClass = 'compare' | 'ignore'
 
 const OPERATION_FIELD_CLASSIFICATION: Record<keyof Operation, FieldClass> = {
   // display / lifecycle only — never read by a resolver
+  chainLink: 'compare',
   verticalOvercut: 'compare',
   rotaryChuckSupport: 'compare',
   rotaryTailSupport: 'compare',
@@ -200,7 +201,9 @@ function testFieldClassificationGuards() {
   for (const field of Object.keys(OPERATION_FIELD_CLASSIFICATION) as Array<keyof Operation>) {
     const classification = OPERATION_FIELD_CLASSIFICATION[field]
     const a = makeGuardOperation()
-    const b = objectWithFieldChanged(a, field)
+    const b = field === 'chainLink'
+      ? { ...a, chainLink: { rootId: 'preceding-pass', role: 'rest' as const } }
+      : objectWithFieldChanged(a, field)
     const equal = operationComputationEquals(a, b)
     if (classification === 'compare') {
       assert(!equal, `Operation.${String(field)} is classified compare but operationComputationEquals ignores it`)

@@ -15,6 +15,7 @@
  */
 
 import { findOperationTool } from '../../toolPolicy'
+import type { LinkedRestDomain } from './linkedRest'
 import ClipperLib from 'clipper-lib'
 import type { ToolpathWarning } from './warningCodes'
 import { appendUniqueWarning } from './warningDedup'
@@ -66,6 +67,7 @@ import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import {
   createEntryPolicy,
   withEntryRampPath,
+  withEntryStartZ,
   type EntryClearanceRegion,
   type EntryPolicy,
   helixAngularDirection,
@@ -866,6 +868,7 @@ function appendFragmentedContoursAtLevels(
   entryForLevel?: (z: number) => EntryPolicy | undefined,
   onObstacleBlocked?: (z: number, fragment: ClosedGuideFragment) => void,
   constrainRampToCutPath = false,
+  restDomain?: LinkedRestDomain,
 ): ToolpathPoint | null {
   // Fragment by region mask once — region is Z-independent.
   const regionFragments = contours.flatMap((c) =>
@@ -880,14 +883,16 @@ function appendFragmentedContoursAtLevels(
     // level, because the tab footprints they have to stay out of stand only
     // below their own tops.
     const levelLead = leadForLevel?.(z)
-    const levelEntry = entryForLevel?.(z)
+    const entry = entryForLevel?.(z)
+    const levelEntry = restDomain ? withEntryStartZ(entry, safeZ) : entry
 
     for (const frag of regionFragments) {
       const finalFragments = splitGuideFragmentsOutside([frag], obsMask?.paths ?? [])
       if (onObstacleBlocked && obsMask && guideWasShortened(frag, finalFragments)) onObstacleBlocked(z, frag)
       if (finalFragments.length === 0) continue
 
-      for (const ff of finalFragments) {
+      const cuttingFragments = restDomain?.curves(z, finalFragments) ?? finalFragments
+      for (const ff of cuttingFragments) {
         if (ff.points.length < 2) continue
         // A requested outside ramp may only follow this fragment's own cut
         // polyline (issue #1084). The constraint is per FRAGMENT, because the
@@ -1258,7 +1263,7 @@ function appendEdgeCornerRelief(
   appendAll(moves, reliefMoves)
 }
 
-export function generateEdgeRouteToolpath(project: Project, operation: Operation): ToolpathResult {
+export function generateEdgeRouteToolpath(project: Project, operation: Operation, restDomain?: LinkedRestDomain): ToolpathResult {
   if (operation.kind !== 'edge_route_inside' && operation.kind !== 'edge_route_outside') {
     return {
       operationId: operation.id,
@@ -1285,13 +1290,13 @@ export function generateEdgeRouteToolpath(project: Project, operation: Operation
       bounds: null,
     }
   }
-  const result = generateEdgeRouteToolpathUnchecked(project, operation)
+  const result = generateEdgeRouteToolpathUnchecked(project, operation, restDomain)
   return overcutWarning && result.moves.length > 0
     ? { ...result, warnings: [overcutWarning, ...result.warnings] }
     : result
 }
 
-function generateEdgeRouteToolpathUnchecked(project: Project, operation: Operation): ToolpathResult {
+function generateEdgeRouteToolpathUnchecked(project: Project, operation: Operation, restDomain?: LinkedRestDomain): ToolpathResult {
   const isTrochoidal = isTrochoidalEdgeRoughing(operation)
   if (isFeatureFirst(operation)) {
     // Trochoidal needs two things the contour path gets for free.
@@ -1312,7 +1317,7 @@ function generateEdgeRouteToolpathUnchecked(project: Project, operation: Operati
       ? routeObstacleCandidates(project)
       : undefined
     const parts = perFeatureOperations(operation, project).map((subOp) =>
-      generateEdgeRouteToolpathSingle(project, subOp, sharedBudget, obstacleCandidates),
+      generateEdgeRouteToolpathSingle(project, subOp, sharedBudget, obstacleCandidates, restDomain),
     )
     // And multi-target generation stays atomic: mergeToolpathResults would
     // happily emit the targets that succeeded alongside one that failed closed,
@@ -1331,7 +1336,7 @@ function generateEdgeRouteToolpathUnchecked(project: Project, operation: Operati
     }
     return mergeToolpathResults(operation.id, parts, { orderBlocks: 'nearest' })
   }
-  return generateEdgeRouteToolpathSingle(project, operation)
+  return generateEdgeRouteToolpathSingle(project, operation, undefined, undefined, restDomain)
 }
 
 function generateEdgeRouteToolpathSingle(
@@ -1339,6 +1344,7 @@ function generateEdgeRouteToolpathSingle(
   operation: Operation,
   sharedTrochoidalBudget?: TrochoidalOperationBudget,
   sharedObstacleCandidates?: RouteObstacleCandidates,
+  restDomain?: LinkedRestDomain,
 ): ToolpathResult {
   if (operation.kind !== 'edge_route_inside' && operation.kind !== 'edge_route_outside') {
     return {
@@ -2071,11 +2077,13 @@ function generateEdgeRouteToolpathSingle(
 
         for (const z of levels) {
           const levelLead = insideLeadForLevel(z)
-          const levelEntry = insideEntryForLevel(z)
+          const entry = insideEntryForLevel(z)
+        const levelEntry = restDomain ? withEntryStartZ(entry, safeZ) : entry
           // Clamps are the one obstacle an inside route has: everything else it
           // could hit is the cavity wall it is cutting. Resolved per level
           // because a clamp stops constraining a level once the cut is above it.
-          const levelFragments = splitGuideFragmentsOutside(regionFragments, clampMaskForZ(z)?.paths ?? [])
+          const allowed = splitGuideFragmentsOutside(regionFragments, clampMaskForZ(z)?.paths ?? [])
+        const levelFragments = restDomain?.curves(z, allowed) ?? allowed
           const closedFrags = levelFragments.filter((f) => f.closed).map((f) => f.points)
           const openFrags = levelFragments.filter((f) => !f.closed)
           if (closedFrags.length > 0) {
@@ -2375,6 +2383,7 @@ function generateEdgeRouteToolpathSingle(
             outsideEntryForLevel(outsideEntryPolicy(combinedDomain)),
             warnPartsBlockingRoute(run.targets.map((target) => target.feature.name).join(', ')),
             outsideRampOnCutPath,
+            restDomain,
           )
         }
       }
@@ -2468,6 +2477,7 @@ function generateEdgeRouteToolpathSingle(
           outsideEntryForLevel(outsideEntryPolicy(targetDomain)),
           warnPartsBlockingRoute(target.feature.name),
           outsideRampOnCutPath,
+          restDomain,
         )
       }
     }

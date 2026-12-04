@@ -335,6 +335,83 @@ test.describe('CAM operation browser smoke', () => {
     await expect(dialog.getByRole('button', { name: /Create \d+ operations/ })).toBeEnabled()
   })
 
+  test('linked Rest passes can be added, collapsed, and removed', async ({ app, ui }) => {
+    await seedCamQuickOperationProject(app.page)
+    const fixture = await getProject(app.page)
+    const roughTool: Project['tools'][number] = {
+      id: 'rest-rough', name: 'Rest test rough', units: 'inch', type: 'flat_endmill', diameter: 0.25,
+      vBitAngle: null, flutes: 2, material: 'carbide', defaultRpm: 18000, defaultFeed: 40,
+      defaultPlungeFeed: 12, defaultStepdown: 0.1, defaultStepover: 0.4, maxCutDepth: 5,
+    }
+    fixture.tools = [roughTool, {
+      ...roughTool,
+      id: 'rest-medium',
+      name: 'Rest test medium',
+      diameter: roughTool.diameter / 2,
+    }, {
+      ...roughTool,
+      id: 'rest-fine',
+      name: 'Rest test fine',
+      diameter: roughTool.diameter / 4,
+    }]
+    const height = (fixture.stock as Project['stock']).thickness
+    fixture.features = (fixture.features as Project['features']).map((feature) => feature.id === 'f-machinable-add'
+      ? { ...feature, z_top: height, z_bottom: height - 0.25 }
+      : feature)
+    await seedProject(app.page, JSON.stringify(fixture))
+    const chooseTool = async (name: RegExp) => {
+      await ui.cam.operationField(app.page, 'Tool').locator('.ui-select__trigger').click()
+      await app.page.getByRole('option', { name }).click()
+    }
+    const edgeMenu = await openRowContextMenu(app.page, rowByName(app.page, 'Machinable Add'))
+    await ui.contextMenu.item(edgeMenu, 'Create operation').hover()
+    await clickMenuItem(ui.contextMenu.submenu(app.page), 'Create outside route')
+    const parent = ui.operations.rows(app.page).filter({
+      has: app.page.getByText('Edge route outside Rough', { exact: true }),
+    })
+    const name = parent.getByText('Edge route outside Rough', { exact: true })
+    const add = app.page.getByRole('button', { name: 'Add rest pass', exact: true })
+    await chooseTool(/Rest test rough/)
+    await add.click()
+    await expect(ui.operations.rows(app.page)).toHaveCount(2)
+    await chooseTool(/Rest test medium/)
+    const generated = app.page.locator('summary').filter({ hasText: /^Generated Regions$/ })
+    await expect(generated).toBeVisible({ timeout: 20_000 })
+    await generated.click()
+    const folder = app.page.locator('details').filter({ has: generated })
+    await expect(folder.locator('svg path').or(folder.getByText('No generated regions for this pass.'))).toBeVisible()
+    await expect(folder.getByRole('button')).toHaveCount(0)
+    await add.click()
+    await expect(ui.operations.rows(app.page)).toHaveCount(3)
+    await chooseTool(/Rest test fine/)
+
+    const before = (await getProject(app.page)).operations as Project['operations']
+    expect(before.slice(1).map((operation) => operation.chainLink?.rootId)).toEqual([before[0].id, before[0].id])
+    const toggle = parent.getByRole('button', { name: 'Show or hide linked passes' })
+    await expect(parent.locator('.tree-branch')).toHaveCount(0)
+    await expect(toggle).toHaveCSS('border-radius', '50%')
+    await ui.panelHandles.rightPanel(app.page).evaluate((panel) => { panel.style.width = '340px' })
+    const eye = parent.getByRole('button', { name: 'Hide toolpath for Edge route outside Rough', exact: true })
+    const [toggleBox, nameBox, eyeBox] = await Promise.all([toggle.boundingBox(), name.boundingBox(), eye.boundingBox()])
+    if (!toggleBox || !nameBox || !eyeBox) throw new Error('Expected visible controls in the linked parent row')
+    const centerY = (box: { y: number; height: number }) => box.y + box.height / 2
+    expect(Math.abs(centerY(toggleBox) - centerY(nameBox))).toBeLessThanOrEqual(1)
+    expect(Math.abs(centerY(eyeBox) - centerY(nameBox))).toBeLessThanOrEqual(1)
+    expect(toggleBox.x + toggleBox.width).toBeLessThanOrEqual(nameBox.x)
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(eyeBox.x)
+    await toggle.press('Space')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(ui.operations.rows(app.page)).toHaveCount(1)
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(ui.operations.rows(app.page)).toHaveCount(3)
+    await expect(ui.operations.rows(app.page).nth(1).locator('.tree-branch')).toBeVisible()
+    await ui.operations.rows(app.page).nth(1).getByRole('button', { name: 'Remove rest pass' }).click()
+    await expect(ui.operations.rows(app.page)).toHaveCount(2)
+    const after = (await getProject(app.page)).operations as Project['operations']
+    expect(after.map((operation) => operation.id)).toEqual([before[0].id, before[2].id])
+  })
+
   test('feature-row quick operation creates a CAM operation', async ({ app, ui }) => {
     await seedCamQuickOperationProject(app.page)
 
@@ -368,7 +445,7 @@ test.describe('CAM operation browser smoke', () => {
     await expect(app.page.getByText('Trochoidal cut width', { exact: true })).toBeVisible()
     await expect(app.page.getByText('Advance per loop (% of tool diameter)', { exact: true })).toBeVisible()
     await expect(app.page.getByText('Advance per loop (distance)', { exact: true })).toBeVisible()
-    await expect(app.page.getByRole('button', { name: 'Create rest operation', exact: true })).toBeDisabled()
+    await expect(app.page.getByRole('button', { name: 'Add rest pass', exact: true })).toBeDisabled()
     await expect(app.page.getByText('Rest machining is unavailable for trochoidal edge routing.', { exact: true })).toBeVisible()
 
     // Trochoidal honours both machining orders, so the control stays available.
@@ -1165,6 +1242,36 @@ test.describe('CAM operation browser smoke', () => {
   })
 })
 
+
+test.describe('linked Rest touch layout', () => {
+  test.use({ hasTouch: true, viewport: { width: 1180, height: 820 } })
+
+  test('the circular Rest disclosure stays beside the tablet drag grip', async ({ app, ui }) => {
+    const page = app.page
+    await seedCamQuickOperationProjectWithSmallCarveTarget(page)
+    await selectFeatures(page, ['f-carve-target'])
+    await ui.operations.openPanelButton(page).tap()
+    await ui.operations.headerAddButton(page).tap()
+    const pocket = ui.operations.addMenu(page).locator('.cam-operation-item')
+      .filter({ has: page.getByRole('button', { name: 'Pocket', exact: true }) })
+    await pocket.getByRole('button', { name: 'Rough', exact: true }).tap()
+    await page.getByRole('button', { name: 'Add rest pass', exact: true }).tap()
+
+    const name = page.getByText('Pocket Rough', { exact: true })
+    const parent = ui.operations.rows(page).filter({ has: name })
+    const toggle = parent.getByRole('button', { name: 'Show or hide linked passes' })
+    await expect(parent.locator('.tree-branch')).toHaveCount(0)
+    await expect(toggle).toHaveCSS('border-radius', '50%')
+    await expect(toggle).toHaveCSS('min-width', '44px')
+    await expect(toggle).toHaveCSS('min-height', '44px')
+    await expect(parent.locator('.tree-drag-grip')).toBeVisible()
+    await toggle.tap()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(ui.operations.rows(page)).toHaveCount(1)
+    await toggle.tap()
+    await expect(ui.operations.rows(page)).toHaveCount(2)
+  })
+})
 
 /** Load-project fitting uses the same viewport transform; no approximate screen coordinates. */
 async function plasmaCanvasPoint(page: Page, point: { x: number; y: number }) {

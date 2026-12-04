@@ -303,6 +303,14 @@ export function createProjectLifecycleSlice(
       }
       const updated = {
         ...p,
+        // Older readers ignore the chain link. Persist linked passes without an
+        // active tool or enabled flag in that view so they cannot post a full cut.
+        operations: p.operations.map((operation) => operation.chainLink ? {
+          ...operation,
+          linkedPassToolRef: operation.toolRef,
+          toolRef: null,
+          enabled: false,
+        } : operation),
         version: LATEST_PROJECT_VERSION,
         meta: { ...p.meta, modified: new Date().toISOString() },
       }

@@ -15,6 +15,7 @@
  */
 
 import { findOperationTool } from '../../toolPolicy'
+import type { LinkedRestDomain } from './linkedRest'
 import ClipperLib from 'clipper-lib'
 import { createCurveClipper, offsetPathsWithCurves, sampledCutMove } from './curveChordEvidence'
 import type { ToolpathWarning } from './warningCodes'
@@ -3904,6 +3905,7 @@ function generateRoughBandMoves(
   regionMasked = false,
   trochoidalBudget: TrochoidalOperationBudget | null = null,
   modelSections: readonly ImportedModelSection[] = [],
+  restDomain?: LinkedRestDomain,
 ): { moves: ToolpathMove[]; stepLevels: number[]; warnings: ToolpathWarning[] } {
   const moves: ToolpathMove[] = []
   const warnings: ToolpathWarning[] = []
@@ -3954,6 +3956,11 @@ function generateRoughBandMoves(
     effectiveStepover * SLOT_FEED_ADJACENCY_FACTOR,
   )
   let currentPosition: ToolpathPoint | null = null
+  const filterCentres = (z: number, eligible: ResolvedPocketRegion[], centres: ResolvedPocketRegion[]) => {
+    if (!restDomain) return centres
+    const paths = restDomain.area(z, regionAreaPaths(eligible), regionAreaPaths(centres))
+    return polyTreeToRegions(executeDifference(paths, []), band.targetFeatureIds, band.islandFeatureIds)
+  }
 
   if (roughCoverage.rasterSegments) {
     // Raster clearing has no ring for a lead to join, so a request here is
@@ -3963,7 +3970,8 @@ function generateRoughBandMoves(
     for (let levelIndex = 0; levelIndex < stepLevels.length; levelIndex += 1) {
       const z = stepLevels[levelIndex]
       const levelRegions = pocketRegionsAtLevelClipped(project, band, z, modelKeepOutsByLevel.get(z) ?? [])
-      const roughRegions = levelRegions.flatMap((region) => buildInsetRegions(region, initialInset))
+      const roughRegions = filterCentres(z, levelRegions,
+        levelRegions.flatMap((region) => buildInsetRegions(region, initialInset)))
       if (roughRegions.length === 0) {
         appendUniqueWarning(warnings, { code: 'pocketNoFloorRegion', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
         currentPosition = retractToSafe(moves, currentPosition, safeZ)
@@ -3988,7 +3996,7 @@ function generateRoughBandMoves(
       }
       const levelEntryPolicy = withEntryStartZ(
         entryPolicy,
-        levelIndex === 0
+        restDomain ? safeZ : levelIndex === 0
           // A bar's surface over this region is the highest material the first
           // entry has to reach, so it can start there instead of at the box top
           // (#1054 slice 3). `barEntryStartZ` is the stock top's own safe Z for
@@ -4073,8 +4081,9 @@ function generateRoughBandMoves(
     : undefined
   const engagementCaches = new Map<string, OffsetBandEngagementClassification>()
   const buildOffsetPlan = (z: number) => {
-    const centreRegions = pocketRegionsAtLevelClipped(project, band, z, modelKeepOutsByLevel.get(z) ?? [])
-      .flatMap((region) => buildInsetRegions(region, initialInset, ClipperLib.JoinType.jtMiter, islandJoinType))
+    const eligible = pocketRegionsAtLevelClipped(project, band, z, modelKeepOutsByLevel.get(z) ?? [])
+    const centreRegions = filterCentres(z, eligible, eligible
+      .flatMap((region) => buildInsetRegions(region, initialInset, ClipperLib.JoinType.jtMiter, islandJoinType)))
     const seedPlans = new Map<OffsetRegionNode, SeedCirclePlan[]>()
     const regionTrees = centreRegions.map((region) => {
       const plans = seedStart > 0
@@ -4147,7 +4156,7 @@ function generateRoughBandMoves(
   const staticPlanLevelRegions = stepLevels.length > 0
     ? pocketRegionsAtLevel(band, modelKeepOutsByLevel.get(stepLevels[0]) ?? [])
     : []
-  const staticOffsetPlan = modelSections.length === 0
+  const staticOffsetPlan = !restDomain && modelSections.length === 0
     && stepLevels.length > 0
     && !barClipChangesLevel(project, stepLevels[0], staticPlanLevelRegions)
     ? buildOffsetPlan(stepLevels[0])
@@ -4164,7 +4173,7 @@ function generateRoughBandMoves(
   for (let levelIndex = 0; levelIndex < stepLevels.length; levelIndex += 1) {
     const z = stepLevels[levelIndex]
     const plan = staticOffsetPlan ?? buildOffsetPlan(z)
-    const levelEntryStartZ = levelIndex === 0
+    const levelEntryStartZ = restDomain ? safeZ : levelIndex === 0
       ? barEntryStartZ(
         project,
         z,
@@ -5223,7 +5232,7 @@ function appendPocketCornerRelief(
   appendAll(allMoves, reliefMoves)
 }
 
-export function generatePocketToolpath(project: Project, operation: Operation): PocketToolpathResult {
+export function generatePocketToolpath(project: Project, operation: Operation, restDomain?: LinkedRestDomain): PocketToolpathResult {
   if (isFeatureFirst(operation)) {
     const parts = perFeatureOperations(operation, project)
     const sharedTelemetry = createSharedEngagementTelemetry(project, operation)
@@ -5233,7 +5242,7 @@ export function generatePocketToolpath(project: Project, operation: Operation): 
     const isTrochoidal = areaCoverage(effectivePocketPattern(operation.kind, operation.pocketPattern)).trochoidal
     const sharedTrochoidalBudget = isTrochoidal ? createPocketTrochoidalBudget() : null
     const results = parts.map((subOp) =>
-      generatePocketToolpathSingle(project, subOp, sharedTelemetry, sharedTrochoidalBudget))
+      generatePocketToolpathSingle(project, subOp, sharedTelemetry, sharedTrochoidalBudget, restDomain))
     // `mergePocketToolpathResults` concatenates parts and flattens warnings with
     // no failure check, so a target that failed closed would be silently skipped
     // while its neighbours were cut. Multi-target trochoidal stays atomic.
@@ -5255,7 +5264,7 @@ export function generatePocketToolpath(project: Project, operation: Operation): 
       ? { ...merged, engagementTelemetry: sharedTelemetry.toTelemetry() }
       : merged
   }
-  return generatePocketToolpathSingle(project, operation)
+  return generatePocketToolpathSingle(project, operation, undefined, undefined, restDomain)
 }
 
 /** Shared engagement telemetry for feature-first clearing: one accumulator fed
@@ -5285,6 +5294,7 @@ function generatePocketToolpathSingle(
   operation: Operation,
   sharedTelemetry?: EngagementTelemetryAccumulator | null,
   sharedTrochoidalBudget?: TrochoidalOperationBudget | null,
+  restDomain?: LinkedRestDomain,
 ): PocketToolpathResult {
   const resolved = resolvePocketRegions(project, operation)
   const regionMask = operation.target.source === 'features'
@@ -5505,6 +5515,7 @@ function generatePocketToolpathSingle(
         regionMask !== null,
         trochoidalBudget,
         modelSections,
+        restDomain,
       )
     const { moves, stepLevels, warnings: bandWarnings } = result
     moves.forEach((move) => allMoves.push(move))

@@ -306,7 +306,8 @@ export function normalizeOperation(rawOperation: Operation, project: Project, in
   }
 
   // Never silently retarget a plasma cut when saved geometry becomes open or missing.
-  if (normalized.kind === 'plasma_profile') return normalized
+  if (normalized.kind === 'plasma_profile' || normalized.chainLink
+    || project.operations.some((candidate) => candidate.chainLink?.rootId === normalized.id)) return normalized
 
   if (!isOperationTargetValid(project, normalized.kind, normalized.target)) {
     return {
