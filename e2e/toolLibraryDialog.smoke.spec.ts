@@ -502,9 +502,24 @@ test.describe('Tool library import dialog — tablet', () => {
     // On tablet the right panel is a hidden slide-in drawer — open it first.
     await app.page.getByRole('button', { name: 'Open operations panel' }).click()
     await app.page.getByRole('tab', { name: 'Tools' }).click()
-    const exportAction = app.page.getByRole('button', { name: /Export project tools/ })
-    await expect(exportAction).toBeInViewport()
-    expect((await exportAction.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    const toolActions = [
+      ['Add tool', 'plus'],
+      ['Import from library…', 'import'],
+      ['Export project tools…', 'export'],
+    ]
+    const actionRows: number[] = []
+    for (const [name, icon] of toolActions) {
+      const action = app.page.getByRole('button', { name, exact: true })
+      await expect(action).toBeInViewport()
+      await expect(action).toHaveAttribute('title', name)
+      await expect(action).toHaveText('')
+      await expect(action.locator('svg use')).toHaveAttribute('href', new RegExp('#' + icon + '$'))
+      const box = (await action.boundingBox())!
+      expect(box.width).toBeGreaterThanOrEqual(44)
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      actionRows.push(box.y)
+    }
+    expect(new Set(actionRows).size).toBe(1)
     await app.page.getByRole('button', { name: /Import from library/ }).click()
 
     const dialog = app.page.getByRole('dialog', { name: 'Import tools from library' })

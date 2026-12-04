@@ -2674,24 +2674,34 @@ export function CAMPanel({
               </div>
               <div className="cam-section-content cam-section-content--stack">
                 <div className="cam-section-toolbar cam-section-toolbar--tool-library">
-                  <button className="cam-header-action" type="button" onClick={handleAddTool}>
-                    {camT('cam.tools.addTool')}
+                  <button
+                    className="cam-header-action"
+                    type="button"
+                    title={camT('cam.tools.addTool')}
+                    aria-label={camT('cam.tools.addTool')}
+                    onClick={handleAddTool}
+                  >
+                    <Icon id="plus" size={18} />
                   </button>
                   <button
                     className="cam-header-action"
                     type="button"
+                    title={camT('cam.tools.importFromLibrary')}
+                    aria-label={camT('cam.tools.importFromLibrary')}
                     onClick={handleOpenLibraryDialog}
                     ref={importLibraryButtonRef}
                   >
-                    {camT('cam.tools.importFromLibrary')}
+                    <Icon id="import" size={18} />
                   </button>
                   <button
                     className="cam-header-action"
                     type="button"
+                    title={camT('cam.tools.exportProjectTools')}
+                    aria-label={camT('cam.tools.exportProjectTools')}
                     onClick={handleExportToolLibrary}
                     disabled={exportingToolLibrary || project.tools.length === 0}
                   >
-                    {camT('cam.tools.exportProjectTools')}
+                    <Icon id="export" size={18} />
                   </button>
                   {toolLibraryExportError?.documentKey === documentKey && (
                     <span className="tl-file-error" role="alert">
