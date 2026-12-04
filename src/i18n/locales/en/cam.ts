@@ -397,9 +397,9 @@ export const camEn = {
   'cam.treeRow.ghostAround': 'On the around face. Switch to it to edit.',
 
   // ── Add operation menu ──
+  'cam.flatBottom.selectTarget': 'Select a closed pocket or letter outline on this setup.',
   'cam.flatBottom.name': 'Flat-bottom V-carve',
   'cam.flatBottom.floorDepth': 'Floor depth',
-  'cam.flatBottom.clearance': 'Clearance',
   'cam.flatBottom.walls': 'Walls to bevel',
   'cam.flatBottom.preview': 'Flat clearance and walls to bevel',
   'cam.flatBottom.previewLegend': 'Shading shows the flat clearance. Solid lines show the walls to bevel.',

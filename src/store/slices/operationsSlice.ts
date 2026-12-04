@@ -34,7 +34,6 @@ import { cloneProject, projectsEqual } from '../helpers/normalize'
 import { defaultOperationForTarget, isOperationTargetValid, toolMatchesTemplate, withCannedPatternTargetDepth } from '../helpers/operationDefaults'
 import { rejectedOperationTargets, targetAllowedInSetup } from '../../engine/setupTargets'
 import { projectType } from '../helpers/projectType'
-import { convertLength } from '../../utils/units'
 import type { ProjectStore } from '../types'
 
 export type OperationsSlice = Pick<
@@ -219,9 +218,7 @@ export function createOperationsSlice(
         id,
         name: uniqueName('Flat-bottom V-carve', project.operations.map(({ name }) => name)),
         arcFittingEnabled: false,
-        flatBottomVCarve: {
-          floorDepth: Math.max(convertLength(0.01, 'mm', project.meta.units), Math.min(first.stepdown, project.stock.thickness)),
-        },
+        flatBottomVCarve: {},
       }
       const finish: Operation = {
         ...append('v_carve_medial', 'v_bit', 'finish'),
@@ -253,9 +250,7 @@ export function createOperationsSlice(
         if (current.chainLink && (patch.target !== undefined || patch.kind !== undefined
           || patch.setupId !== undefined || patch.enabled !== undefined)) return {}
         if ('chainLink' in patch || 'id' in patch) return {}
-        if ('flatBottomVCarve' in patch && (!current.flatBottomVCarve
-          || !patch.flatBottomVCarve || !Number.isFinite(patch.flatBottomVCarve.floorDepth)
-          || patch.flatBottomVCarve.floorDepth <= 0)) return {}
+        if ('flatBottomVCarve' in patch && (!current.flatBottomVCarve || !patch.flatBottomVCarve)) return {}
         const flatBottom = current.flatBottomVCarve
           || s.project.operations.find(({ id }) => id === current.chainLink?.rootId)?.flatBottomVCarve
         if (flatBottom && patch.kind !== undefined && patch.kind !== current.kind) return {}
@@ -296,7 +291,7 @@ export function createOperationsSlice(
               if (introduced) return operation
             }
             if (targetChanged && nextOperation.flatBottomVCarve) {
-              return { ...nextOperation, flatBottomVCarve: { floorDepth: nextOperation.flatBottomVCarve.floorDepth } }
+              return { ...nextOperation, flatBottomVCarve: {} }
             }
             return targetChanged ? withCannedPatternTargetDepth(s.project, nextOperation) : nextOperation
           }),

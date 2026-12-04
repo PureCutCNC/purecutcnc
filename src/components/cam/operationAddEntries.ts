@@ -57,13 +57,17 @@ import {
   singleFeatureSelection,
   type QuickOperation,
 } from './operationValidity'
-import { operationOffer, machineMode, type MachineMode } from './machineMode'
+import { isFlatBottomVCarveTarget } from '../../engine/operations/operationChains'
+import { targetAllowedInSetup } from '../../engine/setupTargets'
+import { operationOffer, machineMode, showsMillingAuthoring, type MachineMode } from './machineMode'
 import { resolvedFeatureMap } from '../../store/helpers/resolveFeatures'
 import { activeFace } from '../../store/helpers/activeFace'
 import { camT } from './camI18n'
 
+export type OperationAddMenuKind = OperationKind | 'flat_bottom_v_carve'
+
 export interface OperationAddEntry {
-  kind: OperationKind
+  kind: OperationAddMenuKind
   label: string
   hint?: string
   /** Features "Select all" would select; empty when the affordance is unavailable. */
@@ -213,7 +217,7 @@ export function operationAddEntries(
   machine: MachineMode,
   face: SetupFace,
 ): OperationAddEntry[] {
-  return operationAddKinds(project, face)
+  const entries: OperationAddEntry[] = operationAddKinds(project, face)
     .filter((kind) => operationOffer(machine, kind) !== 'hidden')
     .map((kind) => {
       const block = operationAddBlock(project, selection, machine, face, kind)
@@ -229,6 +233,19 @@ export function operationAddEntries(
         selectAllFeatureIds: block.selectionBlocked ? selectAllCompatibleFeatureIds(project, kind) : [],
       }
     })
+  if (showsMillingAuthoring(machine) && face !== 'around') {
+    const target = { source: 'features' as const, featureIds: selection.selectedFeatureIds }
+    const valid = isFlatBottomVCarveTarget(project, target)
+      && targetAllowedInSetup(project, target, project.activeSetupId, 'pocket')
+    entries.splice(entries.findIndex(({ kind }) => kind === 'v_carve_medial') + 1, 0, {
+      kind: 'flat_bottom_v_carve',
+      label: camT('cam.flatBottom.name'),
+      hint: valid ? undefined : camT('cam.flatBottom.selectTarget'),
+      blockedInPlace: false,
+      selectAllFeatureIds: [],
+    })
+  }
+  return entries
 }
 
 /**

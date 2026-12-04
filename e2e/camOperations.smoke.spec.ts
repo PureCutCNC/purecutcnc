@@ -412,7 +412,7 @@ test.describe('CAM operation browser smoke', () => {
     expect(after.map((operation) => operation.id)).toEqual([before[0].id, before[2].id])
   })
 
-  test('Flat-bottom V-carve edits a shared floor and keeps the V-bit finish after Rest', async ({ app, ui }) => {
+  test('Flat-bottom V-carve follows the modeled floor and keeps the V-bit finish after Rest', async ({ app, ui }) => {
     await seedCamQuickOperationProject(app.page)
     const fixture = await getProject(app.page)
     const flat: Project['tools'][number] = {
@@ -427,20 +427,40 @@ test.describe('CAM operation browser smoke', () => {
     await selectFeatures(app.page, ['f-carve-target'])
     await ui.operations.headerAddButton(app.page).click()
     const menu = ui.operations.addMenu(app.page)
-    await expect(menu.getByText(/Select a pocket to bevel all its walls/)).toBeVisible()
-    await menu.getByRole('button', { name: 'Flat-bottom V-carve', exact: true }).click()
+    const option = ui.operations.addMenuAvailableRows(app.page).filter({ hasText: 'Flat-bottom V-carve' })
+    const description = option.getByText(/Select a pocket to bevel all its walls/)
+    await expect(description).toHaveCount(0)
+    const title = option.getByRole('button', { name: 'Flat-bottom V-carve', exact: true })
+    await title.click()
+    await expect(title).toHaveAttribute('aria-expanded', 'true')
+    await expect(option.locator('.cam-operation-details__description')).toContainText('Select a pocket to bevel all its walls')
+    await expect(option.locator('.cam-operation-hint, .cam-field-note')).toHaveCount(0)
+    await option.getByRole('button', { name: 'Add', exact: true }).click()
     const rows = ui.operations.rows(app.page)
     await expect(rows).toHaveCount(2)
+    await expect(rows.first().getByText('Clearance', { exact: true })).toHaveCount(0)
     await expect(rows.nth(1)).toContainText('V-bit wall finishing')
-    const floor = ui.cam.operationField(app.page, 'Floor depth').locator('input')
-    await floor.fill('0.15')
-    await floor.press('Enter')
-    await expect(app.page.getByRole('img', { name: 'Flat clearance and walls to bevel' })).toBeVisible({ timeout: 20_000 })
+    const floor = ui.cam.operationField(app.page, 'Floor depth')
+    await expect(floor.locator('.properties-value')).toHaveText('0.5')
+    await expect(floor.locator('input')).toHaveCount(0)
+    const preview = app.page.getByRole('img', { name: 'Flat clearance and walls to bevel' })
+    await expect(preview).toBeVisible({ timeout: 20_000 })
+    const section = app.page.getByRole('button', { name: 'Walls to bevel', exact: true })
+    await section.click()
+    await expect(preview).toHaveCount(0)
+    await section.click()
     const wall = app.page.getByRole('checkbox', { name: /Carve Target/ })
     await expect(wall).toBeChecked()
-    await wall.uncheck()
+    await preview.scrollIntoViewIfNeeded()
+    const point = await preview.locator('path[stroke]').first().evaluate((path: SVGGraphicsElement) => {
+      const box = path.getBBox()
+      const onWall = new DOMPoint(box.x + box.width / 2, box.y).matrixTransform(path.getScreenCTM()!)
+      return { x: onWall.x, y: onWall.y + 8 }
+    })
+    await app.page.mouse.click(point.x, point.y)
+    await expect(wall).not.toBeChecked()
     await expect.poll(async () => ((await getProject(app.page)).operations as Project['operations'])[0].flatBottomVCarve)
-      .toMatchObject({ floorDepth: 0.15, excludedWallIds: ['f-carve-target'] })
+      .toEqual({ excludedWallIds: ['f-carve-target'] })
     await expect(app.page.locator('summary').filter({ hasText: /^Generated Regions$/ })).toBeVisible()
     await rows.nth(1).click()
     await expect(ui.cam.operationField(app.page, 'Max carve depth')).toBeVisible()
@@ -1223,7 +1243,7 @@ test.describe('CAM operation browser smoke', () => {
 
     // The rest sit behind one labelled disclosure, collapsed until asked for.
     const unavailableToggle = ui.operations.addMenuUnavailableToggle(app.page)
-    await expect(unavailableToggle).toHaveText('Not available for this selection (6)')
+    await expect(unavailableToggle).toHaveText('Not available for this selection (7)')
     await expect(unavailableToggle).toHaveAttribute('aria-expanded', 'false')
     await expect(ui.operations.addMenuUnavailableRows(app.page)).toHaveCount(0)
 
@@ -1233,13 +1253,14 @@ test.describe('CAM operation browser smoke', () => {
       'Pocket',
       'V-carve offset',
       'V-carve medial',
+      'Flat-bottom V-carve',
       'Edge in',
       'Drill',
       'Plasma through-cut',
     ])
     // Expanding shows today's rows unchanged: an inline reason each, and the
     // add control still disabled.
-    await expect(unavailable.locator('.cam-operation-hint')).toHaveCount(6)
+    await expect(unavailable.locator('.cam-operation-hint')).toHaveCount(7)
     const drillRow = unavailable.filter({
       has: app.page.locator('.cam-operation-label', { hasText: 'Drill' }),
     })
@@ -1261,11 +1282,11 @@ test.describe('CAM operation browser smoke', () => {
     await expect(ui.operations.addMenuUnavailableRows(app.page)).toHaveCount(0)
 
     const unavailableToggle = ui.operations.addMenuUnavailableToggle(app.page)
-    await expect(unavailableToggle).toHaveText('Not available for this selection (12)')
+    await expect(unavailableToggle).toHaveText('Not available for this selection (13)')
     await unavailableToggle.click()
-    await expect(ui.operations.addMenuUnavailableRows(app.page)).toHaveCount(12)
+    await expect(ui.operations.addMenuUnavailableRows(app.page)).toHaveCount(13)
     await expect(ui.operations.addMenuRowLabels(ui.operations.addMenuUnavailableRows(app.page))).toHaveText([
-      'Pocket', 'V-carve offset', 'V-carve medial', 'Edge in', 'Edge out', 'Surface', 'Engrave', 'Drill',
+      'Pocket', 'V-carve offset', 'V-carve medial', 'Flat-bottom V-carve', 'Edge in', 'Edge out', 'Surface', 'Engrave', 'Drill',
       '3D surface rough', '3D surface cleanup', '3D surface finish', 'Plasma through-cut',
     ])
 

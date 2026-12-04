@@ -42,7 +42,9 @@ export function generateFlatBottomVCarve(
   chain: readonly Operation[],
   generatePocket: GenerateClearance,
 ): ToolpathResult {
+  let flatBottomPreview: ToolpathResult['flatBottomPreview']
   const blocked = (warning?: ToolpathWarning): ToolpathResult => ({
+    ...(flatBottomPreview ? { flatBottomPreview } : {}),
     operationId: operation.id,
     moves: [],
     bounds: null,
@@ -55,6 +57,7 @@ export function generateFlatBottomVCarve(
   if ('warning' in resolved) return blocked(resolved.warning)
   const target = resolved.target
   const floorDepth = target.topZ - target.floorZ
+  if (operation === root) flatBottomPreview = { walls: target.walls, floorDepth }
   const finishToolRecord = findOperationTool(project, finish)
   if (!finishToolRecord || finishToolRecord.type !== 'v_bit') return blocked({ code: 'flatBottomNeedsVBit' })
   const tool = normalizeToolForProject(finishToolRecord, project)
@@ -125,7 +128,7 @@ export function generateFlatBottomVCarve(
   return {
     ...clearanceResult,
     warnings,
-    flatBottomWalls: target.walls.map((wall) => ({ ...wall, z: target.topZ })),
+    flatBottomPreview,
     generatedRestRegions: floor.length > 0
       ? [{ z: target.floorZ, loops: floor.map((path) => fromClipperPath(path)) }]
       : [],

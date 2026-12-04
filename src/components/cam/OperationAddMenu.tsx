@@ -14,36 +14,22 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../../i18n/i18nContext'
 import type { OperationKind } from '../../types/project'
 import { OPERATION_DESCRIPTION_SEGMENT, operationDescriptions } from '../../types/operationDescriptions'
 import type { camEn } from '../../i18n/locales/en/cam'
 import { camT } from './camI18n'
+import type { OperationAddEntry, OperationAddMenuKind } from './operationAddEntries'
 import { Icon } from '../Icon'
 import { DisclosureSection } from '../common/DisclosureSection'
 
 /** camelCase segment used in cam.opDesc.<segment>.* catalog keys. */
 const OP_DESC_SEG = OPERATION_DESCRIPTION_SEGMENT
 
-interface OperationButton {
-  kind: OperationKind
-  label: string
-  hint?: string
-  /** Features "Select all" would select; empty when the affordance is unavailable. */
-  selectAllFeatureIds?: string[]
-  /**
-   * Blocked by something the user can change that is not the selection (the
-   * stock shape), so the row stays in the menu, disabled, with its reason
-   * instead of collapsing into the selection's disclosure (#1112 K).
-   */
-  blockedInPlace?: boolean
-}
-
 interface OperationAddMenuProps {
   setupName?: string
-  linkedOperation?: ReactNode
-  operationButtons: OperationButton[]
+  operationButtons: OperationAddEntry[]
   selectedNewOperationKind: OperationKind | null
   selectedNewOperationHint: string | null
   /**
@@ -53,7 +39,7 @@ interface OperationAddMenuProps {
    */
   emptySelectionHint?: string | null
   operationSupportsPass: (kind: OperationKind) => boolean
-  onChooseOperation: (kind: OperationKind) => void
+  onChooseOperation: (kind: OperationAddMenuKind) => void
   onAddOperation: (kind: OperationKind, mode: 'rough' | 'finish' | 'pair') => void
   /** A1.3: arm a kind (on hover or tap-expand) so the canvas highlights its compatible features. */
   onHighlightOperation?: (kind: OperationKind | null) => void
@@ -63,7 +49,6 @@ interface OperationAddMenuProps {
 
 export function OperationAddMenu({
   setupName,
-  linkedOperation,
   operationButtons,
   selectedNewOperationKind,
   selectedNewOperationHint,
@@ -81,10 +66,10 @@ export function OperationAddMenu({
   // selectedNewOperationKind (prop): which operation the user last attempted to add via the
   // + button for non-pass operations — separate from expansion state so the user can browse
   // descriptions without clearing the attempted-operation highlight.
-  const [expandedOperationKind, setExpandedOperationKind] = useState<OperationKind | null>(null)
+  const [expandedOperationKind, setExpandedOperationKind] = useState<OperationAddMenuKind | null>(null)
   // Which row the pointer is on (or was tap-armed on, for touch) — gates the
   // hint row's "Select all" button to the hovered operation only.
-  const [hoveredOperationKind, setHoveredOperationKind] = useState<OperationKind | null>(null)
+  const [hoveredOperationKind, setHoveredOperationKind] = useState<OperationAddMenuKind | null>(null)
   const [imageErrors, setImageErrors] = useState<Set<OperationKind>>(new Set())
   const expandedRef = useRef<HTMLDivElement>(null)
 
@@ -95,10 +80,6 @@ export function OperationAddMenu({
 
   // A1.3: clear the canvas highlight when the menu closes/unmounts.
   useEffect(() => () => onHighlightOperation?.(null), [onHighlightOperation])
-
-  function handleOperationClick(kind: OperationKind) {
-    onChooseOperation(kind)
-  }
 
   function opDescKey(kind: OperationKind, slot: string): keyof typeof camEn {
     return `cam.opDesc.${OP_DESC_SEG[kind]}.${slot}` as keyof typeof camEn
@@ -119,9 +100,10 @@ export function OperationAddMenu({
   const inPlaceButtons = operationButtons.filter((button) => button.hint && button.blockedInPlace)
   const unavailableButtons = operationButtons.filter((button) => button.hint && !button.blockedInPlace)
 
-  function renderOperationItem(button: OperationButton) {
+  function renderOperationItem(button: OperationAddEntry) {
     const isExpanded = expandedOperationKind === button.kind
-    const description = operationDescriptions[button.kind]
+    const nativeKind = button.kind === 'flat_bottom_v_carve' ? null : button.kind
+    const description = nativeKind ? operationDescriptions[nativeKind] : null
 
     return (
       <div
@@ -129,7 +111,7 @@ export function OperationAddMenu({
         className={`cam-operation-item ${isExpanded ? 'cam-operation-item--expanded' : ''}`}
         onMouseEnter={() => {
           setHoveredOperationKind(button.kind)
-          onHighlightOperation?.(button.kind)
+          onHighlightOperation?.(nativeKind)
         }}
         onMouseLeave={() => {
           setHoveredOperationKind(null)
@@ -141,6 +123,7 @@ export function OperationAddMenu({
           <button
             className={`cam-operation-label-btn ${isExpanded ? 'cam-operation-label-btn--expanded' : ''}`}
             type="button"
+            aria-expanded={isExpanded}
             title={button.hint ?? (isExpanded
               ? camT('cam.addMenu.collapseInfo', { label: button.label })
               : camT('cam.addMenu.expandInfo', { label: button.label }))}
@@ -151,14 +134,14 @@ export function OperationAddMenu({
               // still on the row) and clears when the menu closes.
               setExpandedOperationKind(isExpanded ? null : button.kind)
               setHoveredOperationKind(button.kind)
-              onHighlightOperation?.(button.kind)
+              onHighlightOperation?.(nativeKind)
             }}
           >
             <span className="cam-operation-label">{button.label}</span>
             <Icon id="chevron-down" size={12} />
           </button>
 
-          {operationSupportsPass(button.kind) ? (
+          {nativeKind && operationSupportsPass(nativeKind) ? (
             <div className="cam-operation-pass-buttons">
               <button
                 className="cam-subtab cam-subtab--compact"
@@ -167,7 +150,7 @@ export function OperationAddMenu({
                   ? camT('cam.addMenu.roughPassHint', { hint: button.hint })
                   : camT('cam.addMenu.roughPassTitle')}
                 disabled={!!button.hint}
-                onClick={() => onAddOperation(button.kind, 'rough')}
+                onClick={() => onAddOperation(nativeKind, 'rough')}
               >
                 {camT('cam.addMenu.roughPass')}
               </button>
@@ -178,7 +161,7 @@ export function OperationAddMenu({
                   ? camT('cam.addMenu.finishPassHint', { hint: button.hint })
                   : camT('cam.addMenu.finishPassTitle')}
                 disabled={!!button.hint}
-                onClick={() => onAddOperation(button.kind, 'finish')}
+                onClick={() => onAddOperation(nativeKind, 'finish')}
               >
                 {camT('cam.addMenu.finishPass')}
               </button>
@@ -189,7 +172,7 @@ export function OperationAddMenu({
                   ? camT('cam.addMenu.bothPassesHint', { hint: button.hint })
                   : camT('cam.addMenu.bothPassesTitle')}
                 disabled={!!button.hint}
-                onClick={() => onAddOperation(button.kind, 'pair')}
+                onClick={() => onAddOperation(nativeKind, 'pair')}
               >
                 {camT('cam.addMenu.bothPasses')}
               </button>
@@ -202,7 +185,7 @@ export function OperationAddMenu({
                 ? camT('cam.addMenu.addHint', { label: button.label, hint: button.hint })
                 : camT('cam.addMenu.addLabel', { label: button.label })}
               disabled={!!button.hint}
-              onClick={() => handleOperationClick(button.kind)}
+              onClick={() => onChooseOperation(button.kind)}
             >
               {camT('cam.addMenu.add')}
             </button>
@@ -230,10 +213,10 @@ export function OperationAddMenu({
         ) : null}
 
         {/* Expanded card */}
-        {isExpanded && description && (
+        {isExpanded && (
           <div className="cam-operation-details" ref={expandedRef}>
-            {description.exampleImageName ? <div className="cam-operation-details__image-container">
-              {imageErrors.has(button.kind) ? (
+            {nativeKind && description?.exampleImageName ? <div className="cam-operation-details__image-container">
+              {imageErrors.has(nativeKind) ? (
                 <div className="cam-operation-details__image-fallback">
                   {camT('cam.addMenu.missingImage')}<br />
                   <code>public/operation-examples/{description.exampleImageName}</code>
@@ -241,18 +224,18 @@ export function OperationAddMenu({
               ) : (
                 <img
                   src={`${import.meta.env.BASE_URL}operation-examples/${description.exampleImageName}`}
-                  alt={camT('cam.addMenu.exampleImage', { title: camT(opDescKey(button.kind, 'title')) })}
+                  alt={camT('cam.addMenu.exampleImage', { title: camT(opDescKey(nativeKind, 'title')) })}
                   className="cam-operation-details__image"
-                  onError={() => setImageErrors((prev) => new Set(prev).add(button.kind))}
+                  onError={() => setImageErrors((prev) => new Set(prev).add(nativeKind))}
                 />
               )}
             </div> : null}
 
             <p className="cam-operation-details__description">
-              {camT(opDescKey(button.kind, 'fullDescription'))}
+              {nativeKind ? camT(opDescKey(nativeKind, 'fullDescription')) : camT('cam.flatBottom.help')}
             </p>
 
-            {description.keyPoints.length > 0 && (
+            {nativeKind && description && description.keyPoints.length > 0 && (
               <div className="cam-operation-details__keypoints">
                 <span className="cam-operation-details__keypoints-label">
                   {camT('cam.addMenu.keyPoints')}
@@ -260,7 +243,7 @@ export function OperationAddMenu({
                 <ul className="cam-operation-details__keypoints-list">
                   {description.keyPoints.map((_point, index) => (
                     <li key={index} className="cam-operation-details__keypoint">
-                      {camT(opDescKey(button.kind, `keyPoint.${index}`))}
+                      {camT(opDescKey(nativeKind, `keyPoint.${index}`))}
                     </li>
                   ))}
                 </ul>
@@ -286,7 +269,6 @@ export function OperationAddMenu({
           </div>
         ) : null}
 
-        {linkedOperation}
         {availableButtons.length > 0 ? (
           <div className="cam-operations-list">
             {availableButtons.map((button) => renderOperationItem(button))}

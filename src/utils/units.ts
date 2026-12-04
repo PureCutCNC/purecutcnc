@@ -368,12 +368,6 @@ function convertOperation(operation: Operation, from: Units, to: Units): Operati
       : convertLength(operation.trochoidalCutWidth, from, to),
     carveDepth: convertLength(operation.carveDepth, from, to),
     maxCarveDepth: convertLength(operation.maxCarveDepth, from, to),
-    ...(operation.flatBottomVCarve ? {
-      flatBottomVCarve: {
-        ...operation.flatBottomVCarve,
-        floorDepth: convertLength(operation.flatBottomVCarve.floorDepth, from, to),
-      },
-    } : {}),
     peckDepth: operation.peckDepth === undefined
       ? undefined
       : convertLength(operation.peckDepth, from, to),
