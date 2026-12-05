@@ -23,6 +23,8 @@ import { useProjectStore } from '../../store/projectStore'
 import { decodeProjectFormat } from '../../store/helpers/projectFormat'
 import { convertProjectUnits } from '../../utils/units'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
+import { simulateReplayItemsHeightfield } from '../simulation/replay'
+import type { ToolpathResult } from './types'
 import { buildSimulationSetupInput } from '../../app/simulationSetup'
 import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
 import { runPostProcessor } from '../gcode/postprocessor'
@@ -80,6 +82,28 @@ function pathFor(project: Project, index: number) {
   return result
 }
 
+function heightAfter(project: Project, passes: readonly ToolpathResult[]): (x: number, y: number) => number {
+  const items = passes.map((toolpath) => {
+    const operation = project.operations.find(({ id }) => id === toolpath.operationId)
+    assert.ok(operation)
+    const cutter = project.tools.find(({ id }) => id === operation.toolRef)
+    assert.ok(cutter)
+    const tool = normalizeToolForProject(cutter, project)
+    return {
+      operationId: operation.id,
+      operationName: operation.name,
+      toolRef: tool.id,
+      toolType: tool.type,
+      toolRadius: tool.radius,
+      vBitAngle: tool.vBitAngle,
+      toolpath,
+    }
+  })
+  const { grid } = simulateReplayItemsHeightfield(project, items, { targetLongAxisCells: 300 })
+  return (x, y) => grid.topZ[Math.floor((y - grid.originY) / grid.cellSize) * grid.cols
+    + Math.floor((x - grid.originX) / grid.cellSize)]
+}
+
 const pocket = fixture('B', 'pocket')
 const pocketTarget = targetFor(pocket)
 assert.equal(pocketTarget.floorZ, 18)
@@ -123,6 +147,25 @@ const deeperPocket = {
 }
 assert.equal(targetFor(deeperPocket).floorZ, 17, 'raised text in a pocket follows the pocket floor')
 assert.ok(pathFor(deeperPocket, 0).moves.some(({ kind, to }) => kind === 'cut' && to.z === 17))
+const island = feature('Lower island', 'add')
+island.z_top = 19
+island.z_bottom = 10
+island.sketch.profile = rectProfile(16, 22, 10, 10)
+const steppedPocket = projectWithFeatures(pocket, [feature('Pocket', 'subtract'), feature('Letter B', 'add', 'B'), island])
+const pocketClear = pathFor(steppedPocket, 0)
+assert.ok(pocketClear.moves.some(({ kind, to }) => kind === 'cut' && to.z === 19))
+const pocketHeight = heightAfter(steppedPocket, [pocketClear])
+assert.equal(pocketHeight(21, 27), 19, 'the upper Pocket band clears the island top without milling through it')
+assert.equal(pocketHeight(33, 27), 18)
+assert.equal(targetFor(steppedPocket).walls.find(({ id }) => id === island.id)?.bevel, false)
+
+const surfaceClear = pathFor(openPanel, 0)
+const surfaceHeight = heightAfter(openPanel, [surfaceClear])
+for (const [x, y] of [[10.2, 10.2], [84.8, 10.2], [10.2, 69.8], [84.8, 69.8]]) {
+  assert.equal(surfaceHeight(x, y), 19, 'Surface Clean coverage clears the free panel corner')
+}
+assert.ok(surfaceClear.moves.some(({ kind, to }) => kind === 'cut' && (to.x < 10 || to.x > 85)))
+
 const clearance = pathFor(raised, 0)
 const finishing = pathFor(raised, 1)
 assert.ok(clearance.moves.some(({ kind, to }) => kind === 'cut' && to.z === 18), JSON.stringify(clearance.warnings))

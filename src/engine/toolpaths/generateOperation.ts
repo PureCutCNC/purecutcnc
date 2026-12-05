@@ -46,7 +46,7 @@
 
 import { isRotaryOperationKind } from '../../types/project'
 import { flatBottomVCarveChain, operationChainPrefix } from '../operations/operationChains'
-import { generateFlatBottomVCarve } from './flatBottomVCarve'
+import { generateFlatBottomVCarve, type FlatBottomClearance } from './flatBottomVCarve'
 import { generateLinkedRest, type LinkedRestDomain } from './linkedRest'
 import { generateRotaryOperation, generateRotaryOperationAsync } from './rotaryOperation'
 import type { RotaryBatchFactory } from './rotaryModel'
@@ -65,7 +65,7 @@ import { generateRoughSurfaceToolpath } from './roughSurface'
 import { generateSurfaceCleanToolpath } from './surface'
 import { generateVCarveMedialToolpath } from './vcarveMedial'
 import { generateVCarveToolpath } from './vcarve'
-import type { ResolvedPocketResult, ToolpathResult } from './types'
+import type { ToolpathResult } from './types'
 import type { ToolpathWarning } from './warningCodes'
 import type { Operation, Project } from '../../types/project'
 import { formatLength } from '../../utils/units'
@@ -422,7 +422,7 @@ function computeTopDownToolpath(
   /** Around only: the material standing on the unrolled sheet, see the call site. */
   materials?: AroundMaterialBands,
   restDomain?: LinkedRestDomain,
-  resolvedOverride?: ResolvedPocketResult,
+  clearance?: FlatBottomClearance,
 ): OperationToolpathEnvelope | null {
   let raw: ToolpathResult | null = null
 
@@ -438,7 +438,7 @@ function computeTopDownToolpath(
   if (operation.kind === 'plasma_profile') {
     result = applyClampWarnings(project, optimizeAndCapture(generatePlasmaProfileToolpath(project, operation)), operation)
   } else if (operation.kind === 'pocket') {
-    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain, resolvedOverride))), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain, clearance?.kind === 'pocket' ? clearance.resolved : undefined))), operation)
   } else if (operation.kind === 'v_carve') {
     result = applyClampWarnings(project, optimizeAndCapture(generateVCarveToolpath(project, operation)), operation)
   } else if (operation.kind === 'v_carve_medial') {
@@ -458,7 +458,9 @@ function computeTopDownToolpath(
     // its own tab motion and must not be tabbed twice. See its docstring.
     result = applyClampWarnings(project, optimizeAndCapture(applyEdgeRouteTabs(project, operation, warned)), operation)
   } else if (operation.kind === 'surface_clean') {
-    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generateSurfaceCleanToolpath(project, operation))), operation)
+    const boundary = clearance?.kind === 'surface' ? { ...clearance.boundary, restDomain } : undefined
+    const toolpath = generateSurfaceCleanToolpath(project, operation, boundary)
+    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, toolpath)), operation)
   } else if (operation.kind === 'rough_surface') {
     result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generateRoughSurfaceToolpath(project, operation))), operation)
   } else if (operation.kind === 'finish_surface') {
