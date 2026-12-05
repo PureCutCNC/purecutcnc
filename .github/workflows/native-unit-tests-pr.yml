@@ -1,0 +1,88 @@
+name: Native unit tests (PR)
+
+# The unit tests on the desktop platforms, so a test that only passes on Linux
+# fails before a branch desktop build (#1239). Each OS runs as three parallel
+# shards in native-unit-tests.yml (#1305); the gate jobs below are the required
+# "Unit tests - <os>" checks.
+#
+# They do not run on every PR push (#1329): the Linux build in pr-check.yml
+# already runs the whole unit suite, and these six runners are slow and scarce.
+# The shards run on a PR carrying the `full-ci` label and on a dispatch; without
+# the label they never start and the gates pass. They also run nightly on
+# `main` (native-unit-tests-nightly.yml).
+#
+# This is its own workflow, not part of pr-check.yml, because it must react to
+# labels: adding `full-ci` has to produce a PR-event run (a dispatched run's
+# checks do not count for the PR), and any label change re-runs only this
+# small workflow, never the build or e2e. The condition is on the jobs, not the
+# workflow, so the required gate checks always report.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+
+concurrency:
+  group: native-unit-tests-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-unit-test-shards:
+    name: Unit tests - windows-latest shards
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+    uses: ./.github/workflows/native-unit-tests.yml
+    with:
+      os: windows-latest
+
+  macos-unit-test-shards:
+    name: Unit tests - macos-latest shards
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+    uses: ./.github/workflows/native-unit-tests.yml
+    with:
+      os: macos-latest
+
+  windows-unit-tests:
+    name: Unit tests - windows-latest
+    if: ${{ always() }}
+    needs: windows-unit-test-shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+
+    steps:
+      - name: Verify all Windows shards passed, or were skipped on purpose
+        env:
+          SHARDS_RESULT: ${{ needs.windows-unit-test-shards.result }}
+          # The same condition as the shard job's `if`: when it is false, the
+          # shards were meant to be skipped (#1329).
+          SHARDS_WANTED: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          if [ "$SHARDS_RESULT" = "success" ]; then exit 0; fi
+          if [ "$SHARDS_RESULT" = "skipped" ] && [ "$SHARDS_WANTED" != "true" ]; then
+            echo "Windows unit tests not run on this PR push: add the full-ci label to run them (#1329)."
+            exit 0
+          fi
+          echo "::error::One or more Windows unit-test shards did not pass: $SHARDS_RESULT"
+          exit 1
+
+  macos-unit-tests:
+    name: Unit tests - macos-latest
+    if: ${{ always() }}
+    needs: macos-unit-test-shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+
+    steps:
+      - name: Verify all macOS shards passed, or were skipped on purpose
+        env:
+          SHARDS_RESULT: ${{ needs.macos-unit-test-shards.result }}
+          # The same condition as the shard job's `if`: when it is false, the
+          # shards were meant to be skipped (#1329).
+          SHARDS_WANTED: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          if [ "$SHARDS_RESULT" = "success" ]; then exit 0; fi
+          if [ "$SHARDS_RESULT" = "skipped" ] && [ "$SHARDS_WANTED" != "true" ]; then
+            echo "macOS unit tests not run on this PR push: add the full-ci label to run them (#1329)."
+            exit 0
+          fi
+          echo "::error::One or more macOS unit-test shards did not pass: $SHARDS_RESULT"
+          exit 1
