@@ -16,8 +16,8 @@
 
 import type { Operation, Project } from '../../types/project'
 import { findOperationTool } from '../../toolPolicy'
-import { buildExpandedTabFootprints, differenceClipperPaths, pointInClipperPaths } from './modelProtection'
-import { flatBottomFloorForTarget, flatBottomTarget, pocketWithBevelReservation, regionsForPaths } from './flatBottomVCarveTarget'
+import { buildExpandedTabFootprints, differenceClipperPaths, pointInClipperPaths, unionClipperPaths } from './modelProtection'
+import { flatBottomFloorForSection, flatBottomTarget, pocketWithBevelReservation, regionsForPaths } from './flatBottomVCarveTarget'
 import { generateFlatBottomWallFinish } from './flatBottomVCarveFinish'
 import { fromClipperPath, normalizeToolForProject, normalizeWinding, toClipperPath } from './geometry'
 import { generateLinkedRest, type LinkedRestDomain } from './linkedRest'
@@ -83,16 +83,25 @@ export function generateFlatBottomVCarve(
       maxY = Math.max(y, maxY)
     }
   }
-  const width = Math.min(requestedWidth, Math.hypot(maxX - minX, maxY - minY))
+  const maxWidth = Math.hypot(maxX - minX, maxY - minY)
+  const reservations = target.wallSections.map((section) => {
+    const width = Math.min((section.topZ - section.floorZ) * slope, maxWidth)
+    const cleared = flatBottomFloorForSection(section, width)
+    return {
+      topZ: section.topZ,
+      floorZ: section.floorZ,
+      paths: differenceClipperPaths(section.opening, cleared),
+    }
+  })
 
   const tabs = buildExpandedTabFootprints(project, 0)
     .filter(({ topZ }) => topZ > target.floorZ)
     .flatMap(({ paths }) => paths)
-  const bevelFloor = flatBottomFloorForTarget(target, width)
-  const floor = differenceClipperPaths(bevelFloor, tabs)
-  const reservedPaths = differenceClipperPaths(target.opening, bevelFloor)
+  const reservedPaths = unionClipperPaths(reservations
+    .filter(({ floorZ }) => floorZ === target.floorZ).flatMap(({ paths }) => paths))
+  const floor = differenceClipperPaths(target.opening, [...reservedPaths, ...tabs])
   const boundary: FlatBottomClearance = target.clearance.kind === 'pocket'
-    ? { kind: 'pocket', resolved: pocketWithBevelReservation(target.clearance.resolved, reservedPaths) }
+    ? { kind: 'pocket', resolved: pocketWithBevelReservation(target.clearance.resolved, reservations) }
     : { kind: 'surface', boundary: {
       paths: target.clearance.paths,
       floorZ: target.floorZ,

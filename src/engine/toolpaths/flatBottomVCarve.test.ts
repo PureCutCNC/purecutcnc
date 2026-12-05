@@ -157,7 +157,37 @@ assert.ok(pocketClear.moves.some(({ kind, to }) => kind === 'cut' && to.z === 19
 const pocketHeight = heightAfter(steppedPocket, [pocketClear])
 assert.equal(pocketHeight(21, 27), 19, 'the upper Pocket band clears the island top without milling through it')
 assert.equal(pocketHeight(33, 27), 18)
-assert.equal(targetFor(steppedPocket).walls.find(({ id }) => id === island.id)?.bevel, false)
+assert.equal(targetFor(steppedPocket).walls.find(({ id }) => id === island.id)?.bevel, true)
+
+const shelf = { ...island, sketch: { ...island.sketch, profile: rectProfile(24, 16, 45, 48) } }
+const shelfLetter = { ...feature('Letter B', 'add', 'B'), z_bottom: 10 }
+const shelfPocket = projectWithFeatures(pocket, [feature('Pocket', 'subtract'), shelfLetter, shelf])
+const shelfTarget = targetFor(shelfPocket)
+const letterWalls = shelfTarget.walls.filter(({ id }) => id.startsWith('Letter B:text:'))
+assert.equal(letterWalls.length, 3, 'the letter and both counters survive wall discovery above the lower shelf')
+assert.ok(letterWalls.every(({ selectable, bevel }) => selectable && bevel))
+assert.deepEqual(shelfTarget.wallSections.map(({ topZ, floorZ, walls }) => [topZ, floorZ, walls.length]), [
+  [20, 18, 1], [20, 19, 3], [19, 18, 1],
+])
+const shelfClear = pathFor(shelfPocket, 0)
+assert.ok(shelfClear.warnings.every(({ code }) => code !== 'bandEmptySubject'))
+const shelfFinish = pathFor(shelfPocket, 1)
+for (let index = 1; index < shelfFinish.moves.length; index += 1) {
+  assert.deepEqual(shelfFinish.moves[index].from, shelfFinish.moves[index - 1].to, 'record safe moves between wall heights')
+}
+assert.ok(shelfFinish.moves.some(({ kind, to }) => kind === 'cut' && to.z === 19 && to.x > 32 && to.x < 64))
+assert.ok(shelfFinish.moves.some(({ kind, to }) => kind === 'cut' && to.z === 18 && to.x > 22 && to.x < 24))
+const shelfLetterOnly = {
+  ...shelfPocket,
+  operations: [
+    { ...shelfPocket.operations[0], flatBottomVCarve: { excludedWallIds: ['Pocket', shelf.id] } },
+    shelfPocket.operations[1],
+  ],
+}
+const letterFinish = pathFor(shelfLetterOnly, 1)
+assert.ok(letterFinish.moves.some(({ kind }) => kind === 'cut'))
+assert.ok(letterFinish.moves.every(({ to }) => to.z >= 19), 'deselecting the shelf and pocket leaves only the upper bevel')
+
 
 const surfaceClear = pathFor(openPanel, 0)
 const surfaceHeight = heightAfter(openPanel, [surfaceClear])
