@@ -5301,7 +5301,9 @@ function generatePocketToolpathSingle(
   restDomain?: LinkedRestDomain,
   resolvedOverride?: ResolvedPocketResult,
 ): PocketToolpathResult {
-  const resolved = resolvedOverride ?? resolvePocketRegions(project, operation)
+  const resolved = resolvedOverride
+    ? { ...resolvedOverride, bands: resolvedOverride.bands.map((band) => ({ ...band })) }
+    : resolvePocketRegions(project, operation)
   const regionMask = operation.target.source === 'features'
     ? buildRegionMask(splitFeatureTargets(project, operation.target.featureIds).regionFeatures)
     : null

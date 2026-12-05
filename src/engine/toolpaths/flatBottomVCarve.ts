@@ -17,16 +17,21 @@
 import type { Operation, Project } from '../../types/project'
 import { findOperationTool } from '../../toolPolicy'
 import { buildExpandedTabFootprints, differenceClipperPaths, pointInClipperPaths } from './modelProtection'
-import { flatBottomFloorForTarget, flatBottomTarget, floorPocketRegions, regionsForPaths } from './flatBottomVCarveTarget'
+import { flatBottomFloorForTarget, flatBottomTarget, pocketWithBevelReservation, regionsForPaths } from './flatBottomVCarveTarget'
 import { generateFlatBottomWallFinish } from './flatBottomVCarveFinish'
 import { fromClipperPath, normalizeToolForProject, normalizeWinding, toClipperPath } from './geometry'
 import { generateLinkedRest, type LinkedRestDomain } from './linkedRest'
 import type { ResolvedPocketResult, ToolpathResult } from './types'
+import type { SurfaceClearanceBoundary } from './surface'
 import { warningSeverity, type ToolpathWarning } from './warningCodes'
+
+export type FlatBottomClearance =
+  | { kind: 'pocket'; resolved: ResolvedPocketResult }
+  | { kind: 'surface'; boundary: SurfaceClearanceBoundary }
 
 type GenerateClearance = (
   operation: Operation,
-  resolved: ResolvedPocketResult,
+  boundary: FlatBottomClearance,
   restDomain?: LinkedRestDomain,
 ) => ToolpathResult | null
 
@@ -40,7 +45,7 @@ export function generateFlatBottomVCarve(
   project: Project,
   operation: Operation,
   chain: readonly Operation[],
-  generatePocket: GenerateClearance,
+  generateClearance: GenerateClearance,
 ): ToolpathResult {
   let flatBottomPreview: ToolpathResult['flatBottomPreview']
   const blocked = (warning?: ToolpathWarning): ToolpathResult => ({
@@ -83,7 +88,17 @@ export function generateFlatBottomVCarve(
   const tabs = buildExpandedTabFootprints(project, 0)
     .filter(({ topZ }) => topZ > target.floorZ)
     .flatMap(({ paths }) => paths)
-  const floor = differenceClipperPaths(flatBottomFloorForTarget(target, width), tabs)
+  const bevelFloor = flatBottomFloorForTarget(target, width)
+  const floor = differenceClipperPaths(bevelFloor, tabs)
+  const reservedPaths = differenceClipperPaths(target.opening, bevelFloor)
+  const boundary: FlatBottomClearance = target.clearance.kind === 'pocket'
+    ? { kind: 'pocket', resolved: pocketWithBevelReservation(target.clearance.resolved, reservedPaths) }
+    : { kind: 'surface', boundary: {
+      paths: target.clearance.paths,
+      floorZ: target.floorZ,
+      supportFeatureIds: target.clearance.supportFeatureIds,
+      reservedPaths,
+    } }
   const work = chain.slice(0, chain.indexOf(operation) + 1)
   const clearancePasses = operation === finish ? work.slice(0, -1) : work
   for (const pass of clearancePasses) {
@@ -96,19 +111,21 @@ export function generateFlatBottomVCarve(
     }
   }
   const clearance = (pass: Operation, restDomain?: LinkedRestDomain): ToolpathResult | null => (
-    generatePocket({
+    generateClearance({
       ...pass,
+      kind: boundary.kind === 'pocket' ? 'pocket' : 'surface_clean',
       pass: 'rough',
       machiningOrder: 'level_first',
       stockToLeaveAxial: 0,
       stockToLeaveRadial: 0,
       xyLeadStrategy: undefined,
       cornerRelief: 'none',
-    }, floorPocketRegions(project, root, target, floor), restDomain)
+    }, boundary, restDomain)
   )
   const last = clearancePasses.at(-1)
   if (!last) return blocked({ code: 'restChainInvalidLink' })
-  const clearanceResult = floor.length === 0 ? blocked({ code: 'flatBottomFloorUnreachable' })
+  const noClearance = boundary.kind === 'pocket' ? boundary.resolved.bands.length === 0 : floor.length === 0
+  const clearanceResult = noClearance ? blocked({ code: 'flatBottomFloorUnreachable' })
     : last === root ? clearance(root) : generateLinkedRest(project, last, clearancePasses.slice(0, -1), clearance)
   if (!clearanceResult) return blocked({ code: 'restChainInvalidLink' })
 

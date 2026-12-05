@@ -18,7 +18,7 @@ import type { Operation, OperationTarget, Point, Project, SketchFeature } from '
 import { getEffectiveStockProfile } from '../../types/project'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { expandFeatureGeometry } from '../../text'
-import { DEFAULT_CLIPPER_SCALE, flattenProfile, normalizeWinding, resolveFeatureZSpan, toClipperPath } from './geometry'
+import { DEFAULT_CLIPPER_SCALE, flattenProfile, fromClipperPath, normalizeWinding, resolveFeatureZSpan, toClipperPath } from './geometry'
 import { flatBottomFloor, type FlatBottomWall } from './flatBottomVCarveGeometry'
 import { differenceClipperPaths, featureFootprintPaths, intersectClipperPaths, unionClipperPaths } from './modelProtection'
 import { executeDifference, polyTreeToRegions } from './pocket'
@@ -46,6 +46,11 @@ export interface FlatBottomTarget {
   regions: ResolvedPocketRegion[]
   walls: FlatBottomTargetWall[]
   regionFeatures: SketchFeature[]
+  clearance: { kind: 'pocket'; resolved: ResolvedPocketResult } | {
+    kind: 'surface'
+    paths: ClipperPath[]
+    supportFeatureIds: string[]
+  }
 }
 
 type FlatBottomTargetResult = { target: FlatBottomTarget } | { warning: ToolpathWarning }
@@ -61,10 +66,9 @@ export function regionsForPaths(paths: ClipperPath[]): ResolvedPocketRegion[] {
   return polyTreeToRegions(executeDifference(paths, []), [], [])
 }
 
-function matchesContour(outline: Outline, path: ClipperPath): boolean {
-  if (outline.paths.length !== 1) return false
-  return differenceClipperPaths([path], outline.paths).length === 0
-    && differenceClipperPaths(outline.paths, [path]).length === 0
+function sameContour(paths: ClipperPath[], path: ClipperPath): boolean {
+  return paths.length === 1 && differenceClipperPaths([path], paths).length === 0
+    && differenceClipperPaths(paths, [path]).length === 0
 }
 
 function contourId(path: ClipperPath): string {
@@ -80,11 +84,15 @@ function resolvedWall(
   selectedIds: ReadonlySet<string>,
   explicitDefault: boolean,
   excludedIds: ReadonlySet<string>,
+  rimContours: ClipperPath[] | undefined,
 ): FlatBottomTargetWall {
   const path = toClipperPath(normalizeWinding(points, false))
-  const outline = outlines.find((candidate) => matchesContour(candidate, path))
+  const outline = outlines.find((candidate) => sameContour(candidate.paths, path))
   const id = outline?.feature.id ?? contourId(path)
-  const selectable = explicitDefault || selectedIds.has(id)
+  // An island below the rim is an ordinary Pocket obstacle at its own Z.
+  // It has no bevel starting at this operation's opening plane.
+  const reachesRim = !rimContours || rimContours.some((rim) => sameContour([rim], path))
+  const selectable = reachesRim && (explicitDefault || selectedIds.has(id))
   return {
     id,
     name: outline?.feature.name ?? '',
@@ -122,7 +130,7 @@ function openSurfaceOpening(
   selectedIds: ReadonlySet<string>,
   raisedBase: number,
   topZ: number,
-): { opening: ClipperPath[]; floorZ: number } | null {
+): { opening: ClipperPath[]; floorZ: number; paths: ClipperPath[]; supportFeatureIds: string[] } | null {
   const stock = getEffectiveStockProfile(project.stock)
   const stockPaths = [toClipperPath(normalizeWinding(flattenProfile(stock).points, false))]
   const supports = outlines.filter(({ feature, paths }) => {
@@ -157,7 +165,12 @@ function openSurfaceOpening(
       protectedPaths = differenceClipperPaths(protectedPaths, paths)
     }
   }
-  return { opening: differenceClipperPaths(surface, protectedPaths), floorZ }
+  return {
+    opening: differenceClipperPaths(surface, protectedPaths),
+    floorZ,
+    paths: surface,
+    supportFeatureIds: supports.map(({ feature }) => feature.id),
+  }
 }
 
 export function flatBottomEnclosingPockets(
@@ -218,11 +231,14 @@ export function flatBottomTarget(
 
   let opening: ClipperPath[]
   let floorZ = commonFloor
+  let clearance: FlatBottomTarget['clearance']
+  let rimContours: ClipperPath[] | undefined
   if (raised && !enclosingOwner) {
     const surface = openSurfaceOpening(project, outlines, raisedPaths, selectedParts, commonFloor, topZ)
     if (!surface) return invalid()
     opening = surface.opening
     floorZ = surface.floorZ
+    clearance = { kind: 'surface', paths: surface.paths, supportFeatureIds: surface.supportFeatureIds }
   } else {
     const targetIds = supported.map(({ id }) => id)
     // Children do not own separate subtracts. In particular, the finish's
@@ -236,17 +252,26 @@ export function flatBottomTarget(
       kind: supported.some((feature) => feature.operation === 'line') ? 'v_carve_medial' : 'pocket',
       target: { source: 'features', featureIds: targetIds },
     })
-    opening = pocketOpening(resolved, topZ, floorZ)
+    const bands = resolved.bands.flatMap((band) => {
+      const top = Math.min(topZ, band.topZ)
+      const bottom = Math.max(floorZ, band.bottomZ)
+      return top - bottom > GRID ? [{ ...band, topZ: top, bottomZ: bottom }] : []
+    })
+    clearance = { kind: 'pocket', resolved: { ...resolved, bands } }
+    opening = pocketOpening(clearance.resolved, topZ, floorZ)
+    const rimPaths = unionClipperPaths(bands.filter((band) => band.topZ >= topZ - GRID)
+      .flatMap((band) => pathsForRegions(band.regions)))
+    rimContours = rimPaths.map((path) => toClipperPath(normalizeWinding(fromClipperPath(path), false)))
   }
   if (floorZ < 0 || topZ - floorZ <= GRID || opening.length === 0) return invalid()
 
   const regions = regionsForPaths(opening)
   const excluded = new Set(settings.excludedWallIds ?? [])
   const walls = regions.flatMap(({ outer, islands }) => [outer, ...islands]).map((loop) => (
-    resolvedWall(loop, outlines, selectedParts, !raised, excluded)
+    resolvedWall(loop, outlines, selectedParts, !raised, excluded, rimContours)
   ))
   if (raised && !walls.some((wall) => selectedParts.has(wall.id))) return invalid()
-  return { target: { topZ, floorZ, opening, regions, walls, regionFeatures } }
+  return { target: { topZ, floorZ, opening, regions, walls, regionFeatures, clearance } }
 }
 
 export function flatBottomFloorForTarget(target: FlatBottomTarget, width: number): ClipperPath[] {
@@ -262,22 +287,17 @@ export function flatBottomFloorForTarget(target: FlatBottomTarget, width: number
   }))
 }
 
-export function floorPocketRegions(
-  project: Project,
-  root: Operation,
-  target: FlatBottomTarget,
-  floor: ClipperPath[],
+export function pocketWithBevelReservation(
+  resolved: ResolvedPocketResult,
+  reserved: ClipperPath[],
 ): ResolvedPocketResult {
-  return {
-    operationId: root.id,
-    units: project.meta.units,
-    warnings: [],
-    bands: [{
-      topZ: target.topZ,
-      bottomZ: target.floorZ,
-      targetFeatureIds: root.target.source === 'features' ? root.target.featureIds : [],
-      islandFeatureIds: [],
-      regions: regionsForPaths(floor),
-    }],
-  }
+  // Use Pocket's own bands, including upper cuts across a lower island.
+  // Apply only the bevel reservation to each band.
+  if (reserved.length === 0) return resolved
+  const bands = resolved.bands.flatMap((band) => {
+    const remaining = differenceClipperPaths(pathsForRegions(band.regions), reserved)
+    const regions = polyTreeToRegions(executeDifference(remaining, []), band.targetFeatureIds, band.islandFeatureIds)
+    return regions.length > 0 ? [{ ...band, regions }] : []
+  })
+  return { ...resolved, bands }
 }
