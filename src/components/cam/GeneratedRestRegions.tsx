@@ -15,6 +15,8 @@
  */
 
 import { useState } from 'react'
+import { Select } from '../Select'
+import { DisclosureSection } from '../common/DisclosureSection'
 import type { GeneratedRestRegion } from '../../engine/toolpaths/types'
 import { formatLength, type Units } from '../../utils/units'
 import { camT } from './camI18n'
@@ -58,16 +60,20 @@ export function GeneratedRestRegions({ regions, units }: { regions: GeneratedRes
   const [selectedDepth, setSelectedDepth] = useState<number>()
   const selected = regions.find((region) => region.z === selectedDepth) ?? regions[0]
   return (
-    <details>
-      <summary>{camT('cam.restOp.generatedRegions')}</summary>
+    <DisclosureSection title={camT('cam.restOp.generatedRegions')} storageKey="cam-op-generated-regions">
       {selected ? (
         <>
-          <select aria-label="Z" value={selected.z} onChange={(event) => setSelectedDepth(Number(event.target.value))}>
-            {regions.map((region) => <option key={region.z} value={region.z}>Z {formatLength(region.z, units)}</option>)}
-          </select>
+          <label className="properties-field">
+            <span>Z</span>
+            <Select
+              value={String(selected.z)}
+              options={regions.map(({ z }) => ({ value: String(z), label: formatLength(z, units) }))}
+              onChange={(z) => setSelectedDepth(Number(z))}
+            />
+          </label>
           <RegionPreview region={selected} />
         </>
       ) : <div className="cam-field-note">{camT('cam.restOp.noRegions')}</div>}
-    </details>
+    </DisclosureSection>
   )
 }

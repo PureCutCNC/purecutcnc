@@ -122,6 +122,7 @@ import {
 } from './modelSection'
 import {
   appendClampBlockedWarnings,
+  buildExpandedTabFootprints,
   clampKeepOutPaths,
   clampsBlockingArea,
   differenceClipperPaths,
@@ -133,6 +134,7 @@ import { barEntryStartZ, barSectionAtZ, clipPathsToBarSection } from './barSecti
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { isFeatureFirst, perFeatureOperations, mergePocketToolpathResults } from './multiFeature'
 import { appendAll } from './appendAll'
+import type { LinkedRestDomain } from './linkedRest'
 
 interface PolyTreeNode {
   IsHole(): boolean
@@ -141,7 +143,17 @@ interface PolyTreeNode {
   m_Childs?: PolyTreeNode[]
 }
 
+/** An open clearing face with additional boundaries from a compound operation. */
+export interface SurfaceClearanceBoundary {
+  paths: ClipperPath[]
+  floorZ: number
+  supportFeatureIds: string[]
+  reservedPaths: ClipperPath[]
+  restDomain?: LinkedRestDomain
+}
+
 interface SurfaceCleanBand extends ResolvedPocketBand {
+  boundary?: SurfaceClearanceBoundary
   subjectPaths: ClipperPath[]
   protectedPaths: ClipperPath[]
   modelSections: ImportedModelSection[]
@@ -265,6 +277,13 @@ function buildSurfaceCoverageRegions(
     .filter((region) => region.outer.length >= 3)
 }
 
+function surfaceRegionArea(regions: ResolvedPocketRegion[], keepIslands: boolean): ClipperPath[] {
+  return regions.flatMap(({ outer, islands }) => outer.length >= 3 ? [
+    toClipperPath(normalizeWinding(outer, false)),
+    ...(keepIslands ? islands.map((island) => toClipperPath(normalizeWinding(island, true))) : []),
+  ] : [])
+}
+
 function buildSurfaceCoverageRegionsAtLevel(
   project: Project,
   band: SurfaceCleanBand,
@@ -290,40 +309,25 @@ function buildSurfaceCoverageRegionsAtLevel(
     subjectPaths = clipPathsToBarSection(section, subjectPaths)
     if (subjectPaths.length === 0) return []
   }
-  let coverageRegions = buildSurfaceCoverageRegions(
-    subjectPaths,
-    [...band.protectedPaths, ...modelKeepOutPaths],
-    band.regions,
-    toolRadius,
-  )
+  const protectedPaths = [...band.protectedPaths, ...modelKeepOutPaths]
+  let coverageRegions = buildSurfaceCoverageRegions(subjectPaths, protectedPaths, band.regions, toolRadius)
 
-  // Apply region mask after toolRadius expansion.  coverageRegions is already
-  // a tool-centre domain, so both polarities need the remaining clearance.
-  if (!band.regionMask) {
-    return coverageRegions
+  // Mask the tool-centre domain after expansion, retaining the compound
+  // operation's protected islands even when a manual Region crosses them.
+  if (band.regionMask) {
+    const domain = unionClipperPaths(surfaceRegionArea(coverageRegions, !!band.boundary))
+      .filter((path) => path.length >= 2)
+    const masked = resolveRegionDomainCentre(domain, band.regionMask, toolRadius + radialLeave)
+      .filter((path) => path.length >= 2)
+    coverageRegions = polyTreeToRegions(executeDifference(masked, []), band.targetFeatureIds, band.islandFeatureIds)
+      .filter((region) => region.outer.length >= 3)
   }
 
-  const scale = DEFAULT_CLIPPER_SCALE
-  const domainPaths = coverageRegions
-    .flatMap((region) => region.outer.length >= 3
-      ? [toClipperPath(normalizeWinding(region.outer, false), scale)]
-      : [])
-  if (domainPaths.length === 0) {
-    return []
-  }
-  const domain = unionClipperPaths(domainPaths).filter((path) => path.length >= 2)
-  if (domain.length === 0) {
-    return []
-  }
-  const maskedDomain = resolveRegionDomainCentre(domain, band.regionMask, toolRadius + radialLeave)
-    .filter((path) => path.length >= 2)
-  if (maskedDomain.length === 0) {
-    return []
-  }
-  const polyTree = executeDifference(maskedDomain, [])
-  coverageRegions = polyTreeToRegions(polyTree, band.targetFeatureIds, band.islandFeatureIds, scale)
-    .filter((region) => region.outer.length >= 3)
-  return coverageRegions
+  const rest = clipToBar ? band.boundary?.restDomain : undefined
+  if (!rest || coverageRegions.length === 0) return coverageRegions
+  const eligible = differenceClipperPaths(subjectPaths, protectedPaths)
+  const remaining = rest.area(z, eligible, surfaceRegionArea(coverageRegions, true))
+  return polyTreeToRegions(executeDifference(remaining, []), band.targetFeatureIds, band.islandFeatureIds)
 }
 
 /** An add or subtract with its Z span and its place in project feature order. */
@@ -448,7 +452,11 @@ function protectedMaterialPaths(
   return unionClipperPaths(sections)
 }
 
-function resolveSurfaceCleanRegions(project: Project, operation: Operation): SurfaceCleanResult {
+function resolveSurfaceCleanRegions(
+  project: Project,
+  operation: Operation,
+  boundary?: SurfaceClearanceBoundary,
+): SurfaceCleanResult {
   const warnings: ToolpathWarning[] = []
 
   if (operation.kind !== 'surface_clean') {
@@ -485,16 +493,16 @@ function resolveSurfaceCleanRegions(project: Project, operation: Operation): Sur
       return { feature, top: span.max }
     })
 
-  if (validTargetSourceFeatures.length !== selectedTargetFeatures.length || splitTargets.missingFeatureIds.length > 0) {
+  if (!boundary && (validTargetSourceFeatures.length !== selectedTargetFeatures.length || splitTargets.missingFeatureIds.length > 0)) {
     warnings.push({ code: 'surfaceTargetsWrongRole' })
   }
 
   const closedTargetFeatures = targetFeatures.filter(({ feature }) => featureHasClosedGeometry(feature))
-  if (closedTargetFeatures.length !== targetFeatures.length) {
+  if (!boundary && closedTargetFeatures.length !== targetFeatures.length) {
     warnings.push({ code: 'surfaceClosedProfilesOnly' })
   }
 
-  if (closedTargetFeatures.length === 0) {
+  if (!boundary && closedTargetFeatures.length === 0) {
     return {
       operationId: operation.id,
       units: project.meta.units,
@@ -536,8 +544,9 @@ function resolveSurfaceCleanRegions(project: Project, operation: Operation): Sur
     .filter(({ feature }) => feature.operation === 'subtract' && feature.kind !== 'stl')
     .map((solid) => solidFootprint(solid))
 
-  const depthLevels = [...new Set([project.stock.thickness, ...closedTargetFeatures.map(({ top }) => top)])]
-    .sort((a, b) => b - a)
+  const depthLevels = boundary
+    ? [project.stock.thickness, boundary.floorZ]
+    : [...new Set([project.stock.thickness, ...closedTargetFeatures.map(({ top }) => top)])].sort((a, b) => b - a)
   const bands: SurfaceCleanBand[] = []
 
   for (let index = 0; index < depthLevels.length - 1; index += 1) {
@@ -548,16 +557,17 @@ function resolveSurfaceCleanRegions(project: Project, operation: Operation): Sur
     }
 
     const activeTargets = closedTargetFeatures.filter(({ top }) => top <= bottomZ)
-    if (activeTargets.length === 0) {
+    if (!boundary && activeTargets.length === 0) {
       continue
     }
 
-    let subjectPaths = activeTargets.map(({ feature }) => flattenProfileToClipperPath(feature.sketch.profile))
+    let subjectPaths = boundary?.paths ?? activeTargets.map(({ feature }) => flattenProfileToClipperPath(feature.sketch.profile))
+    const targetFeatureIds = boundary?.supportFeatureIds ?? activeTargets.map(({ feature }) => feature.id)
     // Protect any add feature whose top is above this band's floor — including
     // target features at higher levels that haven't been reached yet. Otherwise
     // the expanded subject of a lower target can sweep through a taller target.
     // Only what the model still has above the floor is protected (#759).
-    const activeTargetIdSet = new Set(activeTargets.map(({ feature }) => feature.id))
+    const activeTargetIdSet = new Set(targetFeatureIds)
     const protectedFeatures = allAddFeatures.filter(({ top, feature }) => top > bottomZ && !activeTargetIdSet.has(feature.id))
     // A clamp standing over this band is protected exactly like a taller add
     // feature: `buildSurfaceCoverageRegions` grows every protected path by the
@@ -570,12 +580,15 @@ function resolveSurfaceCleanRegions(project: Project, operation: Operation): Sur
     const protectedPaths = [
       ...protectedMaterialPaths(protectedFeatures, subtractFootprints, bottomZ),
       ...clampKeepOutPaths(project, { z: bottomZ, expansion: 0 }),
+      ...(boundary?.reservedPaths ?? []),
+      ...(boundary ? buildExpandedTabFootprints(project, 0)
+        .filter(({ topZ }) => topZ > bottomZ).flatMap(({ paths }) => paths) : []),
     ]
     subjectPaths = executeClipPaths(subjectPaths, protectedPaths, ClipperLib.ClipType.ctDifference)
     const polyTree = executeClip(subjectPaths, [], ClipperLib.ClipType.ctUnion)
     const regions = polyTreeToRegions(
       polyTree,
-      activeTargets.map(({ feature }) => feature.id),
+      targetFeatureIds,
       [...protectedFeatures.map(({ feature }) => feature.id), ...modelSections.map(({ featureId }) => featureId)],
     )
 
@@ -587,7 +600,8 @@ function resolveSurfaceCleanRegions(project: Project, operation: Operation): Sur
     bands.push({
       topZ,
       bottomZ,
-      targetFeatureIds: activeTargets.map(({ feature }) => feature.id),
+      ...(boundary ? { boundary } : {}),
+      targetFeatureIds,
       islandFeatureIds: [...protectedFeatures.map(({ feature }) => feature.id), ...modelSections.map(({ featureId }) => featureId)],
       regions,
       subjectPaths,
@@ -727,8 +741,9 @@ function generateRoughBandMoves(
       )
       const levelEntryPolicy = withEntryStartZ(
         entryPolicy,
-        levelIndex === 0
-          ? barEntryStartZ(project, z, surfaceRegionLoops(roughRegions), entryClearance, safeZ, toolRadius)
+        band.boundary?.restDomain ? safeZ
+          : levelIndex === 0
+            ? barEntryStartZ(project, z, surfaceRegionLoops(roughRegions), entryClearance, safeZ, toolRadius)
           : Math.min(safeZ, stepLevels[levelIndex - 1] + entryClearance),
       )
       const levelStartIndex = moves.length
@@ -902,7 +917,7 @@ function generateRoughBandMoves(
   for (let levelIndex = 0; levelIndex < stepLevels.length; levelIndex += 1) {
     const z = stepLevels[levelIndex]
     const plan = buildOffsetPlan(z)
-    const levelEntryStartZ = levelIndex === 0
+    const levelEntryStartZ = band.boundary?.restDomain ? safeZ : levelIndex === 0
       ? barEntryStartZ(
         project,
         z,
@@ -1612,9 +1627,13 @@ function generateFinishBandMoves(
   }
 }
 
-export function generateSurfaceCleanToolpath(project: Project, operation: Operation): PocketToolpathResult {
+export function generateSurfaceCleanToolpath(
+  project: Project,
+  operation: Operation,
+  boundary?: SurfaceClearanceBoundary,
+): PocketToolpathResult {
   const isTrochoidal = areaCoverage(effectivePocketPattern(operation.kind, operation.pocketPattern)).trochoidal
-  if (isFeatureFirst(operation, project)) {
+  if (!boundary && isFeatureFirst(operation, project)) {
     const parts = perFeatureOperations(operation, project)
     const sharedTelemetry = createSharedEngagementTelemetry(project, operation)
     // The ceiling is what ONE operation may emit, so every per-feature target
@@ -1646,6 +1665,7 @@ export function generateSurfaceCleanToolpath(project: Project, operation: Operat
     operation,
     undefined,
     isTrochoidal ? createPocketTrochoidalBudget() : null,
+    boundary,
   )
 }
 
@@ -1654,8 +1674,9 @@ function generateSurfaceCleanToolpathSingle(
   operation: Operation,
   sharedTelemetry?: EngagementTelemetryAccumulator | null,
   trochoidalBudget: TrochoidalOperationBudget | null = null,
+  boundary?: SurfaceClearanceBoundary,
 ): PocketToolpathResult {
-  const resolved = resolveSurfaceCleanRegions(project, operation)
+  const resolved = resolveSurfaceCleanRegions(project, operation, boundary)
   const toolRecord = findOperationTool(project, operation)
 
   if (!toolRecord) {

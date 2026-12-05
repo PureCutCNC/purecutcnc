@@ -16,7 +16,7 @@
 
 import { isToolCompatibleWithOperation, withCompatibleOperationTool } from '../../toolPolicy'
 import type { StateCreator } from 'zustand'
-import { isRestSource, operationChain, operationChainPrefix } from '../../engine/operations/operationChains'
+import { flatBottomVCarveChain, isFlatBottomVCarveTarget, isRestSource, operationChain, operationChainPrefix } from '../../engine/operations/operationChains'
 import { selectToolForOperation, toolInUnits } from '../../engine/operations/toolSelection'
 import { materializeCamPlan } from '../helpers/camPlanApply'
 import { uniqueName } from '../../import'
@@ -33,11 +33,13 @@ import { nextUniqueGeneratedId } from '../helpers/ids'
 import { cloneProject, projectsEqual } from '../helpers/normalize'
 import { defaultOperationForTarget, isOperationTargetValid, toolMatchesTemplate, withCannedPatternTargetDepth } from '../helpers/operationDefaults'
 import { rejectedOperationTargets, targetAllowedInSetup } from '../../engine/setupTargets'
+import { projectType } from '../helpers/projectType'
 import type { ProjectStore } from '../types'
 
 export type OperationsSlice = Pick<
   ProjectStore,
   | 'addOperation'
+  | 'addFlatBottomVCarve'
   | 'updateOperation'
   | 'createRestOperation'
   | 'applyCamPlan'
@@ -189,6 +191,57 @@ export function createOperationsSlice(
       return nextId
     },
 
+    addFlatBottomVCarve: (target, libraryTools = []) => {
+      const { project } = get()
+      if (projectType(project) === 'plasma'
+        || !isFlatBottomVCarveTarget(project, target)
+        || !targetAllowedInSetup(project, target, project.activeSetupId, 'pocket')) return null
+
+      const tools = [...project.tools]
+      const append = (kind: 'pocket' | 'v_carve_medial', type: 'flat_endmill' | 'v_bit', pass: 'rough' | 'finish') => {
+        const compatible = { ...project, tools: tools.filter((tool) => tool.type === type) }
+        const selection = selectToolForOperation(compatible, kind, target, libraryTools.filter((tool) => tool.type === type))
+        if (selection?.source === 'import') tools.push({ ...selection.tool, id: nextUniqueGeneratedId({ ...project, tools }, 't') })
+        const chosen = selection?.source === 'existing'
+          ? tools.find((tool) => tool.id === selection.toolId)
+          : selection?.source === 'import' ? tools.at(-1) : undefined
+        return defaultOperationForTarget(
+          project, kind, pass, target, project.operations.length,
+          { tool: chosen ?? defaultTool(project.meta.units, 1), toolRef: chosen?.id ?? null },
+        )
+      }
+      const id = nextUniqueGeneratedId(project, 'op')
+      const first = append('pocket', 'flat_endmill', 'rough')
+      const root: Operation = {
+        ...first,
+        id,
+        name: uniqueName('Flat-bottom V-carve', project.operations.map(({ name }) => name)),
+        arcFittingEnabled: false,
+        flatBottomVCarve: {},
+      }
+      const finish: Operation = {
+        ...append('v_carve_medial', 'v_bit', 'finish'),
+        id: nextUniqueGeneratedId({ ...project, operations: [...project.operations, root] }, 'op'),
+        name: 'V-bit wall finishing',
+        arcFittingEnabled: false,
+        chainLink: { rootId: root.id, role: 'required' },
+      }
+      set((state) => ({
+        project: {
+          ...project,
+          tools,
+          operations: [...project.operations, root, finish],
+          meta: { ...project.meta, modified: new Date().toISOString() },
+        },
+        history: {
+          past: [...state.history.past, cloneProject(project)].slice(-100),
+          future: [],
+          transactionStart: null,
+        },
+      }))
+      return id
+    },
+
     updateOperation: (id, patch) =>
       set((s) => {
         const current = s.project.operations.find((operation) => operation.id === id)
@@ -196,8 +249,14 @@ export function createOperationsSlice(
         if (current.chainLink && (patch.target !== undefined || patch.kind !== undefined
           || patch.setupId !== undefined || patch.enabled !== undefined)) return {}
         if ('chainLink' in patch || 'id' in patch) return {}
+        if ('flatBottomVCarve' in patch && (!current.flatBottomVCarve || !patch.flatBottomVCarve)) return {}
+        const flatBottom = current.flatBottomVCarve
+          || s.project.operations.find(({ id }) => id === current.chainLink?.rootId)?.flatBottomVCarve
+        if (flatBottom && patch.kind !== undefined && patch.kind !== current.kind) return {}
         const next = { ...current, ...patch }
         const tool = s.project.tools.find((candidate) => candidate.id === next.toolRef)
+        if (flatBottom && tool && patch.toolRef !== undefined
+          && tool.type !== (current.chainLink?.role === 'required' ? 'v_bit' : 'flat_endmill')) return {}
         if (tool && !isToolCompatibleWithOperation(tool, next.kind)
           && (patch.toolRef !== undefined || patch.kind !== undefined)) return {}
         const nextProject = {
@@ -208,7 +267,9 @@ export function createOperationsSlice(
             }
 
             const nextOperation = withCompatibleOperationTool(s.project, { ...operation, ...patch })
-            if (!isOperationTargetValid(s.project, nextOperation.kind, nextOperation.target)) {
+            if (nextOperation.flatBottomVCarve
+              ? !isFlatBottomVCarveTarget(s.project, nextOperation.target)
+              : !flatBottom && !isOperationTargetValid(s.project, nextOperation.kind, nextOperation.target)) {
               return operation
             }
             // A Follow line cuts a canned Thread/Flutes at the feature's own
@@ -227,6 +288,9 @@ export function createOperationsSlice(
               const introduced = rejectedOperationTargets(s.project, nextOperation)
                 .some((verdict) => !before.has(verdict.featureId))
               if (introduced) return operation
+            }
+            if (targetChanged && nextOperation.flatBottomVCarve) {
+              return { ...nextOperation, flatBottomVCarve: {} }
             }
             return targetChanged ? withCannedPatternTargetDepth(s.project, nextOperation) : nextOperation
           }),
@@ -269,10 +333,15 @@ export function createOperationsSlice(
         return { operationId: null, regionIds: [], warnings: [{ code: 'restTrochoidalUnsupported' as const }] }
       }
       const chain = operationChain(project.operations, root.id)
-      const insertAt = project.operations.indexOf(chain[chain.length - 1]) + 1
+      const flatBottom = root.flatBottomVCarve ? flatBottomVCarveChain(project.operations, root) : null
+      if (root.flatBottomVCarve && !flatBottom) {
+        return { operationId: null, regionIds: [], warnings: [{ code: 'restChainInvalidLink' as const }] }
+      }
+      const insertAt = project.operations.indexOf(chain[chain.length - 1]) + (flatBottom ? 0 : 1)
       const id = nextUniqueGeneratedId(project, 'op')
+      const { flatBottomVCarve: _flatBottomVCarve, ...template } = root
       const operation: Operation = {
-        ...root,
+        ...template,
         id,
         name: uniqueName(root.name + ' Rest', project.operations.map((item) => item.name)),
         showToolpath: true,

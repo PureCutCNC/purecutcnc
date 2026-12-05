@@ -77,7 +77,16 @@ export interface GeneratedRestRegion {
   loops: Point[][]
 }
 
+export interface FlatBottomWallPreview {
+  id: string
+  name: string
+  bevel: boolean
+  selectable: boolean
+  points: readonly Point[]
+}
+
 export interface ToolpathResult {
+  flatBottomPreview?: { walls: FlatBottomWallPreview[]; floorDepth: number }
   generatedRestRegions?: GeneratedRestRegion[]
   operationId: string
   moves: ToolpathMove[]

@@ -375,12 +375,13 @@ test.describe('CAM operation browser smoke', () => {
     await add.click()
     await expect(ui.operations.rows(app.page)).toHaveCount(2)
     await chooseTool(/Rest test medium/)
-    const generated = app.page.locator('summary').filter({ hasText: /^Generated Regions$/ })
+    const generated = app.page.getByRole('button', { name: 'Generated Regions', exact: true })
     await expect(generated).toBeVisible({ timeout: 20_000 })
     await generated.click()
-    const folder = app.page.locator('details').filter({ has: generated })
+    const folder = app.page.locator('.properties-group > .disclosure-section').filter({ has: generated })
     await expect(folder.locator('svg path').or(folder.getByText('No generated regions for this pass.'))).toBeVisible()
-    await expect(folder.getByRole('button')).toHaveCount(0)
+    await expect(generated).toHaveAttribute('aria-expanded', 'true')
+    await expect(folder.locator('select')).toHaveCount(0)
     await add.click()
     await expect(ui.operations.rows(app.page)).toHaveCount(3)
     await chooseTool(/Rest test fine/)
@@ -410,6 +411,80 @@ test.describe('CAM operation browser smoke', () => {
     await expect(ui.operations.rows(app.page)).toHaveCount(2)
     const after = (await getProject(app.page)).operations as Project['operations']
     expect(after.map((operation) => operation.id)).toEqual([before[0].id, before[2].id])
+  })
+
+  test('Flat-bottom V-carve follows the modeled floor and keeps the V-bit finish after Rest', async ({ app, ui }) => {
+    await seedCamQuickOperationProject(app.page)
+    const fixture = await getProject(app.page)
+    const flat: Project['tools'][number] = {
+      id: 'flat-vcarve-clearance', name: 'Flat V-carve clearance', units: 'inch', type: 'flat_endmill',
+      diameter: 0.125, vBitAngle: null, flutes: 2, material: 'carbide', defaultRpm: 18000,
+      defaultFeed: 40, defaultPlungeFeed: 12, defaultStepdown: 0.1, defaultStepover: 0.4, maxCutDepth: 1,
+    }
+    fixture.tools = [flat, { ...flat, id: 'flat-vcarve-finisher', name: 'Flat V-carve finisher',
+      type: 'v_bit', diameter: 0.5, vBitAngle: 60 }]
+    await seedProject(app.page, JSON.stringify(fixture))
+
+    await selectFeatures(app.page, ['f-carve-target'])
+    await ui.operations.headerAddButton(app.page).click()
+    const menu = ui.operations.addMenu(app.page)
+    const option = ui.operations.addMenuAvailableRows(app.page).filter({ hasText: 'Flat-bottom V-carve' })
+    const description = option.locator('.cam-operation-details__description')
+    await expect(description).toHaveCount(0)
+    const title = option.getByRole('button', { name: 'Flat-bottom V-carve', exact: true })
+    await title.click()
+    await expect(title).toHaveAttribute('aria-expanded', 'true')
+    await expect(description).toContainText('Flat-bottom V-carve combines flat end mill clearance and V-bit wall finishing')
+    const illustration = option.locator('img')
+    await expect(illustration).toBeVisible()
+    await expect.poll(() => illustration.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+    await expect(option.getByRole('listitem')).toHaveCount(6)
+    await expect(option.locator('.cam-operation-hint, .cam-field-note')).toHaveCount(0)
+    await option.getByRole('button', { name: 'Add', exact: true }).click()
+    const rows = ui.operations.rows(app.page)
+    await expect(rows).toHaveCount(2)
+    await expect(rows.first().getByText('Clearance', { exact: true })).toHaveCount(0)
+    await expect(rows.nth(1)).toContainText('V-bit wall finishing')
+    const floor = ui.cam.operationField(app.page, 'Floor depth')
+    await expect(floor.locator('.properties-value')).toHaveText('0.5')
+    await expect(floor.locator('input')).toHaveCount(0)
+    const preview = app.page.getByRole('img', { name: 'Flat clearance and walls to bevel' })
+    await expect(preview).toBeVisible({ timeout: 20_000 })
+    const section = app.page.getByRole('button', { name: 'Walls to bevel', exact: true })
+    await section.click()
+    await expect(preview).toHaveCount(0)
+    await section.click()
+    const wall = app.page.getByRole('checkbox', { name: /Carve Target/ })
+    await expect(wall).toBeChecked()
+    await preview.scrollIntoViewIfNeeded()
+    const point = await preview.locator('path[stroke]').first().evaluate((path: SVGGraphicsElement) => {
+      const box = path.getBBox()
+      const onWall = new DOMPoint(box.x + box.width / 2, box.y).matrixTransform(path.getScreenCTM()!)
+      return { x: onWall.x, y: onWall.y + 8 }
+    })
+    await app.page.mouse.click(point.x, point.y)
+    await expect(wall).not.toBeChecked()
+    await expect.poll(async () => ((await getProject(app.page)).operations as Project['operations'])[0].flatBottomVCarve)
+      .toEqual({ excludedWallIds: ['f-carve-target'] })
+    const generated = app.page.getByRole('button', { name: 'Generated Regions', exact: true })
+    await expect(generated).toBeVisible()
+    if (await generated.getAttribute('aria-expanded') === 'false') await generated.click()
+    const generatedSection = app.page.locator('.properties-group > .disclosure-section').filter({ has: generated })
+    const depthPicker = generatedSection.locator('.ui-select__trigger')
+    await expect(depthPicker).toBeVisible()
+    await depthPicker.click()
+    await expect(generatedSection.getByRole('listbox').getByRole('option', { selected: true })).toBeVisible()
+    await app.page.keyboard.press('Escape')
+    await rows.nth(1).click()
+    await expect(ui.cam.operationField(app.page, 'Max carve depth')).toBeVisible()
+    await rows.first().click()
+    await app.page.getByRole('button', { name: 'Add rest pass', exact: true }).click()
+    await expect(rows).toHaveCount(3)
+    const saved = (await getProject(app.page)).operations as Project['operations']
+    expect(saved.slice(1).map(({ chainLink }) => chainLink?.role)).toEqual(['rest', 'required'])
+    await rows.first().getByRole('button', { name: 'Delete operation' }).click()
+    await expect(rows).toHaveCount(0)
+    await expect(app.page.getByRole('button', { name: 'Generated Regions', exact: true })).toHaveCount(0)
   })
 
   test('feature-row quick operation creates a CAM operation', async ({ app, ui }) => {
@@ -1181,7 +1256,7 @@ test.describe('CAM operation browser smoke', () => {
 
     // The rest sit behind one labelled disclosure, collapsed until asked for.
     const unavailableToggle = ui.operations.addMenuUnavailableToggle(app.page)
-    await expect(unavailableToggle).toHaveText('Not available for this selection (6)')
+    await expect(unavailableToggle).toHaveText('Not available for this selection (7)')
     await expect(unavailableToggle).toHaveAttribute('aria-expanded', 'false')
     await expect(ui.operations.addMenuUnavailableRows(app.page)).toHaveCount(0)
 
@@ -1191,13 +1266,14 @@ test.describe('CAM operation browser smoke', () => {
       'Pocket',
       'V-carve offset',
       'V-carve medial',
+      'Flat-bottom V-carve',
       'Edge in',
       'Drill',
       'Plasma through-cut',
     ])
     // Expanding shows today's rows unchanged: an inline reason each, and the
     // add control still disabled.
-    await expect(unavailable.locator('.cam-operation-hint')).toHaveCount(6)
+    await expect(unavailable.locator('.cam-operation-hint')).toHaveCount(7)
     const drillRow = unavailable.filter({
       has: app.page.locator('.cam-operation-label', { hasText: 'Drill' }),
     })
@@ -1219,11 +1295,11 @@ test.describe('CAM operation browser smoke', () => {
     await expect(ui.operations.addMenuUnavailableRows(app.page)).toHaveCount(0)
 
     const unavailableToggle = ui.operations.addMenuUnavailableToggle(app.page)
-    await expect(unavailableToggle).toHaveText('Not available for this selection (12)')
+    await expect(unavailableToggle).toHaveText('Not available for this selection (13)')
     await unavailableToggle.click()
-    await expect(ui.operations.addMenuUnavailableRows(app.page)).toHaveCount(12)
+    await expect(ui.operations.addMenuUnavailableRows(app.page)).toHaveCount(13)
     await expect(ui.operations.addMenuRowLabels(ui.operations.addMenuUnavailableRows(app.page))).toHaveText([
-      'Pocket', 'V-carve offset', 'V-carve medial', 'Edge in', 'Edge out', 'Surface', 'Engrave', 'Drill',
+      'Pocket', 'V-carve offset', 'V-carve medial', 'Flat-bottom V-carve', 'Edge in', 'Edge out', 'Surface', 'Engrave', 'Drill',
       '3D surface rough', '3D surface cleanup', '3D surface finish', 'Plasma through-cut',
     ])
 

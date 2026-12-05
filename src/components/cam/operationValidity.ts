@@ -26,7 +26,7 @@
 
 import { isRotaryOperationKind } from '../../types/project'
 import { isBarStock } from '../../types/barStock'
-import { operationFace } from '../../engine/setupTargets'
+import { operationFace, targetAllowedInSetup } from '../../engine/setupTargets'
 import { activeFace } from '../../store/helpers/activeFace'
 import type { SelectionState } from '../../store/types'
 import type { Operation, OperationKind, OperationPass, OperationTarget, Project, SetupFace } from '../../types/project'
@@ -37,7 +37,8 @@ import { resolvedFeatureMap, resolveFeatureInstances, type ResolvedSketchFeature
 import { featureReachableFromFace, judgeTargetsFromFace } from '../../engine/setupTargets'
 import { aroundFeaturesActive } from '../../store/helpers/projectType'
 import { camT } from './camI18n'
-import { machineMode, operationOffer } from './machineMode'
+import { isFlatBottomVCarveTarget } from '../../engine/operations/operationChains'
+import { machineMode, operationOffer, showsMillingAuthoring, type MachineMode } from './machineMode'
 
 /** Every resolved feature of one project, keyed by id — what the hint reads. */
 export type ResolvedFeatureMap = ReadonlyMap<string, ResolvedSketchFeature>
@@ -516,7 +517,7 @@ export function quickOperationGroup(kind: OperationKind): QuickOperationGroup {
 
 /** A machining operation that can be created directly from a single feature. */
 export interface QuickOperation {
-  kind: OperationKind
+  kind: OperationKind | 'flat_bottom_v_carve'
   pass: OperationPass
   label: string
   group: QuickOperationGroup
@@ -616,6 +617,23 @@ export function singleFeatureSelection(featureId: string): SelectionState {
  * group. `QUICK_OPERATION_KINDS` lists the 2D kinds first, so the returned
  * array is already grouped — the menu renders it in order.
  */
+export function flatBottomVCarveAvailable(project: Project, target: OperationTarget, mode: MachineMode): boolean {
+  return showsMillingAuthoring(mode) && isFlatBottomVCarveTarget(project, target)
+    && targetAllowedInSetup(project, target, project.activeSetupId, 'pocket')
+}
+
+export function insertFlatBottomQuickOperation(
+  operations: QuickOperation[], project: Project, featureId: string, mode: MachineMode,
+): QuickOperation[] {
+  if (!flatBottomVCarveAvailable(project, { source: 'features', featureIds: [featureId] }, mode)) return operations
+  const medial = operations.findIndex(({ kind }) => kind === 'v_carve_medial')
+  const first3D = operations.findIndex(({ group }) => group === '3d')
+  const at = medial >= 0 ? medial + 1 : first3D >= 0 ? first3D : operations.length
+  return operations.toSpliced(at, 0, {
+    kind: 'flat_bottom_v_carve', pass: 'rough', label: camT('cam.opDesc.flatBottomVCarve.title'), group: '2d',
+  })
+}
+
 export function validQuickOperationsForFeature(project: Project, featureId: string): QuickOperation[] {
   const featureById = resolvedFeatureMap(project)
   const feature = featureById.get(featureId)
@@ -630,7 +648,7 @@ export function validQuickOperationsForFeature(project: Project, featureId: stri
 
   const selection = singleFeatureSelection(featureId)
   const mode = machineMode(project)
-  return QUICK_OPERATION_KINDS
+  const operations = QUICK_OPERATION_KINDS
     // The menu follows the machine exactly as the CAM panel's Add menu does:
     // plasma mode offers only the plasma cut, router mode only the milling
     // family. A kind the machine cannot add is dropped rather than shown
@@ -643,6 +661,7 @@ export function validQuickOperationsForFeature(project: Project, featureId: stri
       label: quickOperationLabel(kind),
       group: quickOperationGroup(kind),
     }))
+  return insertFlatBottomQuickOperation(operations, project, featureId, mode)
 }
 
 /**

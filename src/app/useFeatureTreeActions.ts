@@ -64,6 +64,7 @@ type FeatureTreeActionStore = Pick<
   | 'startCopyClamp'
   | 'setStockSourceFeature'
   | 'addOperation'
+  | 'addFlatBottomVCarve'
   | 'updateOperation'
   | 'makeUnique'
   | 'groupSelectedFeaturesIntoNewFolder'
@@ -156,6 +157,7 @@ export function createFeatureTreeActions({
     startCopyClamp,
     setStockSourceFeature,
     addOperation,
+    addFlatBottomVCarve,
     updateOperation,
     makeUnique: storeMakeUnique,
     groupSelectedFeaturesIntoNewFolder,
@@ -270,7 +272,10 @@ export function createFeatureTreeActions({
       closeTreeContextMenu()
       // Load the bundled library so addOperation can auto-pick/import a proper tool.
       const libraryTools = await loadBundledToolLibrary().then((library) => library.tools).catch(() => [])
-      const operationId = addOperation(quickOp.kind, quickOp.pass, { source: 'features', featureIds: [featureId] }, libraryTools)
+      const target = { source: 'features' as const, featureIds: [featureId] }
+      const operationId = quickOp.kind === 'flat_bottom_v_carve'
+        ? addFlatBottomVCarve(target, libraryTools)
+        : addOperation(quickOp.kind, quickOp.pass, target, libraryTools)
       if (!operationId) {
         return
       }
@@ -402,6 +407,7 @@ export function useFeatureTreeActions({
     startCopyClamp,
     setStockSourceFeature,
     addOperation,
+    addFlatBottomVCarve,
     updateOperation,
     makeUnique: storeMakeUnique,
     groupSelectedFeaturesIntoNewFolder,
@@ -442,6 +448,7 @@ export function useFeatureTreeActions({
       startCopyClamp,
       setStockSourceFeature,
       addOperation,
+      addFlatBottomVCarve,
       updateOperation,
       makeUnique: storeMakeUnique,
       groupSelectedFeaturesIntoNewFolder,
@@ -453,6 +460,7 @@ export function useFeatureTreeActions({
   }), [
     addFeatureFolder,
     addOperation,
+    addFlatBottomVCarve,
     assignFeaturesToFolder,
     beginConstraint,
     closeTreeContextMenu,

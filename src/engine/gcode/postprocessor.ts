@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { linkedRestSettings, operationChainPrefix } from '../operations/operationChains'
+import { flatBottomVCarveChain, linkedRestSettings, operationChainPrefix } from '../operations/operationChains'
 import { resolveVerticalOvercut, verticalOvercutCommentText, verticalOvercutWarning } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
 import type {
@@ -229,7 +229,10 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
     const { operation, toolpath } = row
     if (!operation.chainLink) {
       complete.add(operation.id)
-      return row
+      if (!operation.flatBottomVCarve) return row
+      if (!flatBottomVCarveChain(input.project.operations, operation)) warnings.push({ code: 'restChainInvalidLink' })
+      warnings.push(...toolpath.warnings.filter((warning) => warningSeverity(warning.code) === 'error'))
+      return { ...row, operation: { ...operation, arcFittingEnabled: false } }
     }
     const prefix = operationChainPrefix(input.project.operations, operation)
     if (prefix === null) warnings.push({ code: 'restChainInvalidLink' })
@@ -243,9 +246,9 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
     warnings.push(...toolpath.warnings.filter((warning) => warningSeverity(warning.code) === 'error'))
     complete.add(operation.id)
     const source = prefix?.[0]
-    return source && operation.chainLink.role === 'rest'
-      ? { ...row, operation: linkedRestSettings(source, operation) }
-      : row
+    const resolved = source && operation.chainLink.role === 'rest' ? linkedRestSettings(source, operation) : operation
+    if (source?.flatBottomVCarve) return { ...row, operation: { ...resolved, arcFittingEnabled: false } }
+    return resolved === operation ? row : { ...row, operation: resolved }
   })
   if (warnings.length > 0) {
     return { gcode: '', warnings, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }

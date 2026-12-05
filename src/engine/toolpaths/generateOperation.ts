@@ -45,7 +45,9 @@
  */
 
 import { isRotaryOperationKind } from '../../types/project'
-import { operationChainPrefix } from '../operations/operationChains'
+import { flatBottomVCarveChain, operationChainPrefix } from '../operations/operationChains'
+import { generateFlatBottomVCarve, type FlatBottomClearance } from './flatBottomVCarve'
+import { flatBottomAroundSheet, type FlatBottomAround } from './flatBottomVCarveAround'
 import { generateLinkedRest, type LinkedRestDomain } from './linkedRest'
 import { generateRotaryOperation, generateRotaryOperationAsync } from './rotaryOperation'
 import type { RotaryBatchFactory } from './rotaryModel'
@@ -217,6 +219,14 @@ export function computeOperationToolpath(
     }
   }
   const root = prefix[0]
+  const flatBottomRoot = operation.flatBottomVCarve ? operation : root?.flatBottomVCarve ? root : undefined
+  const flatBottomChain = flatBottomRoot && flatBottomVCarveChain(project.operations, flatBottomRoot)
+  if (flatBottomRoot && !flatBottomChain) {
+    return { result: { operationId: operation.id, moves: [], warnings: [{ code: 'restChainInvalidLink' }], bounds: null }, raw: null }
+  }
+  if (flatBottomChain && project.meta.projectType === 'plasma') {
+    return { result: { operationId: operation.id, moves: [], warnings: [{ code: 'flatBottomTargetUnavailable' }], bounds: null }, raw: null }
+  }
   if (root && setupGenerationBlock(project, root)) {
     return {
       result: { operationId: operation.id, moves: [], warnings: [{ code: 'restChainInvalidPass', params: { operation: root.name } }], bounds: null },
@@ -227,7 +237,25 @@ export function computeOperationToolpath(
     local: Project,
     materials?: AroundMaterialBands,
     canUsePrefixCut?: (path: ToolpathResult, pass: Operation) => boolean,
+    flatBottomAround?: FlatBottomAround,
   ): OperationToolpathEnvelope | null => {
+    if (flatBottomChain) {
+      let raw: ToolpathResult | null = null
+      // Use the canonical list row; callers can pass a detached copy.
+      const requested = flatBottomChain.find((pass) => pass.id === operation.id) ?? operation
+      let result = generateFlatBottomVCarve(local, requested, flatBottomChain, (pass, resolved, restDomain) => {
+        const isRequested = pass.id === operation.id
+        const envelope = computeTopDownToolpath(local, pass, isRequested ? options : {}, materials, restDomain, resolved)
+        if (isRequested) raw = envelope?.raw ?? null
+        if (!isRequested && envelope && canUsePrefixCut && !canUsePrefixCut(envelope.result, pass)) return null
+        return envelope?.result ?? null
+      }, flatBottomAround)
+      if (operation.chainLink?.role === 'required') {
+        if (options.trace) raw = result
+        result = applyClampWarnings(local, optimizeLinearMoves(result), operation)
+      }
+      return { result, raw }
+    }
     if (!operation.chainLink) return computeTopDownToolpath(local, operation, options, materials)
     let raw: ToolpathResult | null = null
     const result = generateLinkedRest(local, operation, prefix, (pass, restDomain) => {
@@ -273,11 +301,13 @@ export function computeOperationToolpath(
     // models it is made of, and in the unrolled frame the generator reads.
     const materials = operation.kind === 'follow_line' ? aroundMaterialBands(sheetProject, around) : undefined
     const travelZ = squareSheetTravelZ(project)
+    const compound = flatBottomRoot ? flatBottomAroundSheet(sheetProject, around, flatBottomRoot.target) : undefined
     const envelope = generateInFrame(
-      withoutUnreachableSubtracts(unrolledProject(sheetProject, around), face),
+      withoutUnreachableSubtracts(compound?.project ?? unrolledProject(sheetProject, around), face),
       materials,
       (path, pass) => !reachesCentreline(path) && (travelZ === null
         || !squareSheetPathBlock(project, pass, liftSquareSheetTravel(wrapToolpath(path, around), around.axis, travelZ))),
+      compound?.around,
     )
     if (!envelope) return null
     // A depth the operation works out itself — an Engrave's carve depth, a
@@ -308,6 +338,9 @@ export function computeOperationToolpath(
     // round bar, whose path is returned exactly as before.
     const finish = <T extends typeof envelope.result>(path: T): T => {
       const wrapped = forward(wrapToolpath(path, around))
+      if (flatBottomChain && path.generatedRestRegions) {
+        wrapped.generatedRestRegions = path.generatedRestRegions.map((region) => ({ ...region, z: region.z + around.radius }))
+      }
       return travelZ === null ? wrapped : liftSquareSheetTravel(wrapped, around.axis, travelZ)
     }
     const result = finish(envelope.result)
@@ -397,6 +430,7 @@ function computeTopDownToolpath(
   /** Around only: the material standing on the unrolled sheet, see the call site. */
   materials?: AroundMaterialBands,
   restDomain?: LinkedRestDomain,
+  clearance?: FlatBottomClearance,
 ): OperationToolpathEnvelope | null {
   let raw: ToolpathResult | null = null
 
@@ -412,7 +446,7 @@ function computeTopDownToolpath(
   if (operation.kind === 'plasma_profile') {
     result = applyClampWarnings(project, optimizeAndCapture(generatePlasmaProfileToolpath(project, operation)), operation)
   } else if (operation.kind === 'pocket') {
-    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain))), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain, clearance?.kind === 'pocket' ? clearance.resolved : undefined))), operation)
   } else if (operation.kind === 'v_carve') {
     result = applyClampWarnings(project, optimizeAndCapture(generateVCarveToolpath(project, operation)), operation)
   } else if (operation.kind === 'v_carve_medial') {
@@ -432,7 +466,9 @@ function computeTopDownToolpath(
     // its own tab motion and must not be tabbed twice. See its docstring.
     result = applyClampWarnings(project, optimizeAndCapture(applyEdgeRouteTabs(project, operation, warned)), operation)
   } else if (operation.kind === 'surface_clean') {
-    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generateSurfaceCleanToolpath(project, operation))), operation)
+    const boundary = clearance?.kind === 'surface' ? { ...clearance.boundary, restDomain } : undefined
+    const toolpath = generateSurfaceCleanToolpath(project, operation, boundary)
+    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, toolpath)), operation)
   } else if (operation.kind === 'rough_surface') {
     result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generateRoughSurfaceToolpath(project, operation))), operation)
   } else if (operation.kind === 'finish_surface') {

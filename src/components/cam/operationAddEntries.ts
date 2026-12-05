@@ -44,11 +44,14 @@
  */
 
 import { isRotaryOperationKind, type OperationKind, type OperationPass, type Project, type SetupFace } from '../../types/project'
+import type { OperationDescriptionKind } from '../../types/operationDescriptions'
 import type { SelectionState } from '../../store/types'
 import { isSquareStock } from '../../types/barStock'
 import { squareSheetFeatureBlock, squareSheetHasRoundSection } from '../../store/helpers/turnedSheet'
 import {
+  flatBottomVCarveAvailable,
   getOperationAddHint,
+  insertFlatBottomQuickOperation,
   operationSelectionHint,
   quickOperationGroup,
   quickOperationLabel,
@@ -57,13 +60,13 @@ import {
   singleFeatureSelection,
   type QuickOperation,
 } from './operationValidity'
-import { operationOffer, machineMode, type MachineMode } from './machineMode'
+import { operationOffer, machineMode, showsMillingAuthoring, type MachineMode } from './machineMode'
 import { resolvedFeatureMap } from '../../store/helpers/resolveFeatures'
 import { activeFace } from '../../store/helpers/activeFace'
 import { camT } from './camI18n'
 
 export interface OperationAddEntry {
-  kind: OperationKind
+  kind: OperationDescriptionKind
   label: string
   hint?: string
   /** Features "Select all" would select; empty when the affordance is unavailable. */
@@ -213,7 +216,7 @@ export function operationAddEntries(
   machine: MachineMode,
   face: SetupFace,
 ): OperationAddEntry[] {
-  return operationAddKinds(project, face)
+  const entries: OperationAddEntry[] = operationAddKinds(project, face)
     .filter((kind) => operationOffer(machine, kind) !== 'hidden')
     .map((kind) => {
       const block = operationAddBlock(project, selection, machine, face, kind)
@@ -229,6 +232,24 @@ export function operationAddEntries(
         selectAllFeatureIds: block.selectionBlocked ? selectAllCompatibleFeatureIds(project, kind) : [],
       }
     })
+  if (showsMillingAuthoring(machine)) {
+    const target = { source: 'features' as const, featureIds: selection.selectedFeatureIds }
+    const valid = flatBottomVCarveAvailable(project, target, machine)
+    const squareSheet = face === 'around' && isSquareStock(project.stock)
+    const blockedInPlace = squareSheet && !squareSheetHasRoundSection(project)
+    const hint = blockedInPlace ? camT('cam.addMenu.squareBarUnavailable')
+      : squareSheet && target.featureIds.some((id) => squareSheetFeatureBlock(project, id) !== null)
+        ? camT('cam.addMenu.squareSectionTurnFirst')
+        : valid ? undefined : camT('cam.flatBottom.selectTarget')
+    entries.splice(entries.findIndex(({ kind }) => kind === 'v_carve_medial') + 1, 0, {
+      kind: 'flat_bottom_v_carve',
+      label: camT('cam.opDesc.flatBottomVCarve.title'),
+      hint,
+      blockedInPlace,
+      selectAllFeatureIds: [],
+    })
+  }
+  return entries
 }
 
 /**
@@ -261,7 +282,7 @@ export function validQuickOperationsForFeatureOnActiveFace(
   if (!featureById.has(featureId)) return []
   const selection = singleFeatureSelection(featureId)
   const machine = machineMode(project)
-  return operationAddKinds(project, face)
+  const operations = operationAddKinds(project, face)
     .filter((kind) => operationOffer(machine, kind) === 'available')
     .filter((kind) => operationAddHint(project, selection, machine, face, kind) === null)
     .filter((kind) => operationSelectionHint(selection, kind, featureById) === null)
@@ -271,4 +292,5 @@ export function validQuickOperationsForFeatureOnActiveFace(
       label: quickOperationLabel(kind),
       group: quickOperationGroup(kind),
     }))
+  return insertFlatBottomQuickOperation(operations, project, featureId, machine)
 }

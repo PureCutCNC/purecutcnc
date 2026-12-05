@@ -64,6 +64,7 @@ function makeActions(
     startCopyClamp: noop,
     setStockSourceFeature: noop,
     addOperation: (() => null) satisfies ProjectStore['addOperation'],
+    addFlatBottomVCarve: (() => null) satisfies ProjectStore['addFlatBottomVCarve'],
     updateOperation: noopVoid,
     makeUnique: noopVoid,
     groupSelectedFeaturesIntoNewFolder: () => '',
