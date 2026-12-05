@@ -18,6 +18,7 @@ import type { Operation, Project } from '../../types/project'
 import { findOperationTool } from '../../toolPolicy'
 import { buildExpandedTabFootprints, differenceClipperPaths, pointInClipperPaths, unionClipperPaths } from './modelProtection'
 import { flatBottomFloorForSection, flatBottomTarget, pocketWithBevelReservation, regionsForPaths } from './flatBottomVCarveTarget'
+import type { FlatBottomAround } from './flatBottomVCarveAround'
 import { generateFlatBottomWallFinish } from './flatBottomVCarveFinish'
 import { fromClipperPath, normalizeToolForProject, normalizeWinding, toClipperPath } from './geometry'
 import { generateLinkedRest, type LinkedRestDomain } from './linkedRest'
@@ -46,6 +47,7 @@ export function generateFlatBottomVCarve(
   operation: Operation,
   chain: readonly Operation[],
   generateClearance: GenerateClearance,
+  around?: FlatBottomAround,
 ): ToolpathResult {
   let flatBottomPreview: ToolpathResult['flatBottomPreview']
   const blocked = (warning?: ToolpathWarning): ToolpathResult => ({
@@ -58,7 +60,7 @@ export function generateFlatBottomVCarve(
   const root = chain[0]
   const finish = chain.at(-1)
   if (!root || !finish || finish === root) return blocked({ code: 'restChainInvalidLink' })
-  const resolved = flatBottomTarget(project, root)
+  const resolved = flatBottomTarget(project, root, around)
   if ('warning' in resolved) return blocked(resolved.warning)
   const target = resolved.target
   const floorDepth = target.topZ - target.floorZ
@@ -86,7 +88,7 @@ export function generateFlatBottomVCarve(
   const maxWidth = Math.hypot(maxX - minX, maxY - minY)
   const reservations = target.wallSections.map((section) => {
     const width = Math.min((section.topZ - section.floorZ) * slope, maxWidth)
-    const cleared = flatBottomFloorForSection(section, width)
+    const cleared = flatBottomFloorForSection(section, width, slope, around)
     return {
       topZ: section.topZ,
       floorZ: section.floorZ,
@@ -106,7 +108,7 @@ export function generateFlatBottomVCarve(
       paths: target.clearance.paths,
       floorZ: target.floorZ,
       supportFeatureIds: target.clearance.supportFeatureIds,
-      reservedPaths,
+      reservedPaths: [...reservedPaths, ...(around?.surface?.shoulders ?? [])],
     } }
   const work = chain.slice(0, chain.indexOf(operation) + 1)
   const clearancePasses = operation === finish ? work.slice(0, -1) : work
@@ -140,7 +142,7 @@ export function generateFlatBottomVCarve(
 
   if (operation === finish) {
     if (invalidPass(clearanceResult)) return blocked({ code: 'restChainInvalidPass', params: { operation: last.name } })
-    return generateFlatBottomWallFinish(project, operation, target, tool, slope)
+    return generateFlatBottomWallFinish(project, operation, target, tool, slope, around)
   }
   if (operation !== root) return clearanceResult
   const warnings = [...clearanceResult.warnings]

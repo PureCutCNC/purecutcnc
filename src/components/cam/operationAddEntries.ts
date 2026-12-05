@@ -49,7 +49,9 @@ import type { SelectionState } from '../../store/types'
 import { isSquareStock } from '../../types/barStock'
 import { squareSheetFeatureBlock, squareSheetHasRoundSection } from '../../store/helpers/turnedSheet'
 import {
+  flatBottomVCarveAvailable,
   getOperationAddHint,
+  insertFlatBottomQuickOperation,
   operationSelectionHint,
   quickOperationGroup,
   quickOperationLabel,
@@ -58,8 +60,6 @@ import {
   singleFeatureSelection,
   type QuickOperation,
 } from './operationValidity'
-import { isFlatBottomVCarveTarget } from '../../engine/operations/operationChains'
-import { targetAllowedInSetup } from '../../engine/setupTargets'
 import { operationOffer, machineMode, showsMillingAuthoring, type MachineMode } from './machineMode'
 import { resolvedFeatureMap } from '../../store/helpers/resolveFeatures'
 import { activeFace } from '../../store/helpers/activeFace'
@@ -232,15 +232,20 @@ export function operationAddEntries(
         selectAllFeatureIds: block.selectionBlocked ? selectAllCompatibleFeatureIds(project, kind) : [],
       }
     })
-  if (showsMillingAuthoring(machine) && face !== 'around') {
+  if (showsMillingAuthoring(machine)) {
     const target = { source: 'features' as const, featureIds: selection.selectedFeatureIds }
-    const valid = isFlatBottomVCarveTarget(project, target)
-      && targetAllowedInSetup(project, target, project.activeSetupId, 'pocket')
+    const valid = flatBottomVCarveAvailable(project, target, machine)
+    const squareSheet = face === 'around' && isSquareStock(project.stock)
+    const blockedInPlace = squareSheet && !squareSheetHasRoundSection(project)
+    const hint = blockedInPlace ? camT('cam.addMenu.squareBarUnavailable')
+      : squareSheet && target.featureIds.some((id) => squareSheetFeatureBlock(project, id) !== null)
+        ? camT('cam.addMenu.squareSectionTurnFirst')
+        : valid ? undefined : camT('cam.flatBottom.selectTarget')
     entries.splice(entries.findIndex(({ kind }) => kind === 'v_carve_medial') + 1, 0, {
       kind: 'flat_bottom_v_carve',
       label: camT('cam.opDesc.flatBottomVCarve.title'),
-      hint: valid ? undefined : camT('cam.flatBottom.selectTarget'),
-      blockedInPlace: false,
+      hint,
+      blockedInPlace,
       selectAllFeatureIds: [],
     })
   }
@@ -277,7 +282,7 @@ export function validQuickOperationsForFeatureOnActiveFace(
   if (!featureById.has(featureId)) return []
   const selection = singleFeatureSelection(featureId)
   const machine = machineMode(project)
-  return operationAddKinds(project, face)
+  const operations = operationAddKinds(project, face)
     .filter((kind) => operationOffer(machine, kind) === 'available')
     .filter((kind) => operationAddHint(project, selection, machine, face, kind) === null)
     .filter((kind) => operationSelectionHint(selection, kind, featureById) === null)
@@ -287,4 +292,5 @@ export function validQuickOperationsForFeatureOnActiveFace(
       label: quickOperationLabel(kind),
       group: quickOperationGroup(kind),
     }))
+  return insertFlatBottomQuickOperation(operations, project, featureId, machine)
 }

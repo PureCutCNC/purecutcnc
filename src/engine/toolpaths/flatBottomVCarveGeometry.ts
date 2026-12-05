@@ -18,11 +18,22 @@ import ClipperLib from 'clipper-lib'
 import type { Point } from '../../types/project'
 import { DEFAULT_CLIPPER_SCALE, fromClipperPath, normalizeWinding, toClipperPath } from './geometry'
 import { differenceClipperPaths, unionClipperPaths } from './modelProtection'
+import type { FlatBottomAround } from './flatBottomVCarveAround'
 import type { ClipperPath } from './types'
 
 export interface FlatBottomWall {
   points: readonly Point[]
   bevel: boolean
+}
+
+export function scaleAcross<T extends Point>(point: T, axis: FlatBottomAround['axis'], scale: number): T {
+  return axis === 'x' ? { ...point, y: point.y * scale } : { ...point, x: point.x * scale }
+}
+
+export function scaleAroundPaths(paths: ClipperPath[], axis: FlatBottomAround['axis'], scale: number): ClipperPath[] {
+  return paths.map((path) => path.map(({ X, Y }) => (
+    axis === 'x' ? { X, Y: Math.round(Y * scale) } : { X: Math.round(X * scale), Y }
+  )))
 }
 
 const GRID = 1 / DEFAULT_CLIPPER_SCALE

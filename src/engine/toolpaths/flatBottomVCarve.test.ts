@@ -15,16 +15,20 @@
  */
 
 import assert from 'node:assert/strict'
-import { defaultTool, newProject, rectProfile } from '../../types/project'
+import { defaultTool, newProject, rectProfile, roundStock } from '../../types/project'
+import { squareStock } from '../../types/barStock'
 import type { Operation, Project, SketchFeature, Tool } from '../../types/project'
-import { projectWithFeatures } from '../../test/projectFixtures'
+import { projectWithFeatures, withBottomSetup } from '../../test/projectFixtures'
 import { getTextFontOptions } from '../../text'
 import { useProjectStore } from '../../store/projectStore'
 import { decodeProjectFormat } from '../../store/helpers/projectFormat'
+import { defaultSetupForFace } from '../../store/helpers/provisionalSetup'
+import { aroundFrame, unwrapPoint } from '../aroundFrame'
 import { convertProjectUnits } from '../../utils/units'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
 import { simulateReplayItemsHeightfield } from '../simulation/replay'
 import type { ToolpathResult } from './types'
+import { computeSimulationResult } from '../../app/simulationCompute'
 import { buildSimulationSetupInput } from '../../app/simulationSetup'
 import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
 import { runPostProcessor } from '../gcode/postprocessor'
@@ -243,5 +247,107 @@ useProjectStore.getState().deleteOperation(raised.operations[0].id)
 assert.equal(useProjectStore.getState().project.operations.length, 0)
 useProjectStore.getState().undo()
 assert.equal(useProjectStore.getState().project.operations.length, 3)
+
+function onAround(mode: 'recessed' | 'pocket' | 'open') {
+  const flat = fixture('B', mode)
+  const stock = roundStock(40, mode === 'open' ? 38 : 60, 'x')
+  const frame = aroundFrame(stock)
+  const base: Project = { ...flat, stock, featureDefinitions: {}, meta: { ...flat.meta, projectType: 'rotary' } }
+  const setup = { ...defaultSetupForFace('around', base), id: 'around' }
+  const seam = frame.sheetStart + frame.circumference
+  const pocket = feature('Pocket', 'subtract')
+  pocket.sketch.profile = rectProfile(14, seam - 13, 29, 26)
+  const letter = feature('Letter B', mode === 'recessed' ? 'subtract' : 'add', 'B')
+  letter.sketch.profile = mode === 'pocket'
+    ? rectProfile(25, seam - 7, 11, 14)
+    : rectProfile(mode === 'open' ? 9 : 25, seam - 10, 20, 22)
+  const parts = mode === 'pocket' ? [pocket, letter] : [letter]
+  const project = projectWithFeatures(base, parts.map((part) => ({
+    ...part, authoringFace: 'around', z_top: 40, z_bottom: 38,
+  })))
+  project.setups.push(setup)
+  project.activeSetupId = setup.id
+  project.operations = flat.operations.map((operation) => ({
+    ...operation, setupId: setup.id, stepover: mode === 'pocket' ? 0.65 : 0.4, ...(mode === 'open' ? { pocketPattern: 'parallel' as const } : {}),
+  }))
+  return { project, setup, frame }
+}
+
+for (const mode of ['recessed', 'pocket', 'open'] as const) {
+  const { project, setup, frame } = onAround(mode)
+  const rough = pathFor(project, 0)
+  const finish = pathFor(project, 1)
+  assert.ok(rough.flatBottomPreview?.walls.some(({ bevel }) => bevel), mode)
+  assert.equal(rough.flatBottomPreview?.floorDepth, 2)
+  for (const result of [rough, finish]) {
+    assert.ok(result.moves.some(({ kind, to }) => kind === 'cut' && Math.abs(to.z - 38) < 1e-8),
+      `${mode} ${result.operationId}: ${JSON.stringify(result.warnings)}`)
+    assert.ok(result.moves.every(({ to }) => to.a !== undefined && to.z >= 38))
+    const cuts = result.moves.filter(({ kind }) => kind === 'cut').map(({ to }) => to.a!)
+    assert.ok(cuts.some((a) => a < 180) && cuts.some((a) => a > 180), `${mode} ${result.operationId} wraps across the seam`)
+  }
+
+  if (mode === 'pocket') {
+    const map = new Map([[rough.operationId, rough], [finish.operationId, finish]])
+    const input = buildSimulationSetupInput(project, setup, map)
+    assert.deepEqual(input?.operations.map(({ id }) => id), ['clearance', 'finish'])
+    assert.ok(finish.moves.some(({ kind, to }) => kind === 'cut' && Math.abs(unwrapPoint(to, frame).y - (frame.zero + frame.circumference / 2)) < 7))
+    const { grid, stats } = computeSimulationResult({
+      setupInput: input, project, simulationMode: 'visible', simulationDetailCells: 250, selectedInSetup: null, paths: map,
+    })
+    assert.ok(stats.processedMoveCount > 0)
+    const at = (x: number, y: number) => grid.topZ[Math.floor((y - grid.originY) / grid.cellSize) * grid.cols
+      + Math.floor((x - grid.originX) / grid.cellSize)]
+    for (const y of [frame.sheetStart + 2, frame.sheetStart + frame.circumference - 2]) {
+      assert.ok(Math.abs(at(20, y) - 18) < 0.08, 'the floor is cleared at the seam from both directions')
+      assert.equal(at(11, y), 20, 'the outside of the pocket keeps its full radius')
+    }
+    const rotaryDefinition = { ...definition, rotary: { about: 'x' as const, drive: 'own' as const, reversed: false, inverseTimeFeed: { on: 'G93', off: 'G94' } } }
+    const posted = runPostProcessor({ project, definition: rotaryDefinition, operations: project.operations.map((operation, index) => ({
+      operation, tool: normalizeToolForProject(project.tools[index], project), toolpath: map.get(operation.id)!,
+    })), options: { emitToolChanges: true, emitCoolant: false } })
+    assert.match(posted.gcode, /\bA-?\d/, JSON.stringify(posted.warnings))
+  }
+}
+
+const { project: wrappedPocket } = onAround('pocket')
+const aroundWithRest = { ...wrappedPocket, features: wrappedPocket.features.filter(({ id }) => id === 'Pocket') }
+aroundWithRest.tools.push({ ...aroundWithRest.tools[0], id: 'fine', diameter: 1 })
+aroundWithRest.operations.splice(1, 0, {
+  ...aroundWithRest.operations[0], id: 'rest', flatBottomVCarve: undefined,
+  toolRef: 'fine', chainLink: { rootId: 'clearance', role: 'rest' },
+})
+const aroundRest = pathFor(aroundWithRest, 1)
+assert.ok(aroundRest.moves.some(({ kind, to }) => kind === 'cut' && to.a !== undefined), JSON.stringify(aroundRest.warnings))
+assert.ok(pathFor(aroundWithRest, 2).moves.some(({ kind }) => kind === 'cut'))
+const unsafe = { ...aroundWithRest, features: aroundWithRest.features.map((part) => (
+  part.id === 'Pocket' ? { ...part, z_bottom: 20 } : part
+)) }
+const blockedCentreline = pathFor(unsafe, 0)
+assert.equal(blockedCentreline.moves.length, 0)
+assert.ok(blockedCentreline.warnings.some(({ code }) => code === 'aroundCentreline'))
+
+const squareSource = onAround('pocket').project
+const squareBase = { ...squareSource, stock: squareStock(40, 105, 'x'), features: [], featureDefinitions: {}, operations: [] }
+useProjectStore.setState({ project: squareBase })
+const turn = useProjectStore.getState().addRotarySolid({ kind: 'turn', start: 9, length: 86, diameter: 32 })
+assert.ok(turn.ok)
+const onTurn = { ...feature('Pocket', 'subtract'), authoringFace: 'around' as const, z_top: 36, z_bottom: 34 }
+onTurn.sketch.profile = rectProfile(24, 7, 51, 21)
+const square = projectWithFeatures(useProjectStore.getState().project, [...useProjectStore.getState().project.features, onTurn])
+square.operations = squareSource.operations
+for (const [index] of square.operations.entries()) {
+  const result = pathFor(square, index)
+  assert.ok(result.moves.some(({ kind, to }) => kind === 'cut' && to.z === 34 && to.a !== undefined), JSON.stringify(result.warnings))
+}
+const unturned = projectWithFeatures({ ...squareBase, operations: square.operations }, [onTurn])
+assert.equal(pathFor(unturned, 0).moves.length, 0)
+assert.equal(pathFor(unturned, 1).moves.length, 0)
+
+const bottom = withBottomSetup(pocket, { operationIds: pocket.operations.map(({ id }) => id) })
+const bottomProject = { ...bottom, features: bottom.features.map((part) => ({
+  ...part, authoringFace: 'bottom' as const, z_top: 2, z_bottom: 0,
+})) }
+assert.ok(pathFor(bottomProject, 1).moves.some(({ kind, to }) => kind === 'cut' && to.z === 2))
 
 console.log('Flat-bottom V-carve geometry, depth and linked-pass checks passed')
