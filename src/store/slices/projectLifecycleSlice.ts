@@ -301,16 +301,27 @@ export function createProjectLifecycleSlice(
       if (keptDiagnostics.length > 0) {
         deps.rawSet({ machineLoadDiagnostics: info.machineDiagnostics })
       }
+      const hasNumberedTools = p.tools.some((tool) => tool.number !== undefined)
       const updated = {
         ...p,
         // Older readers ignore the chain link. Persist linked passes without an
         // active tool or enabled flag in that view so they cannot post a full cut.
-        operations: p.operations.map((operation) => operation.chainLink ? {
-          ...operation,
-          linkedPassToolRef: operation.toolRef,
-          toolRef: null,
-          enabled: false,
-        } : operation),
+        operations: p.operations.map((operation) => {
+          // Disable the entire job in builds that would post positional
+          // numbers. Keep the real settings for readers that know T-numbers.
+          if (hasNumberedTools) return {
+            ...operation,
+            numberedToolState: { toolRef: operation.toolRef, enabled: operation.enabled },
+            toolRef: null,
+            enabled: false,
+          }
+          return operation.chainLink ? {
+            ...operation,
+            linkedPassToolRef: operation.toolRef,
+            toolRef: null,
+            enabled: false,
+          } : operation
+        }),
         version: LATEST_PROJECT_VERSION,
         meta: { ...p.meta, modified: new Date().toISOString() },
       }

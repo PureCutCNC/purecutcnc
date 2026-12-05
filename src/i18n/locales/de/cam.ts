@@ -342,6 +342,12 @@ export const camDe: Record<keyof typeof camEn, string> = {
 
   // ── Tool property labels ──
   'cam.tool.name': 'Name',
+  'cam.tool.number': 'T-Nummer',
+  'cam.tool.numberAutomatic': 'Automatisch',
+  'cam.tool.numberAutomaticValue': 'T{number} (automatisch)',
+  'cam.tool.invalidNumber': 'Geben Sie eine positive ganze Zahl ein oder lassen Sie das Feld für die automatische Nummerierung leer.',
+  'cam.tool.numberCollision': '„{first}“ und „{second}“ verwenden T{number}. Vergeben Sie unterschiedliche Nummern, um beide zusammen zu exportieren.',
+  'cam.tool.unnamed': 'Unbenanntes Werkzeug',
   'cam.toolType.plasma': 'Plasma',
   'cam.tool.kerfWidth': 'Schnittfugenbreite',
   'cam.tool.cutFeed': 'Schnittvorschub',

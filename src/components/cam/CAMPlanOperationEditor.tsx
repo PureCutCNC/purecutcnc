@@ -21,7 +21,8 @@ import { offeredPocketPatterns } from '../../engine/toolpaths/pocketPatterns'
 import type { DrillType, EntryStrategy, Operation, OperationKind, PocketPattern, Tool } from '../../types/project'
 import { formatLength, parseLengthInput } from '../../utils/units'
 import { Select } from '../Select'
-import { camT } from './camI18n'
+import { camT, toolNumberLabel } from './camI18n'
+import { projectToolNumber } from '../../toolNumbers'
 import { OPERATION_FIELDS, resolvedEntryStrategy, type OperationFieldId } from './operationFields'
 import { ScallopHeightField } from './ScallopHeightField'
 import { SurfaceSlopeFields } from './SurfaceSlopeFields'
@@ -144,7 +145,8 @@ function surfaceToolConstraintReason(draft: CamPlanOperationDraft, candidate: Ca
 }
 
 export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseRecommendedRestTool }: CAMPlanOperationEditorProps) {
-  const setup = activeSetup(useProjectStore((state) => state.project))
+  const project = useProjectStore((state) => state.project)
+  const setup = activeSetup(project)
   const operation = draft.operation
   const selectedTool = tools.find((candidate) => candidate.id === operation.toolRef)?.tool ?? null
   const ballRadius = selectedTool?.type === 'ball_endmill' ? selectedTool.diameter / 2 : null
@@ -192,7 +194,10 @@ export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseReco
                 const label = `${candidate.tool.name} · ${formatLength(candidate.tool.diameter, units)} ${units === 'inch' ? 'in' : 'mm'}`
                 return {
                   value: candidate.id,
-                  label,
+                  label: candidate.tool.type === 'plasma' ? label : `${label} · ${toolNumberLabel(
+                    candidate.tool.number,
+                    candidate.source === 'existing' ? projectToolNumber(project.tools, candidate.tool.id) : undefined,
+                  )}`,
                   detail: unavailableReason ?? undefined,
                   disabled: unavailableReason !== null,
                 }

@@ -15,6 +15,7 @@
  */
 
 import { defaultPlasmaTool, isToolCompatibleWithOperation } from '../../toolPolicy'
+import { isToolNumber } from '../../toolNumbers'
 import { projectType } from '../helpers/projectType'
 import type { StateCreator } from 'zustand'
 import type { Tool } from '../../types/project'
@@ -148,15 +149,21 @@ export function createToolsSlice(
 
     updateTool: (id, patch) =>
       set((s) => {
+        const tool = s.project.tools.find((candidate) => candidate.id === id)
+        if (!tool) return {}
+        const nextTool = { ...tool, ...patch }
+        if (nextTool.number !== undefined && !isToolNumber(nextTool.number)) return {}
+        if (nextTool.type === 'plasma' && patch.number !== undefined) return {}
+        if (nextTool.type === 'plasma') delete nextTool.number
+        const updatedTool = nextTool.type === 'plasma' || tool.type === 'plasma'
+          ? normalizeTool(nextTool, s.project.meta.units, 0)
+          : nextTool
         const nextProject = {
           ...s.project,
-          tools: s.project.tools.map((tool) => (tool.id === id ? (patch.type === 'plasma' || tool.type === 'plasma'
-            ? normalizeTool({ ...tool, ...patch }, s.project.meta.units, 0) : { ...tool, ...patch }) : tool)),
-          operations: s.project.operations.map((operation) => {
-            const tool = s.project.tools.find((candidate) => candidate.id === id)
-            return operation.toolRef === id && tool && !isToolCompatibleWithOperation({ ...tool, ...patch }, operation.kind)
-              ? { ...operation, toolRef: null } : operation
-          }),
+          tools: s.project.tools.map((candidate) => candidate.id === id ? updatedTool : candidate),
+          operations: s.project.operations.map((operation) =>
+            operation.toolRef === id && !isToolCompatibleWithOperation(updatedTool, operation.kind)
+              ? { ...operation, toolRef: null } : operation),
           meta: { ...s.project.meta, modified: new Date().toISOString() },
         }
         if (projectsEqual(nextProject, s.project)) {

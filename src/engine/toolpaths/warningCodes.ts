@@ -468,6 +468,8 @@ export type ToolpathWarningCode =
   | 'clampTravelLimitExceeded'
   | 'postWcsNullSelect'
   | 'postToolChangesDisabled'
+  | 'postInvalidToolNumber'
+  | 'postToolNumberCollision'
   | 'postNoCoolantCommands'
   /** A milling operation was exported to a plasma machine. It has no torch
    *  path, so it is left out of the program (issue #959). */
@@ -666,6 +668,8 @@ const ERROR_CODES: ReadonlySet<ToolpathWarningCode> = new Set<ToolpathWarningCod
   'exportMachineMissingRotaryAxis',
   'exportMachineTemplateInvalid',
   'postToolChangesDisabled',
+  'postInvalidToolNumber',
+  'postToolNumberCollision',
   'postMixedSetups',
   'restChainInvalidLink',
   'restChainInvalidPass',

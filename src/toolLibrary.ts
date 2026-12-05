@@ -15,6 +15,7 @@
  */
 
 import { normalizePlasmaTool, plasmaToolDefaults } from './toolPolicy'
+import { isToolNumber } from './toolNumbers'
 import type { Tool, ToolType } from './types/project'
 
 export interface ToolLibraryEntry extends Omit<Tool, 'id'> {
@@ -117,6 +118,7 @@ function parseToolLibraryEntry(value: unknown, index: number): ToolLibraryEntry 
     defaultStepdown,
     defaultStepover,
     maxCutDepth,
+    ...(isToolNumber(value.number) ? { number: value.number } : {}),
   }
 }
 
@@ -162,7 +164,7 @@ function toolLibraryEntry(tool: Omit<Tool, 'id'>, key: string): ToolLibraryEntry
   const {
     name, units, type, diameter, vBitAngle, flutes, material, defaultRpm, defaultFeed,
     defaultPlungeFeed, defaultStepdown, defaultStepover, maxCutDepth,
-    pierceHeight, cutHeight, pierceDelay, qtplasmacMaterialNumber,
+    pierceHeight, cutHeight, pierceDelay, qtplasmacMaterialNumber, number,
   } = tool
   return {
     key, name, units, type, diameter, vBitAngle, flutes, material, defaultRpm, defaultFeed,
@@ -172,7 +174,7 @@ function toolLibraryEntry(tool: Omit<Tool, 'id'>, key: string): ToolLibraryEntry
       cutHeight: cutHeight ?? 0,
       pierceDelay: pierceDelay ?? 0,
       ...(qtplasmacMaterialNumber === undefined ? {} : { qtplasmacMaterialNumber }),
-    } : {}),
+    } : number === undefined ? {} : { number }),
   }
 }
 
@@ -196,6 +198,9 @@ function validateCustomToolLibrary(value: unknown): ToolLibraryFile {
     }
     if (source.type === 'v_bit' && !isFiniteNumber(source.vBitAngle)) {
       throw new ToolLibraryFileError('field', row, 'vBitAngle')
+    }
+    if (source.number !== undefined && (source.type === 'plasma' || !isToolNumber(source.number))) {
+      throw new ToolLibraryFileError('field', row, 'number')
     }
     if (source.type === 'plasma') {
       for (const field of ['pierceHeight', 'cutHeight', 'pierceDelay'] as const) {

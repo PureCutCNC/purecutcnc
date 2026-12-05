@@ -116,7 +116,7 @@ deepStrictEqual(custom, library, 'an unmodified bundled library is also a valid 
 const projectTools = custom.tools.map(({ key, ...tool }) =>
   tool.type === 'plasma'
     ? { ...tool, id: key, qtplasmacMaterialNumber: 46 }
-    : { ...tool, id: key },
+    : { ...tool, id: key, ...(tool.type === 'flat_endmill' ? { number: tool.units === 'mm' ? 6 : 20 } : {}) },
 )
 const exported = readCustomToolLibrary(serializeProjectToolLibrary('Shop tools', projectTools))
 assert(exported.name === 'Shop tools', 'export retains the library name')
@@ -133,6 +133,11 @@ function toolFile(tools: unknown[], version = '1'): string {
 const mill = custom.tools.find((tool) => tool.type === 'flat_endmill')!
 const torch = custom.tools.find((tool) => tool.type === 'plasma')!
 const vBit = custom.tools.find((tool) => tool.type === 'v_bit')!
+
+for (const number of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '6', null]) {
+  throws(() => readCustomToolLibrary(toolFile([{ ...mill, number }])), { reason: 'field', row: 1, field: 'number' })
+}
+throws(() => readCustomToolLibrary(toolFile([{ ...torch, number: 6 }])), { reason: 'field', row: 1, field: 'number' })
 
 const differentlyNamedTools = ['', '   ', mill.name].map((name, index) => ({
   ...mill, id: String(index), name,
