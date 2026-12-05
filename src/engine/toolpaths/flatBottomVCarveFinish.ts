@@ -17,12 +17,13 @@
 import type { Operation, Point, Project } from '../../types/project'
 import { DEFAULT_CLIPPER_SCALE, getOperationSafeZ } from './geometry'
 import { flatBottomWallCentrelines } from './flatBottomVCarveGeometry'
-import type { FlatBottomTarget } from './flatBottomVCarveTarget'
+import type { FlatBottomTarget, FlatBottomWallSection } from './flatBottomVCarveTarget'
 import { buildExpandedTabFootprints, clampKeepOutPaths, differenceClipperPaths, unionClipperPaths } from './modelProtection'
 import { pushRapidAndPlunge, retractToSafe } from './pocket'
 import { buildMaskFromClipperPaths, buildRegionMask } from './regions'
 import { resolveRegionDomainCentre } from './regionDomain'
 import { boundsOf } from './rotaryModelMotion'
+import { appendAll } from './appendAll'
 import type { NormalizedTool, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
 import { computeMedialAxis } from './vcarveMedial/medialAxis'
 import { resolveMedialResolution } from './vcarveMedial/resolution'
@@ -41,6 +42,7 @@ interface Edge {
   maxX: number
   maxY: number
   bevel: boolean
+  topZ: number
 }
 
 function distanceToEdge(x: number, y: number, { a, b }: Edge): number {
@@ -72,12 +74,12 @@ function sweptEdgeClear(from: ToolpathPoint, to: ToolpathPoint, a: number, b: nu
   return clearance((low + high) / 2) - (high - low) * lipschitz / 2 >= -GRID / 2
 }
 
-function wallEdges(target: FlatBottomTarget): Edge[] {
-  return target.walls.flatMap(({ points, bevel }) => points.flatMap((a, index) => {
+function wallEdges(section: FlatBottomWallSection): Edge[] {
+  return section.walls.flatMap(({ points, bevel }) => points.flatMap((a, index) => {
     const b = points[(index + 1) % points.length]
     if (a.x === b.x && a.y === b.y) return []
     return [{
-      a, b, bevel,
+      a, b, bevel, topZ: section.topZ,
       minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y),
       maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y),
     }]
@@ -91,36 +93,66 @@ export function generateFlatBottomWallFinish(
   tool: NormalizedTool,
   slope: number,
 ): ToolpathResult {
+  const moves: ToolpathMove[] = []
+  const sectionEdges = target.wallSections.map(wallEdges)
+  const edges = sectionEdges.flat()
+  const warnings: ToolpathWarning[] = []
+  for (const [index, section] of target.wallSections.entries()) {
+    const selected = sectionEdges[index].filter(({ bevel }) => bevel)
+    if (selected.length === 0) continue
+    const result = generateWallSection(
+      project, operation, target, section, tool, slope, edges, selected, moves.at(-1)?.to ?? null,
+    )
+    appendAll(moves, result.moves)
+    for (const warning of result.warnings) {
+      if (!warnings.some(({ code }) => code === warning.code)) warnings.push(warning)
+    }
+  }
+  return {
+    operationId: operation.id,
+    moves,
+    bounds: boundsOf(moves),
+    warnings,
+  }
+}
+
+function generateWallSection(
+  project: Project,
+  operation: Operation,
+  target: FlatBottomTarget,
+  section: FlatBottomWallSection,
+  tool: NormalizedTool,
+  slope: number,
+  edges: Edge[],
+  beveledEdges: Edge[],
+  start: ToolpathPoint | null,
+): ToolpathResult {
   const empty = (warnings: ToolpathWarning[]): ToolpathResult => (
     { operationId: operation.id, moves: [], warnings, bounds: null }
   )
-  if (!target.walls.some((wall) => wall.bevel)) return empty([])
-  const depth = target.topZ - target.floorZ
+  const depth = section.topZ - section.floorZ
   const maxDepth = Math.min(depth, operation.maxCarveDepth, tool.radius / slope,
     tool.maxCutDepth > 0 ? tool.maxCutDepth : Infinity)
   if (!Number.isFinite(maxDepth) || maxDepth <= 0) return empty([{ code: 'flatBottomWallDepthInvalid' }])
 
-  const z = target.topZ - maxDepth
+  const z = section.topZ - maxDepth
   const radius = maxDepth * slope
   const moves: ToolpathMove[] = []
   const warnings: ToolpathWarning[] = []
-  const edges = wallEdges(target)
-  const beveledEdges = edges.filter(({ bevel }) => bevel)
   const regionMask = buildRegionMask(target.regionFeatures)
   const tabs = buildExpandedTabFootprints(project, tool.radius)
     .filter(({ topZ }) => topZ > z)
     .flatMap(({ paths }) => paths)
   const clamps = clampKeepOutPaths(project, { z, expansion: tool.radius })
   const allowed = differenceClipperPaths(
-    resolveRegionDomainCentre(target.opening, regionMask, tool.radius),
+    resolveRegionDomainCentre(section.opening, regionMask, tool.radius),
     unionClipperPaths([...tabs, ...clamps]),
   )
   const allowedMask = buildMaskFromClipperPaths(allowed)
   if (!allowedMask?.containsSegment) return empty([{ code: 'flatBottomWallIncomplete' }])
-  const safeZ = getOperationSafeZ(project, [{ top: target.topZ, bottom: target.floorZ, max: target.topZ, min: target.floorZ, height: depth }])
-  let position: ToolpathPoint | null = null
+  const safeZ = getOperationSafeZ(project, [{ top: target.topZ, bottom: target.floorZ, max: target.topZ, min: target.floorZ, height: target.topZ - target.floorZ }])
+  let position = start
   let blocked = false
-  const coneRadius = (point: ToolpathPoint) => (target.topZ - point.z) * slope
 
   const containsSegment = allowedMask.containsSegment
   const cut = (from: ToolpathPoint, to: ToolpathPoint, contact: number) => {
@@ -130,7 +162,13 @@ export function generateFlatBottomWallFinish(
     if (!beveledEdges.some((edge) => x + reach >= edge.minX && x - reach <= edge.maxX
       && y + reach >= edge.minY && y - reach <= edge.maxY && distanceToEdge(x, y, edge) <= reach)) return
     if (!containsSegment(from, to)
-      || !edges.every((edge) => sweptEdgeClear(from, to, coneRadius(from), coneRadius(to), edge))) {
+      || !edges.every((edge) => {
+        // The cone is wider where a lower pass runs alongside a taller wall.
+        if (from.z >= edge.topZ && to.z >= edge.topZ) return true
+        const atFrom = Math.max(0, (edge.topZ - from.z) * slope)
+        const atTo = Math.max(0, (edge.topZ - to.z) * slope)
+        return sweptEdgeClear(from, to, atFrom, atTo, edge)
+      })) {
       blocked = true
       return
     }
@@ -141,14 +179,14 @@ export function generateFlatBottomWallFinish(
     position = to
   }
 
-  for (const loop of flatBottomWallCentrelines(target.opening, radius)) {
+  for (const loop of flatBottomWallCentrelines(section.opening, radius)) {
     for (const [index, point] of loop.entries()) {
       const next = loop[(index + 1) % loop.length]
       cut({ ...point, z }, { ...next, z }, radius)
     }
   }
 
-  for (const region of target.regions) {
+  for (const region of section.regions) {
     const sampling = resolveMedialResolution(region)
     if (!sampling) continue
     const graph = computeMedialAxis(region, { resolution: sampling.resolution })
@@ -165,7 +203,7 @@ export function generateFlatBottomWallFinish(
         }
         const corner = ({ x, y, clearance }: typeof from): ToolpathPoint => ({
           x, y,
-          z: target.topZ - Math.min(maxDepth, Math.max(0, clearance - CORNER_MARGIN) / slope),
+          z: section.topZ - Math.min(maxDepth, Math.max(0, clearance - CORNER_MARGIN) / slope),
         })
         cut(corner(from), corner(to), (from.clearance + to.clearance) / 2)
       }

@@ -2099,9 +2099,6 @@ export function CAMPanel({
             ) : null}
           </div>
         ) : null}
-        {(operation.chainLink || flatBottomSettings) && generatedRestRegions ? (
-          <GeneratedRestRegions key={operation.id} regions={generatedRestRegions} units={project.meta.units} />
-        ) : null}
         {rotaryHint ? <div className="cam-field-note">{rotaryHint}</div> : null}
         {/* Kept work that can no longer be cut (issue #1112 K): the operation
             stays listed and editable, and says in the user's terms why the
@@ -2109,6 +2106,9 @@ export function CAMPanel({
         {uncutWarning ? <UncutWorkNote text={uncutWarning} /> : null}
         {operation.kind === 'plasma_profile' ? <PlasmaOperationFields operation={operation} project={project} onChange={(patch) => updateOperation(operation.id, patch)} /> : null}
         <div className="properties-group">
+          {(operation.chainLink || flatBottomSettings) && generatedRestRegions ? (
+            <GeneratedRestRegions key={operation.id} regions={generatedRestRegions} units={project.meta.units} />
+          ) : null}
           {OPERATION_FIELD_GROUPS.map((group) => {
             const fields = operationFieldsForGroup(group.id, operation, selectedOperationTool)
               .filter((field) => !(operation.chainLink || flatBottomPass)

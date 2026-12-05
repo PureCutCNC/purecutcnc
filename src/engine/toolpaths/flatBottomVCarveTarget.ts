@@ -18,7 +18,7 @@ import type { Operation, OperationTarget, Point, Project, SketchFeature } from '
 import { getEffectiveStockProfile } from '../../types/project'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { expandFeatureGeometry } from '../../text'
-import { DEFAULT_CLIPPER_SCALE, flattenProfile, fromClipperPath, normalizeWinding, resolveFeatureZSpan, toClipperPath } from './geometry'
+import { DEFAULT_CLIPPER_SCALE, flattenProfile, normalizeWinding, resolveFeatureZSpan, toClipperPath } from './geometry'
 import { flatBottomFloor, type FlatBottomWall } from './flatBottomVCarveGeometry'
 import { differenceClipperPaths, featureFootprintPaths, intersectClipperPaths, unionClipperPaths } from './modelProtection'
 import { executeDifference, polyTreeToRegions } from './pocket'
@@ -39,12 +39,16 @@ export interface FlatBottomTargetWall extends FlatBottomWall {
   selectable: boolean
 }
 
-export interface FlatBottomTarget {
+export interface FlatBottomWallSection {
   topZ: number
   floorZ: number
   opening: ClipperPath[]
   regions: ResolvedPocketRegion[]
   walls: FlatBottomTargetWall[]
+}
+
+export interface FlatBottomTarget extends FlatBottomWallSection {
+  wallSections: FlatBottomWallSection[]
   regionFeatures: SketchFeature[]
   clearance: { kind: 'pocket'; resolved: ResolvedPocketResult } | {
     kind: 'surface'
@@ -84,15 +88,11 @@ function resolvedWall(
   selectedIds: ReadonlySet<string>,
   explicitDefault: boolean,
   excludedIds: ReadonlySet<string>,
-  rimContours: ClipperPath[] | undefined,
 ): FlatBottomTargetWall {
   const path = toClipperPath(normalizeWinding(points, false))
   const outline = outlines.find((candidate) => sameContour(candidate.paths, path))
   const id = outline?.feature.id ?? contourId(path)
-  // An island below the rim is an ordinary Pocket obstacle at its own Z.
-  // It has no bevel starting at this operation's opening plane.
-  const reachesRim = !rimContours || rimContours.some((rim) => sameContour([rim], path))
-  const selectable = reachesRim && (explicitDefault || selectedIds.has(id))
+  const selectable = explicitDefault || selectedIds.has(id)
   return {
     id,
     name: outline?.feature.name ?? '',
@@ -102,25 +102,47 @@ function resolvedWall(
   }
 }
 
-function pocketOpening(
+function pocketWallSections(
   resolved: ResolvedPocketResult,
   topZ: number,
   floorZ: number,
-): ClipperPath[] {
-  const spans = resolved.bands.filter((band) => band.topZ > floorZ + GRID && band.bottomZ < topZ - GRID)
-  const levels = [...new Set([topZ, floorZ, ...spans.flatMap(({ topZ, bottomZ }) => [topZ, bottomZ])])]
-    .filter((z) => z <= topZ && z >= floorZ)
+  makeWall: (loop: Point[]) => FlatBottomTargetWall,
+): { opening: ClipperPath[]; wallSections: FlatBottomWallSection[] } {
+  const levels = [...new Set([topZ, floorZ, ...resolved.bands.flatMap((band) => [band.topZ, band.bottomZ])])]
     .sort((a, b) => b - a)
+  const bands = resolved.bands.map((band) => ({ ...band, paths: pathsForRegions(band.regions) }))
+  const walls = new Map<string, { topZ: number; section: FlatBottomWallSection; wall: FlatBottomTargetWall }>()
   let common: ClipperPath[] | undefined
   for (let i = 1; i < levels.length; i += 1) {
-    const middle = (levels[i - 1] + levels[i]) / 2
-    const active = unionClipperPaths(spans
+    const top = levels[i - 1]
+    const floor = levels[i]
+    const middle = (top + floor) / 2
+    const active = unionClipperPaths(bands
       .filter((band) => band.topZ >= middle && band.bottomZ <= middle)
-      .flatMap((band) => pathsForRegions(band.regions)))
+      .flatMap((band) => band.paths))
+    // Every finish must be reachable from above. Intersect each new level
+    // with the higher openings, but retain contours that stop at a shelf.
     common = common === undefined ? active : intersectClipperPaths(common, active)
-    if (common.length === 0) return []
+    if (common.length === 0) break
+    const regions = regionsForPaths(common)
+    const section = { topZ: top, floorZ: floor, opening: common, regions, walls: [] }
+    for (const { outer, islands } of regions) {
+      for (const points of [outer, ...islands]) {
+        const key = contourId(toClipperPath(points))
+        const previous = walls.get(key)
+        const wall = previous ? { ...previous.wall, points } : makeWall(points)
+        walls.set(key, { topZ: previous?.topZ ?? top, section, wall })
+      }
+    }
   }
-  return common ?? []
+  const sectionsBySpan = new Map<string, FlatBottomWallSection>()
+  for (const { topZ, section, wall } of walls.values()) {
+    const key = `${topZ}:${section.floorZ}`
+    const group = sectionsBySpan.get(key) ?? { ...section, topZ, walls: [] }
+    group.walls.push(wall)
+    sectionsBySpan.set(key, group)
+  }
+  return { opening: common ?? [], wallSections: [...sectionsBySpan.values()] }
 }
 
 function openSurfaceOpening(
@@ -232,13 +254,18 @@ export function flatBottomTarget(
   let opening: ClipperPath[]
   let floorZ = commonFloor
   let clearance: FlatBottomTarget['clearance']
-  let rimContours: ClipperPath[] | undefined
+  let wallSections: FlatBottomWallSection[]
+  const excluded = new Set(settings.excludedWallIds ?? [])
+  const makeWall = (loop: Point[]) => resolvedWall(loop, outlines, selectedParts, !raised, excluded)
   if (raised && !enclosingOwner) {
     const surface = openSurfaceOpening(project, outlines, raisedPaths, selectedParts, commonFloor, topZ)
     if (!surface) return invalid()
     opening = surface.opening
     floorZ = surface.floorZ
     clearance = { kind: 'surface', paths: surface.paths, supportFeatureIds: surface.supportFeatureIds }
+    const regions = regionsForPaths(opening)
+    const walls = regions.flatMap(({ outer, islands }) => [makeWall(outer), ...islands.map(makeWall)])
+    wallSections = [{ topZ, floorZ, opening, regions, walls }]
   } else {
     const targetIds = supported.map(({ id }) => id)
     // Children do not own separate subtracts. In particular, the finish's
@@ -257,24 +284,23 @@ export function flatBottomTarget(
       const bottom = Math.max(floorZ, band.bottomZ)
       return top - bottom > GRID ? [{ ...band, topZ: top, bottomZ: bottom }] : []
     })
-    clearance = { kind: 'pocket', resolved: { ...resolved, bands } }
-    opening = pocketOpening(clearance.resolved, topZ, floorZ)
-    const rimPaths = unionClipperPaths(bands.filter((band) => band.topZ >= topZ - GRID)
-      .flatMap((band) => pathsForRegions(band.regions)))
-    rimContours = rimPaths.map((path) => toClipperPath(normalizeWinding(fromClipperPath(path), false)))
+    const warnings = resolved.warnings.filter(({ code, params }) => (
+      code !== 'bandEmptySubject' || typeof params?.topZ !== 'number' || params.topZ > floorZ + GRID
+    ))
+    clearance = { kind: 'pocket', resolved: { ...resolved, bands, warnings } }
+    const pocket = pocketWallSections(clearance.resolved, topZ, floorZ, makeWall)
+    opening = pocket.opening
+    wallSections = pocket.wallSections
   }
-  if (floorZ < 0 || topZ - floorZ <= GRID || opening.length === 0) return invalid()
+  if (floorZ < 0 || topZ - floorZ <= GRID || wallSections.length === 0) return invalid()
 
   const regions = regionsForPaths(opening)
-  const excluded = new Set(settings.excludedWallIds ?? [])
-  const walls = regions.flatMap(({ outer, islands }) => [outer, ...islands]).map((loop) => (
-    resolvedWall(loop, outlines, selectedParts, !raised, excluded, rimContours)
-  ))
+  const walls = wallSections.flatMap((section) => section.walls)
   if (raised && !walls.some((wall) => selectedParts.has(wall.id))) return invalid()
-  return { target: { topZ, floorZ, opening, regions, walls, regionFeatures, clearance } }
+  return { target: { topZ, floorZ, opening, regions, walls, wallSections, regionFeatures, clearance } }
 }
 
-export function flatBottomFloorForTarget(target: FlatBottomTarget, width: number): ClipperPath[] {
+export function flatBottomFloorForSection(target: FlatBottomWallSection, width: number): ClipperPath[] {
   // An inset from a selected counter must stay in that counter's connected
   // void. It does not reserve material beyond the opposite side of the letter.
   const byLoop = new Map(target.walls.map((wall) => [wall.points, wall]))
@@ -287,14 +313,23 @@ export function flatBottomFloorForTarget(target: FlatBottomTarget, width: number
   }))
 }
 
+export interface FlatBottomBevelReservation {
+  topZ: number
+  floorZ: number
+  paths: ClipperPath[]
+}
+
 export function pocketWithBevelReservation(
   resolved: ResolvedPocketResult,
-  reserved: ClipperPath[],
+  reservations: FlatBottomBevelReservation[],
 ): ResolvedPocketResult {
   // Use Pocket's own bands, including upper cuts across a lower island.
   // Apply only the bevel reservation to each band.
-  if (reserved.length === 0) return resolved
   const bands = resolved.bands.flatMap((band) => {
+    const reserved = unionClipperPaths(reservations
+      .filter(({ topZ, floorZ }) => topZ > band.bottomZ + GRID && floorZ < band.topZ - GRID)
+      .flatMap(({ paths }) => paths))
+    if (reserved.length === 0) return [band]
     const remaining = differenceClipperPaths(pathsForRegions(band.regions), reserved)
     const regions = polyTreeToRegions(executeDifference(remaining, []), band.targetFeatureIds, band.islandFeatureIds)
     return regions.length > 0 ? [{ ...band, regions }] : []
