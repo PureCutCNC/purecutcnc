@@ -47,6 +47,7 @@
 import { isRotaryOperationKind } from '../../types/project'
 import { flatBottomVCarveChain, operationChainPrefix } from '../operations/operationChains'
 import { generateFlatBottomVCarve, type FlatBottomClearance } from './flatBottomVCarve'
+import { flatBottomAroundSheet, type FlatBottomAround } from './flatBottomVCarveAround'
 import { generateLinkedRest, type LinkedRestDomain } from './linkedRest'
 import { generateRotaryOperation, generateRotaryOperationAsync } from './rotaryOperation'
 import type { RotaryBatchFactory } from './rotaryModel'
@@ -223,7 +224,7 @@ export function computeOperationToolpath(
   if (flatBottomRoot && !flatBottomChain) {
     return { result: { operationId: operation.id, moves: [], warnings: [{ code: 'restChainInvalidLink' }], bounds: null }, raw: null }
   }
-  if (flatBottomChain && (operationFace(project, operation) === 'around' || project.meta.projectType === 'plasma')) {
+  if (flatBottomChain && project.meta.projectType === 'plasma') {
     return { result: { operationId: operation.id, moves: [], warnings: [{ code: 'flatBottomTargetUnavailable' }], bounds: null }, raw: null }
   }
   if (root && setupGenerationBlock(project, root)) {
@@ -236,6 +237,7 @@ export function computeOperationToolpath(
     local: Project,
     materials?: AroundMaterialBands,
     canUsePrefixCut?: (path: ToolpathResult, pass: Operation) => boolean,
+    flatBottomAround?: FlatBottomAround,
   ): OperationToolpathEnvelope | null => {
     if (flatBottomChain) {
       let raw: ToolpathResult | null = null
@@ -245,8 +247,9 @@ export function computeOperationToolpath(
         const isRequested = pass.id === operation.id
         const envelope = computeTopDownToolpath(local, pass, isRequested ? options : {}, materials, restDomain, resolved)
         if (isRequested) raw = envelope?.raw ?? null
+        if (!isRequested && envelope && canUsePrefixCut && !canUsePrefixCut(envelope.result, pass)) return null
         return envelope?.result ?? null
-      })
+      }, flatBottomAround)
       if (operation.chainLink?.role === 'required') {
         if (options.trace) raw = result
         result = applyClampWarnings(local, optimizeLinearMoves(result), operation)
@@ -298,11 +301,13 @@ export function computeOperationToolpath(
     // models it is made of, and in the unrolled frame the generator reads.
     const materials = operation.kind === 'follow_line' ? aroundMaterialBands(sheetProject, around) : undefined
     const travelZ = squareSheetTravelZ(project)
+    const compound = flatBottomRoot ? flatBottomAroundSheet(sheetProject, around, flatBottomRoot.target) : undefined
     const envelope = generateInFrame(
-      withoutUnreachableSubtracts(unrolledProject(sheetProject, around), face),
+      withoutUnreachableSubtracts(compound?.project ?? unrolledProject(sheetProject, around), face),
       materials,
       (path, pass) => !reachesCentreline(path) && (travelZ === null
         || !squareSheetPathBlock(project, pass, liftSquareSheetTravel(wrapToolpath(path, around), around.axis, travelZ))),
+      compound?.around,
     )
     if (!envelope) return null
     // A depth the operation works out itself — an Engrave's carve depth, a
@@ -333,6 +338,9 @@ export function computeOperationToolpath(
     // round bar, whose path is returned exactly as before.
     const finish = <T extends typeof envelope.result>(path: T): T => {
       const wrapped = forward(wrapToolpath(path, around))
+      if (flatBottomChain && path.generatedRestRegions) {
+        wrapped.generatedRestRegions = path.generatedRestRegions.map((region) => ({ ...region, z: region.z + around.radius }))
+      }
       return travelZ === null ? wrapped : liftSquareSheetTravel(wrapped, around.axis, travelZ)
     }
     const result = finish(envelope.result)

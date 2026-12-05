@@ -28,7 +28,7 @@ import type {
   Tool,
 } from '../../types/project'
 import { activeSetup } from '../helpers/activeFace'
-import { setupFace, setupForOperation } from '../../engine/setupOrientation'
+import { setupForOperation } from '../../engine/setupOrientation'
 import { nextUniqueGeneratedId } from '../helpers/ids'
 import { cloneProject, projectsEqual } from '../helpers/normalize'
 import { defaultOperationForTarget, isOperationTargetValid, toolMatchesTemplate, withCannedPatternTargetDepth } from '../helpers/operationDefaults'
@@ -193,8 +193,7 @@ export function createOperationsSlice(
 
     addFlatBottomVCarve: (target, libraryTools = []) => {
       const { project } = get()
-      const setup = activeSetup(project)
-      if (projectType(project) === 'plasma' || setupFace(setup) === 'around'
+      if (projectType(project) === 'plasma'
         || !isFlatBottomVCarveTarget(project, target)
         || !targetAllowedInSetup(project, target, project.activeSetupId, 'pocket')) return null
 

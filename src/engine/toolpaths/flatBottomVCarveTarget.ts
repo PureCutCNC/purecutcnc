@@ -19,7 +19,8 @@ import { getEffectiveStockProfile } from '../../types/project'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { expandFeatureGeometry } from '../../text'
 import { DEFAULT_CLIPPER_SCALE, flattenProfile, normalizeWinding, resolveFeatureZSpan, toClipperPath } from './geometry'
-import { flatBottomFloor, type FlatBottomWall } from './flatBottomVCarveGeometry'
+import { wrappedConeScale, type FlatBottomAround } from './flatBottomVCarveAround'
+import { flatBottomFloor, scaleAcross, scaleAroundPaths, type FlatBottomWall } from './flatBottomVCarveGeometry'
 import { differenceClipperPaths, featureFootprintPaths, intersectClipperPaths, unionClipperPaths } from './modelProtection'
 import { executeDifference, polyTreeToRegions } from './pocket'
 import { resolvePocketRegions } from './resolver'
@@ -152,6 +153,7 @@ function openSurfaceOpening(
   selectedIds: ReadonlySet<string>,
   raisedBase: number,
   topZ: number,
+  stockTop: number,
 ): { opening: ClipperPath[]; floorZ: number; paths: ClipperPath[]; supportFeatureIds: string[] } | null {
   const stock = getEffectiveStockProfile(project.stock)
   const stockPaths = [toClipperPath(normalizeWinding(flattenProfile(stock).points, false))]
@@ -165,7 +167,7 @@ function openSurfaceOpening(
     supports.every((other) => differenceClipperPaths(paths, other.paths).length === 0)
   ))
   if (supports.length > 0 && !smallest) return null
-  const support = smallest ? resolveFeatureZSpan(project, smallest.feature) : { min: 0, max: project.stock.thickness }
+  const support = smallest ? resolveFeatureZSpan(project, smallest.feature) : { min: 0, max: stockTop }
   // Proud text ends at the surface it stands on. Text with a rim flush
   // with the face acquires its relief by clearing down to its modeled base.
   const floorZ = support.max < topZ - GRID ? support.max : raisedBase
@@ -214,6 +216,7 @@ export function flatBottomEnclosingPockets(
 export function flatBottomTarget(
   project: Project,
   root: Operation,
+  around?: FlatBottomAround,
 ): FlatBottomTargetResult {
   const settings = root.flatBottomVCarve
   const invalid = (): FlatBottomTargetResult => ({ warning: { code: 'flatBottomTargetUnavailable' } })
@@ -258,7 +261,9 @@ export function flatBottomTarget(
   const excluded = new Set(settings.excludedWallIds ?? [])
   const makeWall = (loop: Point[]) => resolvedWall(loop, outlines, selectedParts, !raised, excluded)
   if (raised && !enclosingOwner) {
-    const surface = openSurfaceOpening(project, outlines, raisedPaths, selectedParts, commonFloor, topZ)
+    if (around && !around.surface) return invalid()
+    const stockTop = around?.surface?.topZ ?? project.stock.thickness
+    const surface = openSurfaceOpening(project, outlines, raisedPaths, selectedParts, commonFloor, topZ, stockTop)
     if (!surface) return invalid()
     opening = surface.opening
     floorZ = surface.floorZ
@@ -292,6 +297,7 @@ export function flatBottomTarget(
     opening = pocket.opening
     wallSections = pocket.wallSections
   }
+  if (around && floorZ <= 0) return { warning: { code: 'aroundCutReachesCentreline', params: { operation: root.name } } }
   if (floorZ < 0 || topZ - floorZ <= GRID || wallSections.length === 0) return invalid()
 
   const regions = regionsForPaths(opening)
@@ -300,7 +306,10 @@ export function flatBottomTarget(
   return { target: { topZ, floorZ, opening, regions, walls, wallSections, regionFeatures, clearance } }
 }
 
-export function flatBottomFloorForSection(target: FlatBottomWallSection, width: number): ClipperPath[] {
+export function flatBottomFloorForSection(
+  target: FlatBottomWallSection, width: number, slope: number, around?: FlatBottomAround,
+): ClipperPath[] {
+  if (width === 0 || !target.walls.some(({ bevel }) => bevel)) return target.opening
   // An inset from a selected counter must stay in that counter's connected
   // void. It does not reserve material beyond the opposite side of the letter.
   const byLoop = new Map(target.walls.map((wall) => [wall.points, wall]))
@@ -309,7 +318,13 @@ export function flatBottomFloorForSection(target: FlatBottomWallSection, width: 
       const wall = byLoop.get(loop)
       return wall ? [wall] : []
     })
-    return flatBottomFloor(pathsForRegions([region]), walls, width)
+    const paths = pathsForRegions([region])
+    if (!around) return flatBottomFloor(paths, walls, width)
+    const { axis, radius } = around
+    const scale = wrappedConeScale(radius, target.topZ, target.floorZ, slope)
+    const scaled = flatBottomFloor(scaleAroundPaths(paths, axis, scale),
+      walls.map((wall) => ({ ...wall, points: wall.points.map((point) => scaleAcross(point, axis, scale)) })), width)
+    return scaleAroundPaths(scaled, axis, 1 / scale)
   }))
 }
 

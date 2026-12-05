@@ -16,7 +16,8 @@
 
 import type { Operation, Point, Project } from '../../types/project'
 import { DEFAULT_CLIPPER_SCALE, getOperationSafeZ } from './geometry'
-import { flatBottomWallCentrelines } from './flatBottomVCarveGeometry'
+import { flatBottomWallCentrelines, scaleAcross, scaleAroundPaths } from './flatBottomVCarveGeometry'
+import { wrappedConeScale, type FlatBottomAround } from './flatBottomVCarveAround'
 import type { FlatBottomTarget, FlatBottomWallSection } from './flatBottomVCarveTarget'
 import { buildExpandedTabFootprints, clampKeepOutPaths, differenceClipperPaths, unionClipperPaths } from './modelProtection'
 import { pushRapidAndPlunge, retractToSafe } from './pocket'
@@ -92,6 +93,7 @@ export function generateFlatBottomWallFinish(
   target: FlatBottomTarget,
   tool: NormalizedTool,
   slope: number,
+  around?: FlatBottomAround,
 ): ToolpathResult {
   const moves: ToolpathMove[] = []
   const sectionEdges = target.wallSections.map(wallEdges)
@@ -101,7 +103,7 @@ export function generateFlatBottomWallFinish(
     const selected = sectionEdges[index].filter(({ bevel }) => bevel)
     if (selected.length === 0) continue
     const result = generateWallSection(
-      project, operation, target, section, tool, slope, edges, selected, moves.at(-1)?.to ?? null,
+      project, operation, target, section, tool, slope, edges, selected, moves.at(-1)?.to ?? null, around,
     )
     appendAll(moves, result.moves)
     for (const warning of result.warnings) {
@@ -126,6 +128,7 @@ function generateWallSection(
   edges: Edge[],
   beveledEdges: Edge[],
   start: ToolpathPoint | null,
+  around?: FlatBottomAround,
 ): ToolpathResult {
   const empty = (warnings: ToolpathWarning[]): ToolpathResult => (
     { operationId: operation.id, moves: [], warnings, bounds: null }
@@ -137,6 +140,22 @@ function generateWallSection(
 
   const z = section.topZ - maxDepth
   const radius = maxDepth * slope
+  const scale = around ? wrappedConeScale(around.radius, section.topZ, z, slope) : 1
+  const toSection = <T extends Point>(point: T): T => around ? scaleAcross(point, around.axis, scale) : point
+  const fromSection = <T extends Point>(point: T): T => around ? scaleAcross(point, around.axis, 1 / scale) : point
+  const geometry = around ? scaleAroundPaths(section.opening, around.axis, scale) : section.opening
+  const scaledEdge = (edge: Edge, factor: number): Edge => {
+    if (!around) return edge
+    const a = scaleAcross(edge.a, around.axis, factor)
+    const b = scaleAcross(edge.b, around.axis, factor)
+    return { ...edge, a, b, minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y),
+      maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) }
+  }
+  const checkEdges = edges.map((edge) => {
+    const factor = around ? wrappedConeScale(around.radius, edge.topZ, z, slope) : 1
+    return { edge: scaledEdge(edge, factor), factor }
+  })
+  const contactEdges = beveledEdges.map((edge) => scaledEdge(edge, scale))
   const moves: ToolpathMove[] = []
   const warnings: ToolpathWarning[] = []
   const regionMask = buildRegionMask(target.regionFeatures)
@@ -156,18 +175,19 @@ function generateWallSection(
 
   const containsSegment = allowedMask.containsSegment
   const cut = (from: ToolpathPoint, to: ToolpathPoint, contact: number) => {
-    const x = (from.x + to.x) / 2
-    const y = (from.y + to.y) / 2
+    const { x, y } = toSection({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 })
     const reach = contact + CONTACT_TOLERANCE
-    if (!beveledEdges.some((edge) => x + reach >= edge.minX && x - reach <= edge.maxX
+    if (!contactEdges.some((edge) => x + reach >= edge.minX && x - reach <= edge.maxX
       && y + reach >= edge.minY && y - reach <= edge.maxY && distanceToEdge(x, y, edge) <= reach)) return
     if (!containsSegment(from, to)
-      || !edges.every((edge) => {
+      || !checkEdges.every(({ edge, factor }) => {
         // The cone is wider where a lower pass runs alongside a taller wall.
         if (from.z >= edge.topZ && to.z >= edge.topZ) return true
         const atFrom = Math.max(0, (edge.topZ - from.z) * slope)
         const atTo = Math.max(0, (edge.topZ - to.z) * slope)
-        return sweptEdgeClear(from, to, atFrom, atTo, edge)
+        const first = around ? scaleAcross(from, around.axis, factor) : from
+        const last = around ? scaleAcross(to, around.axis, factor) : to
+        return sweptEdgeClear(first, last, atFrom, atTo, edge)
       })) {
       blocked = true
       return
@@ -179,17 +199,18 @@ function generateWallSection(
     position = to
   }
 
-  for (const loop of flatBottomWallCentrelines(section.opening, radius)) {
+  for (const loop of flatBottomWallCentrelines(geometry, radius)) {
     for (const [index, point] of loop.entries()) {
       const next = loop[(index + 1) % loop.length]
-      cut({ ...point, z }, { ...next, z }, radius)
+      cut({ ...fromSection(point), z }, { ...fromSection(next), z }, radius)
     }
   }
 
   for (const region of section.regions) {
-    const sampling = resolveMedialResolution(region)
+    const scaled = { ...region, outer: region.outer.map(toSection), islands: region.islands.map((island) => island.map(toSection)) }
+    const sampling = resolveMedialResolution(scaled)
     if (!sampling) continue
-    const graph = computeMedialAxis(region, { resolution: sampling.resolution })
+    const graph = computeMedialAxis(scaled, { resolution: sampling.resolution })
     for (const chain of extractChains(graph)) {
       for (let i = 1; i < chain.length; i += 1) {
         let from = graph.nodes[chain[i - 1]]
@@ -202,7 +223,7 @@ function generateWallSection(
           to = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, clearance: reach }
         }
         const corner = ({ x, y, clearance }: typeof from): ToolpathPoint => ({
-          x, y,
+          ...fromSection({ x, y }),
           z: section.topZ - Math.min(maxDepth, Math.max(0, clearance - CORNER_MARGIN) / slope),
         })
         cut(corner(from), corner(to), (from.clearance + to.clearance) / 2)
