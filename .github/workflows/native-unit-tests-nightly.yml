@@ -1,0 +1,71 @@
+name: Native unit tests nightly
+
+# The macOS and Windows unit tests on the latest `main`, once a night (#1329).
+# PR pushes skip them unless the PR carries the `full-ci` label, so this is
+# where a test that passes only on Linux shows up: a day of merges is short
+# enough to trace a failure to its cause. A failing run opens an issue, or
+# comments on the open one; a passing run closes it again.
+
+on:
+  schedule:
+    # 07:00 UTC: overnight in North America, after the day's merges.
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: native-unit-tests-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Unit tests - windows-latest shards
+    uses: ./.github/workflows/native-unit-tests.yml
+    with:
+      os: windows-latest
+
+  macos:
+    name: Unit tests - macos-latest shards
+    uses: ./.github/workflows/native-unit-tests.yml
+    with:
+      os: macos-latest
+
+  report:
+    name: Report
+    if: ${{ always() }}
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Open, update or close the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOWS: ${{ needs.windows.result }}
+          MACOS: ${{ needs.macos.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly macOS/Windows unit tests are failing"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          summary="Windows: $WINDOWS, macOS: $MACOS, on \`$GITHUB_REF_NAME\` at $GITHUB_SHA. Run: $RUN_URL"
+          if [ "$WINDOWS" = "success" ] && [ "$MACOS" = "success" ]; then
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Passing again. $summary"
+              gh issue close "$open" --repo "$GITHUB_REPOSITORY" --reason completed
+            fi
+            exit 0
+          fi
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Still failing. $summary"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label bug --body "The nightly run of the macOS and Windows unit tests failed (#1329). PRs skip these shards unless labelled \`full-ci\`, so a merged change can break them unnoticed until this run.
+
+          $summary
+
+          Find the failing shard in the run, reproduce it with \`RUN_TESTS_SHARD=<i>/3 npm test\` or the failing file directly, and fix it on a branch labelled \`full-ci\`. This issue closes itself on the next passing night."
+          fi
+          exit 1

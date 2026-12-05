@@ -52,57 +52,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The unit tests on the desktop platforms, so a test that only passes on
-  # Linux fails its PR instead of a branch desktop build (#1239). Lint, type
-  # checks and e2e behave the same everywhere and stay on the Ubuntu jobs.
-  # Each OS runs as three parallel shards in native-unit-tests.yml (#1305);
-  # the jobs below keep the required check names and pass only when all of
-  # their own OS's shards passed.
-  windows-unit-test-shards:
-    name: Unit tests - windows-latest shards
-    uses: ./.github/workflows/native-unit-tests.yml
-    with:
-      os: windows-latest
-
-  macos-unit-test-shards:
-    name: Unit tests - macos-latest shards
-    uses: ./.github/workflows/native-unit-tests.yml
-    with:
-      os: macos-latest
-
-  windows-unit-tests:
-    name: Unit tests - windows-latest
-    if: ${{ always() }}
-    needs: windows-unit-test-shards
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-
-    steps:
-      - name: Verify all Windows shards passed
-        env:
-          SHARDS_RESULT: ${{ needs.windows-unit-test-shards.result }}
-        run: |
-          if [ "$SHARDS_RESULT" != "success" ]; then
-            echo "::error::One or more Windows unit-test shards did not pass: $SHARDS_RESULT"
-            exit 1
-          fi
-
-  macos-unit-tests:
-    name: Unit tests - macos-latest
-    if: ${{ always() }}
-    needs: macos-unit-test-shards
-    runs-on: ubuntu-latest
-    timeout-minutes: 1
-
-    steps:
-      - name: Verify all macOS shards passed
-        env:
-          SHARDS_RESULT: ${{ needs.macos-unit-test-shards.result }}
-        run: |
-          if [ "$SHARDS_RESULT" != "success" ]; then
-            echo "::error::One or more macOS unit-test shards did not pass: $SHARDS_RESULT"
-            exit 1
-          fi
+  # The macOS and Windows unit tests, and their required "Unit tests - <os>"
+  # checks, run in native-unit-tests-pr.yml (#1239, #1305, #1329).
 
   e2e-lanes:
     name: E2E - ${{ matrix.lane }}
