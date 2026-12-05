@@ -601,11 +601,21 @@ export function decodeProjectFormat(
   const savedOperations = input.operations
   const owners = new Map(savedOperations.map((operation) => [operation.id, operation]))
   const operations = savedOperations.map((operation) => {
-    const { linkedPassToolRef, ...rest } = operation as typeof operation & { linkedPassToolRef?: unknown }
+    const { linkedPassToolRef, numberedToolState, ...rest } = operation as Operation & {
+      linkedPassToolRef?: unknown
+      numberedToolState?: unknown
+    }
     if ('chainLink' in operation && (!isRecord(operation.chainLink)
       || typeof operation.chainLink.rootId !== 'string'
       || (operation.chainLink.role !== 'rest' && operation.chainLink.role !== 'required'))) {
       throw new Error('Invalid operation chain link.')
+    }
+    if (numberedToolState !== undefined) {
+      if (!isRecord(numberedToolState) || typeof numberedToolState.enabled !== 'boolean'
+        || (numberedToolState.toolRef !== null && typeof numberedToolState.toolRef !== 'string')) {
+        throw new Error('Invalid saved operation settings for numbered tools.')
+      }
+      return { ...rest, toolRef: numberedToolState.toolRef, enabled: numberedToolState.enabled }
     }
     if (!operation.chainLink || linkedPassToolRef === undefined) return rest
     if (linkedPassToolRef !== null && typeof linkedPassToolRef !== 'string') {

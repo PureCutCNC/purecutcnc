@@ -252,6 +252,8 @@ export const warningsFr: Record<keyof typeof warningsEn, string> = {
   'warnings.exportMachineTemplateInvalid': 'La machine sélectionnée « {machine} » ne peut pas être exportée : ses modèles enfreignent une règle de modèle. Corrigez la machine avant d’exporter.',
   'warnings.postWcsNullSelect': 'La définition de machine demande {wcsCommand} dans l’en-tête, mais selectCommand est nul.',
   'warnings.postToolChangesDisabled': 'L’opération « {operation} » nécessite l’outil « {tool} », mais les changements d’outil sont désactivés : le programme continue de couper avec l’outil précédent. Activez les changements d’outil, ou exportez une opération à la fois.',
+  'warnings.postInvalidToolNumber': 'L’outil « {tool} » a un numéro T invalide. Saisissez un entier positif.',
+  'warnings.postToolNumberCollision': 'Les outils « {first} » et « {second} » utilisent T{number}. Attribuez des numéros différents avant de les exporter ensemble.',
   'warnings.postNoCoolantCommands': 'L’émission de liquide de refroidissement est demandée, mais la définition de machine ne contient aucune commande correspondante.',
   'warnings.postNoToolChangeCommands': 'L’opération « {operation} » nécessite l’outil « {tool} », mais cette machine n’a aucune commande de changement d’outil exécutable. Le programme conserve l’outil précédent ; exportez un seul outil à la fois.',
   'warnings.postPlasmaOperationSkipped': 'L’opération « {operation} » n’est pas une découpe plasma : elle est omise de ce programme plasma.',

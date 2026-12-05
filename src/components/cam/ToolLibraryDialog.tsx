@@ -27,13 +27,14 @@ import type { Tool, ToolType } from '../../types/project'
 import { readCustomToolLibrary, ToolLibraryFileError, type ToolLibraryEntry, type ToolLibraryFile } from '../../toolLibrary'
 import { platform } from '../../platform'
 import { Select } from '../Select'
-import { camT, camTPlural, toolLibraryFileErrorMessage } from './camI18n'
+import { camT, camTPlural, toolLibraryFileErrorMessage, toolNumberCollisionMessage } from './camI18n'
 import {
   annotateEntryStates,
   buildImportInput,
   countImportableSelected,
   filterLibraryEntryStates,
   offeredLibraryEntries,
+  selectedImportToolNumberCollisions,
   type LibraryEntryState,
   type LibraryFilterValues,
 } from './toolLibraryDialogModel'
@@ -221,6 +222,9 @@ export function ToolLibraryDialog({
     [filteredAnnotated],
   )
 
+  const selection = buildImportInput(fullAnnotated, selectedKeys)
+  const numberCollisions = selectedImportToolNumberCollisions(projectTools, selection)
+
   function toggleSelection(key: string) {
     setImportMessage(null)
     setSelectedKeys((prev) => {
@@ -243,12 +247,11 @@ export function ToolLibraryDialog({
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (fileLoading) return
-    const input = buildImportInput(fullAnnotated, selectedKeys)
-    if (input.length === 0) {
+    if (selection.length === 0) {
       setImportMessage(camT('cam.tools.noImportable'))
       return
     }
-    const importedIds = onImport(input)
+    const importedIds = onImport(selection)
     if (importedIds.length === 0) {
       setImportMessage(camT('cam.tools.noImportable'))
       return
@@ -416,6 +419,7 @@ export function ToolLibraryDialog({
                         />
                         <span className="tl-row__name">{entry.name}</span>
                         <span className="tl-row__meta">
+                          {entry.number !== undefined ? `T${entry.number} · ` : ''}
                           {toolTypeLabel(entry.type)}
                           {entry.type === 'plasma' ? ' · ' : ' · ⌀'}
                           {entry.type === 'plasma' ? camT('cam.tool.kerfWidth') + ' ' : ''}{formatLength(entry.diameter, entry.units)}
@@ -438,6 +442,13 @@ export function ToolLibraryDialog({
                 </>
               )}
             </div>
+            {numberCollisions.length > 0 && (
+              <div className="tl-file-error" role="status">
+                {numberCollisions.map((collision, index) => (
+                  <div key={index}>{toolNumberCollisionMessage(collision)}</div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="dialog-footer">

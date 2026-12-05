@@ -55,6 +55,7 @@ import type { ArcMoveDescriptor, EmittedArcOptions, FittedMoveDescriptor } from 
 import type { MachineDefinition, OperationMotionTrace, PinnedMachineDefinition, PlasmaTouchOff, PostProcessorInput } from './types'
 import { pinRotaryAxis, rotaryBorrowedAxis, rotaryDirection, rotaryEnforcesMm, rotaryWord } from './types'
 import { isSelectableQtPlasmacMaterialNumber } from '../../toolPolicy'
+import { projectToolNumber } from '../../toolNumbers'
 import { setupForOperation, setupFace, setupFrameForOperation } from '../setupOrientation'
 import { setupGenerationBlock, squareRotaryWorkAdmitted, squareSheetWorkAdmitted } from '../setupTargets'
 import { computeOperationToolpath } from '../toolpaths/generateOperation'
@@ -219,7 +220,6 @@ export function planProgramSequence(
 
   return operations.map(({ operation, tool }, opIndex) => {
     const warnings: ToolpathWarning[] = []
-    const toolIndex = project.tools.findIndex((candidate) => candidate.id === tool.id) + 1
     const rpm = operation.rpm || tool.defaultRpm
 
     // Tool change
@@ -271,7 +271,7 @@ export function planProgramSequence(
     }
 
     return {
-      toolNumber: toolIndex > 0 ? toolIndex : 1,
+      toolNumber: projectToolNumber(project.tools, tool.id),
       rpm,
       cutFeed: operation.feed || tool.defaultFeed,
       plungeFeed: operation.plungeFeed || tool.defaultPlungeFeed,

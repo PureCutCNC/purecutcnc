@@ -705,6 +705,8 @@ export type ToolType = 'flat_endmill' | 'ball_endmill' | 'v_bit' | 'drill' | 'pl
 export interface Tool {
   id: string
   name: string
+  /** Optional controller T-number for milling and rotary cutters. */
+  number?: number
   units: ProjectMeta['units']
   type: ToolType
   /** Cutter diameter, or full kerf width for plasma consumables. */

@@ -346,6 +346,12 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
 
   // ── Tool property labels ──
   'cam.tool.name': '名称',
+  'cam.tool.number': 'T 刀号',
+  'cam.tool.numberAutomatic': '自动',
+  'cam.tool.numberAutomaticValue': 'T{number}（自动）',
+  'cam.tool.invalidNumber': '请输入正整数，或留空以使用自动编号。',
+  'cam.tool.numberCollision': '“{first}”和“{second}”都使用 T{number}。请分配不同的刀号再一起导出。',
+  'cam.tool.unnamed': '未命名刀具',
   'cam.toolType.plasma': '等离子',
   'cam.tool.kerfWidth': '割缝宽度',
   'cam.tool.cutFeed': '切割进给',

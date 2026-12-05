@@ -87,7 +87,9 @@ import { Icon } from '../Icon'
 import { GenerationSettingsMenu, type GenerationSettingsMenuProps } from './GenerationSettingsMenu'
 import { isTabletMode, useShellMode } from '../layout/useShellMode'
 import { PanelSplit } from './PanelSplit'
-import { camT, toolLibraryFileErrorMessage } from './camI18n'
+import { camT, toolLibraryFileErrorMessage, toolNumberLabel } from './camI18n'
+import { effectiveToolNumber, projectToolNumber } from '../../toolNumbers'
+import { ToolNumberField } from './ToolNumberField'
 import { exportDialectLabels } from '../export/exportDialectLabels'
 import { getActiveMachineDefinition } from '../../engine/gcode/definitions'
 import {
@@ -1201,7 +1203,11 @@ export function CAMPanel({
             options={[
               { value: '', label: camT('cam.operation.noTool') },
               ...project.tools.filter((tool) => isToolCompatibleWithOperation(tool, operation.kind)
-                && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit')).map((tool) => ({ value: tool.id, label: tool.name })),
+                && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit')).map((tool) => ({
+                value: tool.id,
+                label: tool.type === 'plasma' ? tool.name
+                  : `${tool.name} · ${toolNumberLabel(tool.number, projectToolNumber(project.tools, tool.id))}`,
+              })),
             ]}
             onChange={(newToolId) => {
               const id = newToolId || null
@@ -2108,6 +2114,14 @@ export function CAMPanel({
                         <span>{camT('cam.tool.name')}</span>
                         <DraftTextInput value={selectedTool.name} onCommit={(value) => updateTool(selectedTool.id, { name: value })} />
                       </label>
+                      {selectedTool.type !== 'plasma' && (
+                        <ToolNumberField
+                          key={selectedTool.number}
+                          tool={selectedTool}
+                          tools={project.tools}
+                          onCommit={(number) => updateTool(selectedTool.id, { number })}
+                        />
+                      )}
                       <label className="properties-field">
                         <span>{camT('cam.tool.type')}</span>
                         <Select
@@ -2716,7 +2730,7 @@ export function CAMPanel({
                       <div className="panel-empty">{camT('cam.tools.empty')}</div>
                     ) : (
                       <div className="tree-list">
-                        {project.tools.map((tool) => {
+                        {project.tools.map((tool, index) => {
                           const usedByOperation = project.operations.some((op) => op.toolRef === tool.id)
                           return (
                             <div
@@ -2740,6 +2754,7 @@ export function CAMPanel({
                               <span className="tree-label cam-tool-label" title={tool.name}>
                                 <span className="cam-tool-label__name">{tool.name}</span>
                                 <span className="cam-tool-label__meta">
+                                  {tool.type !== 'plasma' ? `${toolNumberLabel(tool.number, effectiveToolNumber(tool, index + 1))} · ` : ''}
                                   {toolTypeLabel(tool.type)} · {tool.type === 'plasma' ? camT('cam.tool.kerfWidth') + ' ' : '⌀'}{formatLength(tool.diameter, tool.units)} {toolUnitsLabel(tool.units)}{tool.type !== 'plasma' && tool.maxCutDepth > 0 ? ` · max ${formatLength(tool.maxCutDepth, tool.units)} ${toolUnitsLabel(tool.units)}` : ''}
                                 </span>
                               </span>

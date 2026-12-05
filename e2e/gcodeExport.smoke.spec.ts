@@ -164,6 +164,23 @@ test.describe('Export G-code operation checklist smoke', () => {
     await expect(ui.exportDialog.exportButton(app.page)).toBeEnabled()
   })
 
+  test('two tools with the same effective T-number block export until selection changes', async ({ app, ui }) => {
+    const page = app.page
+    await seedGcodeExportProject(page, { routeBOnSecondTool: true, machineId: 'mach3' })
+    const project = await getProject(page)
+    const first = project.tools[0]!
+    const second = project.tools[1]!
+    await seedProject(page, JSON.stringify({ ...project, tools: [{ ...first, number: 2 }, second] }))
+    await ui.operations.headerExportButton(page).click()
+
+    const errors = ui.exportDialog.errors(page)
+    await expect(errors.filter({ hasText: `T2 is used by both "${first.name}" and "${second.name}"` })).toBeVisible()
+    await expect(ui.exportDialog.exportButton(page)).toBeDisabled()
+    await ui.exportDialog.operationCheckbox(page, 'Route B').uncheck()
+    await expect(ui.exportDialog.exportButton(page)).toBeEnabled()
+    await expect(errors).toHaveCount(0)
+  })
+
   test('one tool across the program with tool changes off stays clean', async ({ app, ui }) => {
     await seedGcodeExportProject(app.page)
     await ui.operations.headerExportButton(app.page).click()
