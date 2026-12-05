@@ -31,6 +31,9 @@ import { getProject, seedProject } from './helpers'
 
 test.describe('Verify exported path smoke', () => {
   test('runs each comparison on demand and lists every operation', async ({ app, ui }, testInfo) => {
+    // Three comparisons, screenshots, and panel checks share one test budget on CI (#1326).
+    test.setTimeout(120_000)
+
     const { page } = app
     await seedGcodeExportProject(page)
     await ui.operations.rowByName(page, 'Route B').click()
