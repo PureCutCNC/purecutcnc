@@ -153,4 +153,24 @@ const cutter = legacy.tools[0]!
 deepStrictEqual(store().importTools([{ ...cutter, number: 6 }, { ...cutter, number: 20 }]).length, 2)
 equal(store().importTools([{ ...cutter, number: 6 }]).length, 0)
 
+// The separate Flat-bottom V-carve preview also guards its clearance pass.
+// Its saved cutter assignment must never disappear in a silent downgrade.
+const previewProject = {
+  ...legacy,
+  operations: legacy.operations.map((entry, index) => index === 0 ? {
+    ...entry,
+    toolRef: null,
+    enabled: false,
+    flatBottomVCarve: {},
+    flatBottomVCarveEnabled: true,
+    linkedPassToolRef: entry.toolRef,
+  } : entry),
+}
+const previousProject = store().project
+throws(
+  () => store().openProjectFromText(JSON.stringify(previewProject), null),
+  /Open it in a build that supports Flat-bottom V-carve/,
+)
+equal(store().project, previousProject, 'refusing the preview file keeps the open project intact')
+
 console.log('program tool-number tests passed')

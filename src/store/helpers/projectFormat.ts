@@ -600,6 +600,12 @@ export function decodeProjectFormat(
   // Nest records are session state, never read from a file (#889).
   const savedOperations = input.operations
   const owners = new Map(savedOperations.map((operation) => [operation.id, operation]))
+  // The Flat-bottom V-carve preview stores a clearance pass's assignment
+  // outside toolRef. Treating it as an ordinary pocket would lose that
+  // assignment on save and could let it cut with the wrong boundary.
+  if (savedOperations.some((operation) => 'flatBottomVCarve' in operation)) {
+    throw new Error('This project contains Flat-bottom V-carve operations. Open it in a build that supports Flat-bottom V-carve.')
+  }
   const operations = savedOperations.map((operation) => {
     const { linkedPassToolRef, numberedToolState, ...rest } = operation as Operation & {
       linkedPassToolRef?: unknown
