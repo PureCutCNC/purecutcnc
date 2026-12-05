@@ -395,7 +395,6 @@ export const camDe: Record<keyof typeof camEn, string> = {
 
   // ── Add operation menu ──
   'cam.flatBottom.selectTarget': 'Eine geschlossene Taschen- oder Buchstabenkontur in dieser Aufspannung auswählen.',
-  'cam.flatBottom.name': 'V-Schnitzen mit flachem Boden',
   'cam.flatBottom.floorDepth': 'Bodentiefe',
   'cam.flatBottom.walls': 'Wände zum Anfasen',
   'cam.flatBottom.preview': 'Räumbereich und anzufasende Wände',
@@ -404,7 +403,6 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.flatBottom.outline': 'Kontur',
   'cam.flatBottom.enclosingPocket': 'Räumtasche',
   'cam.flatBottom.choosePocket': 'Tasche auswählen',
-  'cam.flatBottom.help': 'Eine Tasche auswählen, um alle Wände anzufasen, oder erhabenen Text auswählen, um nur die Buchstaben anzufasen. Die Vorschau zeigt den Räumbereich und die anzufasenden Wände. Auf einer offenen Fläche reicht der Räumbereich bis zum Rand der ebenen Fläche. Eine Region kann ihn begrenzen.',
   'cam.addMenu.operation': 'Operation',
   'cam.addMenu.roughPass': 'Schruppen',
   'cam.addMenu.finishPass': 'Schlichten',
@@ -597,6 +595,14 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.opDesc.vCarveMedial.keyPoint.6': 'Optionale geschlossene Bereiche wirken als XY-Filter',
 
   // Edge route inside
+  'cam.opDesc.flatBottomVCarve.title': 'V-Schnitzen mit flachem Boden',
+  'cam.opDesc.flatBottomVCarve.fullDescription': 'Beim V-Schnitzen mit flachem Boden räumt ein flacher Schaftfräser den Boden, danach fast ein V-Fräser die gewählten Wände an. Die Z-Geometrie des Modells bestimmt die Bodentiefe und der Winkel des V-Fräsers die Neigung der Fase. Bei Auswahl einer Tasche sind zunächst deren Außen- und Inselwände ausgewählt. Bei erhabener Schrift werden nur die Buchstabenwände angefast. Vertiefte Schrift folgt ihrer eigenen Kontur.',
+  'cam.opDesc.flatBottomVCarve.keyPoint.0': 'Einen flachen Schaftfräser zum Räumen und einen V-Fräser zur Wandbearbeitung zuweisen',
+  'cam.opDesc.flatBottomVCarve.keyPoint.1': 'Im Wandwähler festlegen, welche Wände angefast werden',
+  'cam.opDesc.flatBottomVCarve.keyPoint.2': 'Geschlossene Buchstabenöffnungen werden bearbeitet, wenn die Werkzeuge hineinpassen',
+  'cam.opDesc.flatBottomVCarve.keyPoint.3': 'Kleinere Resträumgänge für Material hinzufügen, das frühere Werkzeuge stehen lassen',
+  'cam.opDesc.flatBottomVCarve.keyPoint.4': 'Auf einer offenen ebenen Fläche reicht das Räumen bis zum Flächenrand',
+  'cam.opDesc.flatBottomVCarve.keyPoint.5': 'Eine optionale Region begrenzt den Räumbereich',
   'cam.opDesc.edgeRouteInside.title': 'Kontur innen',
   'cam.opDesc.edgeRouteInside.fullDescription': 'Kontur innen folgt der Innenkante eines oder mehrerer geschlossener Abzieh-Profile. Ein Konturdurchgang wird um den Werkzeugradius nach innen versetzt; Schruppdurchgänge können stattdessen trochoidale Schleifen verwenden, um den radialen Eingriff zu verringern und Aufmaß für einen Kontur-Schlichtgang zu lassen.',
   'cam.opDesc.edgeRouteInside.keyPoint.0': 'Erfordert ein oder mehrere geschlossene Abzieh-Profile',

@@ -44,6 +44,7 @@
  */
 
 import { isRotaryOperationKind, type OperationKind, type OperationPass, type Project, type SetupFace } from '../../types/project'
+import type { OperationDescriptionKind } from '../../types/operationDescriptions'
 import type { SelectionState } from '../../store/types'
 import { isSquareStock } from '../../types/barStock'
 import { squareSheetFeatureBlock, squareSheetHasRoundSection } from '../../store/helpers/turnedSheet'
@@ -64,10 +65,8 @@ import { resolvedFeatureMap } from '../../store/helpers/resolveFeatures'
 import { activeFace } from '../../store/helpers/activeFace'
 import { camT } from './camI18n'
 
-export type OperationAddMenuKind = OperationKind | 'flat_bottom_v_carve'
-
 export interface OperationAddEntry {
-  kind: OperationAddMenuKind
+  kind: OperationDescriptionKind
   label: string
   hint?: string
   /** Features "Select all" would select; empty when the affordance is unavailable. */
@@ -239,7 +238,7 @@ export function operationAddEntries(
       && targetAllowedInSetup(project, target, project.activeSetupId, 'pocket')
     entries.splice(entries.findIndex(({ kind }) => kind === 'v_carve_medial') + 1, 0, {
       kind: 'flat_bottom_v_carve',
-      label: camT('cam.flatBottom.name'),
+      label: camT('cam.opDesc.flatBottomVCarve.title'),
       hint: valid ? undefined : camT('cam.flatBottom.selectTarget'),
       blockedInPlace: false,
       selectAllFeatureIds: [],
