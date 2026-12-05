@@ -24,9 +24,10 @@ import {
 import { createPortal } from 'react-dom'
 import { useI18n } from '../../i18n/i18nContext'
 import type { Tool, ToolType } from '../../types/project'
-import type { ToolLibraryEntry } from '../../toolLibrary'
+import { readCustomToolLibrary, ToolLibraryFileError, type ToolLibraryEntry, type ToolLibraryFile } from '../../toolLibrary'
+import { platform } from '../../platform'
 import { Select } from '../Select'
-import { camT, camTPlural } from './camI18n'
+import { camT, camTPlural, toolLibraryFileErrorMessage } from './camI18n'
 import {
   annotateEntryStates,
   buildImportInput,
@@ -97,10 +98,10 @@ export interface ToolLibraryDialogProps {
 }
 
 export function ToolLibraryDialog({
-  libraryEntries,
+  libraryEntries: bundledEntries,
   mode,
-  loading,
-  error,
+  loading: bundledLoading,
+  error: bundledError,
   onRetry,
   projectTools,
   projectUnits,
@@ -115,6 +116,12 @@ export function ToolLibraryDialog({
   const [unitsFilter, setUnitsFilter] = useState<Tool['units'] | 'all'>(projectUnits)
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
   const [importMessage, setImportMessage] = useState<string | null>(null)
+  const [customLibrary, setCustomLibrary] = useState<ToolLibraryFile | null>(null)
+  const [fileLoading, setFileLoading] = useState(false)
+  const [fileError, setFileError] = useState<ToolLibraryFileError | 'unreadable' | null>(null)
+  const libraryEntries = customLibrary?.tools ?? bundledEntries
+  const loading = !customLibrary && bundledLoading
+  const error = customLibrary ? null : bundledError
 
   const searchRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -235,6 +242,7 @@ export function ToolLibraryDialog({
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
+    if (fileLoading) return
     const input = buildImportInput(fullAnnotated, selectedKeys)
     if (input.length === 0) {
       setImportMessage(camT('cam.tools.noImportable'))
@@ -252,6 +260,26 @@ export function ToolLibraryDialog({
     setSearch('')
     setTypeFilter('all')
     setUnitsFilter('all')
+  }
+
+  async function handleLoadLibraryFile() {
+    setFileLoading(true)
+    try {
+      const content = await platform.pickJsonFile()
+      if (content === null) return
+
+      const library = readCustomToolLibrary(content)
+      setCustomLibrary(library)
+      setSelectedKeys(new Set())
+      setImportMessage(null)
+      setFileError(null)
+      handleClearFilters()
+      searchRef.current?.focus()
+    } catch (error) {
+      setFileError(error instanceof ToolLibraryFileError ? error : 'unreadable')
+    } finally {
+      setFileLoading(false)
+    }
   }
 
   const hasActiveFilters = search !== '' || typeFilter !== 'all' || unitsFilter !== 'all'
@@ -283,6 +311,17 @@ export function ToolLibraryDialog({
           </div>
 
           <div className="dialog-body dialog-body--tool-library">
+            <div className="tl-source">
+              <span role="status">{customLibrary?.name ?? camT('cam.tools.bundledSource')}</span>
+              <button className="btn-secondary tl-load-file" type="button" onClick={handleLoadLibraryFile} disabled={fileLoading}>
+                {camT('cam.tools.loadLibraryFile')}
+              </button>
+              {fileError && (
+                <span className="tl-file-error" role="alert">
+                  {fileError === 'unreadable' ? camT('cam.tools.fileUnreadable') : toolLibraryFileErrorMessage(fileError)}
+                </span>
+              )}
+            </div>
             <div className="tl-filters">
               <div className="tl-search">
                 <label htmlFor={searchInputId} className="tl-sr-only">
@@ -337,6 +376,8 @@ export function ToolLibraryDialog({
                     {camT('cam.tools.retry')}
                   </button>
                 </div>
+              ) : customLibrary && fullAnnotated.length === 0 ? (
+                <div className="tl-status">{camT('cam.tools.noCompatibleTools')}</div>
               ) : showNoMatch ? (
                 <div className="tl-status">
                   <span>{camT('cam.tools.noMatch')}</span>
@@ -416,7 +457,7 @@ export function ToolLibraryDialog({
             <button
               className="btn-primary"
               type="submit"
-              disabled={importableCount === 0}
+              disabled={fileLoading || importableCount === 0}
             >
               {importableCount > 0
                 ? camTPlural(

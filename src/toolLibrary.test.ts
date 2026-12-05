@@ -33,15 +33,17 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { deepStrictEqual, throws } from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
-import { parseToolLibraryFile } from './toolLibrary'
+import { parseToolLibraryFile, readCustomToolLibrary, serializeProjectToolLibrary, ToolLibraryFileError } from './toolLibrary'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
 }
 
 const libraryPath = fileURLToPath(new URL('../public/tool-library.json', import.meta.url))
-const raw = JSON.parse(readFileSync(libraryPath, 'utf8')) as { tools: unknown[] }
+const bundledJson = readFileSync(libraryPath, 'utf8')
+const raw = JSON.parse(bundledJson) as { tools: unknown[] }
 const library = parseToolLibraryFile(raw)
 
 assert(Array.isArray(raw.tools) && raw.tools.length > 0, 'tool-library.json should list tools')
@@ -107,3 +109,63 @@ assert(
 )
 
 console.log(`tool library: ${library.tools.length} entries, ${vBits.length} V-bits — all assertions passed`)
+
+const custom = readCustomToolLibrary(bundledJson)
+deepStrictEqual(custom, library, 'an unmodified bundled library is also a valid custom file')
+
+const projectTools = custom.tools.map(({ key, ...tool }) =>
+  tool.type === 'plasma'
+    ? { ...tool, id: key, qtplasmacMaterialNumber: 46 }
+    : { ...tool, id: key },
+)
+const exported = readCustomToolLibrary(serializeProjectToolLibrary('Shop tools', projectTools))
+assert(exported.name === 'Shop tools', 'export retains the library name')
+deepStrictEqual(
+  exported.tools.map(({ key: _key, ...tool }) => tool),
+  projectTools.map(({ id: _id, ...tool }) => tool),
+  'export/load preserves all milling and plasma settings in both unit systems',
+)
+
+function toolFile(tools: unknown[], version = '1'): string {
+  return JSON.stringify({ name: 'Shop tools', version, tools })
+}
+
+const mill = custom.tools.find((tool) => tool.type === 'flat_endmill')!
+const torch = custom.tools.find((tool) => tool.type === 'plasma')!
+const vBit = custom.tools.find((tool) => tool.type === 'v_bit')!
+
+const differentlyNamedTools = ['', '   ', mill.name].map((name, index) => ({
+  ...mill, id: String(index), name,
+}))
+const namesRoundTrip = readCustomToolLibrary(serializeProjectToolLibrary('Shop tools', differentlyNamedTools))
+deepStrictEqual(
+  namesRoundTrip.tools.map((tool) => tool.name),
+  differentlyNamedTools.map((tool) => tool.name),
+  'export/load preserves blank and whitespace-only project tool names',
+)
+
+for (const field of ['pierceHeight', 'cutHeight', 'pierceDelay'] as const) {
+  const { [field]: _omitted, ...incompleteTorch } = torch
+  throws(() => readCustomToolLibrary(toolFile([mill, incompleteTorch])), { reason: 'field', row: 2, field })
+  throws(() => readCustomToolLibrary(toolFile([{ ...torch, [field]: -1 }])), { reason: 'field', row: 1, field })
+  assert(readCustomToolLibrary(toolFile([{ ...torch, [field]: 0 }])).tools[0]?.[field] === 0,
+    'explicit zero remains a valid plasma setting')
+}
+
+throws(() => readCustomToolLibrary('{'), { name: 'Error', reason: 'json' })
+throws(() => readCustomToolLibrary('{"name":"Shop tools","version":"1"}'), { reason: 'format' })
+throws(() => readCustomToolLibrary(toolFile([], '2')), { reason: 'version' })
+throws(() => readCustomToolLibrary(toolFile([mill, {}])), { reason: 'field', row: 2, field: 'key' })
+throws(() => readCustomToolLibrary(toolFile([{ ...mill, name: undefined }])), { reason: 'field', row: 1, field: 'name' })
+throws(() => readCustomToolLibrary(toolFile([mill, mill])), { reason: 'duplicateKey', row: 2 })
+throws(() => readCustomToolLibrary(toolFile([{ ...mill, defaultStepdown: -1 }])), { reason: 'row', row: 1 })
+throws(() => readCustomToolLibrary(toolFile([{ ...mill, defaultRpm: 0.5 }])), { reason: 'field', row: 1, field: 'defaultRpm' })
+throws(() => readCustomToolLibrary(toolFile([{ ...mill, presets: [] }])), { reason: 'field', row: 1, field: 'presets' })
+throws(() => readCustomToolLibrary(toolFile([{ ...torch, defaultPlungeFeed: 'fast' }])), { reason: 'field', row: 1, field: 'defaultPlungeFeed' })
+throws(() => readCustomToolLibrary(toolFile([{ ...torch, qtplasmacMaterialNumber: 0 }])), { reason: 'field', row: 1, field: 'qtplasmacMaterialNumber' })
+throws(() => readCustomToolLibrary(toolFile([{ ...vBit, vBitAngle: null }])), { reason: 'field', row: 1, field: 'vBitAngle' })
+throws(
+  () => serializeProjectToolLibrary('Shop tools', [{ ...mill, id: 'invalid', maxCutDepth: -1 }]),
+  ToolLibraryFileError,
+  'export refuses legacy values that cannot be round-tripped',
+)

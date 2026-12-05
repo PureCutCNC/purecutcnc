@@ -77,6 +77,11 @@ export function toolMatchesTemplate(existingTool: Tool, candidate: Omit<Tool, 'i
   )
 }
 
+export function toolMatchesImportedDefinition(existingTool: Tool, candidate: Omit<Tool, 'id'>): boolean {
+  return toolMatchesTemplate(existingTool, candidate)
+    && (existingTool.type === 'plasma' || existingTool.maxCutDepth === candidate.maxCutDepth)
+}
+
 export function operationKindLabel(kind: OperationKind): string {
   switch (kind) {
     case 'plasma_profile':

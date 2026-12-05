@@ -22,7 +22,7 @@ import type { ProjectStore } from '../types'
 import { nextUniqueGeneratedId } from '../helpers/ids'
 import { defaultTool } from '../../types/project'
 import { cloneProject, normalizeTool, projectsEqual } from '../helpers/normalize'
-import { toolMatchesTemplate } from '../helpers/operationDefaults'
+import { toolMatchesImportedDefinition } from '../helpers/operationDefaults'
 
 export type ToolsSlice = Pick<
   ProjectStore,
@@ -106,7 +106,7 @@ export function createToolsSlice(
       let nextProject = state.project
 
       for (const sourceTool of tools) {
-        if (nextProject.tools.some((tool) => toolMatchesTemplate(tool, sourceTool))) {
+        if (nextProject.tools.some((tool) => toolMatchesImportedDefinition(tool, sourceTool))) {
           continue
         }
 

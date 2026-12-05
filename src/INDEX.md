@@ -27,13 +27,13 @@ Application source. React + TypeScript + Zustand. Tauri-wrapped for desktop.
 - [utils/](utils/) — units, analytics, icons, version, misc helpers
 - [platform/](platform/) — platform abstraction (web vs Tauri), including touch-only `.camj.json` save compatibility, desktop integration, feature clipboard helpers (a paste onto a square blank's Around sheet is refused before its history transaction opens, #1016 C2-U1), and hidden-iframe HTML printing (`printDocument.ts`)
 - [styles/](styles/) — shared CSS (incl. `tablet.css` for touch UX `model-recognition.css` for the Find pockets and holes dialog, `verify.css` for the simulation viewport's Verify panel (#1269), and `face.css` for the Top / Bottom face switch, banner, tree layers, depth fields and CAM setup sections/dialogs)
-- [assets/](assets/) — editable per-icon SVG sources in `icons/` (see `icons/README.md`), fonts, etc.
+- [assets/](assets/) — editable per-icon SVG sources in `icons/` (see `icons/README.md`), including the dedicated Tools toolbar icons `tool-add`, `tool-library-import`, and `tool-library-export`; fonts, etc.
 - [test/](test/INDEX.md) — shared helpers for constructing strict current-format test projects
 
 ## Loose files
 - `toolPolicy.ts` — new plasma defaults, missing-field migration, operation/tool family guards and equality (issue #955); `plasmaTool.test.ts` covers defaults/library, persistence/units, creation/import/history, generation and cutter-only readers
-- `toolLibrary.ts` — built-in tool definitions and tool-library helpers
-- `toolLibrary.test.ts` — structural test over `public/tool-library.json`: every entry must survive parsing (the parser drops invalid ones silently), keys and names are unique, and every V-bit's `maxCutDepth` reaches its own cone height so it can cut a full-diameter countersink
+- `toolLibrary.ts` — bundled tool definitions and strict validation and serialization of native Tool Library JSON files
+- `toolLibrary.test.ts` — bundled entry and V-bit depth checks, native JSON round trips for metric and imperial tools, and rejected custom-file inputs
 
 ## Conventions
 - Strict TS, no `any`. See `types/project.ts` for canonical data shapes.

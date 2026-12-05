@@ -3998,6 +3998,20 @@
   justify-content: flex-end;
 }
 
+.cam-section-toolbar--tool-library {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.cam-section-toolbar--tool-library .cam-header-action {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
 .cam-section-body {
   min-height: 0;
   overflow: auto;
@@ -4245,10 +4259,34 @@
 .dialog-body--tool-library {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: 0;
   padding: 0;
   overflow: visible;
+}
+
+.tl-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 20px 0;
+  font-size: 13px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.tl-source > [role="status"] {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.tl-file-error {
+  flex: 1 0 100%;
+  font-size: 13px;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
 }
 
 .tl-filters {
