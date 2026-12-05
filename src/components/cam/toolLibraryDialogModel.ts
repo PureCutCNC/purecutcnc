@@ -15,6 +15,7 @@
  */
 
 import { toolMatchesImportedDefinition } from '../../store/helpers/operationDefaults'
+import { numberedCutters, toolNumberCollisions } from '../../toolNumbers'
 import type { Tool, ToolType } from '../../types/project'
 import type { ToolLibraryEntry } from '../../toolLibrary'
 import { libraryEntryOffered, type MachineMode } from './machineMode'
@@ -151,4 +152,20 @@ export function buildImportInput(
   return entries
     .filter((entry) => selectedKeys.has(entry.key) && !entry.alreadyImported)
     .map(({ key: _key, alreadyImported: _alreadyImported, ...tool }) => tool)
+}
+
+export function selectedImportToolNumberCollisions(
+  projectTools: readonly Tool[],
+  selection: readonly Omit<Tool, 'id'>[],
+) {
+  const prospective = [...projectTools]
+  const imported = new Set<Tool>()
+  for (const candidate of selection) {
+    if (prospective.some((tool) => toolMatchesImportedDefinition(tool, candidate))) continue
+    const tool = { ...candidate, id: '' }
+    prospective.push(tool)
+    imported.add(tool)
+  }
+  return toolNumberCollisions(numberedCutters(prospective))
+    .filter(({ first, second }) => imported.has(first) || imported.has(second))
 }

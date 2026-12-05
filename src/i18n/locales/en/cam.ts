@@ -345,6 +345,12 @@ export const camEn = {
 
   // ── Tool property labels ──
   'cam.tool.name': 'Name',
+  'cam.tool.number': 'T-number',
+  'cam.tool.numberAutomatic': 'Automatic',
+  'cam.tool.numberAutomaticValue': 'T{number} (automatic)',
+  'cam.tool.invalidNumber': 'Enter a positive whole number or leave blank for automatic numbering.',
+  'cam.tool.numberCollision': 'T{number} is used by "{first}" and "{second}". Assign different numbers to export them together.',
+  'cam.tool.unnamed': 'Unnamed tool',
   'cam.toolType.plasma': 'Plasma',
   'cam.tool.kerfWidth': 'Kerf width',
   'cam.tool.cutFeed': 'Cut feed',

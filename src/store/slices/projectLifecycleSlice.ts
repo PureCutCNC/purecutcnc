@@ -301,17 +301,28 @@ export function createProjectLifecycleSlice(
       if (keptDiagnostics.length > 0) {
         deps.rawSet({ machineLoadDiagnostics: info.machineDiagnostics })
       }
+      const hasNumberedTools = p.tools.some((tool) => tool.number !== undefined)
       const updated = {
         ...p,
-        // Older readers ignore chain metadata. A flat-bottom clearance must
-        // never run as an ordinary Pocket over the un-inset opening.
-        operations: p.operations.map((operation) => operation.chainLink || operation.flatBottomVCarve ? {
-          ...operation,
-          ...(operation.flatBottomVCarve ? { flatBottomVCarveEnabled: operation.enabled } : {}),
-          linkedPassToolRef: operation.toolRef,
-          toolRef: null,
-          enabled: false,
-        } : operation),
+        // Older readers must never post a linked pass or flat-bottom clearance
+        // without understanding the corresponding boundary.
+        operations: p.operations.map((operation) => {
+          // Disable the entire job in builds that would post positional
+          // numbers. Keep the real settings for readers that know T-numbers.
+          if (hasNumberedTools) return {
+            ...operation,
+            numberedToolState: { toolRef: operation.toolRef, enabled: operation.enabled },
+            toolRef: null,
+            enabled: false,
+          }
+          return operation.chainLink || operation.flatBottomVCarve ? {
+            ...operation,
+            ...(operation.flatBottomVCarve ? { flatBottomVCarveEnabled: operation.enabled } : {}),
+            linkedPassToolRef: operation.toolRef,
+            toolRef: null,
+            enabled: false,
+          } : operation
+        }),
         version: LATEST_PROJECT_VERSION,
         meta: { ...p.meta, modified: new Date().toISOString() },
       }

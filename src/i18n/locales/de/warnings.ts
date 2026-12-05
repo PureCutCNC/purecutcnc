@@ -272,6 +272,8 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.exportMachineTemplateInvalid': 'Die gewählte Maschine „{machine}" kann nicht exportiert werden: Ihre Vorlagen verletzen eine Template-Regel. Korrigieren Sie die Maschine vor dem Export.',
   'warnings.postWcsNullSelect': 'Maschinendefinition fordert {wcsCommand} in der Kopfzeile an, aber selectCommand ist null.',
   'warnings.postToolChangesDisabled': 'Operation „{operation}" benötigt das Werkzeug „{tool}", aber Werkzeugwechsel sind deaktiviert: Das Programm schneidet weiter mit dem vorherigen Werkzeug. Aktivieren Sie die Werkzeugwechsel, oder exportieren Sie jeweils nur eine Operation.',
+  'warnings.postInvalidToolNumber': 'Werkzeug „{tool}“ hat eine ungültige T-Nummer. Geben Sie eine positive ganze Zahl ein.',
+  'warnings.postToolNumberCollision': 'Die Werkzeuge „{first}“ und „{second}“ verwenden beide T{number}. Vergeben Sie vor dem gemeinsamen Export unterschiedliche Nummern.',
   'warnings.postNoCoolantCommands': 'Kühlmittelausgabe angefordert, aber die Maschinendefinition hat keine Kühlmittelbefehle.',
   'warnings.postNoToolChangeCommands': 'Operation „{operation}“ benötigt Werkzeug „{tool}“, aber diese Maschine hat keine ausführbaren Werkzeugwechselbefehle. Das vorherige Werkzeug bleibt aktiv; exportieren Sie jeweils nur ein Werkzeug.',
   'warnings.postPlasmaOperationSkipped': 'Operation „{operation}“ ist kein Plasmaschnitt und wird in diesem Plasmaprogramm weggelassen.',

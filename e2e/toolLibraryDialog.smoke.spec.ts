@@ -26,7 +26,7 @@ test.describe('Tool library import dialog smoke', () => {
   test('exports project tools and imports selected rows from that file in one undo', async ({ app }) => {
     const page = app.page
     const project = await getProject(page)
-    const inchTool = { ...defaultTool('inch'), name: 'Shop imperial mill', maxCutDepth: 0.8 }
+    const inchTool = { ...defaultTool('inch'), name: 'Shop imperial mill', maxCutDepth: 0.8, number: 6 }
     const metricTool = { ...defaultTool('mm', 2), name: 'Shop metric mill' }
     const torch = { ...defaultPlasmaTool('mm'), id: 't3', name: 'Shop plasma torch' }
     const unnamedTool = { ...defaultTool('mm', 4), name: '' }
@@ -44,7 +44,7 @@ test.describe('Tool library import dialog smoke', () => {
     expect(library.tools).toHaveLength(4)
     expect(library.tools[3]?.name).toBe('')
 
-    const existingTool = { ...inchTool, maxCutDepth: 0.4 }
+    const existingTool = { ...inchTool, maxCutDepth: 0.4, name: 'Existing imperial mill' }
     await seedProject(page, JSON.stringify({ ...project, tools: [existingTool] }))
     const toolsTab = page.getByRole('tab', { name: 'Tools' })
     if (await toolsTab.getAttribute('aria-selected') !== 'true') await toolsTab.click()
@@ -81,12 +81,13 @@ test.describe('Tool library import dialog smoke', () => {
     await expect(imperialRow).not.toBeChecked()
     await imperialRow.check()
     await metricRow.check()
+    await expect(dialog.getByText(/T6.*Existing imperial mill.*Shop imperial mill/)).toBeVisible()
     await dialog.getByRole('button', { name: 'Import 2 tools' }).click()
     await expect(dialog).not.toBeVisible()
     const imported = (await getProject(page)).tools as Tool[]
     expect(imported).toHaveLength(3)
     expect(imported[0]).toEqual(existingTool)
-    expect(imported[1]).toMatchObject({ name: inchTool.name, units: 'inch', maxCutDepth: 0.8 })
+    expect(imported[1]).toMatchObject({ name: inchTool.name, units: 'inch', maxCutDepth: 0.8, number: 6 })
     expect(imported[1]).not.toHaveProperty('alreadyImported')
     expect(imported[2]).toMatchObject({ name: metricTool.name, units: 'mm' })
     expect(new Set(imported.map((tool) => tool.id)).size).toBe(3)
@@ -640,6 +641,37 @@ test('plasma tool editor persists consumable fields and hides milling controls (
   await panel.getByLabel('QtPlasmaC material number (optional)').fill('')
   const cleared = await getProject(app.page)
   expect((cleared.tools as Array<Record<string, unknown>>).find((tool) => tool.id === plasma.id)!.qtplasmacMaterialNumber).toBeUndefined()
+})
+
+test('shows explicit and automatic cutter numbers in the Tools editor and operation picker', async ({ app, ui }) => {
+  const page = app.page
+  await seedCamQuickOperationProject(page)
+  const project = await getProject(page)
+  const rough = { ...defaultTool('mm'), name: 'Rough cutter' }
+  const finish = { ...defaultTool('mm', 2), name: 'Finish cutter' }
+  await seedProject(page, JSON.stringify({ ...project, tools: [rough, finish] }))
+
+  await page.getByRole('tab', { name: 'Tools' }).click()
+  await page.locator('.cam-tool-tree .tree-row').filter({ hasText: 'Rough cutter' }).click()
+  const number = page.getByRole('textbox', { name: 'T-number' })
+  await expect(number).toHaveAttribute('placeholder', 'T1 (automatic)')
+  await number.fill('2.5')
+  await number.press('Enter')
+  await expect(page.getByText(/Enter a positive whole number/)).toBeVisible()
+  expect((await getProject(page)).tools[0]?.number).toBeUndefined()
+  await number.fill('2')
+  await expect(page.getByText(/T2.*Rough cutter.*Finish cutter.*export them together/)).toBeVisible()
+  await number.fill('6')
+  await number.press('Enter')
+  await expect.poll(async () => (await getProject(page)).tools[0]?.number).toBe(6)
+
+  const menu = await openRowContextMenu(page, rowByName(page, 'Machinable Add'))
+  await ui.contextMenu.item(menu, 'Create operation').hover()
+  await clickMenuItem(ui.contextMenu.submenu(page), 'Create outside route')
+  const selector = ui.cam.operationField(page, 'Tool')
+  await selector.locator('.ui-select__trigger').click()
+  await expect(selector.getByRole('option', { name: 'Rough cutter · T6', exact: true })).toBeVisible()
+  await expect(selector.getByRole('option', { name: 'Finish cutter · T2 (automatic)', exact: true })).toBeVisible()
 })
 
 test('milling operation selector excludes plasma consumables (#955)', async ({ app, ui }) => {

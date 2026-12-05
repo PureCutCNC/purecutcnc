@@ -60,6 +60,7 @@ import {
 import type { FeedDirective, OperationSequence } from './motionPipeline'
 import { convertLength, exportGeometryTolerance } from '../../utils/units'
 import { emitOpenSbpProgram } from './opensbpEmitter'
+import { programToolNumberErrors } from './programToolNumbers'
 import { templateLineCode } from './templateRules'
 
 // What the emitter has written so far. Which tool is held and whether the
@@ -356,6 +357,8 @@ function linkedProgramComments(input: PostProcessorInput): string[] {
 }
 
 function emitProgramForDialect(input: PostProcessorInput): PostProcessorResult {
+  const warnings = programToolNumberErrors(input)
+  if (warnings.length > 0) return { gcode: '', warnings, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
   const linkedComments = linkedProgramComments(input)
   switch (resolveOutputDialect(input.definition)) {
     case 'opensbp':
