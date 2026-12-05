@@ -16,6 +16,9 @@
 
 import type { OperationKind } from './project'
 
+/** Includes linked workflows listed in the Add menu as one entry. */
+export type OperationDescriptionKind = OperationKind | 'flat_bottom_v_carve'
+
 interface OperationDescription {
   title: string
   shortSummary: string
@@ -33,13 +36,14 @@ interface OperationDescription {
  * drift, the surplus bullets render blank — see operationDescriptions.test.ts,
  * which holds them in step.
  */
-export const OPERATION_DESCRIPTION_SEGMENT: Record<OperationKind, string> = {
+export const OPERATION_DESCRIPTION_SEGMENT: Record<OperationDescriptionKind, string> = {
   rotary_rough: 'rotaryRough',
   rotary_finish: 'rotaryFinish',
   plasma_profile: 'plasmaProfile',
   pocket: 'pocket',
   v_carve: 'vCarve',
   v_carve_medial: 'vCarveMedial',
+  flat_bottom_v_carve: 'flatBottomVCarve',
   edge_route_inside: 'edgeRouteInside',
   edge_route_outside: 'edgeRouteOutside',
   surface_clean: 'surfaceClean',
@@ -50,7 +54,7 @@ export const OPERATION_DESCRIPTION_SEGMENT: Record<OperationKind, string> = {
   drilling: 'drilling',
 }
 
-export const operationDescriptions: Record<OperationKind, OperationDescription> = {
+export const operationDescriptions: Record<OperationDescriptionKind, OperationDescription> = {
   rotary_rough: { title: 'Rotary rough', shortSummary: 'Rough an imported model in radial layers', fullDescription: 'Turn a round bar and rough the imported model in radial layers, keeping stock at both ends for support.', keyPoints: [], exampleImageName: '' },
   rotary_finish: { title: 'Rotary finish', shortSummary: 'Finish an imported model all around the bar', fullDescription: 'Run passes along the bar and step around it, following the imported model with a ball nose or flat end mill.', keyPoints: [], exampleImageName: '' },
   plasma_profile: { title: 'Plasma through-cut', shortSummary: 'Cut a closed contour through the sheet', fullDescription: 'Experimental plasma profile with scrap-side kerf and leads.', keyPoints: [], exampleImageName: '' },
@@ -97,6 +101,21 @@ export const operationDescriptions: Record<OperationKind, OperationDescription> 
       'Optional closed regions act as XY filters',
     ],
     exampleImageName: 'vcarve-medial-example.png',
+  },
+  flat_bottom_v_carve: {
+    title: 'Flat-bottom V-carve',
+    shortSummary: 'Clear a flat floor and bevel selected walls',
+    fullDescription:
+      'Flat-bottom V-carve combines flat end mill clearance and V-bit wall finishing in one linked operation. It follows the model’s Z geometry to make a flat floor, while the V-bit angle sets the slope of the beveled walls. Select a pocket to start with its outer and island walls selected, or select raised text to bevel just the letters. Recessed lettering uses its own outline.',
+    keyPoints: [
+      'Assign a flat end mill for clearance and a V-bit for wall finishing',
+      'Use the wall picker to choose which walls to bevel',
+      'Enclosed letter openings are included wherever the tools fit',
+      'Add smaller rest passes to clear stock left by earlier tools',
+      'On an open flat face, clearance follows the face boundary',
+      'Use an optional region to limit the clearing area',
+    ],
+    exampleImageName: 'flat-bottom-v-carve-example.png',
   },
   edge_route_inside: {
     title: 'Edge route inside',

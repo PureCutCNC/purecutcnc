@@ -79,7 +79,8 @@ import { renderOperationSnapshotPng } from '../canvas/operationSnapshot'
 import { afterNextPaint, BOOKLET_STAGE_MESSAGE_KEYS, bookletFileName, runBookletExport, type BookletStage } from './bookletExport'
 import { platform } from '../../platform'
 import { rotaryOperationHint, getOperationAddHint, operationKindLabel, operationTargetFromSelection, operationTargetsRegion } from './operationValidity'
-import { operationAddEntries, operationAddHint, type OperationAddMenuKind } from './operationAddEntries'
+import type { OperationDescriptionKind } from '../../types/operationDescriptions'
+import { operationAddEntries, operationAddHint } from './operationAddEntries'
 import { operationUncutWarning } from './uncutWork'
 import { UncutWorkBadge } from '../common/UncutWorkBadge'
 import { UncutWorkNote } from '../common/UncutWorkNote'
@@ -791,7 +792,7 @@ export function CAMPanel({
     }
   }
 
-  function handleChooseOperationForAdd(kind: OperationAddMenuKind) {
+  function handleChooseOperationForAdd(kind: OperationDescriptionKind) {
     if (kind === 'flat_bottom_v_carve') {
       void handleAddFlatBottom()
       return
@@ -1196,7 +1197,7 @@ export function CAMPanel({
             <button
               className="feat-btn"
               type="button"
-              title={operation.flatBottomVCarve ? camT('cam.flatBottom.help') : getOperationTargetUpdateHint(project, selection, operation) ?? undefined}
+              title={operation.flatBottomVCarve ? camT('cam.flatBottom.selectTarget') : getOperationTargetUpdateHint(project, selection, operation) ?? undefined}
               onClick={handleApplySelectionToOperation}
             >
               {camT('cam.operation.useCurrentSelection')}

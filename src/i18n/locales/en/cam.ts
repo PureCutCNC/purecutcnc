@@ -398,7 +398,6 @@ export const camEn = {
 
   // ── Add operation menu ──
   'cam.flatBottom.selectTarget': 'Select a closed pocket or letter outline on this setup.',
-  'cam.flatBottom.name': 'Flat-bottom V-carve',
   'cam.flatBottom.floorDepth': 'Floor depth',
   'cam.flatBottom.walls': 'Walls to bevel',
   'cam.flatBottom.preview': 'Flat clearance and walls to bevel',
@@ -407,7 +406,6 @@ export const camEn = {
   'cam.flatBottom.outline': 'Outline',
   'cam.flatBottom.enclosingPocket': 'Clearance pocket',
   'cam.flatBottom.choosePocket': 'Choose a pocket',
-  'cam.flatBottom.help': 'Select a pocket to bevel all its walls, or select raised text to bevel only the letters. The preview shows the clearance area and the walls to bevel. On an open surface, clearance goes to the edge of the flat area. Use a region to limit it.',
   'cam.addMenu.operation': 'Operation',
   'cam.addMenu.roughPass': 'Rough',
   'cam.addMenu.finishPass': 'Finish',
@@ -600,6 +598,14 @@ export const camEn = {
   'cam.opDesc.vCarveMedial.keyPoint.6': 'Optional closed regions act as XY filters',
 
   // Edge route inside
+  'cam.opDesc.flatBottomVCarve.title': 'Flat-bottom V-carve',
+  'cam.opDesc.flatBottomVCarve.fullDescription': 'Flat-bottom V-carve combines flat end mill clearance and V-bit wall finishing in one linked operation. It follows the model’s Z geometry to make a flat floor, while the V-bit angle sets the slope of the beveled walls. Select a pocket to start with its outer and island walls selected, or select raised text to bevel just the letters. Recessed lettering uses its own outline.',
+  'cam.opDesc.flatBottomVCarve.keyPoint.0': 'Assign a flat end mill for clearance and a V-bit for wall finishing',
+  'cam.opDesc.flatBottomVCarve.keyPoint.1': 'Use the wall picker to choose which walls to bevel',
+  'cam.opDesc.flatBottomVCarve.keyPoint.2': 'Enclosed letter openings are included wherever the tools fit',
+  'cam.opDesc.flatBottomVCarve.keyPoint.3': 'Add smaller rest passes to clear stock left by earlier tools',
+  'cam.opDesc.flatBottomVCarve.keyPoint.4': 'On an open flat face, clearance follows the face boundary',
+  'cam.opDesc.flatBottomVCarve.keyPoint.5': 'Use an optional region to limit the clearing area',
   'cam.opDesc.edgeRouteInside.title': 'Edge route inside',
   'cam.opDesc.edgeRouteInside.fullDescription': 'The edge route inside operation follows the inside edge of one or more closed subtract profiles. A contour pass offsets inward by the tool radius; rough passes can instead use trochoidal loops to reduce radial engagement while leaving stock for a contour finish.',
   'cam.opDesc.edgeRouteInside.keyPoint.0': 'Requires one or more closed subtract profiles',
