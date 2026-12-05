@@ -43,7 +43,9 @@ jobs:
 
   windows-unit-tests:
     name: Unit tests - windows-latest
-    if: ${{ always() }}
+    # Not in a run a newer one cancelled (a push or a label change): its
+    # verdict would stand beside the newer run's as a failure.
+    if: ${{ !cancelled() }}
     needs: windows-unit-test-shards
     runs-on: ubuntu-latest
     timeout-minutes: 1
@@ -66,7 +68,9 @@ jobs:
 
   macos-unit-tests:
     name: Unit tests - macos-latest
-    if: ${{ always() }}
+    # Not in a run a newer one cancelled (a push or a label change): its
+    # verdict would stand beside the newer run's as a failure.
+    if: ${{ !cancelled() }}
     needs: macos-unit-test-shards
     runs-on: ubuntu-latest
     timeout-minutes: 1
