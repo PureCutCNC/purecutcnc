@@ -24,7 +24,7 @@ available; do not treat one-off diagnostics as normal quality gates.
 
 ### Test shard weights
 
-`pr-check.yml` runs the unit tests on Windows and macOS as 3 shards per OS through [`native-unit-tests.yml`](../.github/workflows/native-unit-tests.yml) (#1305). The split is only as even as `test-weights.json` is current; a new slow test file is unknown to it and lands wherever the greedy pass puts a default-weight file, so one shard grows while the others don't.
+`pr-check.yml` runs the unit tests on Windows and macOS as 3 shards per OS through [`native-unit-tests.yml`](../.github/workflows/native-unit-tests.yml) (#1305) — on a dispatch or a PR labelled `full-ci`, and [nightly on `main`](../.github/workflows/native-unit-tests-nightly.yml) (#1329); the timing reports the weights are refreshed from come from those runs. The split is only as even as `test-weights.json` is current; a new slow test file is unknown to it and lands wherever the greedy pass puts a default-weight file, so one shard grows while the others don't.
 
 **Signals that the table is stale.** Any of these means refresh it:
 

@@ -1,0 +1,31 @@
+name: Full CI on label
+
+# Adding the `full-ci` label to a PR runs the PR checks with the macOS and
+# Windows unit-test shards included (#1329). pr-check.yml skips those shards on
+# an unlabelled PR. It cannot listen for `labeled` itself: any label would then
+# restart the whole PR check and cancel the run in progress. So this workflow
+# dispatches pr-check.yml on the PR's branch, where the shards always run; their
+# gate checks land on the same commit. Later pushes run the shards through the
+# PR event, since the label is still on the PR.
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch:
+    # Only for a branch in this repository: a fork's branch cannot be dispatched here.
+    if: ${{ github.event.label.name == 'full-ci' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Dispatch the PR checks on this branch, native shards included
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: gh workflow run pr-check.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"

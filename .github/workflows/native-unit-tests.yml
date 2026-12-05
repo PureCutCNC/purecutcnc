@@ -1,6 +1,7 @@
 name: Native unit-test shards
 
-# Called by pr-check.yml once per desktop OS (#1239, #1305). Runs that OS's
+# Called once per desktop OS by pr-check.yml (#1239, #1305) — on a dispatch or a
+# PR labelled `full-ci` (#1329) — and by native-unit-tests-nightly.yml. Runs that OS's
 # unit tests as three parallel shards, weighted by scripts/test-weights.json.
 # One call per OS gives each OS its own `needs` result, so pr-check.yml's
 # required "Unit tests - <os>" checks depend only on their own OS's shards.
