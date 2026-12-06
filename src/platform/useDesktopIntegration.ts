@@ -19,6 +19,7 @@ import type { MutableRefObject } from 'react'
 import { useProjectStore } from '../store/projectStore'
 import { platform } from './index'
 import { fileNameOf } from './dialogFolder'
+import { dispatchOpenVectricProject } from './vectricOpenEvent'
 import { checkDesktopUpdate, loadChannel, saveChannel } from '../utils/updateCheck'
 import {
   copySelectedFeatures,
@@ -307,6 +308,10 @@ export function useDesktopIntegration({ onExportGcode, exportMenuLabel, onPrintD
             }
             const result = await platform.openProjectFile()
             if (result) {
+              if (result.kind === 'crv3d') {
+                dispatchOpenVectricProject(result.file)
+                break
+              }
               useProjectStore.setState({ projectLoading: true })
               await new Promise<void>((resolve) =>
                 requestAnimationFrame(() => requestAnimationFrame(() => resolve()))

@@ -19,14 +19,18 @@ import type { CSSProperties, ChangeEvent } from 'react'
 import { useRestoreCanvasFocus } from '../../utils/useRestoreCanvasFocus'
 import {
   inspectCamjString,
+  inspectClip3dBuffer,
   inspectDxfString,
   inspectSvgString,
   detectImportSourceType,
   SUPPORTED_IMPORT_ACCEPT,
+  VectricImportError,
   type CamjInspection,
+  type Clip3dInspection,
   type ImportGeometryMode,
   type ImportInspection,
   type ImportSourceType,
+  type ReliefImportMode,
 } from '../../import'
 import { inspectStepFileUnits, type StepUnitInspection } from '../../import/stepUnits'
 import { StepImportError } from '../../import/stepProtocol'
@@ -39,6 +43,7 @@ import { useImportGeometryAnalysis } from './useImportGeometryAnalysis'
 import { ImportGeometryModeSection } from './ImportGeometryModeSection'
 import { importModelFile } from './importModelFile'
 import { camjImportWarnings } from './camjImportWarnings'
+import { vectricImportErrorMessage } from './vectricImportErrors'
 import { dialogsEn } from '../../i18n/locales/en/dialogs'
 import type { MessageParams } from '../../i18n/catalog'
 import { useI18n } from '../../i18n/i18nContext'
@@ -53,6 +58,8 @@ interface LoadedImportFile {
   camj?: CamjInspection
   /** Declared length units, for STEP files only. */
   step?: StepUnitInspection
+  /** Parsed container metadata and embedded PNG preview, for .3dClip files only. */
+  clip3d?: Clip3dInspection
 }
 
 interface ImportGeometryDialogProps {
@@ -68,12 +75,15 @@ function sourceTypeLabel(sourceType: ImportSourceType, td: DialogTranslate): str
   if (sourceType === 'stl') return 'STL'
   if (sourceType === 'obj') return 'OBJ'
   if (sourceType === 'step') return 'STEP'
+  if (sourceType === '3dclip') return td('dialogs.importGeometry.formatLabel.3dclip')
   if (sourceType === 'camj') return td('dialogs.importGeometry.formatLabel.camj')
   return td('dialogs.importGeometry.formatLabel.unknown')
 }
 
-function isModelSourceType(sourceType: ImportSourceType): sourceType is ImportedModelSourceFormat {
-  return sourceType === 'stl' || sourceType === 'obj' || sourceType === 'step'
+function isModelSourceType(
+  sourceType: ImportSourceType,
+): sourceType is Extract<ImportSourceType, ImportedModelSourceFormat> {
+  return sourceType === 'stl' || sourceType === 'obj' || sourceType === 'step' || sourceType === '3dclip'
 }
 
 function defaultJoinTolerance(units: Units): string {
@@ -147,6 +157,8 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
   const [importStock, setImportStock] = useState(false)
   const [geometryMode, setGeometryMode] = useState<ImportGeometryMode>('auto')
   const [stepTolerance, setStepTolerance] = useState(() => defaultStepTolerance(project.meta.units))
+  const [clip3dReliefMode, setClip3dReliefMode] = useState<ReliefImportMode>('composited')
+  const [clip3dTrimWasteStock, setClip3dTrimWasteStock] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   // The model import in flight. Closing the dialog aborts it, which terminates a
   // STEP tessellation and stops the import from landing after the dialog is gone.
@@ -218,6 +230,8 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
     setSilhouetteZSteps('')
     setImportStock(false)
     setStepTolerance(defaultStepTolerance(project.meta.units))
+    setClip3dReliefMode('composited')
+    setClip3dTrimWasteStock(false)
   }
 
   function loadSelectedFile(file: File): void {
@@ -236,27 +250,39 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
           const modelBuffer = readerEvent.target?.result
           if (!(modelBuffer instanceof ArrayBuffer)) throw new Error('Failed to read model file.')
           const label = sourceTypeLabel(nextSourceType, td)
-          // A STEP file declares its units, so Source units starts from the
-          // declaration — or stays empty, making the user choose. STL and OBJ
-          // declare nothing and start from the project units as before.
           const step = nextSourceType === 'step' ? inspectStepFileUnits(modelBuffer) : undefined
+          const clip3d = nextSourceType === '3dclip' ? inspectClip3dBuffer(new Uint8Array(modelBuffer)) : undefined
+          const detectedUnits = step
+            ? step.defaultSourceUnits
+            : clip3d
+              ? clip3d.sourceUnits
+              : null
           setLoadedFile({
             fileName: file.name,
             text: '',
             modelBuffer,
             sourceType: nextSourceType,
             step,
+            clip3d,
             inspection: {
               layers: [],
               warnings: [],
               sourceUnitScale: 1,
-              detectedUnits: step?.defaultSourceUnits ?? null,
-              unitsReliable: step ? step.defaultSourceUnits !== null : false,
+              detectedUnits,
+              unitsReliable: step ? step.defaultSourceUnits !== null : Boolean(clip3d),
               summary: `${label} file - 3D mesh imported by top-down silhouette projection`,
             },
           })
-          setSourceUnits(step ? (step.defaultSourceUnits ?? '') : project.meta.units)
+          setSourceUnits(
+            step
+              ? (step.defaultSourceUnits ?? '')
+              : clip3d
+                ? clip3d.sourceUnits
+                : project.meta.units,
+          )
           setSelectedLayers(new Set())
+          setClip3dReliefMode('composited')
+          setClip3dTrimWasteStock(false)
         } else if (nextSourceType === 'camj') {
           const text = String(readerEvent.target?.result ?? '')
           const camjInspection = inspectCamjString(text)
@@ -295,7 +321,11 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
       } catch (error) {
         setLoadedFile(null)
         resetDialogState()
-        setDialogError(error instanceof Error ? error.message : td('dialogs.importGeometry.error.inspectFailed'))
+        if (error instanceof VectricImportError) {
+          setDialogError(vectricImportErrorMessage(error, td, languageTag))
+        } else {
+          setDialogError(error instanceof Error ? error.message : td('dialogs.importGeometry.error.inspectFailed'))
+        }
       }
     }
     if (isModelSourceType(nextSourceType)) {
@@ -409,6 +439,9 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
           axisSwap,
           silhouetteZSteps,
           step: loadedFile.step ? { outputUnit: loadedFile.step.outputUnit, tolerance: stepTolerance } : undefined,
+          clip3d: loadedFile.clip3d
+            ? { mode: clip3dReliefMode, trimWasteStock: clip3dTrimWasteStock, tolerance: stepTolerance }
+            : undefined,
           signal: controller.signal,
           onProgress: (stage, pct) => { setLoadingStage(stage); setLoadingProgress(pct) },
         })
@@ -449,6 +482,8 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
       if (importAbortRef.current?.signal.aborted) return
       if (error instanceof StepImportError) {
         setDialogError(stepImportErrorMessage(error, td, languageTag))
+      } else if (error instanceof VectricImportError) {
+        setDialogError(vectricImportErrorMessage(error, td, languageTag))
       } else {
         setDialogError(error instanceof Error ? error.message : td('dialogs.importGeometry.error.importFailed'))
       }
@@ -543,6 +578,47 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
                   <strong>{sourceTypeLabel(loadedFile.sourceType, td)}</strong>
                 </div>
 
+                {/* Embedded .3dClip preview + metadata */}
+                {loadedFile.clip3d ? (
+                  <div className="vectric-clip-summary" data-testid="import-clip3d-summary">
+                    {loadedFile.clip3d.previewPngDataUrl ? (
+                      <img
+                        className="vectric-clip-summary__thumb"
+                        src={loadedFile.clip3d.previewPngDataUrl}
+                        alt={td('dialogs.importGeometry.clip3dPreviewAlt')}
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : null}
+                    <div className="vectric-clip-summary__meta">
+                      <div className="vectric-clip-summary__line">
+                        {td('dialogs.importGeometry.clip3dMeta', {
+                          creator: loadedFile.clip3d.creator,
+                          version: loadedFile.clip3d.versionLabel,
+                          components: loadedFile.clip3d.components.length,
+                        })}
+                      </div>
+                      {loadedFile.clip3d.estimatedGrid ? (
+                        <div className="vectric-clip-summary__line vectric-clip-summary__line--nums">
+                          {td('dialogs.importGeometry.clip3dGrid', {
+                            nx: loadedFile.clip3d.estimatedGrid.nx,
+                            ny: loadedFile.clip3d.estimatedGrid.ny,
+                            width: (loadedFile.clip3d.estimatedGrid.xMax - loadedFile.clip3d.estimatedGrid.xMin).toFixed(
+                              loadedFile.clip3d.sourceUnits === 'inch' ? 3 : 2,
+                            ),
+                            height: (loadedFile.clip3d.estimatedGrid.yMax - loadedFile.clip3d.estimatedGrid.yMin).toFixed(
+                              loadedFile.clip3d.sourceUnits === 'inch' ? 3 : 2,
+                            ),
+                            depth: (loadedFile.clip3d.estimatedGrid.zMax - loadedFile.clip3d.estimatedGrid.zMin).toFixed(
+                              loadedFile.clip3d.sourceUnits === 'inch' ? 3 : 2,
+                            ),
+                            unit: loadedFile.clip3d.sourceUnits === 'inch' ? 'in' : 'mm',
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
                 {/* Source Units */}
                 <div className="import-dialog__info-row">
                   <span>{td('dialogs.importGeometry.sourceUnits')}</span>
@@ -610,6 +686,49 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
                   <strong>{project.meta.units === 'inch' ? td('dialogs.common.inch') : td('dialogs.common.millimeter')}</strong>
                 </div>
 
+                {/* .3dClip relief mode & waste-stock trim */}
+                {loadedFile.clip3d ? (
+                  <>
+                    {loadedFile.clip3d.components.length > 1 ? (
+                      <>
+                        <div className="import-dialog__info-row">
+                          <label htmlFor="import-clip3d-relief-mode">{td('dialogs.importGeometry.reliefMode')}</label>
+                          <select
+                            id="import-clip3d-relief-mode"
+                            value={clip3dReliefMode}
+                            onChange={(event) => setClip3dReliefMode(event.target.value as ReliefImportMode)}
+                            data-testid="import-clip3d-relief-mode"
+                          >
+                            <option value="composited">{td('dialogs.importGeometry.reliefModeComposited')}</option>
+                            <option value="separate">{td('dialogs.importGeometry.reliefModeComponents')}</option>
+                          </select>
+                        </div>
+                        {clip3dReliefMode === 'separate' && loadedFile.clip3d.hasNonAdditiveCombineModes ? (
+                          <div className="import-dialog__field-note import-dialog__field-note--warn">
+                            {td('dialogs.importGeometry.reliefNonAdditiveWarn')}
+                          </div>
+                        ) : null}
+                      </>
+                    ) : null}
+
+                    <label className="import-dialog__toggle-row">
+                      <span className="import-dialog__toggle-label">{td('dialogs.importGeometry.trimWasteStock')}</span>
+                      <input
+                        className="import-dialog__toggle-input"
+                        type="checkbox"
+                        checked={clip3dTrimWasteStock}
+                        onChange={(event) => setClip3dTrimWasteStock(event.target.checked)}
+                        data-testid="import-clip3d-trim-waste"
+                      />
+                    </label>
+                    {clip3dTrimWasteStock ? (
+                      <div className="import-dialog__field-note">
+                        {td('dialogs.importGeometry.trimWasteStockNote')}
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+
                 {/* Axis orientation for imported 3D models */}
                 {isModelSourceType(loadedFile.sourceType) ? (
                   <div className="import-dialog__info-row">
@@ -641,8 +760,8 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
                   </div>
                 ) : null}
 
-                {/* STEP surface tolerance: how far the tessellated mesh may stray from the true surface */}
-                {loadedFile.sourceType === 'step' ? (
+                {/* Surface tolerance: shared by STEP and .3dClip adaptive heightfield meshing */}
+                {loadedFile.sourceType === 'step' || loadedFile.sourceType === '3dclip' ? (
                   <div className="import-dialog__info-row">
                     <span>{td('dialogs.importGeometry.stepTolerance', { unit: project.meta.units === 'inch' ? 'in' : 'mm' })}</span>
                     <input

@@ -35,6 +35,7 @@ import { ModelExportDialog } from './components/export/ModelExportDialog'
 import { PrintDesignDialog } from './components/export/PrintDesignDialog'
 import { NewProjectDialog } from './components/project/NewProjectDialog'
 import { ImportGeometryDialog } from './components/project/ImportGeometryDialog'
+import { VectricProjectImportHost } from './components/project/VectricProjectImportDialog'
 import { EmptyStateOverlay } from './components/onboarding/EmptyStateOverlay'
 import { AboutDialog } from './components/about/AboutDialog'
 import { MachineUpdateNotice } from './components/machine/MachineUpdateNotice'
@@ -87,8 +88,8 @@ function App() {
   // sketch canvas can highlight the features that operation could act on.
   const [operationHighlightKind, setOperationHighlightKind] = useState<OperationKind | null>(null)
 
-  // Native menu "New" dispatches this after the dirty check — handled once here
-  // rather than in each toolbar variant (GlobalToolbar / CreationToolbar / Toolbar).
+  // Native menu "New" dispatches a custom event after the dirty check — handled
+  // once here rather than in each toolbar variant.
   useEffect(() => {
     function handleMenuNew() { setShowNewProjectDialog(true) }
     window.addEventListener('purecutcnc:new-project', handleMenuNew)
@@ -562,17 +563,11 @@ function App() {
       {showNewProjectDialog && (
         <NewProjectDialog
           onClose={() => setShowNewProjectDialog(false)}
-          onCreated={() => {
-            hasAutoFramed3DRef.current = false
-            setCenterTab('sketch')
-            window.requestAnimationFrame(() => {
-              window.requestAnimationFrame(() => {
-                sketchCanvasRef.current?.zoomToModel()
-              })
-            })
-          }}
+          onCreated={frameOpenedProject}
         />
       )}
+
+      <VectricProjectImportHost onOpened={frameOpenedProject} />
 
       {/* Re-mounted per opened project so each project gets the notice once. */}
       <MachineUpdateNotice key={`machine-update-${projectKey}`} />

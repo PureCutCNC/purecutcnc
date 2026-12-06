@@ -20,8 +20,8 @@ import { getVersion } from '@tauri-apps/api/app'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { translate } from '../i18n/store'
 import { SUPPORTED_IMPORT_EXTENSIONS } from '../import/types'
-import type { PlatformApi, OpenProjectResult } from './api'
-import { fileNameOf, rememberFolderOf, rememberedFolder, saveDefaultPath } from './dialogFolder'
+import type { PlatformApi, OpenProjectResult, BatchProjectFileEntry } from './api'
+import { fileNameOf, joinFolder, rememberFolderOf, rememberedFolder, saveDefaultPath } from './dialogFolder'
 
 // ---------------------------------------------------------------------------
 // Desktop (Tauri) implementation
@@ -33,13 +33,41 @@ export const desktopPlatform: PlatformApi = {
   async openProjectFile(): Promise<OpenProjectResult | null> {
     const path = await open({
       defaultPath: rememberedFolder('project') ?? undefined,
-      filters: [{ name: 'PureCutCNC project', extensions: ['camj'] }],
+      filters: [{ name: 'PureCutCNC or Vectric project', extensions: ['camj', 'crv3d'] }],
       multiple: false,
     })
     if (!path) return null
-    const content = await readTextFile(path)
     rememberFolderOf('project', path)
+    if (path.toLowerCase().endsWith('.crv3d')) {
+      const name = fileNameOf(path)
+      const bytes = await readFile(path)
+      const buffer = new ArrayBuffer(bytes.byteLength)
+      new Uint8Array(buffer).set(bytes)
+      return {
+        kind: 'crv3d',
+        file: new File([new Blob([new Uint8Array(buffer)])], name),
+        path: null,
+      }
+    }
+    const content = await readTextFile(path)
     return { content, path }
+  },
+
+  async saveBatchProjectFiles(
+    _baseName: string,
+    files: readonly BatchProjectFileEntry[]
+  ): Promise<boolean> {
+    if (files.length === 0) return true
+    const dir = await open({
+      defaultPath: rememberedFolder('project') ?? undefined,
+      directory: true,
+      multiple: false,
+    })
+    if (!dir) return false
+    for (const entry of files) {
+      await writeTextFile(joinFolder(dir, entry.fileName), entry.content)
+    }
+    return true
   },
 
   async saveProjectFile(
