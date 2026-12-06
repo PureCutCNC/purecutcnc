@@ -48,6 +48,7 @@ export function generateFlatBottomVCarve(
   chain: readonly Operation[],
   generateClearance: GenerateClearance,
   around?: FlatBottomAround,
+  validatedClearance?: Set<string>,
 ): ToolpathResult {
   let flatBottomPreview: ToolpathResult['flatBottomPreview']
   const blocked = (warning?: ToolpathWarning): ToolpathResult => ({
@@ -74,6 +75,13 @@ export function generateFlatBottomVCarve(
     || !(tool.radius > 0 && Number.isFinite(tool.radius))) return blocked({ code: 'flatBottomNeedsVBit' })
   const requestedWidth = target.walls.some((wall) => wall.bevel) ? floorDepth * slope : 0
   if (!Number.isFinite(requestedWidth)) return blocked({ code: 'flatBottomWallDepthInvalid' })
+  const work = chain.slice(0, chain.indexOf(operation) + 1)
+  const clearancePasses = operation === finish ? work.slice(0, -1) : work
+  const last = clearancePasses.at(-1)
+  if (!last) return blocked({ code: 'restChainInvalidLink' })
+  if (operation === finish && validatedClearance?.has(last.id)) {
+    return generateFlatBottomWallFinish(project, operation, target, tool, slope, around)
+  }
   // A width spanning the whole blank already reserves all of an opening.
   // Clamping that redundant offset keeps extreme but finite angles bounded.
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
@@ -110,8 +118,6 @@ export function generateFlatBottomVCarve(
       supportFeatureIds: target.clearance.supportFeatureIds,
       reservedPaths: [...reservedPaths, ...(around?.surface?.shoulders ?? [])],
     } }
-  const work = chain.slice(0, chain.indexOf(operation) + 1)
-  const clearancePasses = operation === finish ? work.slice(0, -1) : work
   for (const pass of clearancePasses) {
     const cutter = findOperationTool(project, pass)
     if (cutter?.type !== 'flat_endmill') return blocked({ code: 'flatBottomNeedsFlatTool', params: { operation: pass.name } })
@@ -133,8 +139,6 @@ export function generateFlatBottomVCarve(
       cornerRelief: 'none',
     }, boundary, restDomain)
   )
-  const last = clearancePasses.at(-1)
-  if (!last) return blocked({ code: 'restChainInvalidLink' })
   const noClearance = boundary.kind === 'pocket' ? boundary.resolved.bands.length === 0 : floor.length === 0
   const clearanceResult = noClearance ? blocked({ code: 'flatBottomFloorUnreachable' })
     : last === root ? clearance(root) : generateLinkedRest(project, last, clearancePasses.slice(0, -1), clearance)
@@ -144,6 +148,8 @@ export function generateFlatBottomVCarve(
     if (invalidPass(clearanceResult)) return blocked({ code: 'restChainInvalidPass', params: { operation: last.name } })
     return generateFlatBottomWallFinish(project, operation, target, tool, slope, around)
   }
+  // A successful Rest result already checked its entire clearance prefix.
+  if (validatedClearance && !noClearance && !invalidPass(clearanceResult)) validatedClearance.add(last.id)
   if (operation !== root) return clearanceResult
   const warnings = [...clearanceResult.warnings]
   const floorCuts = clearanceResult.moves.filter(({ kind, to }) => kind === 'cut' && to.z <= target.floorZ + 1e-9)

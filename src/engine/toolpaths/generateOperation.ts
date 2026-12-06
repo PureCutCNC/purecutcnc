@@ -100,6 +100,8 @@ export interface ComputeOperationOptions {
    * for every request, to be thrown away.
    */
   trace?: boolean
+  /** Successful flat clearance checks, owned by one immutable project snapshot. */
+  validatedFlatBottomClearance?: Set<string>
 }
 
 /** The asynchronous entry's options: the synchronous ones plus the batch seam. */
@@ -241,6 +243,8 @@ export function computeOperationToolpath(
   ): OperationToolpathEnvelope | null => {
     if (flatBottomChain) {
       let raw: ToolpathResult | null = null
+      // Wrapped prerequisites also need centreline and square-stock travel checks.
+      const validatedClearance = options.trace || canUsePrefixCut ? undefined : options.validatedFlatBottomClearance
       // Use the canonical list row; callers can pass a detached copy.
       const requested = flatBottomChain.find((pass) => pass.id === operation.id) ?? operation
       let result = generateFlatBottomVCarve(local, requested, flatBottomChain, (pass, resolved, restDomain) => {
@@ -249,7 +253,7 @@ export function computeOperationToolpath(
         if (isRequested) raw = envelope?.raw ?? null
         if (!isRequested && envelope && canUsePrefixCut && !canUsePrefixCut(envelope.result, pass)) return null
         return envelope?.result ?? null
-      }, flatBottomAround)
+      }, flatBottomAround, validatedClearance)
       if (operation.chainLink?.role === 'required') {
         if (options.trace) raw = result
         result = applyClampWarnings(local, optimizeLinearMoves(result), operation)

@@ -34,6 +34,7 @@ import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
 import { runPostProcessor } from '../gcode/postprocessor'
 import { verifyExportedOperation } from '../gcode/exportParity'
 import { computeOperationToolpath } from './generateOperation'
+import { generateFlatBottomVCarve } from './flatBottomVCarve'
 import { flatBottomTarget } from './flatBottomVCarveTarget'
 import { flatBottomFloor } from './flatBottomVCarveGeometry'
 import { normalizeToolForProject } from './geometry'
@@ -213,6 +214,51 @@ assert.ok(clearance.moves.some(({ kind, to }) => kind === 'cut' && to.z === 18),
 assert.ok(finishing.moves.some(({ kind, to }) => kind === 'cut' && to.z === 18), JSON.stringify(finishing.warnings))
 assert.ok(finishing.moves.every(({ to }) => to.z >= 18))
 assert.ok(finishing.moves.some(({ kind, to }) => kind === 'cut' && to.z > 18 && to.z < 20), 'V-bit rises into corners')
+// Worker snapshots can reuse a successful prerequisite, including the whole Rest prefix.
+const pocketFeature = feature('Pocket', 'subtract')
+pocketFeature.sketch.profile = rectProfile(10, 10, 8, 6)
+const cachePocket = projectWithFeatures(pocket, [pocketFeature])
+const [cacheClearance, cacheFinish] = cachePocket.operations
+const cacheRest: Operation = {
+  ...cacheClearance,
+  id: 'rest',
+  name: 'Rest',
+  flatBottomVCarve: undefined,
+  toolRef: 'fine',
+  chainLink: { rootId: cacheClearance.id, role: 'rest' },
+}
+const cacheProject = {
+  ...cachePocket,
+  tools: [...cachePocket.tools, { ...cachePocket.tools[0], id: 'fine', diameter: 1 }],
+  operations: [cacheClearance, cacheRest, cacheFinish],
+}
+const validatedFlatBottomClearance = new Set<string>()
+const snapshotOptions = { validatedFlatBottomClearance }
+assert.ok(computeOperationToolpath(cacheProject, cacheClearance, snapshotOptions)?.result.moves.length)
+assert.deepEqual([...validatedFlatBottomClearance], ['clearance'])
+const coldFinish = computeOperationToolpath(cacheProject, cacheFinish, snapshotOptions)
+assert.ok(coldFinish?.result.moves.length)
+assert.deepEqual([...validatedFlatBottomClearance], ['clearance'])
+computeOperationToolpath(cacheProject, cacheRest, snapshotOptions)
+assert.deepEqual([...validatedFlatBottomClearance], ['clearance', 'rest'])
+assert.deepEqual(computeOperationToolpath(cacheProject, cacheFinish, snapshotOptions), coldFinish)
+const fastFinish = generateFlatBottomVCarve(cacheProject, cacheFinish, cacheProject.operations, () => {
+  assert.fail('wall finishing must not regenerate an already validated Rest prefix')
+}, undefined, validatedFlatBottomClearance)
+assert.ok(fastFinish.moves.length)
+
+const editedProject = {
+  ...cacheProject,
+  tools: cacheProject.tools.map((tool) => tool.id === 'fine' ? { ...tool, diameter: 2 } : tool),
+}
+const editedSnapshot = { validatedFlatBottomClearance: new Set<string>() }
+computeOperationToolpath(editedProject, cacheRest, editedSnapshot)
+assert.equal(editedSnapshot.validatedFlatBottomClearance.size, 0)
+const blockedFinish = computeOperationToolpath(editedProject, cacheFinish, editedSnapshot)?.result
+assert.ok(blockedFinish)
+assert.equal(blockedFinish.moves.length, 0)
+assert.equal(blockedFinish.warnings[0]?.code, 'restChainInvalidPass')
+
 const capped = { ...raised, operations: [raised.operations[0], { ...raised.operations[1], maxCarveDepth: 1 }] }
 const shallow = pathFor(capped, 1)
 assert.ok(shallow.moves.length > 0)
