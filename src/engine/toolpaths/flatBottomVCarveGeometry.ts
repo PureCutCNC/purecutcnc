@@ -39,7 +39,7 @@ export function scaleAroundPaths(paths: ClipperPath[], axis: FlatBottomAround['a
 const GRID = 1 / DEFAULT_CLIPPER_SCALE
 // Keep the integer rounding and the inscribed Clipper arc chords on the
 // material-safe side of the specified contour.
-const OFFSET_MARGIN = GRID * 4
+export const FLAT_BOTTOM_OFFSET_MARGIN = GRID * 4
 
 function offset(paths: ClipperPath[], distance: number): ClipperPath[] {
   if (paths.length === 0) return []
@@ -71,12 +71,12 @@ export function flatBottomFloor(
 ): ClipperPath[] {
   if (bevelWidth === 0) return opening
   const reserved = unionClipperPaths(walls.flatMap((wall) => (
-    wall.bevel ? wallBand(wall, bevelWidth + OFFSET_MARGIN) : []
+    wall.bevel ? wallBand(wall, bevelWidth + FLAT_BOTTOM_OFFSET_MARGIN) : []
   )))
   return differenceClipperPaths(opening, reserved)
 }
 
 /** Constant-depth loci where the V-bit fits at the opening surface. */
 export function flatBottomWallCentrelines(opening: ClipperPath[], radius: number): Point[][] {
-  return offset(opening, -radius - OFFSET_MARGIN).map((path) => fromClipperPath(path))
+  return offset(opening, -radius - FLAT_BOTTOM_OFFSET_MARGIN).map((path) => fromClipperPath(path))
 }

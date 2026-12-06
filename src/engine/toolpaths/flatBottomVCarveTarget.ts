@@ -60,7 +60,7 @@ export interface FlatBottomTarget extends FlatBottomWallSection {
 
 type FlatBottomTargetResult = { target: FlatBottomTarget } | { warning: ToolpathWarning }
 
-function pathsForRegions(regions: readonly ResolvedPocketRegion[]): ClipperPath[] {
+export function pathsForRegions(regions: readonly ResolvedPocketRegion[]): ClipperPath[] {
   return regions.flatMap(({ outer, islands }) => [
     toClipperPath(normalizeWinding(outer, false)),
     ...islands.map((island) => toClipperPath(normalizeWinding(island, true))),

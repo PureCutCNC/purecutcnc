@@ -117,3 +117,28 @@ test.describe('Verify exported path smoke', () => {
     await expect(ui.simSetup.viewport(page)).not.toHaveAttribute('data-verify-overlay', 'cells')
   })
 })
+
+test('Flat-bottom V-carve model verification lists untouched outside stock separately', async ({ app, ui }) => {
+  test.setTimeout(120_000)
+  const { page } = app
+  const project = await page.evaluate(async () => {
+    const fixtureUrl = '/src/test/flatBottomVerificationFixture.ts'
+    const { flatBottomVerificationProject } = await import(fixtureUrl) as typeof import('../src/test/flatBottomVerificationFixture')
+    return flatBottomVerificationProject()
+  })
+  await seedProject(page, JSON.stringify(project))
+  await ui.operations.rowByName(page, 'V-bit wall finishing').click()
+  await ui.viewMenu.tabSimulation(page).click()
+  await ui.verify.modeButton(page).click()
+  for (const comparison of ['modelInternal', 'modelExported'] as const) {
+    await ui.verify.comparison(page).selectOption(comparison)
+    await ui.verify.run(page).click()
+    await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'done', { timeout: 60_000 })
+    await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-stale', 'current')
+    await expect(ui.verify.results(page)).toHaveAttribute('data-verify-result', 'verified')
+    await expect(ui.verify.operation(page, 'flat-walls')).toBeVisible()
+    const untouched = ui.verify.operation(page, '')
+    await expect(untouched.getByText('Material no operation cut')).toBeVisible()
+    await expect(untouched.locator('[data-verify-finding]')).toHaveCount(2)
+  }
+})

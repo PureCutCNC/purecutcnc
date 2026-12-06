@@ -54,6 +54,7 @@ import { getManifoldModule } from '../csg'
 import { toolpathInSetupFrame } from '../setupFrameProject'
 import { isRotaryOperationKind, isRoundStock, type MachiningSetup, type Operation, type Project, type RoundStock, type Tab } from '../../types/project'
 import { barCentre, barInscribedRadius, barLength, barPivotZ } from '../../types/barStock'
+import { applyFlatBottomModelTarget } from './flatBottomModelTarget'
 import { createSimulationGrid } from './grid'
 import { modelSetupView, modelTessellationTolerances, rasterModelTargetHeights } from './modelTarget'
 import { spacingToScallopHeight } from '../toolpaths/scallopHeight'
@@ -1105,6 +1106,7 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
   const module = await getManifoldModule()
   const target = rasterModelTargetHeights(module, grid, project, setup)
   if (!target) return unverified('noModel', warnings, operationIds)
+  const flatBottomPasses = applyFlatBottomModelTarget(grid, target, view.localProject, view.face, operationIds)
 
   const localItems = items.map((item) => ({ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) }))
   const { lastItem } = replayItemsWithRemovalAttribution(grid, localItems)
@@ -1117,8 +1119,11 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
   }
   const count = grid.cols * grid.rows
   const allowances: ModelCellAllowances = { radial: new Float32Array(count), axial: new Float32Array(count) }
-  const itemRadial = items.map((item) => Math.max(0, operations.get(item.operationId)?.stockToLeaveRadial ?? 0))
+  const itemRadial = items.map(({ operationId }) => (
+    flatBottomPasses.has(operationId) ? 0 : Math.max(0, operations.get(operationId)?.stockToLeaveRadial ?? 0)
+  ))
   const itemAxial = items.map((item) => {
+    if (flatBottomPasses.has(item.operationId)) return 0
     const operation = operations.get(item.operationId)
     return Math.max(0, operation?.stockToLeaveAxial ?? 0) + expectedScallopHeight(operation, item)
   })

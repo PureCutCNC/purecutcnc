@@ -28,12 +28,12 @@ tolerance marks it out of date.
   (no model, Around setup, no machine…) reads `unverified` with structured
   reason codes. The overlay's cell codes are the model classes plus
   `VERIFY_CELL_UNVERIFIED` for cells last cut by an unverified operation.
-  The model comparisons list every finding on the selected (last covered)
+  The model comparisons group part findings on the selected (last covered)
   operation — the stock after it is what they describe — each naming the
   operation that last cut there; `modelFindings` drops regions under
   `VERIFY_MIN_REGION_CELLS` and collapses intended leftover (a finish's
   scallops) to one finding per responsible operation. Earlier operations get
-  no model verdict of their own: they read `included` (or `unverified`).
+  no model verdict of their own: they read `included` (or `unverified`). Untouched exterior stock after Flat-bottom V-carve is reported separately.
 - `verifyRun.test.ts` — a real block-and-pocket run of each comparison with
   the bundled GRBL definition: corners read unintended, the missing path is
   listed unverified, the GRBL program verifies against its toolpath, no
