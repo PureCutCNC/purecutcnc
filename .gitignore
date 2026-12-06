@@ -52,3 +52,6 @@ playwright-report/
 
 # Local agent handoff attribution (intentionally never committed)
 .handoff/
+
+# Google AI Studio scratch/reference assets (never commit)
+public/assets/aistudio/
