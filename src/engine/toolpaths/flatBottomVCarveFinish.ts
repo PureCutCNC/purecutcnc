@@ -28,7 +28,7 @@ import { appendAll } from './appendAll'
 import type { NormalizedTool, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
 import { computeMedialAxis } from './vcarveMedial/medialAxis'
 import { resolveMedialResolution } from './vcarveMedial/resolution'
-import { extractChains } from './vcarveMedial/toolpath'
+import { extractChains, medialLinkReach } from './vcarveMedial/toolpath'
 import type { ToolpathWarning } from './warningCodes'
 
 const GRID = 1 / DEFAULT_CLIPPER_SCALE
@@ -174,26 +174,38 @@ function generateWallSection(
   let blocked = false
 
   const containsSegment = allowedMask.containsSegment
-  const cut = (from: ToolpathPoint, to: ToolpathPoint, contact: number) => {
+  const canSweep = (from: ToolpathPoint, to: ToolpathPoint): boolean => (
+    containsSegment(from, to)
+    && checkEdges.every(({ edge, factor }) => {
+      // The cone is wider where a lower pass runs alongside a taller wall.
+      if (from.z >= edge.topZ && to.z >= edge.topZ) return true
+      const atFrom = Math.max(0, (edge.topZ - from.z) * slope)
+      const atTo = Math.max(0, (edge.topZ - to.z) * slope)
+      const first = around ? scaleAcross(from, around.axis, factor) : from
+      const last = around ? scaleAcross(to, around.axis, factor) : to
+      return sweptEdgeClear(first, last, atFrom, atTo, edge)
+    })
+  )
+  const cut = (from: ToolpathPoint, to: ToolpathPoint, contact: number, linkCorner = false) => {
     const { x, y } = toSection({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 })
     const reach = contact + CONTACT_TOLERANCE
     if (!contactEdges.some((edge) => x + reach >= edge.minX && x - reach <= edge.maxX
       && y + reach >= edge.minY && y - reach <= edge.maxY && distanceToEdge(x, y, edge) <= reach)) return
-    if (!containsSegment(from, to)
-      || !checkEdges.every(({ edge, factor }) => {
-        // The cone is wider where a lower pass runs alongside a taller wall.
-        if (from.z >= edge.topZ && to.z >= edge.topZ) return true
-        const atFrom = Math.max(0, (edge.topZ - from.z) * slope)
-        const atTo = Math.max(0, (edge.topZ - to.z) * slope)
-        const first = around ? scaleAcross(from, around.axis, factor) : from
-        const last = around ? scaleAcross(to, around.axis, factor) : to
-        return sweptEdgeClear(first, last, atFrom, atTo, edge)
-      })) {
+    if (!canSweep(from, to)) {
       blocked = true
       return
     }
     if (!position || position.x !== from.x || position.y !== from.y || position.z !== from.z) {
-      position = pushRapidAndPlunge(moves, retractToSafe(moves, position, safeZ), from, safeZ)
+      const start = position && toSection(position)
+      const entry = toSection(from)
+      const gap = start ? Math.hypot(entry.x - start.x, entry.y - start.y) : Infinity
+      if (linkCorner && position && position.z === from.z
+        && gap <= medialLinkReach((section.topZ - position.z) * slope, (section.topZ - from.z) * slope)
+        && canSweep(position, from)) {
+        moves.push({ kind: 'cut', from: position, to: from })
+      } else {
+        pushRapidAndPlunge(moves, retractToSafe(moves, position, safeZ), from, safeZ)
+      }
     }
     moves.push({ kind: 'cut', from, to })
     position = to
@@ -211,22 +223,25 @@ function generateWallSection(
     const sampling = resolveMedialResolution(scaled)
     if (!sampling) continue
     const graph = computeMedialAxis(scaled, { resolution: sampling.resolution })
+    const reach = radius + CORNER_MARGIN
+    const corner = ({ x, y, clearance }: typeof graph.nodes[number]): ToolpathPoint => ({
+      ...fromSection({ x, y }),
+      z: section.topZ - Math.min(maxDepth, Math.max(0, clearance - CORNER_MARGIN) / slope),
+    })
+    const atReach = (low: typeof graph.nodes[number], high: typeof graph.nodes[number]) => {
+      const t = (reach - low.clearance) / (high.clearance - low.clearance)
+      return { x: low.x + (high.x - low.x) * t, y: low.y + (high.y - low.y) * t, clearance: reach }
+    }
     for (const chain of extractChains(graph)) {
       for (let i = 1; i < chain.length; i += 1) {
-        let from = graph.nodes[chain[i - 1]]
-        let to = graph.nodes[chain[i]]
-        if (from.clearance > to.clearance) [from, to] = [to, from]
-        const reach = radius + CORNER_MARGIN
-        if (from.clearance >= reach) continue
-        if (to.clearance > reach) {
-          const t = (reach - from.clearance) / (to.clearance - from.clearance)
-          to = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, clearance: reach }
-        }
-        const corner = ({ x, y, clearance }: typeof from): ToolpathPoint => ({
-          ...fromSection({ x, y }),
-          z: section.topZ - Math.min(maxDepth, Math.max(0, clearance - CORNER_MARGIN) / slope),
-        })
-        cut(corner(from), corner(to), (from.clearance + to.clearance) / 2)
+        const first = graph.nodes[chain[i - 1]]
+        const last = graph.nodes[chain[i]]
+        if (Math.min(first.clearance, last.clearance) >= reach) continue
+        // Clip either endpoint without reversing the edge. Adjacent cuts keep
+        // the same shared node and can be emitted as one continuous run.
+        const from = first.clearance > reach ? atReach(last, first) : first
+        const to = last.clearance > reach ? atReach(first, last) : last
+        cut(corner(from), corner(to), (from.clearance + to.clearance) / 2, true)
       }
     }
   }

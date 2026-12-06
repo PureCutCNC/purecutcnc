@@ -32,6 +32,7 @@ import { computeSimulationResult } from '../../app/simulationCompute'
 import { buildSimulationSetupInput } from '../../app/simulationSetup'
 import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
 import { runPostProcessor } from '../gcode/postprocessor'
+import { verifyExportedOperation } from '../gcode/exportParity'
 import { computeOperationToolpath } from './generateOperation'
 import { flatBottomTarget } from './flatBottomVCarveTarget'
 import { flatBottomFloor } from './flatBottomVCarveGeometry'
@@ -200,6 +201,12 @@ for (const [x, y] of [[10.2, 10.2], [84.8, 10.2], [10.2, 69.8], [84.8, 69.8]]) {
 }
 assert.ok(surfaceClear.moves.some(({ kind, to }) => kind === 'cut' && (to.x < 10 || to.x > 85)))
 
+const connectedCorners = pathFor(pocket, 1)
+assert.ok(connectedCorners.moves.filter(({ kind }) => kind === 'plunge').length <= 20,
+  'each corner cleanup uses connected runs instead of re-entering for individual graph edges')
+assert.ok(connectedCorners.moves.some(({ kind, from, to }) => kind === 'cut' && from.z !== to.z),
+  'connected cleanup still cuts the V ramps')
+
 const clearance = pathFor(raised, 0)
 const finishing = pathFor(raised, 1)
 assert.ok(clearance.moves.some(({ kind, to }) => kind === 'cut' && to.z === 18), JSON.stringify(clearance.warnings))
@@ -227,9 +234,18 @@ const rows = raised.operations.map((operation, index) => ({
 }))
 const exported = runPostProcessor({ project: raised, definition, operations: rows, options: { emitToolChanges: true, emitCoolant: false } })
 assert.ok(exported.gcode, JSON.stringify(exported.warnings))
-const missing = runPostProcessor({ project: raised, definition, operations: rows.slice(1), options: { emitToolChanges: true, emitCoolant: false } })
-assert.equal(missing.gcode, '')
-assert.ok(missing.warnings.some(({ code }) => code === 'restChainMissingPrerequisite'))
+for (const [index, row] of rows.entries()) {
+  const single = runPostProcessor({ project: raised, definition, operations: [row], options: { emitToolChanges: true, emitCoolant: false } })
+  assert.equal(single.stats.operationCount, 1)
+  assert.match(single.gcode, /Linked machining sequence/)
+  assert.ok(single.gcode.includes(index === 0 ? '2. Walls [run after this file]' : '1. Clearance [run before this file]'))
+  assert.ok(single.gcode.includes(`${index + 1}. ${row.operation.name} [in this file]`))
+}
+
+const verifiedWalls = verifyExportedOperation({ project: raised, definition, ...rows[1] })
+assert.equal(verifiedWalls.motion.status, 'verified', 'Verify posts the linked wall pass on its own')
+assert.equal(verifiedWalls.parity.verdict, 'verified')
+assert.equal(verifiedWalls.parity.deviationCount, 0)
 
 useProjectStore.setState({ project: raised })
 const encoded = JSON.parse(useProjectStore.getState().saveProject())

@@ -334,6 +334,11 @@ test('Flat-bottom V-carve on Around is available from CAM and the feature contex
   }
   await ui.operations.headerExportButton(page).click()
   await expect(ui.exportPreview.body(page)).toContainText(/A-?\d/)
+  await ui.exportDialog.operationCheckbox(page, 'Flat-bottom V-carve').uncheck()
+  await expect(ui.exportPreview.body(page)).toContainText('1. Flat-bottom V-carve [run before this file]')
+  await expect(ui.exportPreview.body(page)).toContainText('2. V-bit wall finishing [in this file]')
+  await expect(ui.exportPreview.body(page)).toContainText(/A-?\d/)
+  await expect(ui.exportDialog.exportButton(page)).toBeEnabled()
 })
 
 test.describe('the export boundary still refuses a rotary job (#1034)', () => {

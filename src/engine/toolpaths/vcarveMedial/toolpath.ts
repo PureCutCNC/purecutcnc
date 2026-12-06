@@ -74,6 +74,10 @@ const POSITION_EPS = 1e-6
  */
 const LINK_CLEARANCE_FRACTION = 0.9
 
+export function medialLinkReach(fromRadius: number, toRadius: number): number {
+  return LINK_CLEARANCE_FRACTION * Math.min(fromRadius, toRadius)
+}
+
 // ---------------------------------------------------------------------------
 // Chain extraction
 // ---------------------------------------------------------------------------
@@ -323,8 +327,7 @@ export function emitMedialToolpath(
     // symmetric, within the destination's own carved disk) is over cleared
     // material. This uses the clamped effective clearance, so a shallow groove
     // in a wide region no longer authorises a wide cut across raw material.
-    const linkReach = LINK_CLEARANCE_FRACTION
-      * Math.min(carvedRadius(positionClearance), carvedRadius(entryClearance))
+    const linkReach = medialLinkReach(carvedRadius(positionClearance), carvedRadius(entryClearance))
     const linkable = params.enableChainLinks
       && position !== null
       && position.z < params.safeZ - 1e-6
