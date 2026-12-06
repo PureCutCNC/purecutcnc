@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { sameToolPresets } from '../../toolPresets'
 import { featureHasClosedGeometry, featureHasShapeWithOperation } from '../../text'
 import { convertLength } from '../../utils/units'
 import { spacingToScallopHeight } from '../../engine/toolpaths/scallopHeight'
@@ -74,6 +75,7 @@ export function toolMatchesTemplate(existingTool: Tool, candidate: Omit<Tool, 'i
     && existingTool.defaultPlungeFeed === candidate.defaultPlungeFeed
     && existingTool.defaultStepdown === candidate.defaultStepdown
     && existingTool.defaultStepover === candidate.defaultStepover
+    && sameToolPresets(existingTool.presets, candidate.presets)
   )
 }
 

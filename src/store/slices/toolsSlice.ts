@@ -16,6 +16,7 @@
 
 import { defaultPlasmaTool, isToolCompatibleWithOperation } from '../../toolPolicy'
 import { isToolNumber } from '../../toolNumbers'
+import { invalidToolPresetField } from '../../toolPresets'
 import { projectType } from '../helpers/projectType'
 import type { StateCreator } from 'zustand'
 import type { Tool } from '../../types/project'
@@ -153,8 +154,12 @@ export function createToolsSlice(
         if (!tool) return {}
         const nextTool = { ...tool, ...patch }
         if (nextTool.number !== undefined && !isToolNumber(nextTool.number)) return {}
-        if (nextTool.type === 'plasma' && patch.number !== undefined) return {}
-        if (nextTool.type === 'plasma') delete nextTool.number
+        if (nextTool.type === 'plasma') {
+          if (patch.number !== undefined || patch.presets !== undefined) return {}
+          delete nextTool.number
+          delete nextTool.presets
+        }
+        if (invalidToolPresetField(nextTool.presets, nextTool.type)) return {}
         const updatedTool = nextTool.type === 'plasma' || tool.type === 'plasma'
           ? normalizeTool(nextTool, s.project.meta.units, 0)
           : nextTool

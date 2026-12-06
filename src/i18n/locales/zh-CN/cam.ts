@@ -375,6 +375,18 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
   'cam.tool.stepdown': '下刀步距',
   'cam.tool.maxCutDepth': '最大切削深度',
   'cam.tool.stepoverRatio': '横向步距比',
+  'cam.preset.group': '材料预设',
+  'cam.preset.label': '预设',
+  'cam.preset.name': '预设名称',
+  'cam.preset.select': '选择预设',
+  'cam.preset.add': '添加预设',
+  'cam.preset.edit': '编辑预设',
+  'cam.preset.remove': '移除预设',
+  'cam.preset.save': '保存预设',
+  'cam.preset.apply': '应用预设',
+  'cam.preset.nameRequired': '请输入预设名称。',
+  'cam.preset.duplicate': '该刀具已有同名预设。',
+  'cam.preset.invalidValue': '请检查 {field} 的值。',
 
   // ── Tool panel chrome ──
   'cam.tools.addTool': '添加刀具',

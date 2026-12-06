@@ -26,6 +26,7 @@ import { projectToolNumber } from '../../toolNumbers'
 import { OPERATION_FIELDS, resolvedEntryStrategy, type OperationFieldId } from './operationFields'
 import { ScallopHeightField } from './ScallopHeightField'
 import { SurfaceSlopeFields } from './SurfaceSlopeFields'
+import { OperationPresetPicker } from './OperationPresetPicker'
 
 function operationLabel(kind: OperationKind): string {
   switch (kind) {
@@ -207,6 +208,15 @@ export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseReco
           />
         </label>
         <p className="cam-plan-field-note">{draft.toolReason}</p>
+        {selectedTool && !draft.hardError && (
+          <OperationPresetPicker
+            key={`${draft.key}:${selectedTool.id}`}
+            operation={operation}
+            tool={selectedTool}
+            units={units}
+            onApply={(patch) => onPatch(patch, patch.stepdown !== undefined || patch.stepover !== undefined)}
+          />
+        )}
       </section>
 
       <section className="cam-plan-editor__section">

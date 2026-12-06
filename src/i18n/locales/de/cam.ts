@@ -371,6 +371,18 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.tool.stepdown': 'Zustellung',
   'cam.tool.maxCutDepth': 'Max. Schnitttiefe',
   'cam.tool.stepoverRatio': 'Bahnabstand-Verhältnis',
+  'cam.preset.group': 'Materialvorgaben',
+  'cam.preset.label': 'Vorgabe',
+  'cam.preset.name': 'Name der Vorgabe',
+  'cam.preset.select': 'Vorgabe auswählen',
+  'cam.preset.add': 'Vorgabe hinzufügen',
+  'cam.preset.edit': 'Vorgabe bearbeiten',
+  'cam.preset.remove': 'Vorgabe entfernen',
+  'cam.preset.save': 'Vorgabe speichern',
+  'cam.preset.apply': 'Vorgabe anwenden',
+  'cam.preset.nameRequired': 'Geben Sie einen Namen für die Vorgabe ein.',
+  'cam.preset.duplicate': 'Dieses Werkzeug hat bereits eine Vorgabe mit diesem Namen.',
+  'cam.preset.invalidValue': 'Prüfen Sie den Wert für {field}.',
 
   // ── Tool panel chrome ──
   'cam.tools.addTool': 'Werkzeug hinzufügen',

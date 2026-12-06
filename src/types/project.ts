@@ -702,11 +702,22 @@ export interface GridSettings {
 
 export type ToolType = 'flat_endmill' | 'ball_endmill' | 'v_bit' | 'drill' | 'plasma'
 
+export interface ToolPreset {
+  name: string
+  /** Feed, plunge feed, and stepdown use the tool's units. Stepover is a fraction. */
+  feed: number
+  plungeFeed: number
+  rpm: number
+  stepdown: number
+  stepover: number
+}
+
 export interface Tool {
   id: string
   name: string
   /** Optional controller T-number for milling and rotary cutters. */
   number?: number
+  presets?: ToolPreset[]
   units: ProjectMeta['units']
   type: ToolType
   /** Cutter diameter, or full kerf width for plasma consumables. */

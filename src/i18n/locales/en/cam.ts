@@ -374,6 +374,18 @@ export const camEn = {
   'cam.tool.stepdown': 'Stepdown',
   'cam.tool.maxCutDepth': 'Max cut depth',
   'cam.tool.stepoverRatio': 'Stepover ratio',
+  'cam.preset.group': 'Material presets',
+  'cam.preset.label': 'Preset',
+  'cam.preset.name': 'Preset name',
+  'cam.preset.select': 'Select a preset',
+  'cam.preset.add': 'Add preset',
+  'cam.preset.edit': 'Edit preset',
+  'cam.preset.remove': 'Remove preset',
+  'cam.preset.save': 'Save preset',
+  'cam.preset.apply': 'Apply preset',
+  'cam.preset.nameRequired': 'Enter a preset name.',
+  'cam.preset.duplicate': 'This tool already has a preset with that name.',
+  'cam.preset.invalidValue': 'Check the value for {field}.',
 
   // ── Tool panel chrome ──
   'cam.tools.addTool': 'Add tool',

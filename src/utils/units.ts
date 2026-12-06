@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { ToolPreset } from '../types/project'
 import type {
   BackdropImage,
   Clamp,
@@ -326,6 +327,16 @@ function convertGrid(grid: GridSettings, from: Units, to: Units): GridSettings {
   }
 }
 
+export function convertToolPresetUnits(preset: ToolPreset, from: Units, to: Units): ToolPreset {
+  if (from === to) return preset
+  return {
+    ...preset,
+    feed: convertLength(preset.feed, from, to),
+    plungeFeed: convertLength(preset.plungeFeed, from, to),
+    stepdown: convertLength(preset.stepdown, from, to),
+  }
+}
+
 function convertTool(tool: Tool, from: Units, to: Units): Tool {
   return {
     ...tool,
@@ -335,6 +346,7 @@ function convertTool(tool: Tool, from: Units, to: Units): Tool {
     defaultPlungeFeed: convertLength(tool.defaultPlungeFeed, from, to),
     defaultStepdown: convertLength(tool.defaultStepdown, from, to),
     maxCutDepth: convertLength(tool.maxCutDepth, from, to),
+    ...(tool.presets ? { presets: tool.presets.map((preset) => convertToolPresetUnits(preset, from, to)) } : {}),
     ...(tool.type === 'plasma' ? {
       pierceHeight: convertLength(tool.pierceHeight ?? 0, from, to),
       cutHeight: convertLength(tool.cutHeight ?? 0, from, to),

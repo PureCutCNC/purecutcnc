@@ -26,7 +26,8 @@ test.describe('Tool library import dialog smoke', () => {
   test('exports project tools and imports selected rows from that file in one undo', async ({ app }) => {
     const page = app.page
     const project = await getProject(page)
-    const inchTool = { ...defaultTool('inch'), name: 'Shop imperial mill', maxCutDepth: 0.8, number: 6 }
+    const preset = { name: 'Aluminium', feed: 19, plungeFeed: 8, rpm: 9300, stepdown: 0.02, stepover: 0.29 }
+    const inchTool = { ...defaultTool('inch'), name: 'Shop imperial mill', maxCutDepth: 0.8, number: 6, presets: [preset] }
     const metricTool = { ...defaultTool('mm', 2), name: 'Shop metric mill' }
     const torch = { ...defaultPlasmaTool('mm'), id: 't3', name: 'Shop plasma torch' }
     const unnamedTool = { ...defaultTool('mm', 4), name: '' }
@@ -43,6 +44,7 @@ test.describe('Tool library import dialog smoke', () => {
     const library = JSON.parse(exported.toString('utf8')) as ToolLibraryFile
     expect(library.tools).toHaveLength(4)
     expect(library.tools[3]?.name).toBe('')
+    expect(library.tools[0]?.presets).toEqual([preset])
 
     const existingTool = { ...inchTool, maxCutDepth: 0.4, name: 'Existing imperial mill' }
     await seedProject(page, JSON.stringify({ ...project, tools: [existingTool] }))
@@ -88,6 +90,7 @@ test.describe('Tool library import dialog smoke', () => {
     expect(imported).toHaveLength(3)
     expect(imported[0]).toEqual(existingTool)
     expect(imported[1]).toMatchObject({ name: inchTool.name, units: 'inch', maxCutDepth: 0.8, number: 6 })
+    expect(imported[1].presets).toEqual([preset])
     expect(imported[1]).not.toHaveProperty('alreadyImported')
     expect(imported[2]).toMatchObject({ name: metricTool.name, units: 'mm' })
     expect(new Set(imported.map((tool) => tool.id)).size).toBe(3)
@@ -672,6 +675,95 @@ test('shows explicit and automatic cutter numbers in the Tools editor and operat
   await selector.locator('.ui-select__trigger').click()
   await expect(selector.getByRole('option', { name: 'Rough cutter · T6', exact: true })).toBeVisible()
   await expect(selector.getByRole('option', { name: 'Finish cutter · T2 (automatic)', exact: true })).toBeVisible()
+})
+
+test('applies named material presets explicitly and preserves the copied settings', async ({ app, ui }) => {
+  const page = app.page
+  await seedCamQuickOperationProject(page)
+  const base = await getProject(page)
+  const tool = { ...defaultTool('mm'), name: '6 mm endmill', diameter: 6 }
+  await seedProject(page, JSON.stringify({ ...base, tools: [tool] }))
+  await page.getByRole('tab', { name: 'Tools' }).click()
+  const editor = page.getByRole('region', { name: 'Material presets' })
+
+  await editor.getByRole('button', { name: 'Add preset' }).click()
+  await expect(editor.getByLabel('Feed (mm/min)', { exact: true })).toHaveValue(String(tool.defaultFeed))
+  await editor.getByLabel('Preset name').fill('Wood')
+  await editor.getByLabel('Stepdown (mm)').fill('3')
+  await editor.getByLabel('RPM', { exact: true }).fill('16000')
+  await editor.getByRole('button', { name: 'Save preset' }).click()
+
+  await editor.getByRole('button', { name: 'Add preset' }).click()
+  await editor.getByLabel('Preset name').fill('wood')
+  await editor.getByRole('button', { name: 'Save preset' }).click()
+  await expect(editor.getByRole('alert')).toHaveText('This tool already has a preset with that name.')
+  await editor.getByLabel('Preset name').fill('Aluminium')
+  await editor.getByLabel('Stepdown (mm)').fill('0.4')
+  await editor.getByLabel('RPM', { exact: true }).fill('9000')
+  await editor.getByRole('button', { name: 'Save preset' }).click()
+
+  const menu = await openRowContextMenu(page, rowByName(page, 'Machinable Add'))
+  await ui.contextMenu.item(menu, 'Create operation').hover()
+  await clickMenuItem(ui.contextMenu.submenu(page), 'Create outside route')
+  const properties = page.locator('.cam-operation-properties')
+  const cutterField = ui.cam.operationField(page, 'Tool')
+  await cutterField.locator('.ui-select__trigger').click()
+  await cutterField.getByRole('option', { name: /^6 mm endmill/ }).click()
+  const picker = properties.getByRole('combobox', { name: 'Preset', exact: true })
+  const currentOperation = async () => (await getProject(page)).operations[0]
+  const defaultRpm = (await currentOperation())?.rpm
+  await picker.selectOption('Aluminium')
+  expect((await currentOperation())?.rpm).toBe(defaultRpm)
+  await properties.getByRole('button', { name: 'Apply preset' }).click()
+  expect(await currentOperation()).toMatchObject({ toolRef: tool.id, rpm: 9000 })
+  expect((await currentOperation())?.stepdown).toBeCloseTo(0.4 / 25.4, 9)
+  await page.keyboard.press('Control+z')
+  await expect.poll(async () => (await currentOperation())?.rpm).toBe(defaultRpm)
+  await properties.getByRole('button', { name: 'Apply preset' }).click()
+
+  await page.getByRole('tab', { name: 'Tools' }).click()
+  await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('Aluminium')
+  await editor.getByRole('button', { name: 'Edit preset' }).click()
+  await editor.getByLabel('RPM', { exact: true }).fill('8200')
+  await editor.getByRole('button', { name: 'Save preset' }).click()
+  expect((await currentOperation())?.rpm).toBe(9000)
+  const saved = await getProject(page)
+  await seedProject(page, JSON.stringify(saved))
+  expect((await currentOperation())?.rpm).toBe(9000)
+  expect((await getProject(page)).tools[0]?.presets).toMatchObject([{ name: 'Wood' }, { name: 'Aluminium', rpm: 8200 }])
+  await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('Wood')
+  await editor.getByRole('button', { name: 'Remove preset' }).click()
+  expect((await getProject(page)).tools[0]?.presets?.map(({ name }: { name: string }) => name)).toEqual(['Aluminium'])
+})
+
+test('applies a cutter preset to a CAM Plan draft before creating the operation', async ({ app }) => {
+  const page = app.page
+  await seedCamQuickOperationProject(page)
+  const base = await getProject(page)
+  const tool = {
+    ...defaultTool('inch'), name: 'Shop plan mill', diameter: 0.25,
+    presets: [{ name: 'Aluminium', feed: 19, plungeFeed: 8, rpm: 9300, stepdown: 0.02, stepover: 0.29 }],
+  }
+  await seedProject(page, JSON.stringify({
+    ...base,
+    features: base.features.filter((feature: { id: string }) => feature.id === 'f-machinable-add'),
+    tools: [tool],
+  }))
+  await page.getByRole('tab', { name: 'Operations' }).click()
+  await page.getByRole('button', { name: 'Plan', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'CAM Plan' })
+  const editor = dialog.locator('.cam-plan-editor')
+  const cutterField = editor.locator('.cam-plan-field').filter({ has: page.getByText('Tool', { exact: true }) })
+  await cutterField.locator('.ui-select__trigger').click()
+  await cutterField.getByRole('option', { name: /^Shop plan mill/ }).click()
+  await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('Aluminium')
+  await editor.getByRole('button', { name: 'Apply preset' }).click()
+  expect((await getProject(page)).operations).toHaveLength(0)
+  await dialog.getByRole('button', { name: /^Create \d+ operations$/ }).click()
+  await expect(dialog).not.toBeVisible()
+  expect((await getProject(page)).operations).toContainEqual(expect.objectContaining({
+    toolRef: tool.id, feed: 19, plungeFeed: 8, rpm: 9300,
+  }))
 })
 
 test('milling operation selector excludes plasma consumables (#955)', async ({ app, ui }) => {
