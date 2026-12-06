@@ -48,6 +48,9 @@ import type { VerifyModel } from '../../app/verify/useVerifyModel'
 import type { VerifyFinding } from '../../app/verify/verifyRun'
 import { createCellTintTexture, writeCellTint } from '../../engine/simulation/cellTint'
 import { VerifyPanel } from './VerifyPanel'
+import { createSceneLightRig } from '../../engine/sceneLighting'
+import { LightControl } from '../viewport3d/LightControl'
+import { useLightExposure } from '../viewport3d/lightExposure'
 import { useVerifySceneObjects, verifyFindingBox, verifyKindColours, verifyTintColours } from './verifyScene'
 
 const EMPTY_PLAYBACK_POSE: PlaybackPose = { x: 0, y: 0, z: 0, moveKind: null, feedScale: undefined }
@@ -431,6 +434,11 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   // Without this the viewport re-rendered a potentially multi-million-vertex
   // scene at 60 fps while completely idle.
   const needsRenderRef = useRef(true)
+  // A Light slider change (issue #1331) moves the shared rig; draws are on demand.
+  const [lightExposure] = useLightExposure()
+  useEffect(() => {
+    needsRenderRef.current = true
+  }, [lightExposure])
   useEffect(() => {
     isActiveRef.current = isActive
     // When becoming active again, kick a render so the scene is current
@@ -660,14 +668,10 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
      
     sceneRef.current = scene
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.7) // theme-exempt: scene lighting rig
-    scene.add(ambient)
-    const key = new THREE.DirectionalLight(0xffffff, 0.9) // theme-exempt: scene lighting rig
-    key.position.set(120, 180, 120)
-    scene.add(key)
-    const fill = new THREE.DirectionalLight(0x96b6ff, 0.35) // theme-exempt: scene lighting rig
-    fill.position.set(-120, 80, -80)
-    scene.add(fill)
+    // The camera-relative rig shared with the 3D view and the stock shaders (issue #1331).
+    const lightRig = createSceneLightRig()
+    scene.add(lightRig.group)
+    scene.onBeforeRender = (_renderer, _scene, renderCamera) => lightRig.update(renderCamera)
 
     const camera = new THREE.PerspectiveCamera(45, mount.clientWidth / mount.clientHeight, 0.1, 5000)
      
@@ -1546,6 +1550,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
             />
             <span className="simulation-detail-control__value">{detailCells}</span>
           </label>
+          <LightControl />
           <button
             className={`simulation-mode-toggle__btn simulation-playback-toggle ${playbackEnabled ? 'simulation-mode-toggle__btn--active' : ''}`}
             type="button"

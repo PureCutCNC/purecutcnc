@@ -34,6 +34,7 @@
 
 import * as THREE from 'three'
 import { DEPTH_DARKEN_GLSL, LIGHTING_GLSL } from './heightfieldShader'
+import { sceneLightUniforms } from '../sceneLighting'
 import type { FlatRoundBarDescriptor, SimulationGrid } from './types'
 
 /** Name of the mesh, so the scene can be told apart in tests and smoke checks. */
@@ -51,6 +52,7 @@ export const FLAT_ROUND_BAR_RADIAL_SEGMENTS = 1024
 function lowerHalfMaterial(stockColor: THREE.Color, grid: SimulationGrid): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
+      ...sceneLightUniforms,
       uColor: { value: stockColor },
       uStockBottomZ: { value: grid.stockBottomZ },
       uStockTopZ: { value: grid.stockTopZ },

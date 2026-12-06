@@ -44,6 +44,8 @@ export const viewportEn = {
   'viewport.sim.modeVisible': 'Visible',
   'viewport.sim.detailLabel': 'Detail',
   'viewport.sim.detailTitle': 'Simulation detail',
+  'viewport.lightLabel': 'Light',
+  'viewport.lightTitle': 'Scene brightness in the 3D and simulation views. Double-click to reset.',
   'viewport.sim.freshStockNote': '{setup} is simulated on fresh stock: material removed by other setups is not shown.',
   'viewport.sim.playTool': 'Play tool',
   'viewport.sim.playToolDisabledMode': 'Switch to selected mode to use tool playback',

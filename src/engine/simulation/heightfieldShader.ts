@@ -21,24 +21,10 @@ import type { FlatRoundBarDescriptor, SimulationGrid } from './types'
 import { SHALLOW_SLOPE_CELLS } from './stepThreshold'
 import { WINNER_CUT_GLSL, WINNER_SURFACE_GLSL } from './winnerShader'
 import type { WinnerShading } from './winnerShading'
+import { LIGHTING_GLSL, sceneLightUniforms } from '../sceneLighting'
 
-// theme-exempt: scene lighting reference — matches SimulationViewport light rig
-// Shared lighting code matching the scene lights in SimulationViewport:
-//   AmbientLight(0xffffff, 0.7) // theme-exempt: scene lighting reference
-//   DirectionalLight(0xffffff, 0.9) at (120, 180, 120) // theme-exempt: scene lighting reference
-//   DirectionalLight(0x96b6ff, 0.35) at (-120, 80, -80) // theme-exempt: scene lighting reference
-export const LIGHTING_GLSL = /* glsl */ `
-  vec3 calcLighting(vec3 normal) {
-    vec3 keyDir = normalize(vec3(120.0, 180.0, 120.0));
-    vec3 fillDir = normalize(vec3(-120.0, 80.0, -80.0));
-    vec3 fillColor = vec3(0.588, 0.714, 1.0);
-
-    float diff1 = max(dot(normal, keyDir), 0.0);
-    float diff2 = max(dot(normal, fillDir), 0.0);
-
-    return vec3(0.7) + vec3(0.9) * diff1 + fillColor * 0.35 * diff2;
-  }
-`
+// The lighting is the camera-relative rig shared with the 3D view (issue #1331).
+export { LIGHTING_GLSL }
 
 // The bound lives in its own module so the replay kernel can share it
 // without importing three.
@@ -732,7 +718,7 @@ ${flatRoundBar ? `  ${ROUND_BAR_SILHOUETTE_GLSL}
 ` : ''}${tint ? `
   // The tint is a theme colour, stored as sRGB bytes. Decoded to linear like
   // the stock colour, it is encoded back for output with it. Lit like the
-  // stock, a flat top (about 1.5x) would wash it out, so it keeps only the
+  // stock, a brightly lit flat top would wash it out, so it keeps only the
   // shading relative to a flat top: a flat top shows the theme colour exactly,
   // a wall or slope darkens it as it does the stock.
   vec3 surfaceColor(vec3 shade) {
@@ -820,6 +806,7 @@ export function createHeightfieldMaterial(
     ...(frame ? { defines: { AROUND_WRAP: 1 } } : {}),
     uniforms: {
       ...aroundUniforms(frame),
+      ...sceneLightUniforms,
       uHeightfield: { value: heightfieldTexture },
       uColor: { value: stockColor },
       uStockBottomZ: { value: grid.stockBottomZ },

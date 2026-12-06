@@ -40,6 +40,8 @@ export const viewportDe: Record<keyof typeof viewportEn, string> = {
   'viewport.sim.modeVisible': 'Sichtbar',
   'viewport.sim.detailLabel': 'Detail',
   'viewport.sim.detailTitle': 'Simulationsdetail',
+  'viewport.lightLabel': 'Licht',
+  'viewport.lightTitle': 'Szenenhelligkeit in der 3D- und Simulationsansicht. Doppelklick zum Zurücksetzen.',
   'viewport.sim.freshStockNote': '{setup} wird auf frischem Rohmaterial simuliert: Material, das andere Aufspannungen abtragen, wird nicht angezeigt.',
   'viewport.sim.playTool': 'Werkzeug abspielen',
   'viewport.sim.playToolDisabledMode': 'Zum Modus „Ausgewählt" wechseln, um die Werkzeug-Wiedergabe zu nutzen',

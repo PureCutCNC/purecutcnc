@@ -23,7 +23,8 @@
  */
 
 import type { Locator, Page } from '@playwright/test'
-import { Color } from 'three'
+import { Color, Vector3 } from 'three'
+import { sceneLighting } from '../src/engine/sceneLighting'
 import { test, expect } from './fixtures'
 import { seedGcodeExportProject } from './gcodeExport.helpers'
 import { getProject, seedProject, allowSoftwareToolpathWebgl } from './helpers'
@@ -237,14 +238,9 @@ for (const swatch of ['#bd7f16', '#35779e']) {
     await expect.poll(async () => (await simStats(page)).removed, { timeout: 30_000 }).toBeGreaterThan(0)
     await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-simulation-surface', 'heightfield')
 
-    // For an upward normal, the key and fill contributions are their Y components.
-    const ambientAndKey = 0.7 + 0.9 * 180 / Math.hypot(120, 180, 120)
-    const fill = 0.35 * 80 / Math.hypot(120, 80, 80)
-    const topLighting = new Color(0.588, 0.714, 1).multiplyScalar(fill).addScalar(ambientAndKey)
-    // The front wall and underside both face the camera in their respective
-    // presets, so their camera-space normals point along +Z.
-    const keyAlongZ = 0.7 + 0.9 * 120 / Math.hypot(120, 180, 120)
-    const faceOnLighting = new Color(keyAlongZ, keyAlongZ, keyAlongZ)
+    // The light rides with the camera (issue #1331). Each preset looks square
+    // at the face it samples, so every one of them has the view-space normal +Z.
+    const faceOnLighting = sceneLighting(new Vector3(0, 0, 1))
     const checkFace = async (face: 'Top' | 'Front' | 'Bottom', mode: string, lighting: Color) => {
       await ui.viewMenu.triggerSim(page).click()
       await ui.viewMenu.optionSim(page, `${face} view`).click()
@@ -257,7 +253,7 @@ for (const swatch of ['#bd7f16', '#35779e']) {
       }).toPass({ timeout: 5_000 })
     }
 
-    await checkFace('Top', 'Static', topLighting)
+    await checkFace('Top', 'Static', faceOnLighting)
     await checkFace('Front', 'Static', faceOnLighting)
     await checkFace('Bottom', 'Static', faceOnLighting)
 
@@ -267,11 +263,11 @@ for (const swatch of ['#bd7f16', '#35779e']) {
     const progress = ui.simSetup.progressSlider(page)
     await progress.press('Home')
     await expect(viewport).toHaveAttribute('data-simulation-playback-removed-cells', '0')
-    await checkFace('Top', 'Fresh stock', topLighting)
+    await checkFace('Top', 'Fresh stock', faceOnLighting)
     await progress.press('End')
     await expect(viewport).toHaveAttribute('data-simulation-playback-progress', '1.000000')
     await expect.poll(async () => Number(await viewport.getAttribute('data-simulation-playback-removed-cells'))).toBeGreaterThan(0)
-    await checkFace('Top', 'Play tool', topLighting)
+    await checkFace('Top', 'Play tool', faceOnLighting)
     await checkFace('Front', 'Play tool', faceOnLighting)
     await checkFace('Bottom', 'Play tool', faceOnLighting)
   })
