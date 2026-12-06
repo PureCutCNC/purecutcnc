@@ -27,7 +27,7 @@ import { BulkClampProperties } from './BulkClampProperties'
 import { ChuckProperties } from './ChuckProperties'
 import { DraftTextInput } from './DraftTextInput'
 import { DraftNumberInput } from './DraftNumberInput'
-import { defaultStock, getStockBounds, isRoundStock, profileExceedsStock, profileHasSelfIntersection, roundStockDiameter, roundStockLength, tabShape } from '../../types/project'
+import { getStockBounds, isRoundStock, profileExceedsStock, profileHasSelfIntersection, rectProfile, roundStockDiameter, roundStockLength, tabShape } from '../../types/project'
 import type { StockAxis, TabShape } from '../../types/project'
 import { barLength, isBarStock, isSquareStock } from '../../types/barStock'
 import { useProjectStore } from '../../store/projectStore'
@@ -804,11 +804,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                   units={units}
                   min={minimumPanelSpan}
                   onCommit={(next) => {
-                    const stock = defaultStock(next, height, project.stock.thickness)
-                    stock.material = project.stock.material
-                    stock.color = project.stock.color
-                    stock.visible = project.stock.visible
-                    setStock(stock)
+                    setStock({ ...project.stock, profile: rectProfile(bounds.minX, bounds.minY, next, height) })
                   }}
                 />
               </label>
@@ -820,11 +816,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                   units={units}
                   min={minimumPanelSpan}
                   onCommit={(next) => {
-                    const stock = defaultStock(width, next, project.stock.thickness)
-                    stock.material = project.stock.material
-                    stock.color = project.stock.color
-                    stock.visible = project.stock.visible
-                    setStock(stock)
+                    setStock({ ...project.stock, profile: rectProfile(bounds.minX, bounds.minY, width, next) })
                   }}
                 />
               </label>
@@ -836,11 +828,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                   units={units}
                   min={minimumLength}
                   onCommit={(next) => {
-                    const stock = defaultStock(width, height, next)
-                    stock.material = project.stock.material
-                    stock.color = project.stock.color
-                    stock.visible = project.stock.visible
-                    setStock(stock)
+                    setStock({ ...project.stock, thickness: next })
                   }}
                 />
               </label>
@@ -850,11 +838,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                   type="color"
                   value={project.stock.color}
                   onChange={(event) => {
-                    const stock = defaultStock(width, height, project.stock.thickness)
-                    stock.material = project.stock.material
-                    stock.color = event.target.value
-                    stock.visible = project.stock.visible
-                    setStock(stock)
+                    setStock({ ...project.stock, color: event.target.value })
                   }}
                 />
               </label>
@@ -863,11 +847,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                   type="checkbox"
                   checked={project.stock.visible}
                   onChange={(event) => {
-                    const stock = defaultStock(width, height, project.stock.thickness)
-                    stock.material = project.stock.material
-                    stock.color = project.stock.color
-                    stock.visible = event.target.checked
-                    setStock(stock)
+                    setStock({ ...project.stock, visible: event.target.checked })
                   }}
                 />
                 <span>{t("featureTree.properties.visible")}</span>
