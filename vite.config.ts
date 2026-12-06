@@ -16,6 +16,7 @@
 
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -44,6 +45,9 @@ const realNodeModulesRoot = (() => {
 })()
 const realSharedProjectRoot = realNodeModulesRoot ? resolve(realNodeModulesRoot, '..') : null
 const realManifoldRoot = realNodeModulesRoot ? resolve(realNodeModulesRoot, 'manifold-3d') : null
+
+const isAiStudio = Boolean(process.env.APPLET_ID)
+const aiStudioPort = Number(process.env.DEFAULT_APP_PORT) || 3000
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -87,7 +91,8 @@ export default defineConfig({
     include: ['occt-import-js'],
   },
   server: {
-    port: 1420,
+    ...(isAiStudio ? { host: '0.0.0.0', allowedHosts: true as const } : {}),
+    port: isAiStudio ? aiStudioPort : 1420,
     strictPort: true,
     fs: {
       allow: [

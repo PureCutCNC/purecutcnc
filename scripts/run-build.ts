@@ -18,9 +18,12 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { dirname, resolve } from 'node:path'
-import { selectBuildPhases } from './build-phases'
+import { SKIP_TESTS_FLAG, selectBuildPhases } from './build-phases'
 
-const phases = selectBuildPhases(process.argv.slice(2))
+const rawArgs = process.argv.slice(2)
+const phases = process.env.APPLET_ID && rawArgs.length === 0
+  ? selectBuildPhases([SKIP_TESTS_FLAG]).filter((phase) => phase.name !== 'lint')
+  : selectBuildPhases(rawArgs.filter((arg) => arg !== '--full'))
 
 const startedAt = new Date().toISOString()
 const startedNs = process.hrtime.bigint()

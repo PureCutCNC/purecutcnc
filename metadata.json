@@ -1,0 +1,5 @@
+{
+  "name": "PureCutCNC",
+  "description": "Browser-based 2.5D and 3D CAD/CAM workspace for CNC routers, rotary 4th-axis, and plasma cutting.",
+  "requestFramePermissions": []
+}
