@@ -1126,7 +1126,8 @@
   color: var(--text-dim);
 }
 
-.simulation-detail-control {
+.simulation-detail-control,
+.viewport-light-control {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -1141,17 +1142,20 @@
   color: var(--text);
 }
 
-.simulation-detail-control__label {
+.simulation-detail-control__label,
+.viewport-light-control__label {
   font-size: 11px;
   color: var(--text-dim);
 }
 
-.simulation-detail-control__slider {
+.simulation-detail-control__slider,
+.viewport-light-control__slider {
   width: clamp(80px, 16vw, 120px);
   accent-color: var(--accent);
 }
 
-.simulation-detail-control__value {
+.simulation-detail-control__value,
+.viewport-light-control__value {
   min-width: 28px;
   text-align: right;
   font-size: 11px;
@@ -2767,6 +2771,13 @@
   justify-content: flex-end;
   max-width: calc(100% - 20px);
   padding-left: 56px;
+}
+
+/* The 3D view's toolpath legend spans the top-left, so its Light slider sits
+   under the view button instead of beside it (issue #1331). */
+.viewport-presets--stacked {
+  flex-direction: column;
+  align-items: flex-end;
 }
 
 .viewport-presets__group {

@@ -40,6 +40,7 @@
 import * as THREE from 'three'
 import type { AroundFrame } from '../aroundFrame'
 import { AROUND_CELL_GLSL, AROUND_FRAME_GLSL, aroundBounds, aroundShader, aroundUniforms } from './aroundWrap'
+import { sceneLightUniforms } from '../sceneLighting'
 import {
   CELL_HEIGHT_GLSL,
   LIGHTING_GLSL,
@@ -254,17 +255,17 @@ ${flatRoundBar ? '' : `    vec3 pos = edgeStart + edgeAlong * position.y;
 
     // Light the face looking into the trough (away from the taller side).
     float direction = hNear >= hFar ? 1.0 : -1.0;
-${flatRoundBar ? `    // A flat round bar lights in world space like the lower half and the tops,
-    // so the two surfaces meet at the equator under one normal (issue #1049).
-` : ''}${outline ? `    // Lit by the outline's smoothed direction at this end of the wall, so a
+    // World space like the tops and the lower half, so every stock surface
+    // meets the next under one normal (issues #1049, #1331).
+${outline ? `    // Lit by the outline's smoothed direction at this end of the wall, so a
     // gently curved wall shades smoothly across its jogs; a real corner or a
     // junction keeps the face's own normal (issue #973). Lighting only.
     vec3 lightNormal = outlineWallNormal(
       position.y > 0.5 ? endCorner : startCorner,
       direction * edgePerp
     );
-    vNormal = normalize(${flatRoundBar ? 'mat3(modelMatrix)' : 'normalMatrix'} * lightNormal);
-` : `    vNormal = normalize(${flatRoundBar ? 'mat3(modelMatrix)' : 'normalMatrix'} * (direction * edgePerp));`}
+    vNormal = normalize(mat3(modelMatrix) * lightNormal);
+` : `    vNormal = normalize(mat3(modelMatrix) * (direction * edgePerp));`}
     vWallHeight = top - bottom;
     vHeight = pos.y;
     vSlope = collapsed || isStep ? 0.0 : 1.0;
@@ -357,7 +358,8 @@ const floorVertexShader = /* glsl */ `
 
   void main() {
     vUv = uv;
-    vNormal = normalize(normalMatrix * normal);
+    // World space, like every other stock surface: calcLighting turns it into view space.
+    vNormal = normalize(mat3(modelMatrix) * normal);
 #ifdef AROUND_WRAP
     vec3 sheet = aroundClampSheet(position);
     float across = uAroundX ? sheet.z : sheet.x;
@@ -494,6 +496,7 @@ function sharedUniforms(
   stockColor: THREE.Color,
 ): Record<string, THREE.IUniform> {
   return {
+    ...sceneLightUniforms,
     uHeightfield: { value: heightfieldTexture },
     uStockBottomZ: { value: grid.stockBottomZ },
     uStockTopZ: { value: grid.stockTopZ },

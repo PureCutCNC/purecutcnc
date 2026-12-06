@@ -59,6 +59,8 @@ import { ViewPresetMenu } from './ViewPresetMenu'
 import { attachWebglContextGuard } from './webglContextGuard'
 import { createViewportRenderer, type WebglStatus } from './webglRenderer'
 import { WebglStatusOverlay } from './WebglStatusOverlay'
+import { createSceneLightRig } from '../../engine/sceneLighting'
+import { LightControl } from './LightControl'
 import { plasmaKerfGeometry, plasmaKerfWidth } from '../plasmaKerfPreview'
 import { buildPlasmaKerfObjects, disposePlasmaKerfMaterial } from './plasmaKerfObjects'
 
@@ -621,14 +623,10 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
     const scene = new THREE.Scene()
     sceneRef.current = scene
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.6) // theme-exempt: scene lighting rig
-    scene.add(ambient)
-    const dir = new THREE.DirectionalLight(0xffffff, 0.8) // theme-exempt: scene lighting rig
-    dir.position.set(100, 200, 100)
-    scene.add(dir)
-    const dir2 = new THREE.DirectionalLight(0x8899ff, 0.3) // theme-exempt: scene lighting rig
-    dir2.position.set(-100, 50, -100)
-    scene.add(dir2)
+    // The camera-relative rig shared with the Simulation view (issue #1331).
+    const lightRig = createSceneLightRig()
+    scene.add(lightRig.group)
+    scene.onBeforeRender = (_renderer, _scene, renderCamera) => lightRig.update(renderCamera)
 
     const grid = new THREE.Group()
     grid.position.set(50, 0, 40)
@@ -1289,7 +1287,7 @@ useImperativeHandle(ref, () => ({
           units={project.meta.units}
         />
       )}
-      <div className="viewport-presets">
+      <div className="viewport-presets viewport-presets--stacked">
         <ViewPresetMenu
           activePreset={activePreset}
           onSelect={(preset) => controlsRef.current?.setPreset(preset)}
@@ -1299,6 +1297,7 @@ useImperativeHandle(ref, () => ({
             zoomToModel()
           }}
         />
+        <LightControl />
       </div>
     </div>
   )

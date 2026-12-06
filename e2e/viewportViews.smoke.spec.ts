@@ -276,10 +276,12 @@ test('simulation shades a tab rim flat without flattening real slopes', async ({
     );
 
     // A ridge is a slope across many cells, so it must still tilt the normal —
-    // otherwise the tab fix would just be "shade every top flat".
+    // otherwise the tab fix would just be "shade every top flat". The sampled
+    // flank faces +Z, down the screen and away from the camera-relative key
+    // light (issue #1331).
     const [ridgeTop, ridgeFlank] = render(
       rowsOf((row) => 20 - 3 * Math.abs(row - 3)),
-      [[3, 3], [3, 1]],
+      [[3, 3], [3, 5]],
     );
 
     renderer.dispose();
@@ -470,13 +472,15 @@ test('simulation shades a shallow ball finish smoothly at any zoom', async ({ ap
   // pixels differ by 3.2 % and the spread is 0.9 %, with it 0.8 % and 0.4 %.
   expect(far.maxJump).toBeLessThan(0.018)
   expect(far.spread).toBeLessThan(0.006)
-  // A slope is lit by the side it faces. The key light stands at +X +Z, so a
-  // face turned toward either is much brighter than one turned away; the fill
-  // light stands further toward -X than -Z, which tells the two axes apart.
+  // A slope is lit by the side it faces. The key light rides above and left of
+  // the camera (issue #1331); seen from above with -Z up the screen, that is
+  // toward -X and -Z, so a face turned toward either is much brighter than one
+  // turned away. The key stands further up the screen (-Z) than left (-X),
+  // which tells the two axes apart.
   expect(facing.level).toBeGreaterThan(300)
-  expect(facing.plusX - facing.minusX).toBeGreaterThan(0.15 * facing.level)
-  expect(facing.plusZ - facing.minusZ).toBeGreaterThan(0.15 * facing.level)
-  expect(facing.minusX - facing.minusZ).toBeGreaterThan(0.015 * facing.level)
+  expect(facing.minusX - facing.plusX).toBeGreaterThan(0.15 * facing.level)
+  expect(facing.minusZ - facing.plusZ).toBeGreaterThan(0.15 * facing.level)
+  expect(facing.minusZ - facing.minusX).toBeGreaterThan(0.015 * facing.level)
 })
 
 test('simulation keeps a wall crisp above half a cell and shades a step at or below it as a slope', async ({ app }) => {

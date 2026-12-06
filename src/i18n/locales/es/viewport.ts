@@ -40,6 +40,8 @@ export const viewportEs: Record<keyof typeof viewportEn, string> = {
   'viewport.sim.modeVisible': 'Visibles',
   'viewport.sim.detailLabel': 'Detalle',
   'viewport.sim.detailTitle': 'Detalle de simulación',
+  'viewport.lightLabel': 'Luz',
+  'viewport.lightTitle': 'Brillo de la escena en las vistas 3D y Simulación. Doble clic para restablecer.',
   'viewport.sim.freshStockNote': '{setup} se simula sobre material nuevo: no se muestra el material eliminado por otras configuraciones.',
   'viewport.sim.playTool': 'Reproducción de la herramienta',
   'viewport.sim.playToolDisabledMode': 'Cambie al modo Seleccionado para usar la reproducción de la herramienta',
