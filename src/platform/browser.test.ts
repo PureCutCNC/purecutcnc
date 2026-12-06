@@ -66,4 +66,35 @@ async function testProjectSaveExtensionFollowsInputMode(): Promise<void> {
   console.log('testProjectSaveExtensionFollowsInputMode PASS')
 }
 
+async function testBatchZipAndIframeFallback(): Promise<void> {
+  touchDevice = false
+  downloadedNames.length = 0
+  const ok = await browserPlatform.saveBatchProjectFiles('cabinet-sign.crv3d', [
+    { fileName: 'cabinet-sign - Front Plaque.camj', content: '{"version":"3.3"}' },
+    { fileName: 'cabinet-sign - Back Brace.camj', content: '{"version":"3.3"}' },
+  ])
+  assert(ok === true, 'saveBatchProjectFiles succeeds')
+  assert(downloadedNames.length === 1, 'saveBatchProjectFiles triggers one zip download')
+  assert(downloadedNames[0] === 'cabinet-sign-sheets.zip', 'batch zip filename strips .crv3d suffix')
+
+  testGlobal.window.showSaveFilePicker = async () => {
+    throw new DOMException('Blocked in cross-origin subframe', 'SecurityError')
+  }
+  downloadedNames.length = 0
+  const fallbackSaved = await browserPlatform.saveProjectFile('iframe-part', '{}')
+  assert(fallbackSaved === 'iframe-part.camj', 'SecurityError falls back to anchor download')
+  assert(downloadedNames[0] === 'iframe-part.camj', 'anchor download triggered on SecurityError')
+
+  testGlobal.window.showSaveFilePicker = async () => {
+    throw new DOMException('User cancelled', 'AbortError')
+  }
+  downloadedNames.length = 0
+  const cancelled = await browserPlatform.saveProjectFile('cancelled-part', '{}')
+  assert(cancelled === null, 'AbortError returns null without downloading')
+  assert(downloadedNames.length === 0, 'no download triggered on AbortError')
+  delete testGlobal.window.showSaveFilePicker
+  console.log('testBatchZipAndIframeFallback PASS')
+}
+
 await testProjectSaveExtensionFollowsInputMode()
+await testBatchZipAndIframeFallback()

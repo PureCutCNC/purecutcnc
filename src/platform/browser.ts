@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
-import type { PlatformApi, OpenProjectResult } from './api'
+import type { PlatformApi, OpenProjectResult, BatchProjectFileEntry } from './api'
 import { translate } from '../i18n/store'
 import { loadVersion } from '../utils/version'
 import { SUPPORTED_IMPORT_ACCEPT } from '../import/types'
+import { buildZipArchive } from '../import/vectric/zipArchive'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -94,7 +95,11 @@ async function saveFile(
       return handle.name
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return null
-      throw err
+      if (
+        !(err instanceof DOMException && (err.name === 'SecurityError' || err.name === 'NotAllowedError'))
+      ) {
+        throw err
+      }
     }
   }
   // Fallback — no way to detect cancel, assume success
@@ -116,16 +121,32 @@ export const browserPlatform: PlatformApi = {
     // Desktop browsers with the File System Access API handle .camj natively.
     const isTouchDevice = window.matchMedia('(pointer: coarse)').matches
     const accept = isTouchDevice
-      ? '.json,application/json'
-      : '.camj,.camj.json,.json,application/json'
+      ? '.json,application/json,.crv3d'
+      : '.camj,.camj.json,.json,application/json,.crv3d'
     const file = await pickFile(accept)
     if (!file) return null
+    if (file.name.toLowerCase().endsWith('.crv3d')) {
+      return { kind: 'crv3d', file, path: null }
+    }
     try {
       const content = await readFileAsText(file)
       return { content, path: null }
     } catch {
       throw new Error(translate('platform.readFileError', { name: file.name }))
     }
+  },
+
+  async saveBatchProjectFiles(
+    baseName: string,
+    files: readonly BatchProjectFileEntry[]
+  ): Promise<boolean> {
+    if (files.length === 0) return true
+    const cleanBase = baseName.replace(/\.crv3d$/i, '').replace(/\.camj(\.json)?$/i, '').trim() || 'project'
+    const zipBytes = await buildZipArchive(files)
+    const buffer = new ArrayBuffer(zipBytes.byteLength)
+    new Uint8Array(buffer).set(zipBytes)
+    triggerDownload(buffer, `${cleanBase}-sheets.zip`, 'application/zip')
+    return true
   },
 
   async saveProjectFile(suggestedName: string, content: string): Promise<string | null> {

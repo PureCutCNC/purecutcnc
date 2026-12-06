@@ -14,11 +14,25 @@
  * limitations under the License.
  */
 
-export interface OpenProjectResult {
-  /** Raw file content */
+export type OpenProjectResult =
+  | {
+      kind?: 'camj'
+      /** Raw file content */
+      content: string
+      /** Filesystem path, or null in the browser where there is no real path */
+      path: string | null
+    }
+  | {
+      kind: 'crv3d'
+      /** Binary Vectric project file for lazy sector reading */
+      file: File
+      /** Always null so Save prompts for a .camj destination */
+      path: null
+    }
+
+export interface BatchProjectFileEntry {
+  fileName: string
   content: string
-  /** Filesystem path, or null in the browser where there is no real path */
-  path: string | null
 }
 
 /**
@@ -29,10 +43,21 @@ export interface OpenProjectResult {
  */
 export interface PlatformApi {
   /**
-   * Prompt the user to choose a .camj file and return its content and path.
+   * Prompt the user to choose a .camj or .crv3d project file.
    * Returns null if the user cancels.
    */
   openProjectFile(): Promise<OpenProjectResult | null>
+
+  /**
+   * Write multiple standalone .camj project files produced by multi-sheet
+   * Vectric import: downloads a single `<baseName>-sheets.zip` archive in the
+   * browser, or writes individual `.camj` files into a chosen folder on desktop.
+   * Returns true if saved, false if the user cancelled.
+   */
+  saveBatchProjectFiles(
+    baseName: string,
+    files: readonly BatchProjectFileEntry[]
+  ): Promise<boolean>
 
   /**
    * Write a .camj file.

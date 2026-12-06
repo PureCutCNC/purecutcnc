@@ -17,6 +17,7 @@
 import { translate } from '../i18n/store'
 import { useProjectStore } from '../store/projectStore'
 import { platform } from './index'
+import { dispatchOpenVectricProject } from './vectricOpenEvent'
 
 /**
  * Shared file action logic used by both the Toolbar and the desktop menu
@@ -77,6 +78,11 @@ export function useFileActions() {
       return false
     }
     if (!result) return false
+
+    if (result.kind === 'crv3d') {
+      dispatchOpenVectricProject(result.file)
+      return true
+    }
 
     const store = useProjectStore.getState()
     useProjectStore.setState({ projectLoading: true })
