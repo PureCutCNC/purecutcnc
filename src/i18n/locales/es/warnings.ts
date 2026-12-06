@@ -252,6 +252,8 @@ export const warningsEs: Record<keyof typeof warningsEn, string> = {
   'warnings.exportMachineTemplateInvalid': 'La máquina seleccionada "{machine}" no se puede exportar: sus plantillas incumplen una regla de plantilla. Corrija la máquina antes de exportar.',
   'warnings.postWcsNullSelect': 'La definición de máquina solicita {wcsCommand} en el encabezado, pero selectCommand es nulo.',
   'warnings.postToolChangesDisabled': 'La operación "{operation}" necesita la herramienta "{tool}", pero los cambios de herramienta están deshabilitados: el programa sigue cortando con la herramienta anterior. Active los cambios de herramienta o exporte una operación a la vez.',
+  'warnings.postInvalidToolNumber': 'La herramienta «{tool}» tiene un número T no válido. Introduzca un número entero positivo.',
+  'warnings.postToolNumberCollision': 'Las herramientas «{first}» y «{second}» usan T{number}. Asigne números distintos antes de exportarlas juntas.',
   'warnings.postNoCoolantCommands': 'Se solicitó la emisión de refrigerante, pero la definición de la máquina no tiene comandos de refrigerante.',
   'warnings.postNoToolChangeCommands': 'La operación "{operation}" necesita la herramienta "{tool}", pero esta máquina no tiene comandos ejecutables de cambio de herramienta. El programa mantiene la herramienta anterior; exporte una herramienta a la vez.',
   'warnings.postPlasmaOperationSkipped': 'La operación "{operation}" no es un corte por plasma, por lo que se omite en este programa de plasma.',

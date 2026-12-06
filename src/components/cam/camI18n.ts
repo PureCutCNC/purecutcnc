@@ -30,6 +30,21 @@ import type { ToolLibraryFileError } from '../../toolLibrary'
 export const camT = (key: keyof typeof camEn, params?: MessageParams): string =>
   translate(key, params)
 
+export function toolNumberLabel(explicit: number | undefined, effective?: number): string {
+  if (explicit !== undefined) return `T${explicit}`
+  return effective === undefined
+    ? camT('cam.tool.numberAutomatic')
+    : camT('cam.tool.numberAutomaticValue', { number: effective })
+}
+
+export function toolNumberCollisionMessage(collision: { number: number; first: { name: string }; second: { name: string } }): string {
+  return camT('cam.tool.numberCollision', {
+    number: collision.number,
+    first: collision.first.name || camT('cam.tool.unnamed'),
+    second: collision.second.name || camT('cam.tool.unnamed'),
+  })
+}
+
 export function toolLibraryFileErrorMessage(error: ToolLibraryFileError): string {
   return camT(`cam.tools.fileError.${error.reason}`, { row: error.row, field: error.field })
 }

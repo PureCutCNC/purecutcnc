@@ -215,6 +215,7 @@ the G-code emitter restated. An emitter keeps only what it has written so far
   Canned drill cycles are written only on a machine that borrows no motor and
   for a toolpath with no angle anywhere (#393); otherwise the expanded moves
   are used, as on a machine with canned cycles off.
+- `programToolNumbers.ts` — rejects ambiguous or invalid T-numbers within the tools used by one program before dialect emission. `programToolNumbers.test.ts` covers filtered programs, sparse G-code and ShopBot numbers, and the project save guard.
 - `motionPipeline.ts` — the dialect-neutral half of export:
   `planProgramSequence` (tool changes, spindle start/restate/stop, coolant,
   feed and speed fallbacks, and unexecutable tool-change

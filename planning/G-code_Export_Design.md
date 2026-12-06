@@ -282,6 +282,16 @@ in the pipeline for a concrete reason: the first ShopBot emitter carried its
 own copy and dropped a spindle-speed change between two operations on one
 tool, which the G-code emitter restated.
 
+**Cutter T-numbers (#1082).** Milling and rotary cutters can carry an explicit
+tool number. Automatic numbering uses the cutter's 1-based position in the full
+project tool list. Each program validates the distinct tool IDs it actually
+uses and refuses a number shared by two cutters. G-code templates and ShopBot
+use the same resolved number, with each post retaining its tool-change and
+length-offset conventions. Plasma keeps its existing tool and material
+numbering. Saved projects with explicit numbers carry a disabled, unassigned
+view of every operation so older builds cannot post them with positional
+numbers. The current reader restores the saved operation settings.
+
 **What a ShopBot program contains.**
 
 - Header comments, the units guard, then `SA` (absolute mode).

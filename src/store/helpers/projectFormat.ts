@@ -601,9 +601,10 @@ export function decodeProjectFormat(
   const savedOperations = input.operations
   const owners = new Map(savedOperations.map((operation) => [operation.id, operation]))
   const operations = savedOperations.map((operation) => {
-    const { linkedPassToolRef, flatBottomVCarveEnabled, flatBottomVCarve, ...rest } = operation as typeof operation & {
+    const { linkedPassToolRef, numberedToolState, flatBottomVCarveEnabled, flatBottomVCarve, ...rest } = operation as typeof operation & {
       linkedPassToolRef?: unknown
       flatBottomVCarveEnabled?: unknown
+      numberedToolState?: unknown
     }
     if ('chainLink' in operation && (!isRecord(operation.chainLink)
       || typeof operation.chainLink.rootId !== 'string'
@@ -625,6 +626,13 @@ export function decodeProjectFormat(
         ...(flatBottomVCarve.excludedWallIds !== undefined ? { excludedWallIds: flatBottomVCarve.excludedWallIds } : {}),
       },
     } : rest
+    if (numberedToolState !== undefined) {
+      if (!isRecord(numberedToolState) || typeof numberedToolState.enabled !== 'boolean'
+        || (numberedToolState.toolRef !== null && typeof numberedToolState.toolRef !== 'string')) {
+        throw new Error('Invalid saved operation settings for numbered tools.')
+      }
+      return { ...restored, toolRef: numberedToolState.toolRef, enabled: numberedToolState.enabled }
+    }
     if (flatBottomVCarve && (linkedPassToolRef !== undefined || flatBottomVCarveEnabled !== undefined)) {
       if ((linkedPassToolRef !== null && typeof linkedPassToolRef !== 'string') || typeof flatBottomVCarveEnabled !== 'boolean') {
         throw new Error('Invalid saved Flat-bottom V-carve clearance pass.')

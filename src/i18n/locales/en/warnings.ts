@@ -274,6 +274,8 @@ export const warningsEn = {
   'warnings.exportMachineTemplateInvalid': 'The selected machine "{machine}" cannot be exported: its own templates break a machine-template rule. Correct the machine before exporting.',
   'warnings.postWcsNullSelect': 'Machine definition requests {wcsCommand} in header but selectCommand is null.',
   'warnings.postToolChangesDisabled': 'Operation "{operation}" needs tool "{tool}", but tool changes are disabled: the program keeps cutting with the previous tool. Turn tool changes on, or export one operation at a time.',
+  'warnings.postInvalidToolNumber': 'T-number for "{tool}" is invalid. Enter a positive whole number.',
+  'warnings.postToolNumberCollision': 'T{number} is used by both "{first}" and "{second}". Assign different numbers before exporting them together.',
   'warnings.postNoCoolantCommands': 'Coolant emission requested but machine definition has no coolant commands.',
   'warnings.postNoToolChangeCommands': 'Operation "{operation}" needs tool "{tool}", but this machine has no executable tool-change commands. The program keeps the previous tool; export one tool at a time.',
   'warnings.postPlasmaOperationSkipped': 'Operation "{operation}" is not a plasma cut, so it is left out of this plasma program.',

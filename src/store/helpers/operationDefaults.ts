@@ -79,6 +79,7 @@ export function toolMatchesTemplate(existingTool: Tool, candidate: Omit<Tool, 'i
 
 export function toolMatchesImportedDefinition(existingTool: Tool, candidate: Omit<Tool, 'id'>): boolean {
   return toolMatchesTemplate(existingTool, candidate)
+    && existingTool.number === candidate.number
     && (existingTool.type === 'plasma' || existingTool.maxCutDepth === candidate.maxCutDepth)
 }
 
