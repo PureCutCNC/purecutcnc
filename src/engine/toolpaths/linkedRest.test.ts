@@ -124,14 +124,56 @@ assert(posted.gcode.indexOf(middle.name) < posted.gcode.indexOf(fine.name))
 const incomplete = runPostProcessor({ project, definition, operations: [rows[0], rows[2]], options: { emitToolChanges: true, emitCoolant: false } })
 assert.equal(incomplete.gcode, '')
 assert(incomplete.warnings.some((warning) => warning.code === 'restChainMissingPrerequisite' && warning.params?.prerequisite === middle.name))
-const edgeProject = {
-  ...project,
-  operations: [rough, middle, fine].map((pass): Operation => ({
-    ...pass, kind: 'edge_route_inside', edgeStrategy: 'contour',
-  })),
+const separately = runPostProcessor({ project, definition, operations: [rows[2]], options: { emitToolChanges: true, emitCoolant: false } })
+assert.equal(separately.stats.operationCount, 1)
+assert(separately.gcode.includes(`1. ${rough.name} [run before this file]`))
+assert(separately.gcode.includes(`2. ${middle.name} [run before this file]`))
+assert(separately.gcode.includes(`3. ${fine.name} [in this file]`))
+const shopbot = BUNDLED_DEFINITIONS.find(({ id }) => id === 'shopbot')
+assert(shopbot)
+const sbp = runPostProcessor({ project, definition: shopbot, operations: [rows[2]], options: { emitToolChanges: false, emitCoolant: false } })
+assert.equal(sbp.stats.operationCount, 1)
+assert.match(sbp.gcode, /^' Linked machining sequence$/m)
+assert.ok(sbp.gcode.includes(`' 1. ${rough.name} [run before this file]`))
+const reordered = runPostProcessor({ project, definition, operations: [rows[2], rows[1]], options: { emitToolChanges: true, emitCoolant: false } })
+assert.equal(reordered.gcode, '')
+assert(reordered.warnings.some(({ code }) => code === 'restChainMissingPrerequisite'))
+const invalidGeometry = runPostProcessor({
+  project: missingTool, definition, operations: [{ ...rows[2], toolpath: generate(missingTool, fine) }],
+  options: { emitToolChanges: true, emitCoolant: false },
+})
+assert.equal(invalidGeometry.gcode, '')
+assert.equal(invalidGeometry.warnings[0]?.code, 'restChainInvalidPass')
+
+for (const kind of ['edge_route_inside', 'edge_route_outside'] as const) {
+  const inside = kind === 'edge_route_inside'
+  const edgeBase = inside ? project : projectWithFeatures({ ...project, featureDefinitions: {} }, [
+    shape('pocket', 'add', polygonProfile([
+      { x: 12, y: 7 }, { x: 43, y: 7 }, { x: 43, y: 19 }, { x: 24, y: 19 },
+      { x: 24, y: 22 }, { x: 43, y: 22 }, { x: 43, y: 37 }, { x: 12, y: 37 },
+    ]), 8),
+  ])
+  const passes = inside ? [rough, middle, fine] : [rough, fine]
+  const edgeProject = {
+    ...edgeBase,
+    operations: passes.map((pass): Operation => ({
+      ...pass, kind, edgeStrategy: 'contour',
+      target: inside ? pass.target : { source: 'features', featureIds: ['pocket'] },
+    })),
+  }
+  const edgePaths = edgeProject.operations.map((operation) => generate(edgeProject, operation))
+  assert(edgePaths.every((path) => path.moves.some((move) => move.kind === 'cut')), `${kind} has motion in every pass`)
+  const edgeRows = edgeProject.operations.map((operation, index) => ({
+    operation, tool: rows.find((row) => row.operation.id === operation.id)!.tool, toolpath: edgePaths[index],
+  }))
+  const entire = runPostProcessor({ project: edgeProject, definition, operations: edgeRows, options: { emitToolChanges: true, emitCoolant: false } })
+  assert.equal(entire.stats.operationCount, passes.length)
+  for (const row of edgeRows) {
+    const single = runPostProcessor({ project: edgeProject, definition, operations: [row], options: { emitToolChanges: true, emitCoolant: false } })
+    assert.equal(single.stats.operationCount, 1)
+    assert.ok(single.gcode.includes(`${row.operation.name} [in this file]`))
+  }
 }
-const edgePaths = edgeProject.operations.map((operation) => generate(edgeProject, operation))
-assert(edgePaths.every((path) => path.moves.some((move) => move.kind === 'cut')), 'contour Rest chains cut each eligible pass')
 const trochoidal = {
   ...project,
   operations: [{ ...rough, pocketPattern: 'trochoidal' as const, trochoidalCutWidth: 12 }, middle, fine],

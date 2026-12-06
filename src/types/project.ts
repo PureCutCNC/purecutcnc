@@ -830,10 +830,19 @@ export interface OperationChainLink {
   role: 'rest' | 'required'
 }
 
+export interface FlatBottomVCarveSettings {
+  /** Unchecked wall contours in the group's target preview. */
+  excludedWallIds?: string[]
+  /** Disambiguates the containing pocket for a raised selection. */
+  enclosingPocketId?: string
+}
+
 export interface Operation {
   id: string
   /** Present on a pass owned by an earlier operation in the ordered operation list. */
   chainLink?: OperationChainLink
+  /** Shared cutting intent on the Pocket clearance pass. */
+  flatBottomVCarve?: FlatBottomVCarveSettings
   name: string
   description?: string
   /**

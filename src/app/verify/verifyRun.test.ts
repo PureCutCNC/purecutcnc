@@ -30,7 +30,9 @@
 import { BUNDLED_DEFINITIONS } from '../../engine/gcode/definitions'
 import { exportOperationMotion } from '../../engine/gcode/exportedMotion'
 import { validateMachineDefinition, type MachineDefinition } from '../../engine/gcode/types'
-import { MODEL_DEVIATION_UNINTENDED_LEFTOVER, type ModelDeviationRegion } from '../../engine/simulation/modelDeviation'
+import { MODEL_DEVIATION_GOUGE, MODEL_DEVIATION_OK, MODEL_DEVIATION_UNINTENDED_LEFTOVER, type ModelDeviationRegion } from '../../engine/simulation/modelDeviation'
+import { computeOperationToolpath } from '../../engine/toolpaths/generateOperation'
+import { flatBottomVerificationProject } from '../../test/flatBottomVerificationFixture'
 import type { ToolpathMove, ToolpathResult } from '../../engine/toolpaths/types'
 import { activeSetup } from '../../store/helpers/activeFace'
 import { syncProjectSetups } from '../../store/helpers/setups'
@@ -207,9 +209,53 @@ async function testRefusals(): Promise<void> {
   assert(await run(project(), 'modelInternal', grbl(), controller.signal) === null, 'a cancelled run resolves null')
 }
 
+async function testFlatBottomModelComparisons(): Promise<void> {
+  const p = flatBottomVerificationProject()
+  const setup = activeSetup(p)
+  const [clearance, walls] = p.operations
+  const paths = new Map(p.operations.map((op) => [op.id, computeOperationToolpath(p, op)!.result]))
+  const compare = (comparison: VerifyComparison, toolpaths = paths, operations = p.operations) => {
+    const request: VerifyRequest = { project: p, setupId: setup.id, comparison, uptoOperationId: operations.at(-1)!.id, detailCells: 240 }
+    return runVerification({ request, setup, operations, toolpaths, definition: grbl() }, { yieldNow: () => Promise.resolve() })
+  }
+  const atWall = (result: VerifyRunResult | null) => {
+    assert(result?.display?.cellCodes, 'the scoped stock was compared')
+    const { grid, cellCodes } = result.display
+    const col = Math.floor((21 - grid.originX) / grid.cellSize)
+    const row = Math.floor((20 - grid.originY) / grid.cellSize)
+    return { code: cellCodes[row * grid.cols + col], z: grid.topZ[row * grid.cols + col] }
+  }
+  for (const comparison of ['modelInternal', 'modelExported'] as const) {
+    const result = await compare(comparison)
+    assert(result?.status === 'verified', `${comparison} compares the linked passes`)
+    assert(atWall(result).code === MODEL_DEVIATION_OK, `${comparison} accepts the planned finished bevel`)
+    assert(result.unattributed.length === 2, 'both uncut stock strips have their own group')
+    assert(result.unattributed.every(({ operationId, bounds }) => operationId === null
+      && (bounds.maxX <= 4.01 || bounds.minX >= 55.99)), 'untouched exterior rather than any pocket residue')
+    assert(result.operations.at(-1)?.findings.some(({ kind, bounds }) => (
+      kind === 'unintendedLeftover' && bounds.minX >= 7.99 && bounds.maxX <= 12.01
+    )), 'an untouched interior through-hole remains a genuine finding')
+  }
+  const afterClearance = await compare('modelInternal', paths, [clearance])
+  assert(atWall(afterClearance).code === MODEL_DEVIATION_OK, 'the flat pass is meant to leave the bevel stock for finishing')
+
+  const missingWalls = new Map(paths)
+  missingWalls.set(walls.id, { ...paths.get(walls.id)!, moves: [] })
+  assert(atWall(await compare('modelInternal', missingWalls)).code === MODEL_DEVIATION_UNINTENDED_LEFTOVER,
+    'a finish that missed its bevel still reports material above the target')
+
+  const tooDeep = new Map(paths)
+  tooDeep.set(walls.id, { ...paths.get(walls.id)!, moves: [
+    { kind: 'cut', from: { x: 21.125, y: 18, z: 6.4 }, to: { x: 21.125, y: 22, z: 6.4 } },
+  ] })
+  const gouge = atWall(await compare('modelInternal', tooDeep))
+  assert(gouge.code === MODEL_DEVIATION_GOUGE && gouge.z > POCKET.floor, 'a cut into the bevel is a gouge even above the CAD floor')
+}
+
 testExportedItems()
 testModelFindings()
 await testModelComparisons()
+await testFlatBottomModelComparisons()
 await testInternalExported()
 await testRefusals()
 console.log('verifyRun tests passed')

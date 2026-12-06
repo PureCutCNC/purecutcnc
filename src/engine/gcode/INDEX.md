@@ -77,7 +77,7 @@ the G-code emitter restated. An emitter keeps only what it has written so far
   single-command field is judged whole, so a newline or semicolon cannot split
   it into separately-valid commands. `templateInjectionSweep.test.ts` runs every
   field against every injection pattern.
-- `postprocessor.ts` — `runPostProcessor` (the dialect switch, plus dropping a
+- `postprocessor.ts` — `runPostProcessor` (the dialect switch, linked pass selection and run-order comments, plus dropping a
   plasma cut before a non-plasma machine's emitter with `postPlasmaCutSkipped`,
   #960) and the G-code emitter: templates, modal tracking, canned drill cycles,
   line numbers. Its

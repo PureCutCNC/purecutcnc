@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { linkedRestSettings, operationChainPrefix } from '../operations/operationChains'
+import { flatBottomVCarveChain, linkedRestSettings, operationChain, operationChainPrefix } from '../operations/operationChains'
 import { resolveVerticalOvercut, verticalOvercutCommentText, verticalOvercutWarning } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
 import type {
@@ -223,17 +223,24 @@ function templateHasMandatoryStop(content: string, outputDialect: string | undef
  * dialect and no dialect is special-cased inside another's emitter.
  */
 export function runPostProcessor(input: PostProcessorInput): PostProcessorResult {
+  const selected = new Set(input.operations.map(({ operation }) => operation.id))
   const complete = new Set<string>()
   const warnings: ToolpathWarning[] = []
   const operations = input.operations.map((row) => {
     const { operation, toolpath } = row
     if (!operation.chainLink) {
       complete.add(operation.id)
-      return row
+      if (!operation.flatBottomVCarve) return row
+      if (!flatBottomVCarveChain(input.project.operations, operation)) warnings.push({ code: 'restChainInvalidLink' })
+      warnings.push(...toolpath.warnings.filter((warning) => warningSeverity(warning.code) === 'error'))
+      return { ...row, operation: { ...operation, arcFittingEnabled: false } }
     }
     const prefix = operationChainPrefix(input.project.operations, operation)
     if (prefix === null) warnings.push({ code: 'restChainInvalidLink' })
-    const missing = prefix?.find((pass) => !complete.has(pass.id))
+    // Earlier files can satisfy a prefix omitted from this program. After
+    // the first selected pass, each intervening prerequisite must be here.
+    const firstSelected = prefix?.findIndex(({ id }) => selected.has(id)) ?? -1
+    const missing = firstSelected < 0 ? undefined : prefix?.slice(firstSelected).find(({ id }) => !complete.has(id))
     if (missing) {
       warnings.push({
         code: 'restChainMissingPrerequisite',
@@ -243,9 +250,9 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
     warnings.push(...toolpath.warnings.filter((warning) => warningSeverity(warning.code) === 'error'))
     complete.add(operation.id)
     const source = prefix?.[0]
-    return source && operation.chainLink.role === 'rest'
-      ? { ...row, operation: linkedRestSettings(source, operation) }
-      : row
+    const resolved = source && operation.chainLink.role === 'rest' ? linkedRestSettings(source, operation) : operation
+    if (source?.flatBottomVCarve) return { ...row, operation: { ...resolved, arcFittingEnabled: false } }
+    return resolved === operation ? row : { ...row, operation: resolved }
   })
   if (warnings.length > 0) {
     return { gcode: '', warnings, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
@@ -329,12 +336,32 @@ export function emitProgramWithoutPlanning(input: PostProcessorInput): PostProce
   return emitProgramForDialect(input)
 }
 
+function linkedProgramComments(input: PostProcessorInput): string[] {
+  const selected = new Set(input.operations.map(({ operation }) => operation.id))
+  const rootIds = new Set(input.operations.map(({ operation }) => operation.chainLink?.rootId ?? operation.id))
+  return [...rootIds].flatMap((rootId) => {
+    const chain = operationChain(input.project.operations, rootId)
+    if (chain.length < 2 || chain[0].id !== rootId) return []
+    const firstInFile = chain.findIndex(({ id }) => selected.has(id))
+    if (firstInFile < 0) return []
+    return [
+      'Linked machining sequence',
+      ...chain.map(({ id, name }, index) => {
+        const action = selected.has(id) ? 'in this file'
+          : index < firstInFile ? 'run before this file' : 'run after this file'
+        return `${index + 1}. ${name || id} [${action}]`
+      }),
+    ]
+  })
+}
+
 function emitProgramForDialect(input: PostProcessorInput): PostProcessorResult {
+  const linkedComments = linkedProgramComments(input)
   switch (resolveOutputDialect(input.definition)) {
     case 'opensbp':
-      return emitOpenSbpProgram(input)
+      return emitOpenSbpProgram(input, linkedComments)
     case 'gcode':
-      return emitGcodeProgram(input)
+      return emitGcodeProgram(input, linkedComments)
   }
 }
 
@@ -382,7 +409,7 @@ function lastPlannedAngle(steps: readonly FittedMoveDescriptor[]): number | null
   return null
 }
 
-function emitGcodeProgram(input: PostProcessorInput): PostProcessorResult {
+function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): PostProcessorResult {
   const { project, operations, options } = input
   // The bar axis is resolved once, against this program's stock (#1153).
   const definition = pinRotaryAxis(input.definition, project.stock)
@@ -949,7 +976,7 @@ function emitGcodeProgram(input: PostProcessorInput): PostProcessorResult {
   // Which setup the program is for, and how the part must sit (issue #946).
   // Nothing is written for a project with a single setup.
   warnings.push(...setupPlan.warnings)
-  for (const comment of setupPlan.headerComments) {
+  for (const comment of [...setupPlan.headerComments, ...linkedComments]) {
     emitLine(`${definition.program.commentPrefix} ${safeCommentText(comment, definition)}${definition.program.commentSuffix}`)
   }
 

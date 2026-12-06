@@ -14,7 +14,18 @@
  * limitations under the License.
  */
 
-import type { Operation } from '../../types/project'
+import type { Operation, OperationTarget, Project } from '../../types/project'
+import { resolveFeatureInstances } from '../../store/helpers/resolveFeatures'
+import { featureHasClosedGeometry } from '../../text'
+
+export function isFlatBottomVCarveTarget(project: Project, target: OperationTarget): boolean {
+  if (target.source !== 'features' || target.featureIds.length === 0) return false
+  const features = resolveFeatureInstances(project, target.featureIds)
+  if (features.length !== target.featureIds.length || !features.every(featureHasClosedGeometry)) return false
+  const cutTargets = features.filter((feature) => feature.operation !== 'region')
+  return cutTargets.length > 0 && (cutTargets.every((feature) => feature.operation === 'add')
+    || cutTargets.every((feature) => feature.operation === 'subtract' || feature.operation === 'line'))
+}
 
 export function isRestSource(operation: Operation): boolean {
   return operation.target.source === 'features'
@@ -23,6 +34,21 @@ export function isRestSource(operation: Operation): boolean {
 
 export function operationChain(operations: readonly Operation[], rootId: string): Operation[] {
   return operations.filter((operation) => operation.id === rootId || operation.chainLink?.rootId === rootId)
+}
+
+/** A flat-bottom chain has its Pocket first, optional Rest, and one V-bit finish. */
+export function flatBottomVCarveChain(operations: readonly Operation[], root: Operation): Operation[] | null {
+  if (!root.flatBottomVCarve || root.chainLink || root.kind !== 'pocket') return null
+  const chain = operationChain(operations, root.id)
+  const index = operations.findIndex((operation) => operation.id === root.id)
+  const finish = chain.at(-1)
+  if (index < 0 || chain.length < 2 || finish?.chainLink?.role !== 'required'
+    || finish.kind !== 'v_carve_medial') return null
+  if (chain.some((pass, offset) => operations[index + offset]?.id !== pass.id
+    || pass.setupId !== root.setupId || pass.enabled !== root.enabled
+    || (offset > 0 && pass.flatBottomVCarve))) return null
+  if (chain.slice(1, -1).some((pass) => pass.chainLink?.role !== 'rest' || pass.kind !== 'pocket')) return null
+  return chain
 }
 
 /** Reject orphaned, nested, cyclic, out-of-order, or cross-setup passes. */
@@ -37,6 +63,11 @@ export function operationChainPrefix(
   if (rootIndex < 0 || rootIndex >= index) return null
   const root = operations[rootIndex]
   if (root.chainLink) return null
+  if (root.flatBottomVCarve) {
+    if (!flatBottomVCarveChain(operations, root)) return null
+  } else if (link.role === 'required') {
+    return null
+  }
   const children = operations.slice(rootIndex + 1, index + 1)
   if (children.some((child) => child.chainLink?.rootId !== root.id
     || child.setupId !== root.setupId

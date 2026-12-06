@@ -106,6 +106,8 @@ const ALL_CODES = [
   'postRotarySquareTurnBelowEnvelope', 'postSquareAroundToolpathStale', 'postRotaryTurnWithoutClearance',
   'postArcNoCapability', 'postArcFallbackLinear',
   'replayNoTool', 'bookletNoTool', 'bookletNoToolpath',
+  'flatBottomTargetUnavailable', 'flatBottomAmbiguousPocket', 'flatBottomWallDepthInvalid', 'flatBottomWallIncomplete',
+  'flatBottomNeedsVBit', 'flatBottomNeedsFlatTool', 'flatBottomClearanceToolDepth', 'flatBottomFloorUnreachable',
   'restOperationNotFound', 'restChainInvalidLink', 'restChainInvalidPass', 'restChainSmallerTool', 'restChainMissingPrerequisite', 'restOnlyPocketEdgeTargets', 'restTrochoidalUnsupported',
   'pocketTrochoidalInvalidGuide', 'pocketTrochoidalMoveBudget', 'pocketTrochoidalEntryBudget',
   'pocketTrochoidalWidthTooSmall', 'pocketTrochoidalWidthLeavesCore', 'pocketTrochoidalAdvanceDegenerate',

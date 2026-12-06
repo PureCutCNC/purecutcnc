@@ -100,6 +100,7 @@ interface InstalledSnapshot {
   documentKey: number
   snapshotId: number
   project: Project
+  validatedFlatBottomClearance: Set<string>
 }
 
 let installed: InstalledSnapshot | null = null
@@ -190,6 +191,7 @@ function handleLoadSnapshot(message: MainToWorker & { kind: 'loadSnapshot' }): v
     documentKey: message.documentKey,
     snapshotId: message.snapshotId,
     project: message.project,
+    validatedFlatBottomClearance: new Set(),
   }
   post({ kind: 'snapshotReady', documentKey: message.documentKey, snapshotId: message.snapshotId })
 }
@@ -341,7 +343,10 @@ async function handleGenerate(identity: RequestIdentity, availableParallelism: n
 
   let envelope
   try {
-    envelope = computeOperationToolpath(installed.project, operation, { trace: identity.traceMode })
+    envelope = computeOperationToolpath(installed.project, operation, {
+      trace: identity.traceMode,
+      validatedFlatBottomClearance: installed.validatedFlatBottomClearance,
+    })
   } catch (error: unknown) {
     fail(identity, {
       category: 'computation',

@@ -32,7 +32,7 @@
  * Run with: npx tsx src/types/operationDescriptions.test.ts
  */
 
-import { OPERATION_DESCRIPTION_SEGMENT, operationDescriptions } from './operationDescriptions'
+import { OPERATION_DESCRIPTION_SEGMENT, operationDescriptions, type OperationDescriptionKind } from './operationDescriptions'
 import type { DrillType, OperationKind, PocketPattern } from './project'
 import { camEn } from '../i18n/locales/en/cam'
 import { offeredPocketPatterns } from '../engine/toolpaths/pocketPatterns'
@@ -42,7 +42,7 @@ function assert(condition: boolean, message: string): asserts condition {
 }
 
 const catalog = camEn as Record<string, string>
-const kinds = Object.keys(operationDescriptions) as OperationKind[]
+const kinds = Object.keys(operationDescriptions) as OperationDescriptionKind[]
 
 type CamKey = keyof typeof camEn
 
@@ -118,6 +118,7 @@ function testKeyPointCountsMatchTheCatalog(): void {
 
 function testDescriptionsNameEveryOfferedOption(): void {
   for (const kind of kinds) {
+    if (kind === 'flat_bottom_v_carve') continue
     const segment = OPERATION_DESCRIPTION_SEGMENT[kind]
     const description = catalog[`cam.opDesc.${segment}.fullDescription`].toLowerCase()
     const keyPoints = operationDescriptions[kind].keyPoints.map(

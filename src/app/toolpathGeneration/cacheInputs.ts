@@ -36,7 +36,7 @@
  * worker returns moves; it never returns the thing the cache remembers.
  */
 
-import { operationChainPrefix } from '../../engine/operations/operationChains'
+import { flatBottomVCarveChain, operationChainPrefix } from '../../engine/operations/operationChains'
 import {
   diffToolpathInputs,
   foldsNonTargetSubtracts,
@@ -140,6 +140,7 @@ export function operationComputationEquals(a: Operation, b: Operation): boolean 
     a.kind === b.kind
     && a.chainLink?.rootId === b.chainLink?.rootId
     && a.chainLink?.role === b.chainLink?.role
+    && projectsEqual(a.flatBottomVCarve ?? null, b.flatBottomVCarve ?? null)
     && a.plasmaSide === b.plasmaSide
     && a.plasmaReverseDirection === b.plasmaReverseDirection
     && a.plasmaLeadIn === b.plasmaLeadIn
@@ -331,9 +332,14 @@ export function cacheInputsValid(
     return false
   }
 
-  if (operation.chainLink && inputs.project !== project) {
-    const previous = operationChainPrefix(inputs.project.operations, inputs.operation)
-    const current = operationChainPrefix(project.operations, operation)
+  if ((operation.chainLink || operation.flatBottomVCarve) && inputs.project !== project) {
+    const dependencies = (source: Project, pass: Operation): readonly Operation[] | null => {
+      const prefix = operationChainPrefix(source.operations, pass)
+      const root = pass.flatBottomVCarve ? pass : prefix?.[0]
+      return root?.flatBottomVCarve ? flatBottomVCarveChain(source.operations, root) : prefix
+    }
+    const previous = dependencies(inputs.project, inputs.operation)
+    const current = dependencies(project, operation)
     if (!previous || !current || previous.length !== current.length
       || current.some((pass, index) => pass.id !== previous[index].id
         || pass.name !== previous[index].name

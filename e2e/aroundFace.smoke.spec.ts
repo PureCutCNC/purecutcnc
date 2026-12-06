@@ -303,6 +303,44 @@ test.describe('Around is authored by the project type and bar, never the machine
   }
 })
 
+test('Flat-bottom V-carve on Around is available from CAM and the feature context menu', async ({ app, ui }) => {
+  const { page } = app
+  const fixture = aroundProject()
+  fixture.tools.push({ ...defaultTool('mm', 2), id: 'cone', type: 'v_bit', diameter: 12, vBitAngle: 60, maxCutDepth: 8 })
+  await seedProject(page, JSON.stringify(fixture))
+  await ui.face.switchTo(page, 'Around')
+  await drawRect(page, ...fixtureRect('mm'))
+
+  await ui.setupCam.add(page).click()
+  const item = ui.setupCam.addMenu(page).locator('.cam-operation-item')
+    .filter({ has: page.getByRole('button', { name: 'Flat-bottom V-carve', exact: true }) })
+  await expect(item.getByRole('button', { name: 'Add', exact: true })).toBeEnabled()
+  await page.keyboard.press('Escape')
+
+  const saved = await getProject(page) as unknown as SavedProject
+  const feature = saved.features.find(({ authoringFace }) => authoringFace === 'around')!
+  await featureRow(page, feature.id).click({ button: 'right' })
+  const menu = page.locator('.feature-context-menu').first()
+  await ui.contextMenu.item(menu, 'Create operation').hover()
+  await ui.contextMenu.item(ui.contextMenu.submenu(page), 'Flat-bottom V-carve').click()
+  await expect(ui.operations.rowByName(page, 'Flat-bottom V-carve')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Walls to bevel', exact: true })).toBeVisible({ timeout: 20_000 })
+  const created = await getProject(page) as unknown as SavedProject
+  expect(created.operations).toHaveLength(2)
+  for (const operation of created.operations) {
+    const path = await generatedOperation(page, operation.id)
+    expect(path.moveCount).toBeGreaterThan(0)
+    expect(path.allHaveAngle).toBe(true)
+  }
+  await ui.operations.headerExportButton(page).click()
+  await expect(ui.exportPreview.body(page)).toContainText(/A-?\d/)
+  await ui.exportDialog.operationCheckbox(page, 'Flat-bottom V-carve').uncheck()
+  await expect(ui.exportPreview.body(page)).toContainText('1. Flat-bottom V-carve [run before this file]')
+  await expect(ui.exportPreview.body(page)).toContainText('2. V-bit wall finishing [in this file]')
+  await expect(ui.exportPreview.body(page)).toContainText(/A-?\d/)
+  await expect(ui.exportDialog.exportButton(page)).toBeEnabled()
+})
+
 test.describe('the export boundary still refuses a rotary job (#1034)', () => {
   test('a rotary project with no machine authors and previews Around but cannot post it', async ({ app, ui }) => {
     const { page } = app

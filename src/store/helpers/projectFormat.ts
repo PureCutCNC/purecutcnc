@@ -601,20 +601,45 @@ export function decodeProjectFormat(
   const savedOperations = input.operations
   const owners = new Map(savedOperations.map((operation) => [operation.id, operation]))
   const operations = savedOperations.map((operation) => {
-    const { linkedPassToolRef, ...rest } = operation as typeof operation & { linkedPassToolRef?: unknown }
+    const { linkedPassToolRef, flatBottomVCarveEnabled, flatBottomVCarve, ...rest } = operation as typeof operation & {
+      linkedPassToolRef?: unknown
+      flatBottomVCarveEnabled?: unknown
+    }
     if ('chainLink' in operation && (!isRecord(operation.chainLink)
       || typeof operation.chainLink.rootId !== 'string'
       || (operation.chainLink.role !== 'rest' && operation.chainLink.role !== 'required'))) {
       throw new Error('Invalid operation chain link.')
     }
-    if (!operation.chainLink || linkedPassToolRef === undefined) return rest
+    if ('flatBottomVCarve' in operation && (!isRecord(flatBottomVCarve)
+      || ('enclosingPocketId' in flatBottomVCarve && typeof flatBottomVCarve.enclosingPocketId !== 'string')
+      || ('excludedWallIds' in flatBottomVCarve && (!Array.isArray(flatBottomVCarve.excludedWallIds)
+        || flatBottomVCarve.excludedWallIds.some((id) => typeof id !== 'string'))))) {
+      throw new Error('Invalid Flat-bottom V-carve settings.')
+    }
+    // Earlier testing builds saved an independent depth. The modeled
+    // geometry now supplies the floor, so only wall and pocket choices survive.
+    const restored = flatBottomVCarve ? {
+      ...rest,
+      flatBottomVCarve: {
+        ...(flatBottomVCarve.enclosingPocketId !== undefined ? { enclosingPocketId: flatBottomVCarve.enclosingPocketId } : {}),
+        ...(flatBottomVCarve.excludedWallIds !== undefined ? { excludedWallIds: flatBottomVCarve.excludedWallIds } : {}),
+      },
+    } : rest
+    if (flatBottomVCarve && (linkedPassToolRef !== undefined || flatBottomVCarveEnabled !== undefined)) {
+      if ((linkedPassToolRef !== null && typeof linkedPassToolRef !== 'string') || typeof flatBottomVCarveEnabled !== 'boolean') {
+        throw new Error('Invalid saved Flat-bottom V-carve clearance pass.')
+      }
+      return { ...restored, toolRef: linkedPassToolRef, enabled: flatBottomVCarveEnabled }
+    }
+    if (!operation.chainLink || linkedPassToolRef === undefined) return restored
+    const owner = owners.get(operation.chainLink.rootId) as (typeof operation & { flatBottomVCarveEnabled?: unknown }) | undefined
     if (linkedPassToolRef !== null && typeof linkedPassToolRef !== 'string') {
       throw new Error('Invalid tool reference in an operation chain.')
     }
     return {
-      ...rest,
+      ...restored,
       toolRef: linkedPassToolRef,
-      enabled: owners.get(operation.chainLink.rootId)?.enabled === true,
+      enabled: (owner?.flatBottomVCarveEnabled ?? owner?.enabled) === true,
     }
   })
   const project = normalizeProject({ ...input, operations, nests: undefined }, migrationInfo)

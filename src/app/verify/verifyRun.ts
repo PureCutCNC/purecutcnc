@@ -391,21 +391,33 @@ async function modelComparison(input: VerifyRunInput, stage: Stage): Promise<Ver
   })
   if (model.status === 'unverified') return unverifiedRun(input, { code: model.reason }, stage.reports)
 
-  // The stock after the selected operation is what the model findings
-  // describe, so they are all reported there; each names the operation that
-  // last cut where it is (issue #1269).
+  // Report the resulting part after the last included pass. For a linked
+  // flat-bottom cut, show untouched stock outside the part on its own.
   const selected = stage.reports.get(input.operations[input.operations.length - 1].id)!
-  const findings = modelFindings(model.regions)
-  selected.findings.push(...findings)
-  if (selected.verdict !== 'unverified' && findings.some((finding) => finding.kind !== 'intendedLeftover')) {
+  const flatBottomIds = new Set(request.project.operations.filter(({ flatBottomVCarve }) => flatBottomVCarve).map(({ id }) => id))
+  const includesFlatBottom = input.operations.some(({ id, chainLink }) => flatBottomIds.has(chainLink?.rootId ?? id))
+  const { originX, originY, cols, rows, cellSize, stockBottomZ } = model.grid
+  const stockRight = originX + cols * cellSize
+  const stockTop = originY + rows * cellSize
+  const unattributed: VerifyFinding[] = []
+  for (const finding of modelFindings(model.regions)) {
+    const { minX, minY, maxX, maxY } = finding.bounds
+    const reachesOutside = minX <= originX + cellSize / 2 || maxX >= stockRight - cellSize / 2
+      || minY <= originY + cellSize / 2 || maxY >= stockTop - cellSize / 2
+    if (includesFlatBottom && reachesOutside && finding.kind === 'unintendedLeftover' && finding.operationId === null
+      && finding.zRange && finding.zRange.min <= stockBottomZ + model.tolerance.vertical) {
+      unattributed.push(finding)
+    } else {
+      selected.findings.push(finding)
+    }
+  }
+  if (selected.verdict !== 'unverified' && selected.findings.some(({ kind }) => kind !== 'intendedLeftover')) {
     selected.verdict = 'deviation'
   }
-  // An earlier operation's cuts are judged only as part of that stock: it
-  // reads `included`, unless it could not be compared at all.
+  // Earlier operations are represented in the resulting stock.
   for (const report of stage.reports.values()) {
     if (report !== selected && report.verdict === 'verified') report.verdict = 'included'
   }
-  const unattributed: VerifyFinding[] = []
 
   const cellCodes = new Uint8Array(model.cellClasses)
   if (stage.unverifiedOperations.size > 0) {

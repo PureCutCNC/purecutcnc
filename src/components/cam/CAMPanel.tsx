@@ -43,6 +43,9 @@ import { createCamPlan, type CamPlanDraft } from '../../engine/operations/camPla
 import { setupFace, setupForOperation } from '../../engine/setupOrientation'
 import { Select } from '../Select'
 import { OperationAddMenu } from './OperationAddMenu'
+import { FlatBottomWallPicker } from './FlatBottomWallPicker'
+import { isFlatBottomVCarveTarget } from '../../engine/operations/operationChains'
+import { flatBottomEnclosingPockets } from '../../engine/toolpaths/flatBottomVCarveTarget'
 import { OperationNoteField } from './OperationNoteField'
 import { OperationParameterReference } from './OperationParameterReference'
 import { allToolpathsToggle, allToolpathsToggleEnabled } from './toolpathToggle'
@@ -50,6 +53,7 @@ import { DisclosureSection } from '../common/DisclosureSection'
 import type {
   DrillType,
   EntryStrategy,
+  FlatBottomVCarveSettings,
   OperationKind,
   OperationPass,
   PocketPattern,
@@ -75,6 +79,7 @@ import { renderOperationSnapshotPng } from '../canvas/operationSnapshot'
 import { afterNextPaint, BOOKLET_STAGE_MESSAGE_KEYS, bookletFileName, runBookletExport, type BookletStage } from './bookletExport'
 import { platform } from '../../platform'
 import { rotaryOperationHint, getOperationAddHint, operationKindLabel, operationTargetFromSelection, operationTargetsRegion } from './operationValidity'
+import type { OperationDescriptionKind } from '../../types/operationDescriptions'
 import { operationAddEntries, operationAddHint } from './operationAddEntries'
 import { operationUncutWarning } from './uncutWork'
 import { UncutWorkBadge } from '../common/UncutWorkBadge'
@@ -116,6 +121,7 @@ interface CAMPanelProps {
   documentKey: number
   toolpathWarnings?: ToolpathWarning[] | null
   generatedRestRegions?: ToolpathResult['generatedRestRegions']
+  flatBottomPreview?: ToolpathResult['flatBottomPreview']
   generatingOperationIds?: Set<string>
   /** Operations whose toolpath has a warning or error; their rows take the warning colour. */
   warningOperationIds?: Set<string>
@@ -414,6 +420,7 @@ export function CAMPanel({
   documentKey,
   toolpathWarnings,
   generatedRestRegions,
+  flatBottomPreview,
   generatingOperationIds,
   warningOperationIds,
   generationPaused = false,
@@ -480,6 +487,7 @@ export function CAMPanel({
     deleteTool,
     duplicateTool,
     addOperation,
+    addFlatBottomVCarve,
     updateOperation,
     setAllOperationToolpathVisibility,
     setSetupOperationToolpathVisibility,
@@ -729,6 +737,21 @@ export function CAMPanel({
     return importedIds
   }
 
+  const flatBottomTarget = {
+    source: 'features' as const,
+    featureIds: [...selection.selectedFeatureIds],
+  }
+  const canAddFlatBottom = isFlatBottomVCarveTarget(project, flatBottomTarget)
+
+  async function handleAddFlatBottom() {
+    const library = await ensureBundledLibraryLoaded()
+    const id = addFlatBottomVCarve(flatBottomTarget, library)
+    if (!id) return
+    onSelectedOperationIdChange(id)
+    setShowAddOperationMenu(false)
+    setSelectedNewOperationKind(null)
+  }
+
   async function handleAddOperation(kind: OperationKind, mode: OperationPass | 'pair' = 'rough') {
     const target = operationTargetFromSelection(project, selection, kind)
     if (!target) {
@@ -769,7 +792,11 @@ export function CAMPanel({
     }
   }
 
-  function handleChooseOperationForAdd(kind: OperationKind) {
+  function handleChooseOperationForAdd(kind: OperationDescriptionKind) {
+    if (kind === 'flat_bottom_v_carve') {
+      void handleAddFlatBottom()
+      return
+    }
     setSelectedNewOperationKind(kind)
 
     const target = operationTargetFromSelection(project, selection, kind)
@@ -900,10 +927,12 @@ export function CAMPanel({
       return
     }
 
-    const target = operationTargetFromSelection(project, selection, selectedOperation.kind, {
-      requireSelection: true,
-      currentTarget: selectedOperation.target,
-    })
+    const target = selectedOperation.flatBottomVCarve
+      ? canAddFlatBottom ? flatBottomTarget : null
+      : operationTargetFromSelection(project, selection, selectedOperation.kind, {
+        requireSelection: true,
+        currentTarget: selectedOperation.target,
+      })
     if (!target) {
       setTargetUpdateMessage(
         {
@@ -1052,6 +1081,12 @@ export function CAMPanel({
     const countersinkExceedsTool = countersinkTool?.type === 'v_bit'
       && countersinkDiameter > countersinkTool.diameter
     const entryStrategy = resolvedEntryStrategy(operation)
+    const flatBottomSettings = operation.flatBottomVCarve
+    const flatBottomPocketChoices = flatBottomSettings ? flatBottomEnclosingPockets(project, operation.target) : []
+    const flatBottomPass = flatBottomSettings || root?.flatBottomVCarve
+    const updateFlatBottom = (patch: Partial<FlatBottomVCarveSettings>) => {
+      if (flatBottomSettings) updateOperation(operation.id, { flatBottomVCarve: { ...flatBottomSettings, ...patch } })
+    }
 
     // One renderer per registry row. The `Record<OperationFieldId, …>` makes the
     // pairing exhaustive: a field declared in `operationFields.ts` without a
@@ -1125,6 +1160,21 @@ export function CAMPanel({
               a duplicated child for every selected operation. */}
           <SetupOperationControls key={`${operation.id}:controls`} operation={operation} requestToolpath={requestToolpath} />
           <OperationCuts key={`${operation.id}:cuts`} project={project} operation={operation} />
+          {flatBottomPreview ? (
+            <div className="properties-field">
+              <span>{camT('cam.flatBottom.floorDepth')}</span>
+              <span className="properties-value">{formatLength(flatBottomPreview.floorDepth, project.meta.units)}</span>
+            </div>
+          ) : null}
+          {flatBottomSettings && flatBottomPocketChoices.length > 1 ? (
+            <label className="properties-field">
+              <span>{camT('cam.flatBottom.enclosingPocket')}</span>
+              <Select value={flatBottomSettings.enclosingPocketId ?? ''} options={[
+                { value: '', label: camT('cam.flatBottom.choosePocket') },
+                ...flatBottomPocketChoices.map(({ id, name }) => ({ value: id, label: name })),
+              ]} onChange={(id) => updateFlatBottom({ enclosingPocketId: id || undefined, excludedWallIds: undefined })} />
+            </label>
+          ) : null}
           {selectedOperationTargetsRegion ? (
             <div className="cam-region-note">
               <span className="cam-region-note__badge">{camT('cam.regionNote.badge')}</span>
@@ -1147,7 +1197,7 @@ export function CAMPanel({
             <button
               className="feat-btn"
               type="button"
-              title={getOperationTargetUpdateHint(project, selection, operation) ?? undefined}
+              title={operation.flatBottomVCarve ? camT('cam.flatBottom.selectTarget') : getOperationTargetUpdateHint(project, selection, operation) ?? undefined}
               onClick={handleApplySelectionToOperation}
             >
               {camT('cam.operation.useCurrentSelection')}
@@ -1201,6 +1251,7 @@ export function CAMPanel({
             options={[
               { value: '', label: camT('cam.operation.noTool') },
               ...project.tools.filter((tool) => isToolCompatibleWithOperation(tool, operation.kind)
+                && (!flatBottomPass || tool.type === (operation.chainLink?.role === 'required' ? 'v_bit' : 'flat_endmill'))
                 && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit')).map((tool) => ({ value: tool.id, label: tool.name })),
             ]}
             onChange={(newToolId) => {
@@ -2048,9 +2099,6 @@ export function CAMPanel({
             ) : null}
           </div>
         ) : null}
-        {operation.chainLink && generatedRestRegions ? (
-          <GeneratedRestRegions key={operation.id} regions={generatedRestRegions} units={project.meta.units} />
-        ) : null}
         {rotaryHint ? <div className="cam-field-note">{rotaryHint}</div> : null}
         {/* Kept work that can no longer be cut (issue #1112 K): the operation
             stays listed and editable, and says in the user's terms why the
@@ -2058,23 +2106,48 @@ export function CAMPanel({
         {uncutWarning ? <UncutWorkNote text={uncutWarning} /> : null}
         {operation.kind === 'plasma_profile' ? <PlasmaOperationFields operation={operation} project={project} onChange={(patch) => updateOperation(operation.id, patch)} /> : null}
         <div className="properties-group">
+          {(operation.chainLink || flatBottomSettings) && generatedRestRegions ? (
+            <GeneratedRestRegions key={operation.id} regions={generatedRestRegions} units={project.meta.units} />
+          ) : null}
           {OPERATION_FIELD_GROUPS.map((group) => {
             const fields = operationFieldsForGroup(group.id, operation, selectedOperationTool)
-              .filter((field) => !operation.chainLink || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
+              .filter((field) => !(operation.chainLink || flatBottomPass)
+                || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
+              .filter((field) => !flatBottomPass || !['stockToLeaveRadial', 'stockToLeaveAxial', 'machiningOrder', 'arcFittingEnabled'].includes(field.id))
             // A group with nothing to show for this operation kind is not an
             // empty box — it does not render at all.
             if (fields.length === 0) return null
             return (
-              <DisclosureSection
-                key={group.id}
-                title={camT(group.titleKey)}
-                storageKey={group.storageKey}
-                defaultOpen={group.defaultOpen}
-              >
-                {fields.map((field) => (
-                  <Fragment key={field.id}>{fieldRenderers[field.id]()}</Fragment>
-                ))}
-              </DisclosureSection>
+              <Fragment key={group.id}>
+                <DisclosureSection
+                  title={camT(group.titleKey)}
+                  storageKey={group.storageKey}
+                  defaultOpen={group.defaultOpen}
+                >
+                  {fields.map((field) => (
+                    <Fragment key={field.id}>{fieldRenderers[field.id]()}</Fragment>
+                  ))}
+                </DisclosureSection>
+                {group.id === 'target' && flatBottomSettings ? (
+                  <DisclosureSection title={camT('cam.flatBottom.walls')} storageKey="cam-op-flat-bottom-walls" defaultOpen>
+                    {flatBottomPreview?.walls.length ? (
+                      <FlatBottomWallPicker
+                        walls={flatBottomPreview.walls.map((wall) => ({
+                          ...wall,
+                          bevel: wall.selectable && !flatBottomSettings.excludedWallIds?.includes(wall.id),
+                        }))}
+                        floor={generatedRestRegions?.[0]?.loops ?? []}
+                        onToggle={(wall) => {
+                          const excluded = new Set(flatBottomSettings.excludedWallIds ?? [])
+                          if (wall.bevel) excluded.add(wall.id)
+                          else excluded.delete(wall.id)
+                          updateFlatBottom({ excludedWallIds: [...excluded] })
+                        }}
+                      />
+                    ) : null}
+                  </DisclosureSection>
+                ) : null}
+              </Fragment>
             )
           })}
         </div>

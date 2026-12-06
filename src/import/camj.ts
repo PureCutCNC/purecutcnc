@@ -641,8 +641,20 @@ export function mergeCamjFolders(input: MergeCamjFoldersInput): MergeCamjFolders
         return [id, point]
       }),
     )
+    const flatBottom = operation.flatBottomVCarve
+    const remapWallId = (id: string) => {
+      const parentId = [...featureIdMap.keys()].find((featureId) => id.startsWith(featureId + ':text:') || id.startsWith(featureId + ':canned:'))
+      return featureIdMap.get(id) ?? (parentId ? featureIdMap.get(parentId) + id.slice(parentId.length) : id)
+    }
     newOperations.push({
       ...operation,
+      ...(flatBottom ? {
+        flatBottomVCarve: {
+          ...flatBottom,
+          ...(flatBottom.excludedWallIds ? { excludedWallIds: flatBottom.excludedWallIds.map(remapWallId) } : {}),
+          ...(flatBottom.enclosingPocketId ? { enclosingPocketId: featureIdMap.get(flatBottom.enclosingPocketId) ?? flatBottom.enclosingPocketId } : {}),
+        },
+      } : {}),
       id: newOpId,
       ...(operation.chainLink && rootId ? { chainLink: { ...operation.chainLink, rootId } } : {}),
       name: opName,
