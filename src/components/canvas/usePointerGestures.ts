@@ -38,6 +38,7 @@ import { editableProjectFeatures } from '../../store/helpers/activeFace'
 import { projectedMoveTarget } from '../../store/helpers/rotaryMove'
 import { isCannedFeature } from '../../cannedShapes'
 import { useNoticeStore } from '../../store/noticeStore'
+import { useTextEditRequestStore } from '../../store/textEditRequestStore'
 import { aroundSheet } from './aroundSheet'
 import { referenceProjectFeatures } from '../../store/helpers/referenceFeatures'
 import type { ReferencePickIntent } from './referencePickIntent'
@@ -1279,6 +1280,12 @@ export function usePointerGestures(ctx: PointerGesturesCtx): UsePointerGesturesR
     if (hitFeature && isCannedFeature(hitFeature)) {
       selectFeatures([hitId])
       useNoticeStore.getState().showNotice('sketch.canned.actionRefused')
+      return
+    }
+    // A text run opens its own editor, never sketch editing (#1325).
+    if (hitFeature?.kind === 'text') {
+      selectFeatures([hitId])
+      useTextEditRequestStore.getState().requestTextEdit(hitId)
       return
     }
     enterSketchEdit(hitId)

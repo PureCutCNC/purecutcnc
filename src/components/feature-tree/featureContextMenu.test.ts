@@ -133,6 +133,7 @@ function callRecordingActions(calls: string[]): FeatureTreeActions {
     editCannedShape: (featureId) => calls.push(`editCannedShape:${featureId}`),
     expandCannedFeature: (featureId) => calls.push(`expandCannedFeature:${featureId}`),
     editSketch: record('editSketch'),
+    editText: (featureId) => calls.push(`editText:${featureId}`),
     constraint: record('constraint'),
     copyFeature: record('copyFeature'),
     makeUnique: record('makeUnique'),
@@ -986,6 +987,55 @@ async function testOneEditEntryPerKind(): Promise<void> {
   )
 }
 
+/** A text run: its one edit entry is Edit text, never Edit sketch (#1325). */
+function textRow(locked = false): SketchFeature {
+  return {
+    ...plainRow(),
+    id: 'text',
+    name: 'Text',
+    kind: 'text',
+    text: { text: 'HELLO', style: 'skeleton', fontId: 'simple_stroke', size: 10 },
+    locked,
+  } as SketchFeature
+}
+
+/**
+ * Issue #1325: a text run follows the canned-shape pattern. Its one edit entry
+ * is Edit text…, wired to the text editor, and nothing in the menu leads into
+ * sketch editing — Add Constraint is refused with its reason.
+ */
+async function testTextFeatureOffersEditText(): Promise<void> {
+  const calls: string[] = []
+  const project = projectWithFeatures(newProject('text menu', 'mm'), [textRow()])
+  const host = await renderMenu(project, 'text', { actions: callRecordingActions(calls) })
+  const entries = editEntries(host)
+  assert(entries.length === 1,
+    `a text run has exactly one edit entry, got ${JSON.stringify(entries.map((entry) => textOf(entry)))}`)
+  assert(itemLabel(entries[0]) === enMessages['featureTree.properties.text.edit'],
+    `its edit entry is Edit text…, got "${itemLabel(entries[0])}"`)
+  assert(!buttonByLabel(host, enMessages['featureTree.contextMenu.editSketch']),
+    'a text run shows no Edit sketch entry')
+  assert(!entries[0].hasAttribute('disabled'), 'Edit text is offered on its own face')
+  entries[0].click()
+  assert(calls.includes('editText:text'), `clicking it opens the text editor, got ${JSON.stringify(calls)}`)
+  assert(!calls.includes('editSketch'), 'and never starts a sketch edit')
+
+  const constraint = buttonByLabel(host, enMessages['featureTree.contextMenu.addConstraint'])
+  assert(constraint, 'Add Constraint stays, so its reason can be read')
+  assert(constraint.hasAttribute('disabled'), 'Add Constraint is refused for a text run')
+  assert(textOf(constraint).includes(enMessages['featureTree.contextMenu.textConstraintTooltip']),
+    `and says why, got "${textOf(constraint)}"`)
+
+  // A locked run is refused like Properties refuses it, with a reason.
+  const lockedHost = await renderMenu(
+    projectWithFeatures(newProject('locked text menu', 'mm'), [textRow(true)]), 'text')
+  const lockedEdit = buttonByLabel(lockedHost, enMessages['featureTree.properties.text.edit'])
+  assert(lockedEdit, 'a locked run still shows Edit text')
+  assert(lockedEdit.hasAttribute('disabled'), 'Edit text is refused for a locked run')
+  assert(textOf(lockedEdit).includes(enMessages['featureTree.contextMenu.textLockedTooltip']),
+    `and says why, got "${textOf(lockedEdit)}"`)
+}
+
 async function main(): Promise<void> {
   await testCannedMenuItems()
   await testCannedEntriesAct()
@@ -996,6 +1046,7 @@ async function main(): Promise<void> {
   await testCannedKindWithoutAnEditorIsRefusedForItsOwnReason()
   await testOtherFaceSketchEditingIsUnchanged()
   await testOneEditEntryPerKind()
+  await testTextFeatureOffersEditText()
   await testRotaryCannedMoveIsOfferedOnAround()
   await testRotaryCannedTransformsAreRefused()
   await testOtherCannedKindsKeepTheirTransforms()

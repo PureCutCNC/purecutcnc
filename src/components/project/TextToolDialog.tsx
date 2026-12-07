@@ -159,6 +159,10 @@ export function TextToolDialog({ onClose, onConfirm, initial, mode = 'create' }:
                 />
               </div>
             </div>
+            {/* A placed run's frame sets its size, so a height typed here would
+                not change what is drawn. Edit keeps the run's size and Resize on
+                the instance changes it (issue #1325). */}
+            {isEdit ? null : (
             <div className="dialog-section-group">
               <label className="dialog-section-title" htmlFor="text-tool-size">{td('dialogs.textTool.height')}</label>
               <div className="properties-field">
@@ -172,6 +176,7 @@ export function TextToolDialog({ onClose, onConfirm, initial, mode = 'create' }:
                 />
               </div>
             </div>
+            )}
             <div className="dialog-section-group">
               <label className="dialog-section-title">{td('dialogs.textTool.operation')}</label>
               <div className="properties-field">

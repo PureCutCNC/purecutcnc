@@ -93,6 +93,7 @@ const noop = (): void => {}
 
 const actions: FeatureTreeActions = {
   editSketch: noop,
+  editText: noop,
   editCannedShape: noop,
   expandCannedFeature: noop,
   constraint: noop,

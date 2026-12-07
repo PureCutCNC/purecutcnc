@@ -33,6 +33,7 @@ import { FindCavitiesDialog } from '../modelRecognition/FindCavitiesDialog'
 import { FaceSwitch } from './FaceSwitch'
 import { TopCommandBar } from './TopCommandBar'
 import { CommandNoticeToast } from './CommandNoticeToast'
+import { TextEditDialogHost } from '../project/TextEditDialogHost'
 import { ToolRail } from './ToolRail'
 import type { SnapMode, SnapSettings } from '../../sketch/snapping'
 import '../../styles/layout.css'
@@ -929,6 +930,7 @@ export function AppShell({
       </footer>
 
       <CommandNoticeToast />
+      <TextEditDialogHost />
 
       {/* ── Expanded panel modal ── */}
       {expandedPanel && !workspaceDialogActive && (

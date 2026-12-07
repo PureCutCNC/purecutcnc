@@ -307,6 +307,32 @@ test('after Expand to features the plain rows accept the sketch', () => {
   assertEqual(useProjectStore.getState().selection.mode, 'sketch_edit', 'edit now opens')
 })
 
+test('a text run never enters sketch editing (#1325)', () => {
+  const project = seed()
+  const textDefinition: FeatureDefinition = {
+    id: 'def-text',
+    kind: 'text',
+    profile: rectProfile(0, 0, 40, 10),
+    dimensions: [],
+    text: { text: 'HELLO', style: 'skeleton', fontId: 'simple_stroke', size: 10 },
+    stl: null,
+    operation: 'subtract',
+  }
+  useProjectStore.setState({
+    project: {
+      ...project,
+      featureDefinitions: { ...project.featureDefinitions, [textDefinition.id]: textDefinition },
+      features: [...project.features, row('text', 'Text', textDefinition, 400)],
+    },
+    sketchEditSession: null,
+  } as unknown as Partial<ProjectStore>)
+  select(['text'])
+  useProjectStore.getState().enterSketchEdit('text')
+  const state = useProjectStore.getState()
+  assertEqual(state.selection.mode, 'feature', 'mode unchanged')
+  assertEqual(state.sketchEditSession, null, 'no edit session')
+})
+
 if (failCount > 0) {
   console.error(`\n${failCount} test(s) failed, ${passCount} passed`)
   process.exit(1)

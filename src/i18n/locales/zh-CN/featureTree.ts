@@ -225,7 +225,7 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.selection': '选择',
   'featureTree.properties.editSketch': '编辑草图',
   'featureTree.properties.text': '文本',
-  'featureTree.properties.text.summary': '文本 ·“{text}”· {size}',
+  'featureTree.properties.text.summary': '文本 ·“{text}”',
   'featureTree.properties.text.edit': '编辑文本…',
   'featureTree.properties.text.path.refresh': '刷新路径',
   'featureTree.properties.text.path.refreshUnavailable': '源路径已不存在。请选择新的引导线来刷新此文本。',
@@ -534,6 +534,8 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
 
   // ── Context menu: tooltips ──
   'featureTree.contextMenu.lockedTooltip': '锁定的特征无法移动',
+  'featureTree.contextMenu.textLockedTooltip': '解锁文本后才能编辑',
+  'featureTree.contextMenu.textConstraintTooltip': '文本没有可约束的草图 — 请使用编辑文本…',
   'featureTree.contextMenu.groupDisabledTooltip': '选择两个或更多特征以分组',
   'featureTree.contextMenu.sectionsMixedTooltip': '特征、区域和构造几何只能与同类成组',
   'featureTree.contextMenu.addToFolderMixedTooltip': '特征、区域和构造几何各有独立文件夹 — 请选择一种类型',

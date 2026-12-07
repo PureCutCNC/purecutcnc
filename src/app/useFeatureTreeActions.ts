@@ -24,6 +24,7 @@ import { getDefinitionId, getInstanceIdsForDefinition } from '../store/helpers/f
 import { commonSectionOfIds } from '../store/helpers/featureRoles'
 import { resolveFeatureInstance } from '../store/helpers/resolveFeatures'
 import { getCannedShapeEditor, isCannedFeature } from '../cannedShapes'
+import { useTextEditRequestStore } from '../store/textEditRequestStore'
 import { useNoticeStore } from '../store/noticeStore'
 import { loadBundledToolLibrary } from '../toolLibrary'
 
@@ -80,6 +81,7 @@ interface CreateFeatureTreeActionsArgs extends UseFeatureTreeActionsArgs {
 
 export interface FeatureTreeActions {
   editSketch: (featureId: string) => void
+  editText: (featureId: string) => void
   /**
    * Open a generated shape's own parameter editor — the same opener Properties
    * uses, so the two entry points can never drift (issue #1112 F2).
@@ -208,12 +210,29 @@ export function createFeatureTreeActions({
         closeTreeContextMenu()
         return
       }
+      // A text run has no editable sketch; its own editor is Edit text (#1325).
+      if (resolveFeatureInstance(project, featureId)?.kind === 'text') {
+        selectFeature(featureId)
+        useTextEditRequestStore.getState().requestTextEdit(featureId)
+        closeTreeContextMenu()
+        return
+      }
       selectFeature(featureId)
       enterSketchEdit(featureId)
       setCenterTab('sketch')
       closeTreeContextMenu()
     },
+    editText: (featureId: string) => {
+      selectFeature(featureId)
+      useTextEditRequestStore.getState().requestTextEdit(featureId)
+      closeTreeContextMenu()
+    },
     constraint: (featureId: string) => {
+      // Constraints live in sketch editing, which a text run never enters (#1325).
+      if (resolveFeatureInstance(project, featureId)?.kind === 'text') {
+        closeTreeContextMenu()
+        return
+      }
       if (isCannedFeature(resolveFeatureInstance(project, featureId))) {
         useNoticeStore.getState().showNotice('sketch.canned.actionRefused')
         closeTreeContextMenu()

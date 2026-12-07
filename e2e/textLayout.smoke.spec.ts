@@ -15,7 +15,7 @@
  */
 
 import type { Page } from '@playwright/test'
-import { seedConstructionReferences, pickReference, referenceSnapshot } from './constructionReferences.helpers'
+import { seedConstructionReferences, pickReference, referenceSnapshot, referenceCanvasPoint } from './constructionReferences.helpers'
 import { expect, test } from './fixtures'
 import { getFeatureCount, getProject } from './helpers'
 import { clickCanvasWorld, seedOverlapFeatureProject } from './overlapFeatureSelection.helpers'
@@ -338,3 +338,55 @@ for (const face of ['top', 'bottom'] as const) {
     })
   }
 }
+
+// ── Edit text on a text run (issue #1325) ──────────────────────
+// The context menu offers "Edit text…" in place of Edit sketch, it opens the
+// text dialog on the run's own values, and Apply rewrites that run. A canvas
+// double-click opens the same dialog and never starts sketch editing.
+
+const editTextOptions = { face: 'top', axis: 'x', locked: false } as const
+
+function editedRunText(project: Record<string, unknown>): string | undefined {
+  const rows = project.features as Array<{ id: string; definitionId: string }>
+  const definitions = project.featureDefinitions as Record<string, { text?: { text: string } | null }>
+  const row = rows.find((feature) => feature.id === 'reference-run')
+  return row ? definitions[row.definitionId]?.text?.text : undefined
+}
+
+test('the context menu edits a text run through Edit text', async ({ app }) => {
+  const { page } = app
+  await seedConstructionReferences(page, editTextOptions)
+  const row = page.locator('.tree-row--feature', { hasText: 'reference-run' }).first()
+  await row.click({ button: 'right' })
+  const menu = page.locator('.feature-context-menu').first()
+  await expect(menu.getByRole('button', { name: 'Edit text…', exact: true })).toBeEnabled()
+  await expect(menu.getByRole('button', { name: 'Edit sketch', exact: true })).toHaveCount(0)
+  await menu.getByRole('button', { name: 'Edit text…', exact: true }).click()
+
+  const value = page.locator('#text-tool-value')
+  await expect(page.locator('.dialog-title', { hasText: 'Edit text' })).toBeVisible()
+  await expect(value).toHaveValue('ABC')
+  // A placed run's frame sets its size, so Edit offers no Height.
+  await expect(page.locator('#text-tool-size')).toHaveCount(0)
+  await value.fill('XYZ')
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(value).toHaveCount(0)
+  await expect.poll(async () => editedRunText(await getProject(page))).toBe('XYZ')
+  await expect(page.locator('.canvas-workflow-panel', { hasText: 'Edit sketch' })).toHaveCount(0)
+
+  // An ordinary sketch keeps Edit sketch.
+  await page.locator('.tree-row--feature', { hasText: 'reference-source' }).first().click({ button: 'right' })
+  await expect(menu.getByRole('button', { name: 'Edit sketch', exact: true })).toBeVisible()
+  await expect(menu.getByRole('button', { name: 'Edit text…', exact: true })).toHaveCount(0)
+})
+
+test('a double-click on a text run opens Edit text, not sketch editing', async ({ app }) => {
+  const { page } = app
+  await seedConstructionReferences(page, editTextOptions)
+  const canvas = page.locator('canvas.sketch-canvas')
+  await canvas.dblclick({ position: await referenceCanvasPoint(canvas, editTextOptions, 75, 72.5) })
+  await expect(page.locator('#text-tool-value')).toHaveValue('ABC')
+  await expect(page.locator('.canvas-workflow-panel', { hasText: 'Edit sketch' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.locator('#text-tool-value')).toHaveCount(0)
+})

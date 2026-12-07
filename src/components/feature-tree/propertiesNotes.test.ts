@@ -26,7 +26,7 @@
  *
  *  - `canned-shape-summary` — a generated shape's one-line summary;
  *  - `canned-shape-unknown` — parameters from a newer version;
- *  - `text-summary` — a text run's text and size;
+ *  - `text-summary` — a text run's text;
  *  - `text-path-source-missing` — the vanished guide a text-on-path run lost;
  *  - `linked-other-face-note` — the linked copies on another face.
  *

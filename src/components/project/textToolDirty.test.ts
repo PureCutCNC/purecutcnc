@@ -21,10 +21,9 @@
  * The dialog Properties opens for an existing run writes the same feature
  * again, so an unchanged Apply was an undo step that changed nothing. The
  * comparison normalises the way Save stores the values — the text collapses to
- * one line and the height parses from the typed string — so a line break between
- * the same words or "12.0" over a saved 12 is not an edit. An inch project
- * compares the same way: the height is the number the project holds, so a value
- * that is only equivalent across units is still an edit. Creation has no saved
+ * one line — so a line break between
+ * the same words is not an edit. Edit offers no Height, because a placed run's
+ * frame sets its size (issue #1325); the stored height is kept. Creation has no saved
  * state to compare against and keeps its own behaviour.
  *
  * Run with:
@@ -209,16 +208,9 @@ const savedInInches: TextToolConfig = { ...saved, size: 12 / 25.4 }
   await flush()
   assert(applyButton().disabled, 'the same text written differently is not an edit')
 
-  typeInto(sizeField(), '12.0')
-  await flush()
-  assert(applyButton().disabled, 'a height typed with the same value is not an edit')
-
-  typeInto(sizeField(), '13')
-  await flush()
-  assert(!applyButton().disabled, 'a changed height enables Apply')
-  typeInto(sizeField(), '12')
-  await flush()
-  assert(applyButton().disabled, 'the saved height disables Apply again')
+  // A placed run's frame sets its size, so Edit offers no Height: a typed
+  // height would not change what is drawn (issue #1325).
+  assert(!document.body.querySelector('#text-tool-size'), 'editing a run offers no Height field')
 
   await chooseOption('Subtract', 'Add')
   assert(!applyButton().disabled, 'a changed operation enables Apply')
@@ -241,15 +233,7 @@ const savedInInches: TextToolConfig = { ...saved, size: 12 / 25.4 }
   await flush()
   assert(applyButton().disabled, 'the saved text disables Apply again in an inch project')
 
-  // The stored height is the number the project holds, in its own units: the
-  // same physical size written as millimetres is a different run.
-  typeInto(sizeField(), '12')
-  await flush()
-  assert(!applyButton().disabled, 'a value that is only equivalent across units is an edit')
-
-  typeInto(sizeField(), String(savedInInches.size))
-  await flush()
-  assert(applyButton().disabled, 'the saved inch height disables Apply again')
+  assert(!document.body.querySelector('#text-tool-size'), 'editing an inch run offers no Height field')
   dialog.unmount()
 }
 
@@ -269,7 +253,7 @@ const savedInInches: TextToolConfig = { ...saved, size: 12 / 25.4 }
   const written = dialog.confirmations[0]
   assert(written, 'an enabled Apply writes once')
   assert(written.text === 'Drill 4 mm', 'the saved text is one line with no surrounding spaces')
-  assert(written.size === 12, 'the saved height is the parsed number')
+  assert(written.size === 12, 'the run keeps its stored height')
   assert(written.operation === 'subtract', 'the stored operation is kept')
   dialog.unmount()
 }
@@ -279,6 +263,7 @@ const savedInInches: TextToolConfig = { ...saved, size: 12 / 25.4 }
 {
   const dialog = await mountCreate()
   assert(!buttonByText('Place text').disabled, 'placing new text is not gated on a change')
+  assert(sizeField(), 'creation still sets the height')
 
   // Creation has no saved state, but it still refuses text it cannot place: the
   // button stays enabled and the click writes nothing.

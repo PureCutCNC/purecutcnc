@@ -219,7 +219,7 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.selection': 'Auswahl',
   'featureTree.properties.editSketch': 'Skizze bearbeiten',
   'featureTree.properties.text': 'Text',
-  'featureTree.properties.text.summary': 'Text · „{text}“ · {size}',
+  'featureTree.properties.text.summary': 'Text · „{text}“',
   'featureTree.properties.text.edit': 'Text bearbeiten…',
   'featureTree.properties.text.path.refresh': 'Pfad aktualisieren',
   'featureTree.properties.text.path.refreshUnavailable': 'Die Quellkontur existiert nicht mehr. Wähle eine neue Führung, um diesen Lauf zu aktualisieren.',
@@ -528,6 +528,8 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
 
   // ── Context menu: tooltips ──
   'featureTree.contextMenu.lockedTooltip': 'Gesperrte Features können nicht verschoben werden',
+  'featureTree.contextMenu.textLockedTooltip': 'Entsperren Sie den Text, um ihn zu bearbeiten',
+  'featureTree.contextMenu.textConstraintTooltip': 'Text hat keine Skizze für Bedingungen — verwenden Sie Text bearbeiten…',
   'featureTree.contextMenu.groupDisabledTooltip': 'Wählen Sie zwei oder mehr Features zum Gruppieren aus',
   'featureTree.contextMenu.sectionsMixedTooltip': 'Features, Bereiche und Konstruktionsgeometrie lassen sich nur mit ihrer eigenen Art gruppieren',
   'featureTree.contextMenu.addToFolderMixedTooltip': 'Features, Bereiche und Konstruktionsgeometrie behalten getrennte Ordner – wählen Sie eine Art',
