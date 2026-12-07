@@ -14,10 +14,21 @@
  * limitations under the License.
  */
 
-import type { ToolPreset } from './types/project'
+import type { Tool, ToolPreset } from './types/project'
 
 export const TOOL_PRESET_FIELDS = ['feed', 'plungeFeed', 'rpm', 'stepdown', 'stepover'] as const
 export type ToolPresetField = typeof TOOL_PRESET_FIELDS[number]
+export type ToolCuttingSettings = Pick<ToolPreset, ToolPresetField>
+
+export function toolDefaultCuttingSettings(tool: Tool): ToolCuttingSettings {
+  return {
+    feed: tool.defaultFeed,
+    plungeFeed: tool.defaultPlungeFeed,
+    rpm: tool.defaultRpm,
+    stepdown: tool.defaultStepdown,
+    stepover: tool.defaultStepover,
+  }
+}
 
 export function toolPresetNameKey(name: string): string {
   return name.trim().toLowerCase()

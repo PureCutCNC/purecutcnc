@@ -16,7 +16,7 @@
 
 import { useState, type FormEvent } from 'react'
 import { useI18n } from '../../i18n/i18nContext'
-import { isToolPresetFieldValue, TOOL_PRESET_FIELDS, toolPresetNameKey, type ToolPresetField } from '../../toolPresets'
+import { isToolPresetFieldValue, TOOL_PRESET_FIELDS, toolDefaultCuttingSettings, toolPresetNameKey, type ToolPresetField } from '../../toolPresets'
 import type { Tool, ToolPreset } from '../../types/project'
 import { parseLengthInput } from '../../utils/units'
 import { camT } from './camI18n'
@@ -69,14 +69,7 @@ export function ToolPresetEditor({ tool, onChange }: {
   }
 
   function startNew() {
-    begin(makeDraft({
-      name: '',
-      feed: tool.defaultFeed,
-      plungeFeed: tool.defaultPlungeFeed,
-      rpm: tool.defaultRpm,
-      stepdown: tool.defaultStepdown,
-      stepover: tool.defaultStepover,
-    }, null))
+    begin(makeDraft({ name: '', ...toolDefaultCuttingSettings(tool) }, null))
   }
 
   function save(event: FormEvent<HTMLFormElement>) {

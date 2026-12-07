@@ -17,6 +17,7 @@
 import { useState } from 'react'
 import { useI18n } from '../../i18n/i18nContext'
 import type { Operation, Tool } from '../../types/project'
+import { TOOL_PRESET_FIELDS, toolDefaultCuttingSettings } from '../../toolPresets'
 import { camT } from './camI18n'
 import { operationToolPresetPatch } from './operationFields'
 
@@ -27,28 +28,40 @@ export function OperationPresetPicker({ operation, tool, units, onApply }: {
   onApply: (patch: ReturnType<typeof operationToolPresetPatch>) => void
 }) {
   useI18n()
-  const [name, setName] = useState('')
+  const [lastChoice, setLastChoice] = useState('')
   const presets = tool.presets
   if (tool.type === 'plasma' || operation.kind === 'plasma_profile' || !presets?.length) return null
-  const selected = presets.find((preset) => preset.name === name)
-  const patch = selected ? operationToolPresetPatch(operation, tool, selected, units) : null
+  const defaults = operationToolPresetPatch(operation, tool, toolDefaultCuttingSettings(tool), units)
+  if (Object.keys(defaults).length === 0) return null
+  const choices = presets.map((preset) => ({
+    label: preset.name,
+    value: `preset:${preset.name}`,
+    patch: operationToolPresetPatch(operation, tool, preset, units),
+  }))
+  function matches(patch: typeof defaults): boolean {
+    return TOOL_PRESET_FIELDS.every((field) => patch[field] === undefined || operation[field] === patch[field])
+  }
+  // The values on the operation are authoritative. A preset edited after
+  // application becomes Custom settings until the operator chooses it again.
+  const matching = choices.filter(({ patch }) => matches(patch))
+  const selected = matching.find(({ value }) => value === lastChoice)?.value
+    ?? (matches(defaults) ? '' : matching.length === 1 ? matching[0]!.value : 'custom')
+
+  function choose(value: string) {
+    const patch = value === '' ? defaults : choices.find((choice) => choice.value === value)?.patch
+    if (!patch) return
+    setLastChoice(value)
+    onApply(patch)
+  }
+
   return (
-    <div className="cam-operation-preset">
-      <label className="properties-field">
-        <span>{camT('cam.preset.label')}</span>
-        <select value={selected?.name ?? ''} onChange={(event) => setName(event.currentTarget.value)}>
-          <option value="">{camT('cam.preset.select')}</option>
-          {presets.map(({ name }) => <option key={name} value={name}>{name}</option>)}
-        </select>
-      </label>
-      <div className="cam-preset-actions">
-        <button
-          type="button"
-          className="cam-header-action"
-          disabled={!patch || Object.keys(patch).length === 0}
-          onClick={() => patch && onApply(patch)}
-        >{camT('cam.preset.apply')}</button>
-      </div>
-    </div>
+    <label className="properties-field cam-operation-preset">
+      <span>{camT('cam.preset.label')}</span>
+      <select value={selected} onChange={(event) => choose(event.currentTarget.value)}>
+        <option value="">{camT('cam.preset.none')}</option>
+        {choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        {selected === 'custom' && <option value="custom" disabled>{camT('cam.preset.custom')}</option>}
+      </select>
+    </label>
   )
 }

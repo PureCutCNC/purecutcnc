@@ -677,7 +677,7 @@ test('shows explicit and automatic cutter numbers in the Tools editor and operat
   await expect(selector.getByRole('option', { name: 'Finish cutter · T2 (automatic)', exact: true })).toBeVisible()
 })
 
-test('applies named material presets explicitly and preserves the copied settings', async ({ app, ui }) => {
+test('applies presets on selection and returns to the cutter defaults', async ({ app, ui }) => {
   const page = app.page
   await seedCamQuickOperationProject(page)
   const base = await getProject(page)
@@ -711,15 +711,19 @@ test('applies named material presets explicitly and preserves the copied setting
   await cutterField.getByRole('option', { name: /^6 mm endmill/ }).click()
   const picker = properties.getByRole('combobox', { name: 'Preset', exact: true })
   const currentOperation = async () => (await getProject(page)).operations[0]
-  const defaultRpm = (await currentOperation())?.rpm
-  await picker.selectOption('Aluminium')
-  expect((await currentOperation())?.rpm).toBe(defaultRpm)
-  await properties.getByRole('button', { name: 'Apply preset' }).click()
+  const defaults = (await currentOperation())!
+  await expect(picker.locator('option').first()).toHaveText('No preset')
+  await picker.selectOption({ label: 'Aluminium' })
   expect(await currentOperation()).toMatchObject({ toolRef: tool.id, rpm: 9000 })
   expect((await currentOperation())?.stepdown).toBeCloseTo(0.4 / 25.4, 9)
   await page.keyboard.press('Control+z')
-  await expect.poll(async () => (await currentOperation())?.rpm).toBe(defaultRpm)
-  await properties.getByRole('button', { name: 'Apply preset' }).click()
+  await expect.poll(async () => (await currentOperation())?.rpm).toBe(defaults.rpm)
+  await picker.selectOption({ label: 'Aluminium' })
+  await picker.selectOption({ label: 'No preset' })
+  expect(await currentOperation()).toMatchObject({
+    toolRef: tool.id, rpm: defaults.rpm, feed: defaults.feed, stepdown: defaults.stepdown,
+  })
+  await picker.selectOption({ label: 'Aluminium' })
 
   await page.getByRole('tab', { name: 'Tools' }).click()
   await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('Aluminium')
@@ -734,6 +738,12 @@ test('applies named material presets explicitly and preserves the copied setting
   await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('Wood')
   await editor.getByRole('button', { name: 'Remove preset' }).click()
   expect((await getProject(page)).tools[0]?.presets?.map(({ name }: { name: string }) => name)).toEqual(['Aluminium'])
+  await page.getByRole('tab', { name: 'Operations' }).click()
+  await expect(picker.locator('option:checked')).toHaveText('Custom settings')
+  await picker.selectOption({ label: 'Aluminium' })
+  expect((await currentOperation())?.rpm).toBe(8200)
+  await picker.selectOption({ label: 'No preset' })
+  expect((await currentOperation())?.rpm).toBe(defaults.rpm)
 })
 
 test('applies a cutter preset to a CAM Plan draft before creating the operation', async ({ app }) => {
@@ -756,8 +766,11 @@ test('applies a cutter preset to a CAM Plan draft before creating the operation'
   const cutterField = editor.locator('.cam-plan-field').filter({ has: page.getByText('Tool', { exact: true }) })
   await cutterField.locator('.ui-select__trigger').click()
   await cutterField.getByRole('option', { name: /^Shop plan mill/ }).click()
-  await editor.getByRole('combobox', { name: 'Preset', exact: true }).selectOption('Aluminium')
-  await editor.getByRole('button', { name: 'Apply preset' }).click()
+  const picker = editor.getByRole('combobox', { name: 'Preset', exact: true })
+  await expect(picker.locator('option').first()).toHaveText('No preset')
+  await picker.selectOption({ label: 'Aluminium' })
+  await picker.selectOption({ label: 'No preset' })
+  await picker.selectOption({ label: 'Aluminium' })
   expect((await getProject(page)).operations).toHaveLength(0)
   await dialog.getByRole('button', { name: /^Create \d+ operations$/ }).click()
   await expect(dialog).not.toBeVisible()

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { ToolPreset } from '../types/project'
+import type { ToolCuttingSettings } from '../toolPresets'
 import type {
   BackdropImage,
   Clamp,
@@ -327,7 +327,7 @@ function convertGrid(grid: GridSettings, from: Units, to: Units): GridSettings {
   }
 }
 
-export function convertToolPresetUnits(preset: ToolPreset, from: Units, to: Units): ToolPreset {
+export function convertToolPresetUnits<T extends ToolCuttingSettings>(preset: T, from: Units, to: Units): T {
   if (from === to) return preset
   return {
     ...preset,

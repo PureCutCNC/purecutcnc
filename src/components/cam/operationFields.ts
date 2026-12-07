@@ -40,8 +40,7 @@
  * applicability rules are unit-testable on their own (`operationFields.test.ts`).
  */
 
-import type { ToolPreset } from '../../types/project'
-import { TOOL_PRESET_FIELDS, type ToolPresetField } from '../../toolPresets'
+import { TOOL_PRESET_FIELDS, type ToolCuttingSettings, type ToolPresetField } from '../../toolPresets'
 import { convertToolPresetUnits } from '../../utils/units'
 import type { camEn } from '../../i18n/locales/en/cam'
 import type { Operation, OperationKind, SetupFace, Tool } from '../../types/project'
@@ -685,7 +684,7 @@ export function operationFieldsForGroup(
 export function operationToolPresetPatch(
   operation: Operation,
   tool: Tool,
-  preset: ToolPreset,
+  preset: ToolCuttingSettings,
   units: Tool['units'],
 ): Partial<Pick<Operation, ToolPresetField>> {
   if (tool.type === 'plasma' || operation.kind === 'plasma_profile') return {}
