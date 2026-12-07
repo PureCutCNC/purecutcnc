@@ -66,6 +66,8 @@ export interface CamPlanOperationDraft {
   staleReason: string | null
   userOverrides: CamPlanOperationField[]
   rest?: CamPlanRestDraft
+  chain?: { rootKey: string; role: 'rest' | 'required' }
+  restExcluded?: boolean
 }
 
 export interface CamPlanSharedTabsDraft {

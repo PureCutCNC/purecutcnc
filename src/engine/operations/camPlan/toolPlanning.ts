@@ -15,11 +15,11 @@
  */
 
 import type { ToolLibraryEntry } from '../../../toolLibrary'
-import type { OperationKind, OperationTarget, Project, Tool, ToolType } from '../../../types/project'
+import type { Operation, OperationKind, OperationTarget, Project, Tool, ToolType } from '../../../types/project'
 import { convertLength } from '../../../utils/units'
 import { HELICAL_BORE_MAX_HOLE_TO_TOOL_RATIO } from '../../toolpaths/drilling'
 import { AUTO_TOOL_MAX_DIAMETER_INCH, autoToolDiameterLimit, capAutoToolDiameter, preferredToolTypes, targetFeatureSize, toolInUnits } from '../toolSelection'
-import type { CamPlanTool } from './types'
+import type { CamPlanOperationField, CamPlanTool } from './types'
 
 export const CAM_PLAN_FINISH_REST_TOOL_FRACTION = 0.5
 export const CAM_PLAN_ROUGH_STOCK_TO_LEAVE_INCH = 0.005
@@ -170,4 +170,20 @@ export function toolChoiceReason(
     : `fits the ${limitSource === 'model-footprint' ? 'transformed model footprint' : 'operation'} ${maximum.toFixed(3)} ${candidate.tool.units} cutter limit`
   const reuse = reused ? ' and is reused by another planned operation' : ''
   return `${candidate.tool.name} is ${origin}, ${scale}${reuse}; preferred for ${kind.replaceAll('_', ' ')}.`
+}
+
+export function operationWithSuggestedTool(
+  operation: Operation,
+  candidate: CamPlanTool,
+  overrides: ReadonlySet<CamPlanOperationField>,
+): Operation {
+  return {
+    ...operation,
+    toolRef: candidate.id,
+    ...(!overrides.has('feed') ? { feed: candidate.tool.defaultFeed } : {}),
+    ...(!overrides.has('plungeFeed') ? { plungeFeed: candidate.tool.defaultPlungeFeed } : {}),
+    ...(!overrides.has('stepdown') ? { stepdown: candidate.tool.defaultStepdown } : {}),
+    ...(!overrides.has('stepover') ? { stepover: candidate.tool.defaultStepover } : {}),
+    ...(!overrides.has('rpm') ? { rpm: candidate.tool.defaultRpm } : {}),
+  }
 }

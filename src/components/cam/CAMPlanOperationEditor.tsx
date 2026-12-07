@@ -115,6 +115,7 @@ export interface CAMPlanOperationEditorProps {
   units: Tool['units']
   onPatch: (patch: Partial<Operation>, invalidatesRest?: boolean) => void
   onUseRecommendedRestTool?: () => void
+  onChoosePocketFinish?: (flatBottom: boolean) => void
 }
 
 function supportsPlanTool(operation: Operation, candidate: CamPlanTool): boolean {
@@ -145,7 +146,7 @@ function surfaceToolConstraintReason(draft: CamPlanOperationDraft, candidate: Ca
   return camT('cam.plan.toolIncompatible')
 }
 
-export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseRecommendedRestTool }: CAMPlanOperationEditorProps) {
+export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseRecommendedRestTool, onChoosePocketFinish }: CAMPlanOperationEditorProps) {
   const project = useProjectStore((state) => state.project)
   const setup = activeSetup(project)
   const operation = draft.operation
@@ -154,7 +155,7 @@ export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseReco
   const isSurfacePlan = operation.kind === 'rough_surface' || operation.kind === 'finish_surface'
   const error = draft.hardError ?? draft.staleReason
   const canUseRecommendedRestTool = Boolean(
-    draft.rest
+    (draft.rest || draft.chain?.role === 'rest')
     && draft.hardError
     && draft.toolOptions.some((toolRef) => toolRef !== operation.toolRef),
   )
@@ -163,7 +164,9 @@ export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseReco
   // visible with its reason, but cannot turn a fail-closed recommendation
   // into a runnable operation.
   const toolOptions = tools.filter((candidate) =>
-    candidate.id === operation.toolRef || supportsPlanTool(operation, candidate),
+    candidate.id === operation.toolRef || (draft.chain || operation.flatBottomVCarve
+      ? supportsPlanTool(operation, candidate) && (!draft.preferredToolTypes || draft.preferredToolTypes.includes(candidate.tool.type))
+      : supportsPlanTool(operation, candidate)),
   )
 
   return (
@@ -182,6 +185,19 @@ export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseReco
         <p>{draft.rationale}</p>
       </div>
 
+      {onChoosePocketFinish ? (
+        <label className="cam-plan-field">
+          <span>{camT('cam.plan.pocketFinishChoice')}</span>
+          <Select
+            value={operation.flatBottomVCarve ? 'flat-bottom' : 'pocket'}
+            options={[
+              { value: 'pocket', label: camT('cam.plan.pocketFinish') },
+              { value: 'flat-bottom', label: camT('cam.opDesc.flatBottomVCarve.title') },
+            ]}
+            onChange={(value) => onChoosePocketFinish(value === 'flat-bottom')}
+          />
+        </label>
+      ) : null}
       <section className="cam-plan-editor__section">
         <h4>{camT('cam.operation.group.tool')}</h4>
         <label className="cam-plan-field">
@@ -191,7 +207,7 @@ export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseReco
             options={[
               { value: '', label: camT('cam.operation.noTool') },
               ...toolOptions.map((candidate) => {
-                const unavailableReason = isSurfacePlan ? surfaceToolConstraintReason(draft, candidate, units) : null
+                const unavailableReason = isSurfacePlan || !!operation.flatBottomVCarve || draft.chain?.role === 'required' ? surfaceToolConstraintReason(draft, candidate, units) : null
                 const label = `${candidate.tool.name} · ${formatLength(candidate.tool.diameter, units)} ${units === 'inch' ? 'in' : 'mm'}`
                 return {
                   value: candidate.id,

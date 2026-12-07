@@ -168,7 +168,7 @@ test.describe('CAM operation browser smoke', () => {
     await app.page.getByRole('option', { name: /Plan eighth inch/ }).click()
     await expect(dialog.locator('.cam-plan-errors')).toContainText('Fix these before creating operations')
     const restError = dialog.locator('.cam-plan-errors__item')
-    await expect(restError).toContainText('Your selected rest tool is no longer compatible with the corrected source operation.')
+    await expect(restError).toContainText('The selected rest tool cannot clear more material after the earlier passes.')
     await pocketRough.click()
     await restError.focus()
     await expect(restError).toBeFocused()
@@ -335,6 +335,75 @@ test.describe('CAM operation browser smoke', () => {
     await expect(dialog.getByRole('button', { name: /Create \d+ operations/ })).toBeEnabled()
   })
 
+  test('CAM Plan previews and applies linked Pocket Rest and an opt-in Flat-bottom V-carve', async ({ app, ui }) => {
+    await seedProject(app.page, readFileSync(new URL('../src/test/camPlanChains.camj', import.meta.url), 'utf8'))
+    const launch = app.page.getByRole('button', { name: 'Plan', exact: true })
+    const dialog = app.page.getByRole('dialog', { name: 'CAM Plan' })
+    const rows = dialog.locator('.cam-plan-row')
+    const create = dialog.getByRole('button', { name: 'Create 4 operations' })
+    const savedOperations = async () => (await getProject(app.page)).operations as Array<Project['operations'][number] & {
+      linkedPassToolRef?: string
+    }>
+    // The file keeps linked tools in a compatibility field for older readers.
+    const toolIds = (operations: Awaited<ReturnType<typeof savedOperations>>) =>
+      operations.map(({ toolRef, linkedPassToolRef }) => linkedPassToolRef ?? toolRef)
+
+    await launch.click()
+    await expect(rows).toHaveCount(4)
+    await expect(rows.nth(0)).toContainText('Flat 6 mm')
+    await expect(rows.nth(1)).toContainText('Flat 3 mm')
+    await expect(rows.nth(2)).toContainText('Flat 1.5 mm')
+    await expect(rows.nth(3)).toContainText('Pocket · Finish')
+    await create.click()
+    await expect(dialog).toHaveCount(0)
+    const pocket = await savedOperations()
+    expect(pocket.map(({ chainLink }) => chainLink)).toEqual([
+      undefined, { role: 'rest', rootId: pocket[0].id }, { role: 'rest', rootId: pocket[0].id }, undefined,
+    ])
+    await app.page.keyboard.press(`${modKey}+z`)
+    await expect.poll(savedOperations).toEqual([])
+
+    await launch.click()
+    await rows.first().click()
+    const finishChoice = dialog.locator('.cam-plan-field').filter({ hasText: 'Pocket finish' }).first()
+    await finishChoice.locator('.ui-select__trigger').click()
+    await app.page.getByRole('option', { name: 'Flat-bottom V-carve', exact: true }).click()
+    await expect(rows).toHaveCount(4)
+    await expect(rows.first()).toContainText('Flat-bottom V-carve')
+    await expect(rows.nth(1)).toContainText('Flat 3 mm')
+    await expect(rows.nth(2)).toContainText('Flat 1.5 mm')
+    await expect(rows.last()).toContainText('V-bit wall finishing')
+    await expect(rows.last()).toContainText('Wall V-bit')
+    await expect(rows.last().getByRole('checkbox')).toBeDisabled()
+    await create.click()
+    await expect(dialog).toHaveCount(0)
+    const flat = await savedOperations()
+    expect(toolIds(flat)).toEqual(['cutter-6', 'cutter-3', 'cutter-1.5', 'vbit'])
+    expect(flat.map(({ chainLink }) => chainLink?.role)).toEqual([undefined, 'rest', 'rest', 'required'])
+
+    const operationRows = ui.operations.rows(app.page)
+    await operationRows.nth(2).click()
+    const generated = app.page.getByRole('button', { name: 'Generated Regions', exact: true })
+    await expect(generated).toBeVisible({ timeout: 20_000 })
+    if (await generated.getAttribute('aria-expanded') === 'false') await generated.click()
+    const paths = app.page.locator('.properties-group > .disclosure-section').filter({ has: generated }).locator('svg path[d]')
+    await expect(paths.first()).toBeVisible()
+    const before = await paths.evaluateAll((elements) => elements.map((path) => path.getAttribute('d')))
+
+    await operationRows.nth(1).click()
+    await ui.cam.operationField(app.page, 'Tool').locator('.ui-select__trigger').click()
+    await app.page.getByRole('option', { name: /Flat 2.5 mm/ }).click()
+    await expect.poll(async () => toolIds(await savedOperations())).toEqual(
+      ['cutter-6', 'cutter-2.5', 'cutter-1.5', 'vbit'],
+    )
+    await operationRows.nth(2).click()
+    if (await generated.getAttribute('aria-expanded') === 'false') await generated.click()
+    await expect(paths.first()).toBeVisible()
+    await expect.poll(() => paths.evaluateAll((elements) => elements.map((path) => path.getAttribute('d'))))
+      .not.toEqual(before)
+    await expect(operationRows.last()).toContainText('V-bit wall finishing')
+  })
+
   test('linked Rest passes can be added, collapsed, and removed', async ({ app, ui }) => {
     await seedCamQuickOperationProject(app.page)
     const fixture = await getProject(app.page)
@@ -414,7 +483,7 @@ test.describe('CAM operation browser smoke', () => {
   })
 
   test('Flat-bottom V-carve follows the modeled floor and keeps the V-bit finish after Rest', async ({ app, ui }) => {
-    await seedCamQuickOperationProject(app.page)
+    await seedCamQuickOperationProjectWithSmallCarveTarget(app.page)
     const fixture = await getProject(app.page)
     const flat: Project['tools'][number] = {
       id: 'flat-vcarve-clearance', name: 'Flat V-carve clearance', units: 'inch', type: 'flat_endmill',
@@ -445,11 +514,12 @@ test.describe('CAM operation browser smoke', () => {
     await expect(rows).toHaveCount(2)
     await expect(rows.first().getByText('Clearance', { exact: true })).toHaveCount(0)
     await expect(rows.nth(1)).toContainText('V-bit wall finishing')
+    // Both the wall preview and the read-only floor depth arrive with the worker result.
+    const preview = app.page.getByRole('img', { name: 'Flat clearance and walls to bevel' })
+    await expect(preview).toBeVisible({ timeout: 20_000 })
     const floor = ui.cam.operationField(app.page, 'Floor depth')
     await expect(floor.locator('.properties-value')).toHaveText('0.5')
     await expect(floor.locator('input')).toHaveCount(0)
-    const preview = app.page.getByRole('img', { name: 'Flat clearance and walls to bevel' })
-    await expect(preview).toBeVisible({ timeout: 20_000 })
     const section = app.page.getByRole('button', { name: 'Walls to bevel', exact: true })
     await section.click()
     await expect(preview).toHaveCount(0)

@@ -30,6 +30,7 @@ import type { Operation } from '../../types/project'
 import { formatLength, parseLengthInput } from '../../utils/units'
 import { Icon } from '../Icon'
 import { camT } from './camI18n'
+import { canChoosePocketFinish, choosePocketFinish, toggleLinkedPocket } from '../../engine/operations/camPlan/linkedPocket'
 import { CAMPlanOperationEditor } from './CAMPlanOperationEditor'
 import { OPERATION_FIELDS } from './operationFields'
 
@@ -78,13 +79,18 @@ function dependenciesAreOrdered(operations: CamPlanOperationDraft[]): boolean {
 }
 
 function moveOperation(operations: CamPlanOperationDraft[], key: string, delta: -1 | 1): CamPlanOperationDraft[] | null {
-  const from = operations.findIndex((draft) => draft.key === key)
+  const groups: CamPlanOperationDraft[][] = []
+  for (const draft of operations) {
+    const last = groups.at(-1)
+    if (last && draft.chain?.rootKey === last[0].key) last.push(draft)
+    else groups.push([draft])
+  }
+  const from = groups.findIndex((group) => group.some((draft) => draft.key === key))
   const to = from + delta
-  if (from < 0 || to < 0 || to >= operations.length) return null
-  const next = [...operations]
-  const [moved] = next.splice(from, 1)
-  if (!moved) return null
-  next.splice(to, 0, moved)
+  if (from < 0 || to < 0 || to >= groups.length) return null
+  const [moved] = groups.splice(from, 1)
+  groups.splice(to, 0, moved)
+  const next = groups.flat()
   return dependenciesAreOrdered(next) ? next : null
 }
 
@@ -258,24 +264,30 @@ export function CAMPlanDialog({ initialPlan, onRecalculate, onClose, onCreated, 
           return draft
         }),
       }
-      if (!invalidatesRest) return revised
       const revisedDraft = revised.operations.find((draft) => draft.key === key)
-      const sourceKey = revisedDraft?.rest?.sourceOperationKey ?? key
-      return patch.toolRef && revisedDraft?.operation.pass === 'rough' && !revisedDraft.rest
+      if (!invalidatesRest && !revisedDraft?.chain && !revisedDraft?.operation.flatBottomVCarve) return revised
+      const sourceKey = revisedDraft?.chain?.rootKey ?? revisedDraft?.rest?.sourceOperationKey ?? key
+      return patch.toolRef && revisedDraft?.operation.pass === 'rough' && !revisedDraft.rest && !revisedDraft.chain
         ? reconcileCamPlanDownstream(project, revised, sourceKey)
         : reconcileCamPlanRest(project, revised, sourceKey)
     })
   }
 
   function toggleOperation(key: string, enabled: boolean) {
-    setPlan((current) => ({
-      ...current,
-      operations: current.operations.map((draft) =>
-        draft.key === key || (!enabled && draft.rest?.sourceOperationKey === key)
-          ? { ...draft, enabled }
-          : draft,
-      ),
-    }))
+    setPlan((current) => {
+      const draft = current.operations.find((entry) => entry.key === key)
+      if (draft?.chain || (draft?.operation.kind === 'pocket' && draft.operation.pass === 'rough')) {
+        return toggleLinkedPocket(project, current, key, enabled)
+      }
+      return {
+        ...current,
+        operations: current.operations.map((entry) =>
+          entry.key === key || (!enabled && entry.rest?.sourceOperationKey === key)
+            ? { ...entry, enabled }
+            : entry,
+        ),
+      }
+    })
     setAcknowledgeCoverage(false)
   }
 
@@ -283,7 +295,8 @@ export function CAMPlanDialog({ initialPlan, onRecalculate, onClose, onCreated, 
     setMessage(null)
     setPlan((current) => {
       const rest = current.operations.find((draft) => draft.key === key)
-      if (!rest?.rest) return current
+      const rootKey = rest?.chain?.rootKey ?? rest?.rest?.sourceOperationKey
+      if (!rootKey) return current
       const revised = {
         ...current,
         operations: current.operations.map((draft) => draft.key === key
@@ -291,7 +304,7 @@ export function CAMPlanDialog({ initialPlan, onRecalculate, onClose, onCreated, 
           : draft,
         ),
       }
-      return reconcileCamPlanRest(project, revised, rest.rest.sourceOperationKey)
+      return reconcileCamPlanRest(project, revised, rootKey)
     })
   }
 
@@ -397,6 +410,10 @@ export function CAMPlanDialog({ initialPlan, onRecalculate, onClose, onCreated, 
               {plan.operations.map((draft, index) => {
                 const item = operationSelection(draft.key)
                 const tool = plan.tools.find((candidate) => candidate.id === draft.operation.toolRef)?.tool ?? null
+                const label = draft.operation.flatBottomVCarve ? camT('cam.opDesc.flatBottomVCarve.title')
+                  : draft.chain?.role === 'required' ? camT('cam.plan.vBitWallFinish')
+                    : operationKindLabel(draft.operation) + ' · ' + camT(`cam.pass.${draft.operation.pass}`)
+                const rootEnabled = !draft.chain || plan.operations.some((entry) => entry.key === draft.chain?.rootKey && entry.enabled)
                 return (
                   <div
                     key={draft.key}
@@ -406,18 +423,18 @@ export function CAMPlanDialog({ initialPlan, onRecalculate, onClose, onCreated, 
                     onClick={() => setSelected(item)}
                     onKeyDown={(event) => handlePlanItemKeyDown(event, item)}
                   >
-                    <input type="checkbox" checked={draft.enabled} aria-label={camT('cam.plan.includeOperation', { name: draft.operation.name })} onClick={(event) => event.stopPropagation()} onChange={(event) => toggleOperation(draft.key, event.currentTarget.checked)} />
+                    <input type="checkbox" checked={draft.enabled} disabled={!rootEnabled || draft.chain?.role === 'required'} aria-label={camT('cam.plan.includeOperation', { name: draft.operation.name })} onClick={(event) => event.stopPropagation()} onChange={(event) => toggleOperation(draft.key, event.currentTarget.checked)} />
                     <span className="cam-plan-row__index">{index + 1}</span>
                     <span className="cam-plan-row__content">
-                      <strong>{operationKindLabel(draft.operation)} · {camT(`cam.pass.${draft.operation.pass}`)}</strong>
+                      <strong>{label}</strong>
                       <span>{draft.targetLabel}</span>
                       <small>{tool?.name ?? camT('cam.operation.noTool')} · {operationSettingSummary(draft.operation, tool)}</small>
                     </span>
                     <span className="cam-plan-row__actions">
-                      {draft.rest ? <span className="cam-plan-tag">REST</span> : null}
+                      {draft.rest || draft.chain?.role === 'rest' ? <span className="cam-plan-tag">REST</span> : null}
                       {draft.hardError || draft.staleReason ? <span className="cam-plan-row__warning">!</span> : null}
-                      <button type="button" aria-label={camT('cam.plan.moveUp')} disabled={index === 0} onClick={(event) => { event.stopPropagation(); handleMove(draft.key, -1) }}>↑</button>
-                      <button type="button" aria-label={camT('cam.plan.moveDown')} disabled={index === plan.operations.length - 1} onClick={(event) => { event.stopPropagation(); handleMove(draft.key, 1) }}>↓</button>
+                      <button type="button" aria-label={camT('cam.plan.moveUp')} disabled={index === 0 || !!draft.chain} onClick={(event) => { event.stopPropagation(); handleMove(draft.key, -1) }}>↑</button>
+                      <button type="button" aria-label={camT('cam.plan.moveDown')} disabled={!!draft.chain || plan.operations.slice(index + 1).every((entry) => entry.chain?.rootKey === draft.key)} onClick={(event) => { event.stopPropagation(); handleMove(draft.key, 1) }}>↓</button>
                     </span>
                   </div>
                 )
@@ -459,7 +476,12 @@ export function CAMPlanDialog({ initialPlan, onRecalculate, onClose, onCreated, 
                 tools={plan.tools}
                 units={project.meta.units}
                 onPatch={(patch, invalidatesRest) => patchOperation(selectedOperation.key, patch, invalidatesRest)}
-                onUseRecommendedRestTool={selectedOperation.rest ? () => applyRecommendedRestTool(selectedOperation.key) : undefined}
+                onUseRecommendedRestTool={selectedOperation.rest || selectedOperation.chain?.role === 'rest'
+                  ? () => applyRecommendedRestTool(selectedOperation.key) : undefined}
+                onChoosePocketFinish={canChoosePocketFinish(project, plan, selectedOperation) ? (flatBottom) => {
+                  setMessage(null)
+                  setPlan((current) => choosePocketFinish(project, current, selectedOperation.key, flatBottom))
+                } : undefined}
               />
             ) : selectedTabs ? (
               <SharedTabsEditor draft={selectedTabs} units={project.meta.units} onChange={(next) => setPlan((current) => ({ ...current, sharedTabs: current.sharedTabs.map((draft) => draft.key === next.key ? next : draft) }))} />

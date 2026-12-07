@@ -24,7 +24,7 @@ import { FLUTES_CANNED_KIND, THREAD_CANNED_KIND } from '../../../cannedShapes/ge
 import { getFeatureGeometryBounds } from '../../../text'
 import { loadSTLTransformedGeometry } from '../../csg'
 import { resolveDimensionRef } from '../../toolpaths/geometry'
-import { generateEdgeRestRegionDrafts, generatePocketRestRegionDrafts } from '../../toolpaths/restRegions'
+import { generateEdgeRestRegionDrafts } from '../../toolpaths/restRegions'
 import { resolveInsideEdgeRegions, resolvePocketRegions } from '../../toolpaths/resolver'
 import { isConstruction, isRegion } from '../../../store/helpers/featureRoles'
 import { featuresOverlap } from '../../../store/helpers/clipping'
@@ -45,6 +45,7 @@ import {
   rankCamPlanTools,
   toolChoiceReason,
 } from './toolPlanning'
+import { reconcileLinkedPocket } from './linkedPocket'
 import type {
   CamPlanCoverage,
   CamPlanDraft,
@@ -312,8 +313,7 @@ function addFinishRestOperation(
 ): CamPlanOperationDraft | null {
   if (!source || source.hardError || source.operation.target.source !== 'features') return null
   if (
-    source.operation.kind !== 'pocket'
-    && source.operation.kind !== 'edge_route_inside'
+    source.operation.kind !== 'edge_route_inside'
     && source.operation.kind !== 'edge_route_outside'
   ) return null
   const sourceTool = planToolById(builder.tools, source.operation.toolRef)
@@ -331,9 +331,7 @@ function addFinishRestOperation(
   const smaller = materiallySmallerCamPlanTools(sourceTool, ranked.tools)[0]
   if (!smaller) return null
 
-  const result = source.operation.kind === 'pocket'
-    ? generatePocketRestRegionDrafts(builder.analysisProject, restAnalysisOperation(source.operation))
-    : generateEdgeRestRegionDrafts(builder.analysisProject, restAnalysisOperation(source.operation))
+  const result = generateEdgeRestRegionDrafts(builder.analysisProject, restAnalysisOperation(source.operation))
   if (result.drafts.length === 0) return null
 
   const rest = addPlannedOperation(
@@ -1195,11 +1193,17 @@ export function createCamPlan(stockProject: Project, libraryTools: ToolLibraryEn
       group.tabs = projectInSetupFrame({ ...project, tabs: group.tabs }, setupFrame(setup.orientation, project.stock)).tabs
     }
   }
-  return {
+  let plan: CamPlanDraft = {
     sourceFingerprint: camPlanProjectFingerprint(stockProject),
     tools,
     operations: builder.operations,
     sharedTabs,
     coverage: coverageFor(allFeatures, builder),
   }
+  for (const draft of builder.operations) {
+    if (draft.operation.kind === 'pocket' && draft.operation.pass === 'rough') {
+      plan = reconcileLinkedPocket(stockProject, plan, draft.key)
+    }
+  }
+  return plan
 }
