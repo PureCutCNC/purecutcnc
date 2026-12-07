@@ -483,7 +483,7 @@ test.describe('CAM operation browser smoke', () => {
   })
 
   test('Flat-bottom V-carve follows the modeled floor and keeps the V-bit finish after Rest', async ({ app, ui }) => {
-    await seedCamQuickOperationProject(app.page)
+    await seedCamQuickOperationProjectWithSmallCarveTarget(app.page)
     const fixture = await getProject(app.page)
     const flat: Project['tools'][number] = {
       id: 'flat-vcarve-clearance', name: 'Flat V-carve clearance', units: 'inch', type: 'flat_endmill',
@@ -514,11 +514,12 @@ test.describe('CAM operation browser smoke', () => {
     await expect(rows).toHaveCount(2)
     await expect(rows.first().getByText('Clearance', { exact: true })).toHaveCount(0)
     await expect(rows.nth(1)).toContainText('V-bit wall finishing')
+    // Both the wall preview and the read-only floor depth arrive with the worker result.
+    const preview = app.page.getByRole('img', { name: 'Flat clearance and walls to bevel' })
+    await expect(preview).toBeVisible({ timeout: 20_000 })
     const floor = ui.cam.operationField(app.page, 'Floor depth')
     await expect(floor.locator('.properties-value')).toHaveText('0.5')
     await expect(floor.locator('input')).toHaveCount(0)
-    const preview = app.page.getByRole('img', { name: 'Flat clearance and walls to bevel' })
-    await expect(preview).toBeVisible({ timeout: 20_000 })
     const section = app.page.getByRole('button', { name: 'Walls to bevel', exact: true })
     await section.click()
     await expect(preview).toHaveCount(0)
