@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { BowlTrayGeometry } from '../../bowlTrayGeometry'
 import type { Operation, Point, Tool, DrillType } from '../../types/project'
 import type { Units } from '../../utils/units'
 import type { EngagementTelemetry } from './engagement'
@@ -131,6 +132,7 @@ export interface ToolpathGenerationTrace {
 }
 
 export interface NormalizedTool {
+  bowlTray?: BowlTrayGeometry
   id: string
   name: string
   sourceUnits: Units

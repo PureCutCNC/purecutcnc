@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { BowlTrayGeometry } from '../../bowlTrayGeometry'
 import type { ToolType } from '../../types/project'
 import type { ToolpathMove } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
@@ -25,6 +26,7 @@ export interface PlaybackToolInfo {
   toolType: ToolType
   toolRadius: number
   vBitAngle: number | null
+  bowlTray?: BowlTrayGeometry
 }
 
 export interface PlaybackOptions {
@@ -214,6 +216,7 @@ export class PlaybackController {
   ) {
     this.baseGrid = baseGrid
     this.liveGrid = cloneSimulationGrid(baseGrid)
+    if (tool.bowlTray) this.liveGrid.bowlTrayReplay = true
     const maxSegmentLength = options.maxSegmentLength ?? Math.max(tool.toolRadius * 1.5, 0.5)
     const segments = subdivideSegments(moves, maxSegmentLength)
     this.moves = segments.map((segment) => segment.move)
@@ -428,6 +431,7 @@ export class PlaybackController {
             this.parents[this.moveIndex],
             elapsedFractionOf(move, this.parents[this.moveIndex]),
             this.winnerIndexAt(this.moveIndex),
+            this.tool.bowlTray,
           )
           // A winner or crossing can change with no height changing; the
           // dirty region carries those too, so it is what gets uploaded.
@@ -459,6 +463,7 @@ export class PlaybackController {
             this.parents[this.moveIndex],
             elapsedFractionOf(move, this.parents[this.moveIndex]),
             this.winnerIndexAt(this.moveIndex),
+            this.tool.bowlTray,
           )
           // A winner or crossing can change with no height changing; the
           // dirty region carries those too, so it is what gets uploaded.
@@ -493,6 +498,7 @@ export class PlaybackController {
             this.parents[this.moveIndex],
             elapsedFractionOf(partial, this.parents[this.moveIndex]),
             this.winnerIndexAt(this.moveIndex),
+            this.tool.bowlTray,
           )
           // A winner or crossing can change with no height changing; the
           // dirty region carries those too, so it is what gets uploaded.

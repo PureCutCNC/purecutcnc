@@ -134,7 +134,7 @@ function testUncutOperationCount(): void {
 }
 
 function testSelectableToolTypes(): void {
-  const milling: ToolType[] = ['flat_endmill', 'ball_endmill', 'v_bit', 'drill']
+  const milling: ToolType[] = ['flat_endmill', 'ball_endmill', 'bowl_tray', 'v_bit', 'drill']
   const all: ToolType[] = [...milling, 'plasma']
 
   assert.deepEqual(selectableToolTypes('plasma'), ['plasma'], 'plasma, no current tool')
@@ -149,7 +149,7 @@ function testSelectableToolTypes(): void {
 }
 
 function testLibraryEntryOffered(): void {
-  const types: ToolType[] = ['flat_endmill', 'ball_endmill', 'v_bit', 'drill', 'plasma']
+  const types: ToolType[] = ['flat_endmill', 'ball_endmill', 'bowl_tray', 'v_bit', 'drill', 'plasma']
   for (const type of types) {
     assert(libraryEntryOffered('plasma', type) === (type === 'plasma'), `plasma library offer for ${type}`)
     assert(libraryEntryOffered('router', type) === (type !== 'plasma'), `router library offer for ${type}`)

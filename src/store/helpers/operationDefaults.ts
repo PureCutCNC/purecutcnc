@@ -67,6 +67,8 @@ export function toolMatchesTemplate(existingTool: Tool, candidate: Omit<Tool, 'i
     && existingTool.units === candidate.units
     && existingTool.type === candidate.type
     && existingTool.diameter === candidate.diameter
+    && existingTool.cornerRadius === candidate.cornerRadius
+    && existingTool.cuttingLength === candidate.cuttingLength
     && existingTool.vBitAngle === candidate.vBitAngle
     && existingTool.flutes === candidate.flutes
     && existingTool.material === candidate.material

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { BowlTrayGeometry } from '../../bowlTrayGeometry'
 import type { ToolpathWarning } from '../../engine/toolpaths/warningCodes'
 import { toolpathWarningText } from '../../i18n/warningText'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
@@ -67,6 +68,7 @@ export interface SimulationPlaybackInput {
   toolType: ToolType
   toolRadius: number
   vBitAngle: number | null
+  bowlTray?: BowlTrayGeometry
   /** Flute / cutting portion length in project units. */
   toolCutLength?: number
   /** Shank length above the flutes in project units. */
@@ -1020,6 +1022,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           toolType: playbackInput.toolType,
           toolRadius: playbackInput.toolRadius,
           vBitAngle: playbackInput.vBitAngle,
+          ...(playbackInput.bowlTray ? { bowlTray: playbackInput.bowlTray } : {}),
         },
         {
           maxSegmentLength: playbackInput.maxSegmentLength,
@@ -1065,6 +1068,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
         toolType: playbackInput.toolType,
         toolRadius: playbackInput.toolRadius,
         vBitAngle: playbackInput.vBitAngle,
+        ...(playbackInput.bowlTray ? { bowlTray: playbackInput.bowlTray } : {}),
         cutLength: playbackInput.toolCutLength,
         shankLength: playbackInput.toolShankLength,
         threePalette,

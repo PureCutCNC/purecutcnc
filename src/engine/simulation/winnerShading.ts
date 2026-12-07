@@ -62,7 +62,7 @@ let loggedTooLarge = false
 export function createWinnerShading(grid: SimulationGrid): WinnerShading | null {
   const winners = grid.winners
   const table = grid.moveTable
-  if (!winners || !table || grid.wrap) return null
+  if (!winners || !table || grid.wrap || grid.bowlTrayReplay) return null
 
   const rows = Math.max(1, Math.ceil((table.count * 2) / MOVE_TABLE_TEXTURE_WIDTH))
   if (rows > MOVE_TABLE_TEXTURE_MAX_ROWS) {

@@ -34,7 +34,7 @@ import {
   saveCustomMachine,
 } from '../machine/store'
 import { CUSTOM_MACHINES_STORAGE_KEY } from '../machine/storage'
-import { LATEST_PROJECT_VERSION, defaultTool, newProject, type Operation, type Project } from '../types/project'
+import { BASE_PROJECT_VERSION, defaultTool, newProject, type Operation, type Project } from '../types/project'
 import { decodeProjectFormat } from './helpers/projectFormat'
 import { MachineLoadError } from '../machine/diagnostics'
 import { inspectCamjString } from '../import/camj'
@@ -302,7 +302,7 @@ class FakeSnapshotStorage {
     saved.meta.selectedMachineId === (saved.meta.machineDefinitions[0]?.id ?? null),
     'the saved file satisfies the zero-or-one invariant',
   )
-  assert(saved.version === LATEST_PROJECT_VERSION, 'the compact snapshot stays on the current format')
+  assert(saved.version === BASE_PROJECT_VERSION, 'the compact snapshot stays on the current format')
 
   const reopened = decodeProjectFormat(saved)
   assert(

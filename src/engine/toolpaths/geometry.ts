@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { bowlTrayGeometry } from '../../bowlTrayGeometry'
 import ClipperLib from 'clipper-lib'
 import { copyCurveChords, markCurveChord, offsetPathsWithCurves } from './curveChordEvidence'
 import type { ToolpathWarning } from './warningCodes'
@@ -159,6 +160,7 @@ export function resolveFeatureZSpan(project: Pick<Project, 'dimensions'>, featur
 export function normalizeToolForProject(tool: Tool, project: Project): NormalizedTool {
   const normalizedTool = tool.units === project.meta.units ? tool : convertToolUnits(tool, project.meta.units)
   const milling = normalizedTool.type !== 'plasma'
+  const bowlTray = bowlTrayGeometry(normalizedTool)
   return {
     id: tool.id,
     name: tool.name,
@@ -171,6 +173,7 @@ export function normalizeToolForProject(tool: Tool, project: Project): Normalize
       pierceHeight: normalizedTool.pierceHeight ?? 0, cutHeight: normalizedTool.cutHeight ?? 0,
       pierceDelay: normalizedTool.pierceDelay ?? 0, qtplasmacMaterialNumber: normalizedTool.qtplasmacMaterialNumber,
     } : {}),
+    ...(bowlTray ? { bowlTray } : {}),
     vBitAngle: normalizedTool.type === 'v_bit' ? normalizedTool.vBitAngle ?? 60 : null,
     flutes: milling ? normalizedTool.flutes : 0,
     material: normalizedTool.material,

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { bowlTrayPocketIssue } from '../toolpaths/pocket'
 import { flatBottomVCarveChain, linkedRestSettings, operationChain, operationChainPrefix } from '../operations/operationChains'
 import { resolveVerticalOvercut, verticalOvercutCommentText, verticalOvercutWarning } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
@@ -229,6 +230,11 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
   const warnings: ToolpathWarning[] = []
   const operations = input.operations.map((row) => {
     const { operation, toolpath } = row
+    const profileWarning = bowlTrayPocketIssue(input.project, operation)
+    if (profileWarning) warnings.push(profileWarning)
+    else if (row.tool.type === 'bowl_tray') {
+      warnings.push(...toolpath.warnings.filter((warning) => warningSeverity(warning.code) === 'error'))
+    }
     if (!operation.chainLink) {
       complete.add(operation.id)
       if (!operation.flatBottomVCarve) return row

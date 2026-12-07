@@ -172,6 +172,7 @@ export function internalReplayItem(project: Project, operation: Operation, toolp
     toolType: tool.type,
     toolRadius: normalized.radius,
     vBitAngle: normalized.vBitAngle,
+    ...(normalized.bowlTray ? { bowlTray: normalized.bowlTray } : {}),
     toolpath,
   }
 }
