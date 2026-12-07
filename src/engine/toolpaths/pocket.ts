@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-import { isBarStock } from '../../types/barStock'
-import { operationFace } from '../setupTargets'
 import { findOperationTool } from '../../toolPolicy'
 import type { LinkedRestDomain } from './linkedRest'
 import ClipperLib from 'clipper-lib'
@@ -3893,43 +3891,6 @@ export function cutSeedLeftoverExcursions(
   return position
 }
 
-/**
- * Find floor stock left between the actual offset rings. The root ring cuts
- * the wall and the fillet, while short, even scan lines clear the interior
- * where the flat of the bit could not reach. This runs at each depth so any
- * stock left by the rounded edge is cleaned before the next stepdown.
- */
-function bowlTrayFloorSpans(
-  regions: ResolvedPocketRegion[],
-  moves: readonly ToolpathMove[],
-  flatRadius: number,
-  stepover: number,
-  z: number,
-): Point[][] {
-  const swept: ClipperPath[] = []
-  // Round down by one grid unit so discretization cannot claim stock was cut.
-  const sweepRadius = flatRadius * DEFAULT_CLIPPER_SCALE - 1
-  if (sweepRadius > 0) {
-    const paths = moves
-      .filter((move) => move.kind === 'cut' && move.from.z === z && move.to.z === z
-        && xyDistanceSquared(move.from, move.to) > 1e-12)
-      .map((move) => toClipperPath([move.from, move.to], DEFAULT_CLIPPER_SCALE))
-    const offset = new ClipperLib.ClipperOffset(2, 0.25)
-    offset.AddPaths(paths, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenRound)
-    offset.Execute(swept, sweepRadius)
-  }
-  const missed = differenceClipperPaths(regionAreaPaths(regions), swept)
-  if (missed.length === 0) return []
-  const reach = coverageReachLoops(missed, flatRadius)
-  return regions.flatMap((region) => {
-    const bounds = polygonYBounds(region.outer)
-    if (!bounds) return []
-    const height = bounds.maxY - bounds.minY
-    const pitch = height / Math.max(1, Math.ceil(height / stepover))
-    return buildPocketParallelSegments([region], pitch, 0, reach)
-  })
-}
-
 function generateRoughBandMoves(
   project: Project,
   band: ResolvedPocketBand,
@@ -4424,21 +4385,6 @@ function generateRoughBandMoves(
         currentPosition,
         levelEntryPolicy,
       )
-    }
-
-    if (flatRadius !== undefined) {
-      const spans = bowlTrayFloorSpans(
-        plan.regionTrees.map(({ region }) => region), moves.slice(levelStartIndex), flatRadius, effectiveStepover, z,
-      )
-      for (const span of orderOpenSegmentsGreedy(spans, currentPosition)) {
-        currentPosition = retractToSafe(moves, currentPosition, safeZ)
-        currentPosition = transitionToCutEntry(
-          moves, currentPosition, contourStartPoint(span, z), safeZ, maxLinkDistance, undefined, levelEntryPolicy,
-        )
-        const segmentMoves = toOpenCutMoves(span, z)
-        appendAll(moves, segmentMoves)
-        currentPosition = segmentMoves.at(-1)?.to ?? currentPosition
-      }
     }
 
     const levelEndIndex = moves.length
@@ -5292,62 +5238,36 @@ function appendPocketCornerRelief(
 }
 
 /** Shared preflight, including for callers that post cached motion. */
-export function bowlTrayPocketIssue(
-  project: Project,
-  operation: Operation,
-  options: { resolved?: ResolvedPocketResult; settingsOnly?: boolean } = {},
-): ToolpathWarning | null {
+export function bowlTrayToolError(project: Project, operation: Operation): ToolpathWarning | null {
   const tool = project.tools.find(({ id }) => id === operation.toolRef)
   if (tool?.type !== 'bowl_tray') return null
-
-  const normalized = normalizeToolForProject(tool, project)
-  const profile = normalized.bowlTray
-  if (!profile) return { code: 'bowlTrayInvalidGeometry' }
-  if (operation.kind !== 'pocket' || project.meta.projectType !== 'milling'
-    || isBarStock(project.stock) || operationFace(project, operation) !== 'top'
-    || operation.chainLink || operation.flatBottomVCarve
-    || project.operations.some((row) => row.chainLink?.rootId === operation.id)) {
-    return { code: 'bowlTrayTopPocketOnly' }
-  }
-  if (operation.pass !== 'rough' || operation.pocketPattern !== 'offset'
-    || operation.stockToLeaveAxial !== 0 || operation.stockToLeaveRadial !== 0
-    || (operation.cornerRelief ?? 'none') !== 'none'
-    || (operation.entryStrategy ?? 'plunge') !== 'plunge'
-    || (operation.xyLeadStrategy ?? 'none') !== 'none'
-    || operation.pocketFeedReduction === 'engagement') {
-    return { code: 'bowlTrayPocketSettings' }
-  }
-  const stepover = normalized.diameter * operation.stepover
-  const maxStepover = 2 * profile.flatRadius
-  if (!Number.isFinite(stepover) || stepover < 1 / DEFAULT_CLIPPER_SCALE || stepover > maxStepover + 1e-9) {
-    return { code: 'bowlTrayStepover', params: { maxPercent: (100 * maxStepover / normalized.diameter).toFixed(2) } }
-  }
-  if (!Number.isFinite(operation.stepdown) || operation.stepdown <= 0) return { code: 'bowlTrayStepdown' }
-  if (operation.target.source !== 'features' || operation.target.featureIds.length !== 1) {
-    return { code: 'bowlTrayPocketTarget' }
-  }
-  if (options.settingsOnly) return null
-  const resolved = options.resolved ?? resolvePocketRegions(project, operation)
-  const band = resolved.bands[0]
-  if (!band || resolved.bands.length !== 1 || band.regions.length !== 1
-    || band.regions[0].islands.length || band.islandFeatureIds.length
-    || band.bottomZ <= 1e-6 || Math.abs(band.topZ - project.stock.thickness) > 1e-6
-    || resolvePocketModelSections(project, operation, profile.radius).length) {
-    return { code: 'bowlTrayPocketTarget' }
-  }
-  const depth = band.topZ - band.bottomZ
-  const maxDepth = normalized.maxCutDepth > 0 ? Math.min(normalized.maxCutDepth, profile.cuttingLength) : profile.cuttingLength
-  if (depth < profile.cornerRadius - 1e-9 || depth > maxDepth + 1e-9) {
-    return { code: 'bowlTrayPocketDepth', params: { min: profile.cornerRadius, max: maxDepth } }
-  }
-  if (buildInsetRegions(band.regions[0], profile.radius).length === 0) return { code: 'bowlTrayNoFit' }
+  if (!normalizeToolForProject(tool, project).bowlTray) return { code: 'bowlTrayInvalidGeometry' }
+  if (operation.kind !== 'pocket' || project.meta.projectType !== 'milling') return { code: 'bowlTrayPocketOnly' }
+  if (!Number.isFinite(operation.stepdown) || operation.stepdown <= 0) return { code: 'stepdownPositive' }
+  if (!(operation.stepover > 0 && operation.stepover <= 1)) return { code: 'operationStepoverRatioRange' }
   return null
+}
+
+export function bowlTrayPocketAdvisories(
+  operation: Operation,
+  tool: { diameter: number; bowlTray?: { flatRadius: number } },
+): ToolpathWarning[] {
+  if (!tool.bowlTray || (operation.pass === 'finish' && !operation.finishFloor)) return []
+  const warnings: ToolpathWarning[] = []
+  const flatWidth = 2 * tool.bowlTray.flatRadius
+  if (!isTrochoidalPocket(operation) && tool.diameter * operation.stepover > flatWidth + 1e-9) {
+    warnings.push({ code: 'bowlTrayStepover', params: { maxPercent: (100 * flatWidth / tool.diameter).toFixed(2) } })
+  }
+  if (operation.entryStrategy && operation.entryStrategy !== 'plunge') {
+    warnings.push({ code: 'bowlTrayPocketEntry' })
+  }
+  return warnings
 }
 
 export function generatePocketToolpath(project: Project, operation: Operation, restDomain?: LinkedRestDomain,
   resolvedOverride?: ResolvedPocketResult,
 ): PocketToolpathResult {
-  const profileWarning = bowlTrayPocketIssue(project, operation, { settingsOnly: true })
+  const profileWarning = bowlTrayToolError(project, operation)
   if (profileWarning) {
     return { operationId: operation.id, moves: [], warnings: [profileWarning], bounds: null, stepLevels: [] }
   }
@@ -5419,10 +5339,6 @@ function generatePocketToolpathSingle(
   const resolved = resolvedOverride
     ? { ...resolvedOverride, bands: resolvedOverride.bands.map((band) => ({ ...band })) }
     : resolvePocketRegions(project, operation)
-  const profileWarning = bowlTrayPocketIssue(project, operation, { resolved })
-  if (profileWarning) {
-    return { operationId: operation.id, moves: [], warnings: [profileWarning], bounds: null, stepLevels: [] }
-  }
   const regionMask = operation.target.source === 'features'
     ? buildRegionMask(splitFeatureTargets(project, operation.target.featureIds).regionFeatures)
     : null
@@ -5486,7 +5402,7 @@ function generatePocketToolpathSingle(
   const centreInset = tool.radius + Math.max(0, operation.stockToLeaveRadial ?? 0)
   const modelSections = resolvePocketModelSections(project, operation, tool.radius)
   const allMoves: ToolpathMove[] = []
-  const warnings = [...resolved.warnings]
+  const warnings = [...resolved.warnings, ...bowlTrayPocketAdvisories(operation, tool)]
   const maxBandDepth = resolved.bands.reduce((max, band) => Math.max(max, Math.abs(band.topZ - band.bottomZ)), 0)
   const depthWarning = checkMaxCutDepthWarning(tool, maxBandDepth)
   if (depthWarning) {

@@ -17,6 +17,7 @@
 import ClipperLib from 'clipper-lib'
 import type { Operation, Point, Project } from '../../types/project'
 import { findOperationTool } from '../../toolPolicy'
+import { bowlTrayReach } from '../../bowlTrayGeometry'
 import { cutterSurfaceZ } from '../simulation/tools'
 import { isRestSource, linkedRestSettings } from '../operations/operationChains'
 import { DEFAULT_CLIPPER_SCALE, fromClipperPath, normalizeToolForProject, toClipperPath } from './geometry'
@@ -49,6 +50,7 @@ function offset(paths: ClipperPath[], radius: number, end: number): ClipperPath[
 
 function profileRadius(tool: NormalizedTool, tipZ: number, z: number): number {
   if (tipZ > z + GRID / 10) return 0
+  if (tool.bowlTray) return bowlTrayReach(tool.bowlTray, z - tipZ)
   const heightAt = (r: number) => cutterSurfaceZ(tool.type, tool.radius, tipZ, r, tool.vBitAngle)
   const outer = heightAt(tool.radius)
   if (outer === null) return 0
@@ -220,7 +222,7 @@ export function generateLinkedRest(
     }
     const settings = pass === root ? pass : linkedRestSettings(root, pass)
     const levels = new Map<number, ClipperPath[]>()
-    const domain = pass === root ? undefined : remainingAreas(previous, tool.radius, levels)
+    const domain = pass === root ? undefined : remainingAreas(previous, tool.bowlTray?.flatRadius ?? tool.radius, levels)
     const result = generate(settings, domain)
     if (!result || (pass === root && !hasCut(result))) return invalid(pass.name)
     if (pass !== operation && result.collidingMoveIndices?.length) return invalid(pass.name)

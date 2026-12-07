@@ -14,11 +14,17 @@
  * limitations under the License.
  */
 
+import { bowlTrayGeometry } from './bowlTrayGeometry'
 import type { Tool, ToolPreset } from './types/project'
 
 export const TOOL_PRESET_FIELDS = ['feed', 'plungeFeed', 'rpm', 'stepdown', 'stepover'] as const
 export type ToolPresetField = typeof TOOL_PRESET_FIELDS[number]
 export type ToolCuttingSettings = Pick<ToolPreset, ToolPresetField>
+
+export function toolDefaultStepover(tool: Tool): number {
+  const profile = bowlTrayGeometry(tool)
+  return profile ? Math.min(tool.defaultStepover, profile.flatRadius / profile.radius) : tool.defaultStepover
+}
 
 export function toolDefaultCuttingSettings(tool: Tool): ToolCuttingSettings {
   return {
@@ -26,7 +32,7 @@ export function toolDefaultCuttingSettings(tool: Tool): ToolCuttingSettings {
     plungeFeed: tool.defaultPlungeFeed,
     rpm: tool.defaultRpm,
     stepdown: tool.defaultStepdown,
-    stepover: tool.defaultStepover,
+    stepover: toolDefaultStepover(tool),
   }
 }
 

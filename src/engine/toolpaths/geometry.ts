@@ -188,7 +188,9 @@ export function normalizeToolForProject(tool: Tool, project: Project): Normalize
     defaultPlungeFeed: normalizedTool.defaultPlungeFeed,
     defaultStepdown: milling ? normalizedTool.defaultStepdown : 0,
     defaultStepover: milling ? normalizedTool.defaultStepover : 0,
-    maxCutDepth: milling ? normalizedTool.maxCutDepth : 0,
+    maxCutDepth: bowlTray
+      ? Math.min(normalizedTool.maxCutDepth > 0 ? normalizedTool.maxCutDepth : Infinity, bowlTray.cuttingLength)
+      : milling ? normalizedTool.maxCutDepth : 0,
   }
 }
 

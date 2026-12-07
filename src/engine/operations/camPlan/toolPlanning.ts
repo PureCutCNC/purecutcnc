@@ -15,6 +15,7 @@
  */
 
 import type { ToolLibraryEntry } from '../../../toolLibrary'
+import { toolDefaultStepover } from '../../../toolPresets'
 import type { Operation, OperationKind, OperationTarget, Project, Tool, ToolType } from '../../../types/project'
 import { convertLength } from '../../../utils/units'
 import { HELICAL_BORE_MAX_HOLE_TO_TOOL_RATIO } from '../../toolpaths/drilling'
@@ -183,7 +184,7 @@ export function operationWithSuggestedTool(
     ...(!overrides.has('feed') ? { feed: candidate.tool.defaultFeed } : {}),
     ...(!overrides.has('plungeFeed') ? { plungeFeed: candidate.tool.defaultPlungeFeed } : {}),
     ...(!overrides.has('stepdown') ? { stepdown: candidate.tool.defaultStepdown } : {}),
-    ...(!overrides.has('stepover') ? { stepover: candidate.tool.defaultStepover } : {}),
+    ...(!overrides.has('stepover') ? { stepover: toolDefaultStepover(candidate.tool) } : {}),
     ...(!overrides.has('rpm') ? { rpm: candidate.tool.defaultRpm } : {}),
   }
 }

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { bowlTrayPocketIssue } from '../toolpaths/pocket'
+import { bowlTrayPocketAdvisories, bowlTrayToolError } from '../toolpaths/pocket'
 import { flatBottomVCarveChain, linkedRestSettings, operationChain, operationChainPrefix } from '../operations/operationChains'
 import { resolveVerticalOvercut, verticalOvercutCommentText, verticalOvercutWarning } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
@@ -228,11 +228,13 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
   const selected = new Set(input.operations.map(({ operation }) => operation.id))
   const complete = new Set<string>()
   const warnings: ToolpathWarning[] = []
+  const profileAdvisories: ToolpathWarning[] = []
   const operations = input.operations.map((row) => {
     const { operation, toolpath } = row
-    const profileWarning = bowlTrayPocketIssue(input.project, operation)
+    const profileWarning = bowlTrayToolError(input.project, operation)
     if (profileWarning) warnings.push(profileWarning)
     else if (row.tool.type === 'bowl_tray') {
+      profileAdvisories.push(...bowlTrayPocketAdvisories(operation, row.tool))
       warnings.push(...toolpath.warnings.filter((warning) => warningSeverity(warning.code) === 'error'))
     }
     if (!operation.chainLink) {
@@ -277,7 +279,8 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
     const warning = verticalOvercutWarning(input.project, operation, status)
     return warning ? [warning] : []
   })
-  return overcutWarnings.length === 0 ? result : withWarnings(result, overcutWarnings)
+  const advisories = [...overcutWarnings, ...profileAdvisories]
+  return advisories.length === 0 ? result : withWarnings(result, advisories)
 }
 
 function runPostProcessorUnchecked(input: PostProcessorInput): PostProcessorResult {

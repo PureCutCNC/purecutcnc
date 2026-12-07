@@ -727,10 +727,9 @@ test('creates a bowl/tray bit and runs one shallow Pocket through simulation and
   const stepover = ui.cam.operationField(page, 'Stepover ratio').locator('input')
   await stepover.fill('0.8')
   await stepover.press('Tab')
-  await expect(page.getByText(/Set a positive stepover at or below 33.33%/).first()).toBeVisible()
+  await expect(page.getByText(/This stepover may leave ridges on the floor/).first()).toBeVisible()
   await ui.operations.headerExportButton(page).click()
-  await expect(ui.exportDialog.root(page)).toContainText('33.33%')
-  await expect(ui.exportDialog.exportButton(page)).toBeDisabled()
+  await expect(ui.exportDialog.exportButton(page)).toBeEnabled()
 })
 
 test('shows explicit and automatic cutter numbers in the Tools editor and operation picker', async ({ app, ui }) => {

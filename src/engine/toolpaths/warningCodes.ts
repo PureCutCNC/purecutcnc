@@ -102,13 +102,9 @@ export type ToolpathWarningCode =
   | 'edgeRouteWrongKind'
   | 'edgeRouteNoTargets'
   | 'bowlTrayInvalidGeometry'
-  | 'bowlTrayTopPocketOnly'
-  | 'bowlTrayPocketSettings'
+  | 'bowlTrayPocketOnly'
+  | 'bowlTrayPocketEntry'
   | 'bowlTrayStepover'
-  | 'bowlTrayStepdown'
-  | 'bowlTrayPocketTarget'
-  | 'bowlTrayPocketDepth'
-  | 'bowlTrayNoFit'
   | 'toolDiameterPositive'
   | 'stepdownPositive'
   | 'edgeRouteNoValidTargets'
@@ -681,13 +677,7 @@ export type ToolpathWarningSeverity = 'warning' | 'error'
  */
 const ERROR_CODES: ReadonlySet<ToolpathWarningCode> = new Set<ToolpathWarningCode>([
   'bowlTrayInvalidGeometry',
-  'bowlTrayTopPocketOnly',
-  'bowlTrayPocketSettings',
-  'bowlTrayStepover',
-  'bowlTrayStepdown',
-  'bowlTrayPocketTarget',
-  'bowlTrayPocketDepth',
-  'bowlTrayNoFit',
+  'bowlTrayPocketOnly',
   'exportMachineTypeMismatch',
   'exportMachineMissingRotaryAxis',
   'exportMachineTemplateInvalid',

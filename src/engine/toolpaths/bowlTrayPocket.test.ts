@@ -20,18 +20,22 @@ import { listExportOperationOptions } from '../../components/export/exportOperat
 import { normalizeProject } from '../../store/helpers/projectFormat'
 import { useProjectStore } from '../../store/projectStore'
 import { toolMatchesImportedDefinition } from '../../store/helpers/operationDefaults'
-import { projectWithFeatures, withBottomSetup } from '../../test/projectFixtures'
+import { projectWithFeatures } from '../../test/projectFixtures'
+import { toolDefaultStepover } from '../../toolPresets'
 import { readCustomToolLibrary, serializeProjectToolLibrary } from '../../toolLibrary'
 import { defaultTool, newProject, rectProfile, type Operation, type Tool } from '../../types/project'
 import { convertProjectUnits, convertToolUnits } from '../../utils/units'
 import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
+import { verifyExportedOperation } from '../gcode/exportParity'
 import { runPostProcessor } from '../gcode/postprocessor'
 import { createSimulationGrid } from '../simulation/grid'
 import { PlaybackController } from '../simulation/playback'
 import { simulateOperationHeightfield, simulateOperationHeightfieldChunked } from '../simulation/replay'
 import type { SimulationGrid } from '../simulation/types'
 import { computeOperationToolpath } from './generateOperation'
-import { normalizeToolForProject } from './geometry'
+import { normalizeToolForProject, toClipperPath } from './geometry'
+import { generateLinkedRest } from './linkedRest'
+import { pointInClipperPaths } from './modelProtection'
 import { generatePocketToolpath } from './pocket'
 
 function near(actual: number, expected: number, tolerance = 1e-6) {
@@ -77,9 +81,21 @@ const operation: Operation = {
   maxCarveDepth: 0,
 }
 
-function trayProject(floor = 0.25, width = 2.5) {
+function trayProject(floor = 0.25, width = 2.5, surroundingAdd = false) {
   const base = newProject('Shallow tray', 'inch')
-  const project = projectWithFeatures(base, [{
+  const project = projectWithFeatures(base, [...(surroundingAdd ? [{
+    id: 'body',
+    name: 'Tray body',
+    kind: 'rect' as const,
+    folderId: null,
+    sketch: { profile: rectProfile(0.5, 0.5, 3, 2), origin: { x: 0, y: 0 },
+      orientationAngle: 0, dimensions: [], constraints: [] },
+    operation: 'add' as const,
+    z_top: base.stock.thickness,
+    z_bottom: 0,
+    visible: true,
+    locked: false,
+  }] : []), {
     id: 'tray',
     name: 'Tray',
     kind: 'rect',
@@ -124,18 +140,7 @@ async function run() {
 
   const simOptions = { targetLongAxisCells: 450 }
   const { grid } = simulateOperationHeightfield(project, operation, result, simOptions)
-  // At XY corners the flat itself has a round swept envelope. Compare the
-  // entire floor against the section at the nearest reachable cutter centre.
-  for (let row = 0; row < grid.rows; row += 1) {
-    const y = grid.originY + (row + 0.5) * grid.cellSize
-    for (let col = 0; col < grid.cols; col += 1) {
-      const x = grid.originX + (col + 0.5) * grid.cellSize
-      const distance = Math.hypot(Math.max(1.125 - x, x - 2.875, 0), Math.max(1.125 - y, y - 1.875, 0))
-      const expected = distance > 0.375 ? 0.75 : 0.25 + bowlTraySurfaceOffset(profile, distance)
-      const actual = grid.topZ[row * grid.cols + col]
-      ok(Math.abs(actual - expected) < 1e-6, 'x=' + x + ', y=' + y + ', expected ' + expected + ', got ' + actual)
-    }
-  }
+  near(stockAt(grid, 1.125, 1.5).z, 0.25)
   for (const x of [0.759, 0.79, 0.85, 0.92, 0.97]) {
     const sample = stockAt(grid, x, 1.5)
     const rise = 0.25 - Math.sqrt(0.25 ** 2 - (1 - sample.x) ** 2)
@@ -161,34 +166,79 @@ async function run() {
   const posted = runPostProcessor({ project, definition: machine, operations: [row], options: postOptions })
   ok(posted.gcode, JSON.stringify(posted.warnings))
   match(posted.gcode, /\bT6\b/)
+  const enclosingBody = trayProject(0.25, 2.5, true)
+  const enclosed = computeOperationToolpath(enclosingBody, operation)!.result
+  ok(enclosed.moves.length > 0, JSON.stringify(enclosed.warnings))
+  const parallel: Operation = { ...operation, pocketPattern: 'parallel' }
+  const parallelResult = computeOperationToolpath(enclosingBody, parallel)!.result
+  ok(parallelResult.moves.length > 0, JSON.stringify(parallelResult.warnings))
+  const finish: Operation = { ...parallel, pass: 'finish', finishWalls: true, finishFloor: true }
+  const finishing = computeOperationToolpath(enclosingBody, finish)!.result
+  ok(finishing.moves.length > 0, JSON.stringify(finishing.warnings))
+
+  near(toolDefaultStepover({ ...tool, defaultStepover: 0.8 }), 1 / 3)
+  near(toolDefaultStepover(tool), 0.29)
   for (const [operationPatch, code] of [
-    [{ stepover: 0.5 }, 'bowlTrayStepover'],
-    [{ stockToLeaveRadial: 0.1 }, 'bowlTrayPocketSettings'],
-    [{ entryStrategy: 'helix' }, 'bowlTrayPocketSettings'],
-    [{ kind: 'edge_route_inside' }, 'bowlTrayTopPocketOnly'],
+    [{ stepover: 0.8 }, 'bowlTrayStepover'],
+    [{ entryStrategy: 'helix' }, 'bowlTrayPocketEntry'],
   ] as const) {
-    const unsupported = { ...operation, ...operationPatch }
-    const incompatible = { ...project, operations: [unsupported] }
-    const refused = computeOperationToolpath(incompatible, unsupported)!.result
-    equal(refused.moves.length, 0)
-    equal(refused.warnings[0]?.code, code)
-    const flat = defaultTool('inch', 2)
-    const valid = { ...operation, id: 'other', toolRef: flat.id }
-    const combined = { ...project, tools: [tool, flat], operations: [unsupported, valid] }
-    // A previously valid cached toolpath must still be refused.
-    const output = runPostProcessor({ project: combined, definition: machine, operations: [
-      { ...row, operation: unsupported },
-      { ...row, operation: valid, tool: normalizeToolForProject(flat, project), toolpath: { ...result, operationId: valid.id } },
+    const custom = { ...operation, ...operationPatch }
+    const customProject = { ...project, operations: [custom] }
+    const advisory = computeOperationToolpath(customProject, custom)!.result
+    ok(advisory.moves.length > 0, JSON.stringify(advisory.warnings))
+    ok(advisory.warnings.some((warning) => warning.code === code))
+    const output = runPostProcessor({ project: customProject, definition: machine, operations: [
+      { ...row, operation: custom, toolpath: advisory },
     ], options: postOptions })
-    equal(output.gcode, '')
-    equal(output.warnings[0]?.code, code)
+    ok(output.gcode, JSON.stringify(output.warnings))
+    ok(output.warnings.some((warning) => warning.code === code))
   }
-  equal(generatePocketToolpath(trayProject(0.1), operation).warnings[0]?.code, 'bowlTrayPocketDepth')
-  equal(generatePocketToolpath(trayProject(0.6), operation).warnings[0]?.code, 'bowlTrayPocketDepth')
-  equal(generatePocketToolpath(trayProject(0), operation).warnings[0]?.code, 'bowlTrayPocketTarget')
-  equal(generatePocketToolpath(trayProject(0.25, 0.5), operation).warnings[0]?.code, 'bowlTrayNoFit')
-  const bottom = withBottomSetup(project, { operationIds: [operation.id] })
-  equal(computeOperationToolpath(bottom, bottom.operations[0])?.result.warnings[0]?.code, 'bowlTrayTopPocketOnly')
+
+  const wide = { ...parallel, stepover: 0.8 }
+  const wideResult = computeOperationToolpath(project, wide)!.result
+  const wideStock = simulateOperationHeightfield(project, wide, wideResult, simOptions).grid
+  ok(stockAt(wideStock, 2, 1.28).z > stockAt(grid, 2, 1.28).z,
+    'A wider stepover should leave more material between passes.')
+  const grbl = BUNDLED_DEFINITIONS.find(({ id }) => id === 'grbl')!
+  const verified = verifyExportedOperation({ project, definition: grbl, operation: wide, toolpath: wideResult })
+  const exportedStock = simulateOperationHeightfield(project, wide, { ...wideResult, moves: verified.motion.moves }, simOptions).grid
+  equal(verified.motion.status, 'verified')
+  near(stockAt(exportedStock, 2, 1.28).z, stockAt(wideStock, 2, 1.28).z, 1e-4)
+
+  const invalid = { ...project, tools: [{ ...tool, cornerRadius: tool.diameter }] }
+  equal(computeOperationToolpath(invalid, operation)!.result.moves.length, 0)
+  const invalidOutput = runPostProcessor({ project: invalid, definition: machine, operations: [row], options: postOptions })
+  equal(invalidOutput.gcode, '')
+  equal(invalidOutput.warnings[0]?.code, 'bowlTrayInvalidGeometry')
+  const invalidStepdown = { ...operation, stepdown: Infinity }
+  equal(computeOperationToolpath(project, invalidStepdown)!.result.moves.length, 0)
+  const staleOutput = runPostProcessor({ project, definition: machine, operations: [
+    { ...row, operation: invalidStepdown },
+  ], options: postOptions })
+  equal(staleOutput.gcode, '')
+  equal(staleOutput.warnings[0]?.code, 'stepdownPositive')
+  const wrongOperation: Operation = { ...operation, kind: 'edge_route_inside' }
+  equal(computeOperationToolpath(project, wrongOperation)!.result.warnings[0]?.code, 'bowlTrayPocketOnly')
+  ok(generatePocketToolpath(trayProject(0.6), operation).moves.length > 0)
+  equal(generatePocketToolpath(trayProject(0.25, 0.5), operation).moves.length, 0)
+  const tooDeepTool = { ...project, tools: [{ ...tool, cuttingLength: 0.4 }] }
+  ok(generatePocketToolpath(tooDeepTool, operation).warnings.some(({ code }) => code === 'cutDepthExceedsToolMax'))
+  const restTool = { ...defaultTool('inch', 2), diameter: 0.1 }
+  const rest: Operation = { ...operation, id: 'rest', toolRef: restTool.id, chainLink: { rootId: operation.id, role: 'rest' } }
+  const stockArea = [toClipperPath([{ x: 1, y: 1 }, { x: 3, y: 1 }, { x: 3, y: 2 }, { x: 1, y: 2 }])]
+  const sampleSweep = { ...result, moves: [{
+    kind: 'cut' as const, from: { x: 1.1, y: 1.5, z: 0.25 }, to: { x: 2.9, y: 1.5, z: 0.25 },
+  }] }
+  const restResult = generateLinkedRest({ ...project, tools: [tool, restTool] }, rest, [operation], (pass, domain) => {
+    if (pass.id === operation.id) return sampleSweep
+    ok(domain, 'the linked Rest pass must receive depth-aware coverage')
+    const hasRestAt = (z: number, y: number) => pointInClipperPaths(domain.area(z, stockArea, stockArea), { x: 2, y })
+    equal(hasRestAt(0.25, 1.5), false, 'the tool cleared material along its centerline')
+    equal(hasRestAt(0.25, 1.75), true, 'the rounded flank leaves stock at the floor')
+    equal(hasRestAt(0.5, 1.75), false, 'the full cutting width reached the same point higher up')
+    return { ...result, operationId: pass.id, moves: [] }
+  })
+  ok(restResult.generatedRestRegions?.length)
 
   const store = useProjectStore.getState
   for (const unit of ['inch', 'mm'] as const) {

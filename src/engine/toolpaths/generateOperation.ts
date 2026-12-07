@@ -61,7 +61,7 @@ import { edgeRouteTargetWalls, generateEdgeRouteToolpath } from './edge'
 import { generateFinishSurfaceCleanupToolpath } from './finishSurfaceCleanup'
 import { generateFinishSurfaceToolpath } from './finishSurface'
 import { generateFollowLineToolpath } from './carving'
-import { bowlTrayPocketIssue, generatePocketToolpath } from './pocket'
+import { bowlTrayToolError, generatePocketToolpath } from './pocket'
 import { generateRoughSurfaceToolpath } from './roughSurface'
 import { generateSurfaceCleanToolpath } from './surface'
 import { generateVCarveMedialToolpath } from './vcarveMedial'
@@ -213,7 +213,7 @@ export function computeOperationToolpath(
   operation: Operation,
   options: ComputeOperationOptions = {},
 ): OperationToolpathEnvelope | null {
-  const profileWarning = bowlTrayPocketIssue(project, operation, { settingsOnly: true })
+  const profileWarning = bowlTrayToolError(project, operation)
   if (profileWarning) {
     return { result: { operationId: operation.id, moves: [], warnings: [profileWarning], bounds: null }, raw: null }
   }

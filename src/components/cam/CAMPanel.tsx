@@ -15,6 +15,7 @@
  */
 
 import { bowlTrayGeometry, bowlTraySection } from '../../bowlTrayGeometry'
+import { toolDefaultStepover } from '../../toolPresets'
 import { operationChain } from '../../engine/operations/operationChains'
 import { GeneratedRestRegions } from './GeneratedRestRegions'
 import { verticalOvercutFieldNotice } from './verticalOvercutNotice'
@@ -1279,7 +1280,6 @@ export function CAMPanel({
               { value: '', label: camT('cam.operation.noTool') },
               ...project.tools.filter((tool) => (tool.type === 'bowl_tray' && tool.id === operation.toolRef)
                 || (isToolCompatibleWithOperation(tool, operation.kind)
-                && (tool.type !== 'bowl_tray' || (operationFace === 'top' && project.meta.projectType === 'milling' && !operation.chainLink))
                 && (!flatBottomPass || tool.type === (operation.chainLink?.role === 'required' ? 'v_bit' : 'flat_endmill'))
                 && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit'))).map((tool) => ({
                 value: tool.id,
@@ -1305,7 +1305,7 @@ export function CAMPanel({
                   ...(operation.kind !== 'finish_surface_cleanup'
                     ? { stepdown: toolInProjectUnits.defaultStepdown }
                     : {}),
-                  stepover: toolInProjectUnits.defaultStepover,
+                  stepover: toolDefaultStepover(toolInProjectUnits),
                   rpm: toolInProjectUnits.defaultRpm,
                   ...(isVCarve && toolInProjectUnits.maxCutDepth > 0 ? {
                     maxCarveDepth: toolInProjectUnits.maxCutDepth,
@@ -1535,7 +1535,7 @@ export function CAMPanel({
               {camT('cam.operation.impliedScallop', { value: stepoverScallop })}
             </span>
           ) : null}
-          {operationTool?.bowlTray && (
+          {operationTool?.bowlTray && !isTrochoidalPocket(operation) && (
             <span className="properties-hint">{camT('cam.operation.bowlTrayStepover', {
               ratio: (operationTool.bowlTray.flatRadius / operationTool.radius).toFixed(3),
             })}</span>
