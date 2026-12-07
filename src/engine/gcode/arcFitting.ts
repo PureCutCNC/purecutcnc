@@ -183,6 +183,52 @@ function signedSweep(
 }
 
 /**
+ * The sweep `splitArc` will emit for an arc from `start` to `end`, in the
+ * confirmed direction.  Start ≈ end is read as a full circle.
+ */
+function emittedSweep(
+  start: ToolpathPoint,
+  end: ToolpathPoint,
+  center: { x: number; y: number },
+  clockwise: boolean,
+): number {
+  let sweep = signedSweep(start, end, center)
+  if (clockwise && sweep > 0) sweep -= TWO_PI
+  else if (!clockwise && sweep < 0) sweep += TWO_PI
+  if (Math.abs(sweep) < 1e-12) sweep = clockwise ? -TWO_PI : TWO_PI
+  return sweep
+}
+
+/** Allowed gap (radians) between the source chords' summed sweep and the
+ *  emitted sweep; far below one chord step, far above float noise. */
+const SWEEP_MATCH_EPS_RAD = 1e-6
+
+/**
+ * True when the source chords turn the way the emitted arc does.  Every
+ * chord must sweep in the run's direction, and their sum must equal the
+ * sweep `splitArc` emits.  Points that lie on one circle can still be
+ * visited out of angular order: a closed sliver loop goes forward twice and
+ * comes back the short way, sweeping 0 net, but start = end would be emitted
+ * as a full circle through the part.
+ */
+function sourceSweepMatches(
+  points: readonly ToolpathPoint[],
+  startIndex: number,
+  endIndex: number,
+  center: { x: number; y: number },
+  clockwise: boolean,
+): boolean {
+  let total = 0
+  for (let k = startIndex; k < endIndex; k++) {
+    const step = signedSweep(points[k], points[k + 1], center)
+    if (clockwise ? step >= 0 : step <= 0) return false
+    total += step
+  }
+  const emitted = emittedSweep(points[startIndex], points[endIndex], center, clockwise)
+  return Math.abs(total - emitted) <= SWEEP_MATCH_EPS_RAD
+}
+
+/**
  * Split a full arc (defined by centre, start, end, and the *intended*
  * direction) into disjoint sub-arcs each ≤ `maxSweepDeg` degrees.
  */
@@ -195,17 +241,7 @@ function splitArc(
 ): Array<{ endPt: ToolpathPoint; centerOffsets: { i: number; j: number } }> {
   const radius = Math.hypot(start.x - center.x, start.y - center.y)
   const maxSweep = (maxSweepDeg * Math.PI) / 180
-  const rawSweep = signedSweep(start, end, center)
-
-  // Adjust the raw sweep so its sign matches the confirmed direction.
-  let fullSweep = rawSweep
-  if (clockwise && fullSweep > 0) fullSweep -= TWO_PI
-  else if (!clockwise && fullSweep < 0) fullSweep += TWO_PI
-
-  // A near-zero sweep with start ≈ end means a full circle.
-  if (Math.abs(fullSweep) < 1e-12) {
-    fullSweep = clockwise ? -TWO_PI : TWO_PI
-  }
+  const fullSweep = emittedSweep(start, end, center, clockwise)
 
   const absSweep = Math.abs(fullSweep)
   // Subtract a tiny epsilon to avoid ceil(1.0000000000000002) = 2 at the
@@ -630,6 +666,12 @@ export function fitArcsInMachineMoves(
       while (moveIdx < arcRun.startIndex) {
         result.push(toLinear(run[moveIdx]))
         moveIdx++
+      }
+
+      const center = { x: arcRun.center.x, y: arcRun.center.y }
+      if (!sourceSweepMatches(points, arcRun.startIndex, arcRun.endIndex, center, arcRun.clockwise)) {
+        // Leave the run's own moves linear; the walk below emits the gap.
+        continue
       }
 
       // Arc sub-segments for the found run.
