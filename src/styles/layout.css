@@ -3809,6 +3809,33 @@
   font-size: 12px;
 }
 
+.cam-preset-editor {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.cam-preset-editor h4 {
+  margin: 0 0 8px;
+  font-size: inherit;
+}
+
+.cam-preset-editor form {
+  display: grid;
+  gap: 6px;
+}
+
+.cam-preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cam-operation-preset {
+  margin-bottom: 8px;
+}
+
 .cam-header-action:hover:not(:disabled) {
   border-color: var(--line-bright);
 }

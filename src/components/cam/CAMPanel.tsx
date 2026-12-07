@@ -95,6 +95,8 @@ import { PanelSplit } from './PanelSplit'
 import { camT, toolLibraryFileErrorMessage, toolNumberLabel } from './camI18n'
 import { effectiveToolNumber, projectToolNumber } from '../../toolNumbers'
 import { ToolNumberField } from './ToolNumberField'
+import { ToolPresetEditor } from './ToolPresetEditor'
+import { OperationPresetPicker } from './OperationPresetPicker'
 import { exportDialectLabels } from '../export/exportDialectLabels'
 import { getActiveMachineDefinition } from '../../engine/gcode/definitions'
 import {
@@ -2131,7 +2133,18 @@ export function CAMPanel({
                   defaultOpen={group.defaultOpen}
                 >
                   {fields.map((field) => (
-                    <Fragment key={field.id}>{fieldRenderers[field.id]()}</Fragment>
+                    <Fragment key={field.id}>
+                      {fieldRenderers[field.id]()}
+                      {field.id === 'tool' && selectedOperationTool && (
+                        <OperationPresetPicker
+                          key={`${operation.id}:${selectedOperationTool.id}`}
+                          operation={operation}
+                          tool={selectedOperationTool}
+                          units={project.meta.units}
+                          onApply={(patch) => updateOperation(operation.id, patch)}
+                        />
+                      )}
+                    </Fragment>
                   ))}
                 </DisclosureSection>
                 {group.id === 'target' && flatBottomSettings ? (
@@ -2361,6 +2374,13 @@ export function CAMPanel({
                       </label>
                       </>}
                       </div>
+        {selectedTool.type !== 'plasma' && (
+          <ToolPresetEditor
+            key={selectedTool.units}
+            tool={selectedTool}
+            onChange={(presets) => updateTool(selectedTool.id, { presets })}
+          />
+        )}
       </div>
     )
   }

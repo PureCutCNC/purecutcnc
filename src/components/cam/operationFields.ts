@@ -40,6 +40,8 @@
  * applicability rules are unit-testable on their own (`operationFields.test.ts`).
  */
 
+import { TOOL_PRESET_FIELDS, type ToolCuttingSettings, type ToolPresetField } from '../../toolPresets'
+import { convertToolPresetUnits } from '../../utils/units'
 import type { camEn } from '../../i18n/locales/en/cam'
 import type { Operation, OperationKind, SetupFace, Tool } from '../../types/project'
 import { isRotaryOperationKind, isTrochoidalCarve, isTrochoidalEdgeRoughing, isTrochoidalPocket } from '../../types/project'
@@ -676,4 +678,22 @@ export function operationFieldsForGroup(
     if (operation.kind === 'plasma_profile' && !['name', 'description', 'kind', 'enabled', 'target', 'targetSource', 'tool', 'feed', 'arcFitting'].includes(field.id)) return false
     return fieldGroup === group && field.appliesTo(operation, tool)
   })
+}
+
+/** Copy only the settings the current operation exposes for its selected cutter. */
+export function operationToolPresetPatch(
+  operation: Operation,
+  tool: Tool,
+  preset: ToolCuttingSettings,
+  units: Tool['units'],
+): Partial<Pick<Operation, ToolPresetField>> {
+  if (tool.type === 'plasma' || operation.kind === 'plasma_profile') return {}
+  const fields = new Set(OPERATION_FIELD_GROUPS.flatMap(({ id }) =>
+    operationFieldsForGroup(id, operation, tool).map((field) => field.id)))
+  const settings = convertToolPresetUnits(preset, tool.units, units)
+  const patch: Partial<Pick<Operation, ToolPresetField>> = {}
+  for (const field of TOOL_PRESET_FIELDS) {
+    if (fields.has(field)) patch[field] = settings[field]
+  }
+  return patch
 }

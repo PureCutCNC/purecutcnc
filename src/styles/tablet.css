@@ -1393,6 +1393,11 @@
   border-radius: 8px;
 }
 
+:is([data-shell-mode="tablet"], [data-shell-mode="tablet-compact"])
+:is(.cam-preset-editor, .cam-operation-preset) :is(.cam-header-action, input, select) {
+  min-height: 44px;
+}
+
 [data-shell-mode="tablet"] .cam-operation-tree .tree-row:has(.tree-drag-grip),
 [data-shell-mode="tablet-compact"] .cam-operation-tree .tree-row:has(.tree-drag-grip) {
   grid-template-columns: 36px minmax(0, 1fr) auto;

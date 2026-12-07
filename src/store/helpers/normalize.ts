@@ -38,6 +38,7 @@ import type {
 } from '../../types/project'
 import { normalizePlasmaTool, withCompatibleOperationTool } from '../../toolPolicy'
 import { isToolNumber } from '../../toolNumbers'
+import { invalidToolPresetField } from '../../toolPresets'
 import { normalizeTextFontId } from '../../text'
 import { idNumericSuffix } from './ids'
 import { isSolid } from './featureRoles'
@@ -148,6 +149,8 @@ export function normalizeTool(tool: Tool, units: Project['meta']['units'], index
   if (tool.number !== undefined && (tool.type === 'plasma' || !isToolNumber(tool.number))) {
     throw new Error(`Invalid T-number for tool "${tool.name || tool.id}". Use a positive whole number on a cutter.`)
   }
+  const invalidPreset = invalidToolPresetField(tool.presets, tool.type)
+  if (invalidPreset) throw new Error(`Invalid tool preset field ${invalidPreset} on tool "${tool.name || tool.id}".`)
   if (tool.type === 'plasma') return normalizePlasmaTool({ ...tool, units: tool.units ?? units })
   const defaults = defaultTool(units, index + 1)
   return {

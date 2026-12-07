@@ -16,7 +16,8 @@
 
 import { normalizePlasmaTool, plasmaToolDefaults } from './toolPolicy'
 import { isToolNumber } from './toolNumbers'
-import type { Tool, ToolType } from './types/project'
+import { invalidToolPresetField } from './toolPresets'
+import type { Tool, ToolPreset, ToolType } from './types/project'
 
 export interface ToolLibraryEntry extends Omit<Tool, 'id'> {
   key: string
@@ -56,6 +57,7 @@ function parseToolLibraryEntry(value: unknown, index: number): ToolLibraryEntry 
   const name = readString(value.name, `Library Tool ${index + 1}`)
   const units = TOOL_UNITS.includes(value.units as Tool['units']) ? (value.units as Tool['units']) : null
   const type = TOOL_TYPES.includes(value.type as ToolType) ? (value.type as ToolType) : null
+  if (invalidToolPresetField(value.presets, type)) return null
   if (units && type === 'plasma') {
     try {
       const tool = normalizePlasmaTool({ ...plasmaToolDefaults(units), ...value, id: key, name, units, type } as Tool)
@@ -119,6 +121,7 @@ function parseToolLibraryEntry(value: unknown, index: number): ToolLibraryEntry 
     defaultStepover,
     maxCutDepth,
     ...(isToolNumber(value.number) ? { number: value.number } : {}),
+    ...(Array.isArray(value.presets) ? { presets: value.presets as ToolPreset[] } : {}),
   }
 }
 
@@ -164,7 +167,7 @@ function toolLibraryEntry(tool: Omit<Tool, 'id'>, key: string): ToolLibraryEntry
   const {
     name, units, type, diameter, vBitAngle, flutes, material, defaultRpm, defaultFeed,
     defaultPlungeFeed, defaultStepdown, defaultStepover, maxCutDepth,
-    pierceHeight, cutHeight, pierceDelay, qtplasmacMaterialNumber, number,
+    pierceHeight, cutHeight, pierceDelay, qtplasmacMaterialNumber, number, presets,
   } = tool
   return {
     key, name, units, type, diameter, vBitAngle, flutes, material, defaultRpm, defaultFeed,
@@ -175,6 +178,7 @@ function toolLibraryEntry(tool: Omit<Tool, 'id'>, key: string): ToolLibraryEntry
       pierceDelay: pierceDelay ?? 0,
       ...(qtplasmacMaterialNumber === undefined ? {} : { qtplasmacMaterialNumber }),
     } : number === undefined ? {} : { number }),
+    ...(presets === undefined ? {} : { presets }),
   }
 }
 
@@ -202,6 +206,8 @@ function validateCustomToolLibrary(value: unknown): ToolLibraryFile {
     if (source.number !== undefined && (source.type === 'plasma' || !isToolNumber(source.number))) {
       throw new ToolLibraryFileError('field', row, 'number')
     }
+    const invalidPreset = invalidToolPresetField(source.presets, source.type)
+    if (invalidPreset) throw new ToolLibraryFileError('field', row, invalidPreset)
     if (source.type === 'plasma') {
       for (const field of ['pierceHeight', 'cutHeight', 'pierceDelay'] as const) {
         const setting = source[field]
