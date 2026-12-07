@@ -73,7 +73,15 @@ assert(
   'Properties offers Edit text…',
 )
 assert(
-  properties.includes('mode="edit"'),
+  properties.includes('requestTextEdit(selectedFeature.id)'),
+  'Properties opens the shared text dialog (issue #1325)',
+)
+const textEditHost = readFileSync(
+  new URL('../project/TextEditDialogHost.tsx', import.meta.url),
+  'utf8',
+)
+assert(
+  textEditHost.includes('mode="edit"'),
   'the reopened text dialog is in edit mode',
 )
 assert(

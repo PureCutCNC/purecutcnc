@@ -74,6 +74,7 @@ const { useProjectStore } = await import('../../store/projectStore')
 const { I18nProvider } = await import('../../i18n/I18nProvider')
 const { enMessages } = await import('../../i18n/locales/en')
 const { PropertiesPanel } = await import('./PropertiesPanel')
+const { TextEditDialogHost } = await import('../project/TextEditDialogHost')
 const { UnitConversionContext } = await import('../project/UnitConversionContext')
 const { createRoot } = await import('react-dom/client')
 const { flushSync } = await import('react-dom')
@@ -196,7 +197,10 @@ function mount(): Mounted {
       React.createElement(
         UnitConversionContext.Provider,
         { value: () => undefined },
+        // The app shell hosts the one Edit text dialog beside the panel, and
+        // "Edit text…" opens it there (issue #1325).
         React.createElement(PropertiesPanel),
+        React.createElement(TextEditDialogHost),
       ),
     ))
   })
@@ -343,6 +347,13 @@ async function testTextFeature(): Promise<void> {
   assert.ok(
     shape.querySelector('[data-testid="text-summary"]'),
     'the text run is the text branch, its summary is in Shape',
+  )
+  // The summary names the text alone: the frame sets a placed run's size, so
+  // the stored height would go stale after a Resize (issue #1325).
+  assert.equal(
+    (shape.querySelector('[data-testid="text-summary"]')?.textContent ?? '').trim(),
+    enMessages['featureTree.properties.text.summary'].replace('{text}', 'ABC'),
+    'the text summary shows no height',
   )
   assert.ok(
     buttonByLabel(shape, EDIT_TEXT),

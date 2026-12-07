@@ -43,7 +43,7 @@ import { getDefinitionId, getInstanceIdsForDefinition } from '../../store/helper
 import { canChooseSubtract, isMachinable, sectionForOperation } from '../../store/helpers/featureRoles'
 import type { FeatureTreeSection } from '../../store/helpers/featureRoles'
 import { getFeatureGeometryProfiles } from '../../text'
-import { TextToolDialog } from '../project/TextToolDialog'
+import { useTextEditRequestStore } from '../../store/textEditRequestStore'
 import { textPathRefreshState } from '../../store/helpers/textPathSource'
 import {
   cannedShapeDepth,
@@ -311,10 +311,9 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
   }
 
   const [showManager, setShowManager] = useState(false)
-  // The text dialog is owned here so "Edit text…" reopens it with the run's
-  // current values, the same way a canned shape reopens its own panel
-  // (issue #1112 slice E).
-  const [editingTextId, setEditingTextId] = useState<string | null>(null)
+  // "Edit text…" reopens the run in the app shell's one text dialog, which the
+  // context menu and a canvas double-click open too (issues #1112 E, #1325).
+  const requestTextEdit = useTextEditRequestStore((state) => state.requestTextEdit)
 
   function renderContent() {
 
@@ -1698,17 +1697,16 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
           {textFeature ? (
             <>
               <p className="properties-note" data-testid="text-summary">
-                {t('featureTree.properties.text.summary', {
-                  text: textFeature.text,
-                  size: formatLength(textFeature.size, units),
-                })}
+                {/* No height: the run's frame sets its size once placed, so the
+                    stored height goes stale after a Resize (issue #1325). */}
+                {t('featureTree.properties.text.summary', { text: textFeature.text })}
               </p>
               <div className="properties-actions" style={{ marginTop: '12px' }}>
                 <button
                   className="feat-btn"
                   type="button"
                   disabled={selectedFeature.locked}
-                  onClick={() => setEditingTextId(selectedFeature.id)}
+                  onClick={() => requestTextEdit(selectedFeature.id)}
                 >
                   {t('featureTree.properties.text.edit')}
                 </button>
@@ -1740,33 +1738,6 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                 <p className="properties-note" data-testid="text-path-source-missing">
                   {t('featureTree.properties.text.path.refreshUnavailable')}
                 </p>
-              ) : null}
-              {editingTextId === selectedFeature.id ? (
-                <TextToolDialog
-                  mode="edit"
-                  initial={{
-                    text: textFeature.text,
-                    style: textFeature.style,
-                    fontId: textFeature.fontId,
-                    size: textFeature.size,
-                    operation: selectedFeature.operation,
-                  }}
-                  onClose={() => setEditingTextId(null)}
-                  onConfirm={(config) => {
-                    // One write, one undo step — the same Properties path a
-                    // rename already takes (issue #1112).
-                    updateFeature(selectedFeature.id, {
-                      text: {
-                        text: config.text,
-                        style: config.style,
-                        fontId: config.fontId,
-                        size: config.size,
-                      },
-                      operation: config.operation,
-                    })
-                    setEditingTextId(null)
-                  }}
-                />
               ) : null}
             </>
           ) : null}

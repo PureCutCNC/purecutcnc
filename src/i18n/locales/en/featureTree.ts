@@ -224,7 +224,7 @@ export const featureTreeEn = {
   'featureTree.properties.selection': 'Selection',
   'featureTree.properties.editSketch': 'Edit sketch',
   'featureTree.properties.text': 'Text',
-  'featureTree.properties.text.summary': 'Text · “{text}” · {size}',
+  'featureTree.properties.text.summary': 'Text · “{text}”',
   'featureTree.properties.text.edit': 'Edit text…',
   'featureTree.properties.text.path.refresh': 'Refresh path',
   'featureTree.properties.text.path.refreshUnavailable': 'The source path no longer exists. Pick a new guide to refresh this run.',
@@ -545,6 +545,8 @@ export const featureTreeEn = {
 
   // ── Context menu: tooltips ──
   'featureTree.contextMenu.lockedTooltip': 'Locked features cannot be moved',
+  'featureTree.contextMenu.textLockedTooltip': 'Unlock the text to edit it',
+  'featureTree.contextMenu.textConstraintTooltip': 'Text has no sketch to constrain — use Edit text…',
   'featureTree.contextMenu.groupDisabledTooltip': 'Select two or more features to group',
   'featureTree.contextMenu.sectionsMixedTooltip': 'Features, regions, and construction geometry only group with their own kind',
   'featureTree.contextMenu.addToFolderMixedTooltip': 'Features, regions, and construction geometry keep separate folders — select one kind',

@@ -327,10 +327,18 @@ export function FeatureContextMenu({
   // "Expand to features first" refusal no longer belongs to this entry, only
   // the face's (issue #1112 rt7-i).
   const editSketchReason = otherFaceEditingReason
+  // A text run's one edit entry is Edit text, as in Properties, and it takes
+  // the face's refusal and the lock Properties shows (issue #1325).
+  const menuFeatureIsText = menuFeature?.kind === 'text'
+  const editTextReason = otherFaceOr(
+    menuFeature?.locked ? t('featureTree.contextMenu.textLockedTooltip') : undefined,
+  )
   const constraintReason = otherFaceOr(
     menuFeatureIsCanned
       ? cannedRefusal
-      : menuHasLockedSelection ? t('featureTree.contextMenu.lockedTooltip') : undefined,
+      : menuFeatureIsText
+        ? t('featureTree.contextMenu.textConstraintTooltip')
+        : menuHasLockedSelection ? t('featureTree.contextMenu.lockedTooltip') : undefined,
   )
   // A Move of the four rotary kinds is the bar edit `rotaryMove.ts` owns, and
   // it reads the same on every face, so the other-face refusal is the one gate
@@ -591,7 +599,8 @@ export function FeatureContextMenu({
           {/* One edit entry per kind, the same one Properties offers in Shape: a
               generated shape is edited by its parameters, so its own editor is
               the only edit here — Expand follows it, which is the way out of the
-              shape (#1112 F2). Every other feature gets Edit sketch alone
+              shape (#1112 F2). A text run gets Edit text (#1325), and every
+              other feature gets Edit sketch alone
               (issue #1112 rt7-i). A model kind has no plain features to expand
               into, exactly as Properties shows it. The editor is the one edit a
               face does not gate — Properties offers it on Around and so must
@@ -607,6 +616,16 @@ export function FeatureContextMenu({
               <MenuItemText reason={editCannedReason}>
                 {t('featureTree.properties.canned.edit', { shape: t(cannedLabelKey as MessageKey) })}
               </MenuItemText>
+            </button>
+          ) : menuFeatureIsText ? (
+            <button
+              className={menuItemClass(editTextReason)}
+              type="button"
+              onClick={() => actions.editText(menuFeature.id)}
+              disabled={editTextReason !== undefined}
+              title={editTextReason}
+            >
+              <MenuItemText reason={editTextReason}>{t('featureTree.properties.text.edit')}</MenuItemText>
             </button>
           ) : (
             <button
@@ -645,7 +664,7 @@ export function FeatureContextMenu({
             className={menuItemClass(constraintReason)}
             type="button"
             onClick={() => actions.constraint(menuFeature.id)}
-            disabled={menuHasMultipleSelection || menuHasLockedSelection || menuFeatureIsCanned || onOtherFace}
+            disabled={menuHasMultipleSelection || menuHasLockedSelection || menuFeatureIsCanned || menuFeatureIsText || onOtherFace}
             title={constraintReason}
           >
             <MenuItemText reason={constraintReason}>{t('featureTree.contextMenu.addConstraint')}</MenuItemText>

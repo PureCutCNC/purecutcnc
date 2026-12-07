@@ -986,6 +986,8 @@ export function createSelectionSlice(
         // A canned shape has no editable sketch — its parameters own the
         // geometry. Expand to features first (issue #1112).
         if (isCannedFeature(feature)) return {}
+        // A text run is edited through Edit text, never as a sketch (#1325).
+        if (feature.kind === 'text') return {}
         return {
           pendingTransform: null,
           pendingOffset: null,
