@@ -18,6 +18,7 @@ import type { SketchFeature } from '../../types/project'
 import type { STLTransformedData } from '../csg'
 import type { ClipperPath } from './types'
 import type { ToolpathWarning } from './warningCodes'
+import { appendAll } from './appendAll'
 import { appendUniqueWarning } from './warningDedup'
 import {
   DEFAULT_CLIPPER_SCALE,
@@ -56,6 +57,13 @@ export interface ImportedModelSection {
 export interface CumulativeModelKeepOutPlan {
   keepOutsByLevel: ReadonlyMap<number, ClipperPath[]>
   sectionsByLevel: ReadonlyMap<number, ReadonlyMap<string, ModelSection>>
+  /**
+   * Every slab undercut the keep-outs took in, as added: grown past the true
+   * shadow. Empty for a model without one. A consumer that measures a band
+   * from an outline of its own widens that outline by these, or the growth
+   * comes out of the band.
+   */
+  undercutPaths: ClipperPath[]
 }
 
 const EMPTY_MODEL_SECTION: ModelSection = {
@@ -371,6 +379,62 @@ function markConvexPolygon(
   return any
 }
 
+const modelUndercutChecks = new WeakMap<STLTransformedData, boolean>()
+
+/**
+ * Whether `model` can have an undercut above `floorZ`: material with air under
+ * it, which the sections at a set of levels can miss and only
+ * {@link modelSlabUndercutPaths} finds. That raster is not free, so a consumer
+ * that otherwise protects with sections alone asks this first.
+ *
+ * Every vertical line through a closed mesh that passes through material leaves
+ * it through at least one face that is not on the model's bottom plane, so the
+ * plan area of those faces, taken without sign, is at least the area of the
+ * model's shadow, and equals the area of the section resting on the bottom
+ * exactly when every column of material is one run standing on it. A lip, a
+ * slot cut in from below or a chamfered bottom edge each put two more faces
+ * over their own shadow. Neither figure depends on the winding. The slack is
+ * one Clipper unit along the section's outline, which is what rounding that
+ * section can cost; an undercut whose shadow is smaller than half of that is
+ * below what the keep-outs resolve anyway.
+ *
+ * A model that floats above `floorZ` has air under all of it. A mesh that is
+ * not closed is only caught when its undercuts outweigh its missing faces: a
+ * tube with no caps reads as having none, which is the protection it had
+ * before.
+ */
+export function modelMayHaveUndercut(model: STLTransformedData, floorZ: number): boolean {
+  const index = getMeshSliceIndex(model)
+  const epsilon = Math.max(Math.abs(index.maxZ - index.minZ) * 1e-6, 1e-6)
+  if (index.minZ > floorZ + epsilon) return true
+  const cached = modelUndercutChecks.get(model)
+  if (cached !== undefined) return cached
+
+  let raisedFaceArea = 0
+  for (const { p0, p1, p2, maxZ } of index.triangles) {
+    if (maxZ <= index.minZ + epsilon) continue
+    raisedFaceArea += Math.abs((p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y)) / 2
+  }
+  const slice = sliceMeshAtZDetailed(index, Math.min(index.maxZ - epsilon, index.minZ + epsilon))
+  const base = unionClipperPathsEvenOdd(slice.polygons
+    .filter((polygon) => polygon.length >= 3)
+    .map((polygon) => toClipperPath(polygon.map(([x, y]) => ({ x, y })), DEFAULT_CLIPPER_SCALE)))
+  let twiceBaseArea = 0
+  let baseOutline = 0
+  for (const path of base) {
+    for (let i = 0, j = path.length - 1; i < path.length; j = i, i += 1) {
+      twiceBaseArea += path[j].X * path[i].Y - path[i].X * path[j].Y
+      baseOutline += Math.hypot(path[i].X - path[j].X, path[i].Y - path[j].Y)
+    }
+  }
+  const scale = DEFAULT_CLIPPER_SCALE
+  const baseArea = Math.abs(twiceBaseArea) / 2 / (scale * scale)
+  const slack = baseOutline / (scale * scale)
+  const mayHaveUndercut = slice.openChainCount > 0 || raisedFaceArea > baseArea + slack
+  modelUndercutChecks.set(model, mayHaveUndercut)
+  return mayHaveUndercut
+}
+
 /** `polygon` cut by the plane `z = level`, keeping the part above it (`above`) or below it. */
 function clipPolygonAtZ(polygon: Vec3[], level: number, above: boolean): Vec3[] {
   const out: Vec3[] = []
@@ -410,6 +474,7 @@ export function buildCumulativeModelKeepOutPlan(
 ): CumulativeModelKeepOutPlan {
   const keepOutsByLevel = new Map<number, ClipperPath[]>()
   const sectionsByLevel = new Map<number, ReadonlyMap<string, ModelSection>>()
+  const undercutPaths: ClipperPath[] = []
   let protectedAbovePaths: ClipperPath[] = []
   let previousZ = Number.POSITIVE_INFINITY
 
@@ -432,12 +497,13 @@ export function buildCumulativeModelKeepOutPlan(
     previousZ = z
     if (undercuts.length > 0) {
       protectedAbovePaths = unionClipperPaths([...protectedAbovePaths, ...undercuts])
+      appendAll(undercutPaths, undercuts)
     }
     keepOutsByLevel.set(z, protectedAbovePaths)
     sectionsByLevel.set(z, sectionsAtLevel)
   }
 
-  return { keepOutsByLevel, sectionsByLevel }
+  return { keepOutsByLevel, sectionsByLevel, undercutPaths }
 }
 
 /**
