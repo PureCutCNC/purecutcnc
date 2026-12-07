@@ -24,6 +24,9 @@ import { nextUniqueGeneratedId } from './ids'
 import { normalizeFeatureZRange, syncFeatureTreeProject } from './normalize'
 import { uniqueFolderName } from './naming'
 import { isOperationTargetValid, toolMatchesTemplate } from './operationDefaults'
+import { flatBottomVCarveChain, isFlatBottomVCarveTarget, operationChainPrefix } from '../../engine/operations/operationChains'
+import { normalizeToolForProject } from '../../engine/toolpaths/geometry'
+import { realizeProvisionalSetup } from './provisionalSetup'
 import { setupGenerationBlock, targetAllowedInSetup } from '../../engine/setupTargets'
 
 export type CamPlanMaterializationResult =
@@ -134,6 +137,27 @@ function appendRestRegions(
   }
 }
 
+function plannedChainsAreValid(project: Project, operations: Iterable<Operation>): boolean {
+  const tools = new Map(project.tools.map((tool) => [tool.id, tool]))
+  for (const pass of operations) {
+    const prefix = operationChainPrefix(project.operations, pass)
+    if (!prefix) return false
+    const tool = pass.toolRef ? tools.get(pass.toolRef) : undefined
+    if (pass.flatBottomVCarve && (!flatBottomVCarveChain(project.operations, pass) || tool?.type !== 'flat_endmill')) return false
+    if (pass.chainLink?.role === 'required' && tool?.type !== 'v_bit') return false
+    if (pass.chainLink?.role !== 'rest') continue
+    const previous = prefix.at(-1)
+    const previousTool = previous?.toolRef ? tools.get(previous.toolRef) : undefined
+    if (pass.kind !== 'pocket' || pass.pass !== 'rough' || !tool || !previousTool
+      || tool.type === 'drill' || tool.type === 'plasma'
+      || (prefix[0]?.flatBottomVCarve && tool.type !== 'flat_endmill')) return false
+    const radius = normalizeToolForProject(tool, project).radius
+    const previousRadius = normalizeToolForProject(previousTool, project).radius
+    if (!(radius > 0 && radius < previousRadius)) return false
+  }
+  return true
+}
+
 export function materializeCamPlan(project: Project, plan: CamPlanDraft): CamPlanMaterializationResult {
   if (camPlanProjectFingerprint(project) !== plan.sourceFingerprint) {
     return { ok: false, reason: 'stale', message: 'The project changed after this plan was calculated. Recalculate it before creating operations.' }
@@ -145,9 +169,17 @@ export function materializeCamPlan(project: Project, plan: CamPlanDraft): CamPla
 
   const imported = importReferencedTools(project, plan, enabled)
   const enabledOperationKeys = new Set(enabled.map((draft) => draft.key))
-  let next = appendTabs(imported.project, plan, enabledOperationKeys)
+  const setup = enabled.some((draft) => draft.operation.setupId === project.activeSetupId)
+    ? realizeProvisionalSetup(imported.project)
+    : { project: imported.project, id: project.activeSetupId }
+  let next = appendTabs(setup.project, plan, enabledOperationKeys)
+  const operationsByKey = new Map<string, Operation>()
   const operationIds: string[] = []
   for (const draft of enabled) {
+    const root = draft.chain && operationsByKey.get(draft.chain.rootKey)
+    if (draft.chain && (!root || root.chainLink || root.kind !== 'pocket' || root.pass !== 'rough' || draft.rest)) {
+      return { ok: false, reason: 'invalid', message: 'A linked pass must follow its Pocket Rough operation.' }
+    }
     const withRegions = appendRestRegions(next, draft)
     next = withRegions.project
     const toolRef = draft.operation.toolRef ? imported.toolIds.get(draft.operation.toolRef) ?? null : null
@@ -155,17 +187,19 @@ export function materializeCamPlan(project: Project, plan: CamPlanDraft): CamPla
       ...draft.operation,
       id: nextUniqueGeneratedId(next, 'op'),
       name: uniqueName(draft.operation.name, next.operations.map((entry) => entry.name)),
-      target: withRegions.target,
+      target: root ? root.target : withRegions.target,
+      setupId: draft.operation.setupId === project.activeSetupId ? setup.id : draft.operation.setupId,
+      chainLink: root && draft.chain ? { rootId: root.id, role: draft.chain.role } : undefined,
       toolRef,
       showToolpath: true,
     }
-    // The operation joins the active setup, so its targets are judged from
-    // that setup's face (issue #946).
-    if (
-      !toolRef
-      || !isOperationTargetValid(next, operation.kind, operation.target)
-      || !targetAllowedInSetup(next, operation.target, next.activeSetupId, operation.kind)
-    ) {
+    // Flat-bottom passes share the clearance target and the root's setup.
+    // Other operations keep the ordinary per-kind target checks.
+    const flatBottom = operation.flatBottomVCarve || root?.flatBottomVCarve
+    const validTarget = flatBottom
+      ? next.meta.projectType !== 'plasma' && isFlatBottomVCarveTarget(next, operation.target)
+      : isOperationTargetValid(next, operation.kind, operation.target)
+    if (!toolRef || !validTarget || !targetAllowedInSetup(next, operation.target, next.activeSetupId, flatBottom ? 'pocket' : operation.kind)) {
       return { ok: false, reason: 'invalid', message: `${draft.operation.name} no longer has a valid target or tool.` }
     }
     // The same generation gate the plan itself applies (issue #1112 J2): an
@@ -181,9 +215,13 @@ export function materializeCamPlan(project: Project, plan: CamPlanDraft): CamPla
       return { ok: false, reason: 'invalid', message: `${draft.operation.name} reaches the bar's centreline and cannot be created on the Around face.` }
     }
     next = { ...next, operations: [...next.operations, operation] }
+    operationsByKey.set(draft.key, operation)
     operationIds.push(operation.id)
   }
 
+  if (!plannedChainsAreValid(next, operationsByKey.values())) {
+    return { ok: false, reason: 'invalid', message: 'Check the order and tools of the linked Pocket passes.' }
+  }
   return {
     ok: true,
     project: syncFeatureTreeProject({

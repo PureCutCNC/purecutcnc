@@ -45,6 +45,7 @@ import { circleProfile, defaultTool, newProject, rectProfile } from '../../types
 import type { Operation, Project, SetupFace, SketchFeature } from '../../types/project'
 import { normalizeProject } from '../../store/projectStore'
 import { projectWithFeatures, withBottomSetup } from '../../test/projectFixtures'
+import { materializeCamPlan } from '../../store/helpers/camPlanApply'
 import { syncProjectSetups } from '../../store/helpers/setups'
 import { withoutUnreachableSubtracts } from '../setupTargets'
 import { createCamPlan } from '../operations/camPlan/createCamPlan'
@@ -472,12 +473,25 @@ console.log('\n9. CAM Plan resolves the same filtered regions...')
     ],
   })
   const plan = createCamPlan(project, [])
-  const rest = plan.operations.find((draft) => draft.rest !== undefined) ?? null
-  check('the plan proposes a rest pass for the pocket', rest !== null,
-    `kinds: ${JSON.stringify(plan.operations.map((draft) => draft.operation.kind))}`)
-  check('the CAM Plan rest pass has the pocket\'s four regions, not six',
-    rest?.rest?.regions.length === 4,
-    `${rest?.rest?.regions.length} plan rest regions`)
+  const filtered = withoutUnreachableSubtracts(project, 'top')
+  const filteredPlan = createCamPlan(filtered, [])
+  const rest = plan.operations.find((draft) => draft.chain?.role === 'rest')
+  check('the plan proposes a linked 3 mm Rest pass', rest?.operation.toolRef === 't2',
+    `tools: ${JSON.stringify(plan.operations.map((draft) => draft.operation.toolRef))}`)
+  check('the Bottom notch does not affect the planned operations',
+    JSON.stringify(plan.operations) === JSON.stringify(filteredPlan.operations),
+    'the proposal changed after removing an unreachable subtract')
+
+  function restRegions(source: Project, draft: ReturnType<typeof createCamPlan>) {
+    const applied = materializeCamPlan(source, draft)
+    if (!applied.ok) return undefined
+    const pass = applied.project.operations.find(({ chainLink }) => chainLink?.role === 'rest')
+    return pass && computeOperationToolpath(applied.project, pass)?.result.generatedRestRegions
+  }
+  const generated = restRegions(project, plan)
+  check('the applied linked Rest generates only the Top pocket’s Regions',
+    !!generated?.length && JSON.stringify(generated) === JSON.stringify(restRegions(filtered, filteredPlan)),
+    'the linked Regions were empty or changed after removing an unreachable subtract')
   check('the Bottom notch is not planned as a Top feature',
     plan.operations.every((draft) => !(draft.operation.target.source === 'features'
       && draft.operation.target.featureIds.includes('bottom-notch'))),

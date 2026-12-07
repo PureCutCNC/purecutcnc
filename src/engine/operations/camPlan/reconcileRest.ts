@@ -18,13 +18,14 @@ import { defaultTool, type Operation, type Project } from '../../../types/projec
 import { defaultOperationForTarget } from '../../../store/helpers/operationDefaults'
 import { resolveFeatureInstances } from '../../../store/helpers/resolveFeatures'
 import { resolveDimensionRef } from '../../toolpaths/geometry'
-import { generateEdgeRestRegionDrafts, generatePocketRestRegionDrafts } from '../../toolpaths/restRegions'
-import { materiallySmallerCamPlanTools, rankCamPlanTools, toolChoiceReason } from './toolPlanning'
+import { generateEdgeRestRegionDrafts } from '../../toolpaths/restRegions'
+import { materiallySmallerCamPlanTools, operationWithSuggestedTool, rankCamPlanTools, toolChoiceReason } from './toolPlanning'
 import { camPlanSetupProject, camPlanRegionsInStockFrame, throughFeaturesCoveredByTop } from './setupPlanning'
 import { activeSetup } from '../../../store/helpers/activeFace'
 import { operationFace } from '../../setupTargets'
 import { setupFace } from '../../setupOrientation'
-import type { CamPlanDraft, CamPlanOperationDraft, CamPlanOperationField, CamPlanTool } from './types'
+import { reconcileLinkedPocket } from './linkedPocket'
+import type { CamPlanDraft, CamPlanOperationDraft, CamPlanTool } from './types'
 
 function analysisProject(project: Project, plan: CamPlanDraft): Project {
   const tools = new Map(project.tools.map((tool) => [tool.id, tool]))
@@ -51,22 +52,6 @@ function requiredCutDepth(project: Project, operation: Operation): number {
   return Math.max(0, ...features.map((feature) => (
     project.stock.thickness - resolveDimensionRef(project, feature.z_bottom)
   )))
-}
-
-function operationWithSuggestedTool(
-  operation: Operation,
-  candidate: CamPlanTool,
-  overrides: ReadonlySet<CamPlanOperationField>,
-): Operation {
-  return {
-    ...operation,
-    toolRef: candidate.id,
-    ...(!overrides.has('feed') ? { feed: candidate.tool.defaultFeed } : {}),
-    ...(!overrides.has('plungeFeed') ? { plungeFeed: candidate.tool.defaultPlungeFeed } : {}),
-    ...(!overrides.has('stepdown') ? { stepdown: candidate.tool.defaultStepdown } : {}),
-    ...(!overrides.has('stepover') ? { stepover: candidate.tool.defaultStepover } : {}),
-    ...(!overrides.has('rpm') ? { rpm: candidate.tool.defaultRpm } : {}),
-  }
 }
 
 function restAnalysisOperation(operation: Operation): Operation {
@@ -200,15 +185,14 @@ export function reconcileCamPlanRest(
 ): CamPlanDraft {
   const source = plan.operations.find((draft) => draft.key === sourceKey) ?? null
   if (!source) return plan
+  if (source.operation.kind === 'pocket') return reconcileLinkedPocket(project, plan, sourceKey)
   if (!supportsRestOperation(source)) return plan
 
   const dependents = plan.operations.filter((draft) => draft.rest?.sourceOperationKey === sourceKey)
   const existing = dependents[0] ?? null
   const sourceTool = candidateById(plan, source.operation.toolRef)
   const context = analysisProject(project, plan)
-  const result = source.operation.kind === 'pocket'
-    ? generatePocketRestRegionDrafts(context, restAnalysisOperation(source.operation))
-    : generateEdgeRestRegionDrafts(context, restAnalysisOperation(source.operation))
+  const result = generateEdgeRestRegionDrafts(context, restAnalysisOperation(source.operation))
   const withoutRest = removeRestOperations(plan.operations, source, dependents).map((draft) =>
     updateFinishFromSource(draft, source, sourceTool),
   )
@@ -312,7 +296,7 @@ export function reconcileCamPlanDownstream(project: Project, plan: CamPlanDraft,
 
   for (let index = sourceIndex; index < operations.length; index += 1) {
     const draft = operations[index]!
-    if (draft.rest) continue
+    if (draft.rest || draft.chain) continue
     if (supportsRestOperation(draft)) restSourceKeys.push(draft.key)
 
     const selected = candidateById(plan, draft.operation.toolRef)

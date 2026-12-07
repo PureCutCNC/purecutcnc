@@ -1,0 +1,292 @@
+{
+  "version": "3.3",
+  "meta": {
+    "name": "CAM Plan chains",
+    "created": "2026-12-06T00:00:00.000Z",
+    "modified": "2026-12-06T00:00:00.000Z",
+    "units": "mm",
+    "projectType": "milling",
+    "showFeatureInfo": true,
+    "showDimensions": true,
+    "copyMode": "reference",
+    "maxTravelZ": 50,
+    "operationClearanceZ": 5,
+    "clampClearanceXY": 2,
+    "clampClearanceZ": 5,
+    "machineDefinitions": [],
+    "selectedMachineId": null
+  },
+  "grid": {
+    "extent": 200,
+    "majorSpacing": 10,
+    "minorSpacing": 2,
+    "snapEnabled": true,
+    "snapIncrement": 1,
+    "visible": true
+  },
+  "stock": {
+    "profile": {
+      "start": {
+        "x": 0,
+        "y": 0
+      },
+      "segments": [
+        {
+          "type": "line",
+          "to": {
+            "x": 80,
+            "y": 0
+          }
+        },
+        {
+          "type": "line",
+          "to": {
+            "x": 80,
+            "y": 75
+          }
+        },
+        {
+          "type": "line",
+          "to": {
+            "x": 0,
+            "y": 75
+          }
+        },
+        {
+          "type": "line",
+          "to": {
+            "x": 0,
+            "y": 0
+          }
+        }
+      ],
+      "closed": true
+    },
+    "thickness": 8,
+    "material": "aluminum_6061",
+    "color": "#b9a83c",
+    "visible": true,
+    "origin": {
+      "x": 0,
+      "y": 0
+    }
+  },
+  "origin": {
+    "name": "Origin",
+    "x": 0,
+    "y": 80,
+    "z": 20,
+    "visible": true
+  },
+  "backdrop": null,
+  "dimensions": {},
+  "annotations": [],
+  "modelAssets": {},
+  "featureDefinitions": {
+    "chain-pocket": {
+      "id": "chain-pocket",
+      "kind": "polygon",
+      "profile": {
+        "start": {
+          "x": 5,
+          "y": 5
+        },
+        "segments": [
+          {
+            "type": "line",
+            "to": {
+              "x": 53,
+              "y": 5
+            }
+          },
+          {
+            "type": "line",
+            "to": {
+              "x": 53,
+              "y": 16
+            }
+          },
+          {
+            "type": "line",
+            "to": {
+              "x": 67,
+              "y": 16
+            }
+          },
+          {
+            "type": "line",
+            "to": {
+              "x": 67,
+              "y": 20
+            }
+          },
+          {
+            "type": "line",
+            "to": {
+              "x": 53,
+              "y": 20
+            }
+          },
+          {
+            "type": "line",
+            "to": {
+              "x": 53,
+              "y": 57
+            }
+          },
+          {
+            "type": "line",
+            "to": {
+              "x": 5,
+              "y": 57
+            }
+          },
+          {
+            "type": "line",
+            "to": {
+              "x": 5,
+              "y": 5
+            }
+          }
+        ],
+        "closed": true
+      },
+      "dimensions": [],
+      "text": null,
+      "stl": null,
+      "operation": "subtract"
+    }
+  },
+  "features": [
+    {
+      "id": "chain-pocket",
+      "name": "Pocket with a narrow branch",
+      "definitionId": "chain-pocket",
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "textLayout": null,
+      "constraints": [],
+      "z_top": 8,
+      "z_bottom": 5,
+      "authoringFace": "top",
+      "folderId": null,
+      "visible": true,
+      "locked": false
+    }
+  ],
+  "featureFolders": [],
+  "featureTree": [
+    {
+      "type": "feature",
+      "featureId": "chain-pocket"
+    }
+  ],
+  "global_constraints": [],
+  "tools": [
+    {
+      "id": "cutter-6",
+      "name": "Flat 6 mm",
+      "units": "mm",
+      "type": "flat_endmill",
+      "diameter": 6,
+      "vBitAngle": null,
+      "flutes": 2,
+      "material": "carbide",
+      "defaultRpm": 18000,
+      "defaultFeed": 800,
+      "defaultPlungeFeed": 300,
+      "defaultStepdown": 1.5,
+      "defaultStepover": 0.4,
+      "maxCutDepth": 12
+    },
+    {
+      "id": "cutter-3",
+      "name": "Flat 3 mm",
+      "units": "mm",
+      "type": "flat_endmill",
+      "diameter": 3,
+      "vBitAngle": null,
+      "flutes": 2,
+      "material": "carbide",
+      "defaultRpm": 18000,
+      "defaultFeed": 800,
+      "defaultPlungeFeed": 300,
+      "defaultStepdown": 1.5,
+      "defaultStepover": 0.4,
+      "maxCutDepth": 12
+    },
+    {
+      "id": "cutter-1.5",
+      "name": "Flat 1.5 mm",
+      "units": "mm",
+      "type": "flat_endmill",
+      "diameter": 1.5,
+      "vBitAngle": null,
+      "flutes": 2,
+      "material": "carbide",
+      "defaultRpm": 18000,
+      "defaultFeed": 800,
+      "defaultPlungeFeed": 300,
+      "defaultStepdown": 1.5,
+      "defaultStepover": 0.4,
+      "maxCutDepth": 12
+    },
+    {
+      "id": "cutter-2.5",
+      "name": "Flat 2.5 mm",
+      "units": "mm",
+      "type": "flat_endmill",
+      "diameter": 2.5,
+      "vBitAngle": null,
+      "flutes": 2,
+      "material": "carbide",
+      "defaultRpm": 18000,
+      "defaultFeed": 800,
+      "defaultPlungeFeed": 300,
+      "defaultStepdown": 1.5,
+      "defaultStepover": 0.4,
+      "maxCutDepth": 12
+    },
+    {
+      "id": "vbit",
+      "name": "Wall V-bit",
+      "units": "mm",
+      "type": "v_bit",
+      "diameter": 12,
+      "vBitAngle": 30,
+      "flutes": 2,
+      "material": "carbide",
+      "defaultRpm": 18000,
+      "defaultFeed": 800,
+      "defaultPlungeFeed": 300,
+      "defaultStepdown": 1.5,
+      "defaultStepover": 0.4,
+      "maxCutDepth": 12
+    }
+  ],
+  "operations": [],
+  "setups": [
+    {
+      "id": "setup-top",
+      "name": "Top",
+      "orientation": {
+        "axis": "x",
+        "angleDeg": 0
+      },
+      "indexing": "manual",
+      "registration": [],
+      "notes": "",
+      "operationIds": []
+    }
+  ],
+  "activeSetupId": "setup-top",
+  "tabs": [],
+  "clamps": [],
+  "ai_history": []
+}

@@ -100,18 +100,21 @@ for (const axis of ['x', 'y'] as const) for (const units of ['mm', 'inch'] as co
   const cutting = generated.moves.filter(move => move.kind !== 'rapid').flatMap(move => [move.from.z, move.to.z])
   assert(Math.abs(Math.max(...cutting) - 6 * scale) < 1e-7, 'Bottom pocket reaches canonical Z 6, not a Top-face depth')
   const applied = materializeCamPlan(project, plan)
-  assert(applied.ok, `Bottom plan including rest masks and tabs applies: ${JSON.stringify(applied)}`)
+  assert(applied.ok, `Bottom plan including linked Rest passes and tabs applies: ${JSON.stringify(applied)}`)
   assert(applied.project.operations.every(op => op.setupId === BOTTOM_SETUP_ID))
   const rough = plan.operations.find(draft => draft.operation.kind === 'pocket' && draft.operation.pass === 'rough')!
   const reconciled = reconcileCamPlanRest(project, plan, rough.key)
   assert(reconciled.operations.every(draft => draft.operation.setupId === BOTTOM_SETUP_ID))
   const reapplied = materializeCamPlan(project, reconciled)
   assert(reapplied.ok, JSON.stringify({ tool: rough.operation.toolRef, options: rough.toolOptions, reapplied, errors: reconciled.operations.filter(draft => draft.hardError).map(draft => [draft.operation.name, draft.hardError]) }))
-  // Rest masks were returned to stock XY, so after the generation transform
-  // they intersect the same asymmetric pocket rather than its mirror.
+  // Linked Bottom Rest keeps the source target in the active setup. Its
+  // generated Regions come from the same transformed path as manual Rest.
   const local = camPlanSetupProject(reapplied.project)
   for (const operation of local.operations.filter(op => op.kind === 'pocket')) {
-    assert(resolvePocketRegions(local, operation).bands.length > 0, 'Bottom rest and primary operations retain nonempty pocket regions')
+    assert(resolvePocketRegions(local, operation).bands.length > 0, 'Bottom Rest and primary operations retain nonempty pocket regions')
+    if (operation.chainLink?.role === 'rest') {
+      assert(computeOperationToolpath(reapplied.project, operation)?.result.generatedRestRegions?.length)
+    }
   }
 }
 

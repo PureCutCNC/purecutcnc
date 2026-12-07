@@ -203,7 +203,7 @@ function testCompatiblePocketsShareOneOperationAcrossDepths(): void {
     feature('shallow-pocket', 'subtract', rectProfile(3, 0, 2, 2), 1, 0.5),
   ])
   const pockets = createCamPlan(project, []).operations.filter((draft) =>
-    draft.operation.kind === 'pocket' && !draft.rest,
+    draft.operation.kind === 'pocket' && !draft.rest && !draft.chain,
   )
   const rough = pockets.find((draft) => draft.operation.pass === 'rough')
   const finish = pockets.find((draft) => draft.operation.pass === 'finish')
@@ -232,7 +232,7 @@ function testCompatibleOutsideProfilesShareOneOperation(): void {
     feature('outer-right', 'add', rectProfile(3, 0, 2, 2), 1, 0),
   ])
   const plan = createCamPlan(project, [])
-  const outside = plan.operations.filter((draft) => draft.operation.kind === 'edge_route_outside' && !draft.rest)
+  const outside = plan.operations.filter((draft) => draft.operation.kind === 'edge_route_outside' && !draft.rest && !draft.chain)
   const rough = outside.find((draft) => draft.operation.pass === 'rough')
   const finish = outside.find((draft) => draft.operation.pass === 'finish')
   const outsideTargets = 'outer-left,outer-right'
@@ -319,7 +319,7 @@ function testOutsideProfilesWithDifferentToolsStaySeparate(): void {
     feature('small-outer', 'add', rectProfile(5, 0, 1, 1), 1, 0),
   ])
   const rough = createCamPlan(project, []).operations.filter((draft) =>
-    draft.operation.kind === 'edge_route_outside' && draft.operation.pass === 'rough' && !draft.rest,
+    draft.operation.kind === 'edge_route_outside' && draft.operation.pass === 'rough' && !draft.rest && !draft.chain,
   )
 
   assert(rough.length === 2, 'outside profiles that select different cutters remain separate rough operations')
@@ -341,16 +341,16 @@ function testExistingOperationsOnlySuppressExactRecommendations(): void {
     tools: [tool('quarter', 'flat_endmill', 0.25), tool('eighth', 'flat_endmill', 0.125)],
   }, [feature('pocket', 'subtract', rectProfile(0, 0, 2, 2), 1, 0.5)])
   const initial = createCamPlan(project, [])
-  const rough = initial.operations.find((draft) => draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest)
+  const rough = initial.operations.find((draft) => draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest && !draft.chain)
   assert(rough, 'initial plan includes a pocket roughing operation')
   const withExistingRough = { ...project, operations: [rough.operation] }
   const replanned = createCamPlan(withExistingRough, [])
   assert(
-    !replanned.operations.some((draft) => draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest),
+    !replanned.operations.some((draft) => draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest && !draft.chain),
     'an existing matching rough operation is not proposed again',
   )
   assert(
-    replanned.operations.some((draft) => draft.operation.kind === 'pocket' && draft.operation.pass === 'finish' && !draft.rest),
+    replanned.operations.some((draft) => draft.operation.kind === 'pocket' && draft.operation.pass === 'finish' && !draft.rest && !draft.chain),
     'an existing rough operation does not suppress the missing finish recommendation',
   )
 }
@@ -447,7 +447,7 @@ function testNestedSubtractsStayWithTheirParentPocket(): void {
   ])
   const plan = createCamPlan(project, [])
   const roughPockets = plan.operations.filter((draft) =>
-    draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest,
+    draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest && !draft.chain,
   )
   assert(roughPockets.length === 1, 'the surrounding blind pocket owns its nested subtract without a duplicate pocket operation')
   assert(
@@ -489,7 +489,7 @@ function testEdgeSharingSubtractChainsStayWithTheirParentPocket(): void {
   ])
   const plan = createCamPlan(project, [])
   const roughPockets = plan.operations.filter((draft) => (
-    draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest
+    draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest && !draft.chain
   ))
 
   assert(roughPockets.length === 1, 'edge-sharing subtracts stay with the parent instead of receiving pocket operations')
@@ -528,7 +528,7 @@ function testConnectedPocketsShareOneOperationWhenTheResolverOwnershipIsDirectio
   ])
   const plan = createCamPlan(project, [])
   const roughPockets = plan.operations.filter((draft) => (
-    draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest
+    draft.operation.kind === 'pocket' && draft.operation.pass === 'rough' && !draft.rest && !draft.chain
   ))
 
   assert(roughPockets.length === 1, 'a partial shared-edge pocket does not create a second rough/finish pair')
@@ -574,16 +574,16 @@ function testFixtureScaleAndFinishAllowances(): void {
   const outside = plan.operations.filter((draft) =>
     draft.operation.kind === 'edge_route_outside' && draft.coveredFeatureIds.includes('outer'),
   )
-  const pocketRough = pocket.find((draft) => draft.operation.pass === 'rough' && !draft.rest)
-  const pocketRest = pocket.find((draft) => draft.rest)
-  const pocketFinish = pocket.find((draft) => draft.operation.pass === 'finish' && !draft.rest)
+  const pocketRough = pocket.find((draft) => draft.operation.pass === 'rough' && !draft.rest && !draft.chain)
+  const pocketRest = pocket.find((draft) => draft.chain?.role === 'rest')
+  const pocketFinish = pocket.find((draft) => draft.operation.pass === 'finish' && !draft.rest && !draft.chain)
   const outsideRough = outside.find((draft) => draft.operation.pass === 'rough')
   const outsideFinish = outside.find((draft) => draft.operation.pass === 'finish')
   assert(pocketRough?.operation.toolRef === 'quarter', 'fixture pocket starts with the 1/4 inch everyday cutter')
-  assert(pocketRest?.operation.pass === 'finish', 'fixture rest proposal is a finish-rest pass')
+  assert(pocketRest?.operation.pass === 'rough', 'fixture rest proposal clears stock before Pocket Finish')
   assert(pocketRest?.operation.toolRef === 'eighth', 'fixture finish rest uses a half-diameter-or-smaller detail cutter')
   assert(pocketFinish?.operation.toolRef === 'quarter', 'fixture primary finish follows the primary roughing cutter')
-  assert(pocketRest?.dependencies.includes(pocketFinish?.key ?? ''), 'fixture finish rest runs after the primary finish')
+  assert(pocketRest?.chain?.rootKey === pocketRough?.key && pocket.indexOf(pocketRest!) < pocket.indexOf(pocketFinish!), 'fixture Rest is linked to Rough and runs before Finish')
   assert(outsideRough?.operation.toolRef === 'quarter', 'fixture outside route is not oversized for the part')
   assert(
     ![...pocket, ...outside].some((draft) => ['three-quarter', 'half', 'three-eighth'].includes(draft.operation.toolRef ?? '')),
@@ -734,21 +734,21 @@ function testReactiveRestReconciliation(): void {
     feature('pocket', 'subtract', rectProfile(0.25, 0.25, 2, 2), 1, 0.5),
   ])
   const plan = createCamPlan(project, [])
-  const existingRest = plan.operations.find((draft) => draft.rest)
-  assert(existingRest?.rest, 'roughing source has a finish-rest proposal')
-  const source = plan.operations.find((draft) => draft.key === existingRest.rest?.sourceOperationKey)
+  const existingRest = plan.operations.find((draft) => draft.chain?.role === 'rest')
+  assert(existingRest?.chain, 'roughing source has a linked Rest proposal')
+  const source = plan.operations.find((draft) => draft.key === existingRest.chain?.rootKey)
   assert(source, 'rest proposal resolves its roughing source')
   assert(source.operation.toolRef === 'quarter', 'initial roughing source uses the larger cutter')
-  assert(existingRest.operation.pass === 'finish', 'initial rest proposal is a finish pass')
+  assert(existingRest.operation.pass === 'rough', 'initial Rest proposal clears stock')
   assert(existingRest.operation.toolRef === 'eighth', 'initial finish rest uses a meaningfully smaller cutter')
   const initialFinish = plan.operations.find((draft) =>
-    draft.operation.kind === source.operation.kind && draft.operation.pass === 'finish' && !draft.rest,
+    draft.operation.kind === source.operation.kind && draft.operation.pass === 'finish' && !draft.rest && !draft.chain,
   )
   assert(
     initialFinish?.operation.toolRef === 'quarter',
     'initial primary finish follows the roughing cutter',
   )
-  assert(existingRest.dependencies.includes(initialFinish?.key ?? ''), 'initial finish rest follows the primary finish')
+  assert(plan.operations.indexOf(existingRest) < plan.operations.indexOf(initialFinish!), 'initial Rest precedes the primary finish')
 
   const withoutRest = {
     ...plan,
@@ -759,16 +759,16 @@ function testReactiveRestReconciliation(): void {
         : draft),
   }
   const restored = reconcileCamPlanRest(project, withoutRest, source.key)
-  const restoredRest = restored.operations.find((draft) => draft.rest?.sourceOperationKey === source.key)
+  const restoredRest = restored.operations.find((draft) => draft.chain?.rootKey === source.key)
   assert(restoredRest?.operation.toolRef === 'eighth', 'missing dependent rest proposal is recreated from the source operation')
   const restoredFinish = restored.operations.find((draft) =>
-    draft.operation.kind === source.operation.kind && draft.operation.pass === 'finish' && !draft.rest,
+    draft.operation.kind === source.operation.kind && draft.operation.pass === 'finish' && !draft.rest && !draft.chain,
   )
-  assert(restoredRest?.dependencies.includes(restoredFinish?.key ?? ''), 'recreated finish rest follows the primary finish')
+  assert(restored.operations.indexOf(restoredRest!) < restored.operations.indexOf(restoredFinish!), 'recreated Rest precedes the primary finish')
   assert(restoredFinish?.operation.toolRef === 'quarter', 'recreated primary finish keeps the primary cutter')
 
   const unrelated = plan.operations.find((draft) =>
-    draft.operation.kind === 'pocket' && draft.operation.pass === 'finish' && !draft.rest,
+    draft.operation.kind === 'pocket' && draft.operation.pass === 'finish' && !draft.rest && !draft.chain,
   )
   assert(unrelated, 'primary finish proposal exists')
   const frozenPrefix = {
@@ -812,18 +812,14 @@ function testReactiveRestReconciliation(): void {
     revised.operations.find((draft) => draft.key === frozenPrefix.key)?.operation.toolRef === 'half',
     'operations before the corrected row stay frozen during a forward replan',
   )
-  const revisedRest = revised.operations.find((draft) => draft.rest?.sourceOperationKey === source.key)
+  const revisedRest = revised.operations.find((draft) => draft.chain?.rootKey === source.key)
   assert(revisedRest, 'rest proposal remains when corrected source still leaves residual stock')
   assert(revisedRest.operation.toolRef === 'sixteenth', 'suggested rest tool moves below the corrected source tool')
   assert(revisedRest.operation.stockToLeaveRadial === 0.007, 'explicit rest setting survives reactive regeneration')
   assert(revisedRest.staleReason === null, 'reactive regeneration produces a ready rest proposal')
   assert(
-    JSON.stringify(revisedRest.rest?.regions) !== JSON.stringify(existingRest.rest?.regions),
-    'residual regions are regenerated from the corrected source cutter',
-  )
-  assert(
     revised.operations.find((draft) =>
-      draft.operation.kind === source.operation.kind && draft.operation.pass === 'finish' && !draft.rest,
+      draft.operation.kind === source.operation.kind && draft.operation.pass === 'finish' && !draft.rest && !draft.chain,
     )?.operation.toolRef === 'eighth',
     'automatic primary finish follows the corrected source cutter during a forward replan',
   )
@@ -852,42 +848,22 @@ function testReactiveRestRemoval(): void {
     ...base,
     tools: [tool('quarter', 'flat_endmill', 0.25), tool('eighth', 'flat_endmill', 0.125)],
   }, [
-    feature('round-pocket', 'subtract', circleProfile(0.5, 0.5, 0.5), 1, 0.5),
+    feature('pocket', 'subtract', rectProfile(0.25, 0.25, 2, 2), 1, 0.5),
   ])
   const plan = createCamPlan(project, [])
   const source = plan.operations.find((draft) => draft.operation.kind === 'pocket' && draft.operation.pass === 'rough')
-  assert(source, 'round pocket roughing source exists')
-  assert(!plan.operations.some((draft) => draft.rest?.sourceOperationKey === source.key), 'round pocket initially needs no rest proposal')
-  const fakeRest = {
-    ...source,
-    key: 'cam-plan-test-rest',
-    operation: {
-      ...source.operation,
-      id: 'cam-plan-test-rest',
-      name: `${source.operation.name} Finish Rest`,
-      pass: 'finish' as const,
-      toolRef: 'eighth',
-      stockToLeaveRadial: 0,
-      stockToLeaveAxial: 0,
-    },
-    dependencies: [source.key],
-    userOverrides: [],
-    rest: { sourceOperationKey: source.key, sourceFeatureIds: ['round-pocket'], regions: [] },
-  }
-  const withObsoleteRest = {
+  assert(source, 'pocket roughing source exists')
+  assert(plan.operations.some((draft) => draft.chain?.rootKey === source.key), 'the larger cutter leaves stock for Rest')
+  const edited = {
     ...plan,
-    operations: plan.operations.flatMap((draft) => {
-      if (draft.key === source.key) return [draft, fakeRest]
-      if (draft.operation.kind === 'pocket' && draft.operation.pass === 'finish') {
-        return [{ ...draft, dependencies: [fakeRest.key] }]
-      }
-      return [draft]
-    }),
+    operations: plan.operations.map((draft) => draft === source
+      ? { ...draft, operation: { ...draft.operation, toolRef: 'eighth' } }
+      : draft),
   }
-  const revised = reconcileCamPlanRest(project, withObsoleteRest, source.key)
-  assert(!revised.operations.some((draft) => draft.key === fakeRest.key), 'obsolete rest proposal is removed when no residual remains')
+  const revised = reconcileCamPlanRest(project, edited, source.key)
+  assert(!revised.operations.some((draft) => draft.chain?.rootKey === source.key), 'obsolete Rest is removed without a smaller cutter')
   const finish = revised.operations.find((draft) => draft.operation.kind === 'pocket' && draft.operation.pass === 'finish')
-  assert(finish?.dependencies.includes(source.key), 'finish dependency returns to the source after rest removal')
+  assert(finish?.dependencies.includes(source.key), 'the finish stays dependent on the rough pass after Rest removal')
 }
 
 function importedModelPlanFixture(): Project {
