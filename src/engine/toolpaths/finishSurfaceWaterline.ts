@@ -34,6 +34,7 @@ import {
   normalizeWinding,
   toClipperPath,
 } from './geometry'
+import { buildExactCutterSupport } from './exactCutterSupport'
 import { getMeshSliceIndex, sliceMeshAtZ } from './meshSlicing'
 import { simplifyClosedRing } from './arcReconstruction'
 import {
@@ -1828,12 +1829,28 @@ export function generateFinishSurfaceWaterline(
   }
   const shouldProjectToTargetContact = radialLeave <= 1e-9
     && operation.stockToLeaveAxial <= 1e-9
+  // The height map is the model sampled at cell centres, so a wall's top edge
+  // between two centres is seen up to a cell late, and a flat cutter that
+  // overhangs it by less than that reads the floor beside the wall: the ring is
+  // emitted at the floor with the cutter standing inside the wall, by more the
+  // coarser the map. Drop the cutter on the mesh's own triangles there, as
+  // parallel and constant scallop do. A waterline ring is tangent to its wall by
+  // construction, and the exact drop would lift a ring that rounding left a few
+  // microns inside it onto the wall's top, leaving the wall unfinished, so the
+  // drop is made with the radius short by the generator's length tolerance:
+  // the cutter never stands further inside the model than that, whatever the
+  // cell size. Flat end mills only; a ball's contact at a wall is not a step
+  // and its rings are not changed here.
+  const exactSupport = tool.type === 'flat_endmill' && tool.radius > waterlineLengthEpsilon
+    ? buildExactCutterSupport(stlData, baseHeightMap, { ...tool, radius: tool.radius - waterlineLengthEpsilon })
+    : null
   const targetToolTipZCache = new Map<string, number>()
   const targetToolTipZAtPoint = (point: XYPoint): number => {
     const key = `${point.x.toFixed(6)},${point.y.toFixed(6)}`
     const cached = targetToolTipZCache.get(key)
     if (cached !== undefined) return cached
-    const z = safeToolTipZAt(point.x, point.y, baseHeightMap, tool)
+    const mapped = safeToolTipZAt(point.x, point.y, baseHeightMap, tool)
+    const z = exactSupport && Number.isFinite(mapped) ? exactSupport.tipZAt(point.x, point.y, mapped) : mapped
     targetToolTipZCache.set(key, z)
     return z
   }
