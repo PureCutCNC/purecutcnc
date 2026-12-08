@@ -895,7 +895,7 @@ test('bundled plasma consumable filters and imports with starting settings (#955
   await dialog.getByRole('option', { name: 'Plasma', exact: true }).click()
   await dialog.locator('.tl-filter-selects .ui-select__trigger').nth(1).click()
   await dialog.getByRole('option', { name: 'mm', exact: true }).click()
-  const row = dialog.locator('.tl-row').filter({ hasText: 'Powermax45 XP' })
+  const row = dialog.locator('.tl-row').filter({ hasText: '45 A Plasma' })
   await expect(row).toHaveCount(1)
   await row.getByRole('checkbox').check()
   await dialog.getByRole('button', { name: 'Import tool', exact: true }).click()

@@ -4,7 +4,7 @@
   "tools": [
     {
       "key": "plasma_powermax45xp_45a_mild_steel_2mm_in",
-      "name": "Powermax45 XP 45 A — 2 mm mild steel (example) — inch units",
+      "name": "45 A Plasma — 2 mm mild steel (example) — inch units",
       "units": "inch",
       "type": "plasma",
       "diameter": 0.05511811023622047,
@@ -16,7 +16,7 @@
     },
     {
       "key": "plasma_powermax45xp_45a_mild_steel_2mm",
-      "name": "Powermax45 XP 45 A — 2 mm mild steel (example)",
+      "name": "45 A Plasma — 2 mm mild steel (example)",
       "units": "mm",
       "type": "plasma",
       "diameter": 1.4,
@@ -547,7 +547,7 @@
     },
     {
       "key": "bowl_tray_whiteside_1370_inch",
-      "name": "Whiteside 1370 7/16\" Bowl / Tray",
+      "name": "7/16\" Bowl / Tray Bit",
       "units": "inch",
       "type": "bowl_tray",
       "diameter": 0.4375,
@@ -564,7 +564,7 @@
     },
     {
       "key": "bowl_tray_whiteside_1370_mm",
-      "name": "Whiteside 1370 11.1125 mm Bowl / Tray",
+      "name": "11.1125 mm Bowl / Tray Bit",
       "units": "mm",
       "type": "bowl_tray",
       "diameter": 11.1125,
@@ -581,7 +581,7 @@
     },
     {
       "key": "bowl_tray_whiteside_1372_inch",
-      "name": "Whiteside 1372 3/4\" Bowl / Tray",
+      "name": "3/4\" Bowl / Tray Bit",
       "units": "inch",
       "type": "bowl_tray",
       "diameter": 0.75,
@@ -598,7 +598,7 @@
     },
     {
       "key": "bowl_tray_whiteside_1372_mm",
-      "name": "Whiteside 1372 19.05 mm Bowl / Tray",
+      "name": "19.05 mm Bowl / Tray Bit",
       "units": "mm",
       "type": "bowl_tray",
       "diameter": 19.05,
