@@ -100,36 +100,41 @@ export function buildExactCutterSupport(
   const cols = Math.max(1, Math.ceil((maxX - minX) / bucket) + 1)
   const rows = Math.max(1, Math.ceil((maxY - minY) / bucket) + 1)
   const counts = new Int32Array(cols * rows + 1)
-  const span = (t: number): [number, number, number, number] => {
-    const a = index[t * 3] * 3, b = index[t * 3 + 1] * 3, c = index[t * 3 + 2] * 3
-    const c0 = Math.floor((Math.min(positions[a], positions[b], positions[c]) - minX) / bucket)
-    const c1 = Math.floor((Math.max(positions[a], positions[b], positions[c]) - minX) / bucket)
-    const r0 = Math.floor((Math.min(positions[a + 1], positions[b + 1], positions[c + 1]) - minY) / bucket)
-    const r1 = Math.floor((Math.max(positions[a + 1], positions[b + 1], positions[c + 1]) - minY) / bucket)
-    return [c0, c1, r0, r1]
-  }
+  // Each triangle's bucket span (first column, last column, first row, last
+  // row), kept from the counting pass for the filling pass.
+  const spans = new Int32Array(triangleCount * 4)
   for (let t = 0; t < triangleCount; t += 1) {
     const a = index[t * 3] * 3, b = index[t * 3 + 1] * 3, c = index[t * 3 + 2] * 3
+    const x0 = Math.min(positions[a], positions[b], positions[c])
+    const x1 = Math.max(positions[a], positions[b], positions[c])
+    const y0 = Math.min(positions[a + 1], positions[b + 1], positions[c + 1])
+    const y1 = Math.max(positions[a + 1], positions[b + 1], positions[c + 1])
     triangleMaxZ[t] = Math.max(positions[a + 2], positions[b + 2], positions[c + 2])
-    box[t * 4] = Math.min(positions[a], positions[b], positions[c])
-    box[t * 4 + 1] = Math.min(positions[a + 1], positions[b + 1], positions[c + 1])
-    box[t * 4 + 2] = Math.max(positions[a], positions[b], positions[c])
-    box[t * 4 + 3] = Math.max(positions[a + 1], positions[b + 1], positions[c + 1])
-    const [c0, c1, r0, r1] = span(t)
+    box[t * 4] = x0
+    box[t * 4 + 1] = y0
+    box[t * 4 + 2] = x1
+    box[t * 4 + 3] = y1
+    const c0 = Math.floor((x0 - minX) / bucket)
+    const c1 = Math.floor((x1 - minX) / bucket)
+    const r0 = Math.floor((y0 - minY) / bucket)
+    const r1 = Math.floor((y1 - minY) / bucket)
+    spans[t * 4] = c0
+    spans[t * 4 + 1] = c1
+    spans[t * 4 + 2] = r0
+    spans[t * 4 + 3] = r1
     for (let r = r0; r <= r1; r += 1) for (let col = c0; col <= c1; col += 1) counts[r * cols + col + 1] += 1
   }
   for (let i = 1; i < counts.length; i += 1) counts[i] += counts[i - 1]
   const members = new Int32Array(counts[counts.length - 1])
   const fill = counts.slice(0, cols * rows)
-  for (let t = 0; t < triangleCount; t += 1) {
-    const [c0, c1, r0, r1] = span(t)
-    for (let r = r0; r <= r1; r += 1) for (let col = c0; col <= c1; col += 1) members[fill[r * cols + col]++] = t
-  }
   // Highest first in each bucket: a query stops at the first triangle whose top
-  // cannot lift the tip it already has.
-  for (let cell = 0; cell < cols * rows; cell += 1) {
-    const slice = members.subarray(counts[cell], counts[cell + 1])
-    slice.sort((p, q) => triangleMaxZ[q] - triangleMaxZ[p])
+  // cannot lift the tip it already has. Filling in that order sorts every
+  // bucket at once, with one sort of the triangles instead of one per bucket.
+  const byHeight = trianglesHighestFirst(triangleMaxZ)
+  for (let k = 0; k < triangleCount; k += 1) {
+    const t = byHeight[k]
+    const c0 = spans[t * 4], c1 = spans[t * 4 + 1], r0 = spans[t * 4 + 2], r1 = spans[t * 4 + 3]
+    for (let r = r0; r <= r1; r += 1) for (let col = c0; col <= c1; col += 1) members[fill[r * cols + col]++] = t
   }
 
   const seen = new Int32Array(triangleCount).fill(-1)
@@ -173,6 +178,38 @@ export function buildExactCutterSupport(
   }
 }
 
+const MAX_PACKED_TRIANGLES = 2 ** 21
+
+/**
+ * Triangle indices, highest `heights` first and equal heights in index order.
+ *
+ * Heights are float32 values, so each maps to an order-preserving 32-bit key;
+ * packed with its index into one double (32 + 21 bits fit the 53-bit mantissa)
+ * the whole list sorts with the engine's native numeric sort, which is several
+ * times faster than a comparator. Meshes too large to pack use the comparator.
+ */
+function trianglesHighestFirst(heights: Float64Array): Int32Array {
+  const count = heights.length
+  const order = new Int32Array(count)
+  if (count >= MAX_PACKED_TRIANGLES) {
+    for (let t = 0; t < count; t += 1) order[t] = t
+    return order.sort((p, q) => heights[q] - heights[p])
+  }
+  const float = new Float32Array(1)
+  const bits = new Uint32Array(float.buffer)
+  const packed = new Float64Array(count)
+  for (let t = 0; t < count; t += 1) {
+    float[0] = heights[t]
+    const raw = bits[0]
+    // Ascending key for ascending float; reversed so the sort runs highest first.
+    const ascending = (raw & 0x80000000) !== 0 ? ~raw >>> 0 : (raw ^ 0x80000000) >>> 0
+    packed[t] = (0xFFFFFFFF - ascending) * count + t
+  }
+  packed.sort()
+  for (let k = 0; k < count; k += 1) order[k] = packed[k] % count
+  return order
+}
+
 /**
  * Whether a cliff or a crest of the map lies within the cutter's reach of
  * (x, y): a step between 4-neighbours taller than {@link STEEP_RISE_PER_CELL}
@@ -185,31 +222,41 @@ function cliffReach(heightMap: HeightMap, radius: number): ((x: number, y: numbe
   const step = cellSize * STEEP_RISE_PER_CELL
   const cliff = new Uint8Array(width * height)
   let any = false
+  // A step between 4-neighbours taller than `step`, or an edge of the sampled
+  // surface, marks the cells on its finite side(s).
   const mark = (a: number, b: number): void => {
     const za = data[a], zb = data[b]
-    const finiteA = Number.isFinite(za), finiteB = Number.isFinite(zb)
-    if (!finiteA && !finiteB) return
-    if (finiteA && finiteB && Math.abs(za - zb) <= step) return
+    const finiteA = za === za && za !== Infinity && za !== -Infinity
+    const finiteB = zb === zb && zb !== Infinity && zb !== -Infinity
+    if (finiteA && finiteB) {
+      const rise = za - zb
+      if (rise <= step && -rise <= step) return
+    } else if (!finiteA && !finiteB) return
     if (finiteA) cliff[a] = 1
     if (finiteB) cliff[b] = 1
     any = true
   }
   for (let row = 0; row < height; row += 1) {
+    const base = row * width
+    const lastRow = row + 1 >= height
     for (let col = 0; col < width; col += 1) {
-      const cell = row * width + col
+      const cell = base + col
       if (col + 1 < width) mark(cell, cell + 1)
-      if (row + 1 < height) mark(cell, cell + width)
+      if (!lastRow) mark(cell, cell + width)
     }
   }
   // Crests. A ridge whose sides each tilt half the bend away from the cell
   // drops by `d tan(bend / 2)` to each neighbour `d` away, so its second
   // difference is twice that.
   const halfBend = Math.tan((CREST_BEND_DEGREES / 2) * Math.PI / 180)
-  const directions: Array<[number, number, number]> = [
-    [1, 0, 2 * cellSize * halfBend],
-    [0, 1, 2 * cellSize * halfBend],
-    [1, 1, 2 * cellSize * Math.SQRT2 * halfBend],
-    [1, -1, 2 * cellSize * Math.SQRT2 * halfBend],
+  // Row, column and the two diagonals, as the cell offset to one neighbour and
+  // the second difference that marks a crest along it.
+  const offsets = [1, width, width + 1, width - 1]
+  const bends = [
+    2 * cellSize * halfBend,
+    2 * cellSize * halfBend,
+    2 * cellSize * Math.SQRT2 * halfBend,
+    2 * cellSize * Math.SQRT2 * halfBend,
   ]
   for (let row = 1; row < height - 1; row += 1) {
     for (let col = 1; col < width - 1; col += 1) {
@@ -217,13 +264,13 @@ function cliffReach(heightMap: HeightMap, radius: number): ((x: number, y: numbe
       if (cliff[cell]) continue
       const z = data[cell]
       if (!Number.isFinite(z)) continue
-      for (const [dc, dr, bend] of directions) {
-        const a = data[cell - dr * width - dc]
-        const b = data[cell + dr * width + dc]
+      for (let d = 0; d < 4; d += 1) {
+        const a = data[cell - offsets[d]]
+        const b = data[cell + offsets[d]]
         // At or above both, and above one: a ridge lying exactly between two
         // centres leaves them equal, and that is where its top hides best.
         if (!(z >= a && z >= b && (z > a || z > b))) continue
-        if (2 * z - a - b > bend) {
+        if (2 * z - a - b > bends[d]) {
           cliff[cell] = 1
           any = true
           break
@@ -327,22 +374,11 @@ function flatContact(positions: Float32Array, index: Uint32Array, t: number, x: 
   // The highest point of a plane over the disc and the triangle lies on a
   // vertex inside the disc, an edge's crossing of the circle, or the circle's
   // own highest point if that is inside the triangle.
-  for (const v of [a, b, c]) {
+  for (let corner = 0; corner < 3; corner += 1) {
+    const v = corner === 0 ? a : corner === 1 ? b : c
     if ((positions[v] - x) ** 2 + (positions[v + 1] - y) ** 2 <= radiusSq) best = Math.max(best, positions[v + 2])
-  }
-  for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
-    const ex = positions[q] - positions[p], ey = positions[q + 1] - positions[p + 1], ez = positions[q + 2] - positions[p + 2]
-    const fx = positions[p] - x, fy = positions[p + 1] - y
-    const qa = ex * ex + ey * ey
-    if (qa < 1e-18) continue
-    const qb = 2 * (fx * ex + fy * ey)
-    const qc = fx * fx + fy * fy - radiusSq
-    const disc = qb * qb - 4 * qa * qc
-    if (disc < 0) continue
-    const root = Math.sqrt(disc)
-    for (const s of [(-qb - root) / (2 * qa), (-qb + root) / (2 * qa)]) {
-      if (s >= 0 && s <= 1) best = Math.max(best, positions[p + 2] + ez * s)
-    }
+    const w = corner === 0 ? b : corner === 1 ? c : a
+    best = Math.max(best, edgeCrossingTop(positions, v, w, x, y, radiusSq))
   }
   const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2]
   const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2]
@@ -358,6 +394,28 @@ function flatContact(positions: Float32Array, index: Uint32Array, t: number, x: 
     }
   }
   return best
+}
+
+/**
+ * The highest Z on edge p-q (vertex offsets into `positions`) where it crosses
+ * the circle of squared radius `radiusSq` about (x, y); -Infinity if it does not.
+ */
+function edgeCrossingTop(positions: Float32Array, p: number, q: number, x: number, y: number, radiusSq: number): number {
+  const ex = positions[q] - positions[p], ey = positions[q + 1] - positions[p + 1], ez = positions[q + 2] - positions[p + 2]
+  const fx = positions[p] - x, fy = positions[p + 1] - y
+  const qa = ex * ex + ey * ey
+  if (qa < 1e-18) return Number.NEGATIVE_INFINITY
+  const qb = 2 * (fx * ex + fy * ey)
+  const qc = fx * fx + fy * fy - radiusSq
+  const disc = qb * qb - 4 * qa * qc
+  if (disc < 0) return Number.NEGATIVE_INFINITY
+  const root = Math.sqrt(disc)
+  let top = Number.NEGATIVE_INFINITY
+  const near = (-qb - root) / (2 * qa)
+  if (near >= 0 && near <= 1) top = positions[p + 2] + ez * near
+  const far = (-qb + root) / (2 * qa)
+  if (far >= 0 && far <= 1) top = Math.max(top, positions[p + 2] + ez * far)
+  return top
 }
 
 function insideTriangle(positions: Float32Array, a: number, b: number, c: number, px: number, py: number): boolean {
