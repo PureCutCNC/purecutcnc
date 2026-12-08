@@ -204,12 +204,12 @@ function emittedSweep(
 const SWEEP_MATCH_EPS_RAD = 1e-6
 
 /**
- * True when the source chords turn the way the emitted arc does.  Every
- * chord must sweep in the run's direction, and their sum must equal the
- * sweep `splitArc` emits.  Points that lie on one circle can still be
- * visited out of angular order: a closed sliver loop goes forward twice and
- * comes back the short way, sweeping 0 net, but start = end would be emitted
- * as a full circle through the part.
+ * True when the source chords' summed sweep equals the sweep `splitArc`
+ * emits.  Points that lie on one circle can still be visited out of angular
+ * order: a closed sliver loop goes forward twice and comes back the short
+ * way, summing to 0, but start = end would be emitted as a full circle
+ * through the part.  Individual chords may step back by a hair (a corner
+ * kink at the run's start), so only the sum is compared.
  */
 function sourceSweepMatches(
   points: readonly ToolpathPoint[],
@@ -220,9 +220,7 @@ function sourceSweepMatches(
 ): boolean {
   let total = 0
   for (let k = startIndex; k < endIndex; k++) {
-    const step = signedSweep(points[k], points[k + 1], center)
-    if (clockwise ? step >= 0 : step <= 0) return false
-    total += step
+    total += signedSweep(points[k], points[k + 1], center)
   }
   const emitted = emittedSweep(points[startIndex], points[endIndex], center, clockwise)
   return Math.abs(total - emitted) <= SWEEP_MATCH_EPS_RAD
