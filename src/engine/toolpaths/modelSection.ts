@@ -184,6 +184,23 @@ const MIN_UNDERCUT_MARGIN = 0.001
 /** Most raster cells one slab may use; past it the cells grow to fit. */
 const MAX_UNDERCUT_RASTER_CELLS = 16_000_000
 
+let rasterScratch: { marked: Uint8Array; covered: Uint8Array } | null = null
+
+/**
+ * Two zeroed rasters of `cells` cells, reused from one call to the next: a slab
+ * of a large model rasterises up to {@link MAX_UNDERCUT_RASTER_CELLS} cells, and
+ * allocating two of them per slab per model is mostly garbage collection.
+ */
+function rasterBuffers(cells: number): { marked: Uint8Array; covered: Uint8Array } {
+  if (!rasterScratch || rasterScratch.marked.length < cells) {
+    rasterScratch = { marked: new Uint8Array(cells), covered: new Uint8Array(cells) }
+    return rasterScratch
+  }
+  rasterScratch.marked.fill(0, 0, cells)
+  rasterScratch.covered.fill(0, 0, cells)
+  return rasterScratch
+}
+
 const modelPlanBounds = new WeakMap<STLTransformedData, { minX: number; minY: number; maxX: number; maxY: number }>()
 
 function planBounds(model: STLTransformedData): { minX: number; minY: number; maxX: number; maxY: number } {
@@ -250,8 +267,14 @@ export function modelSlabUndercutPaths(
 
   // The keep-out's cells (centre inside, non-zero), skipped only while a cell
   // is small enough to lie within `margin` of it.
-  const covered = cell * Math.SQRT1_2 < margin ? rasterCellCentres(keepOut, originX, originY, cell, cols, rows) : null
-  const marked = new Uint8Array(cols * rows)
+  const { marked, covered: coveredBuffer } = rasterBuffers(cols * rows)
+  const covered = cell * Math.SQRT1_2 < margin
+    ? rasterCellCentres(keepOut, originX, originY, cell, cols, rows, coveredBuffer)
+    : null
+  // The first and last marked column of each row, so the scan below reads only
+  // the span a row uses rather than every cell of a raster that may hold 16 million.
+  const rowFirst = new Int32Array(rows).fill(cols)
+  const rowLast = new Int32Array(rows).fill(-1)
   let any = false
   for (const triangle of index.triangles) {
     if (triangle.maxZ <= low || triangle.minZ >= high) continue
@@ -259,18 +282,19 @@ export function modelSlabUndercutPaths(
     if (triangle.minZ < low) polygon = clipPolygonAtZ(polygon, low, true)
     if (triangle.maxZ > high) polygon = clipPolygonAtZ(polygon, high, false)
     if (polygon.length < 3) continue
-    if (markConvexPolygon(polygon, originX, originY, cell, cols, rows, marked, covered)) any = true
+    if (markConvexPolygon(polygon, originX, originY, cell, cols, rows, marked, covered, rowFirst, rowLast)) any = true
   }
   if (!any) return []
 
   // Each row's runs as rectangles, then the shadow beyond the keep-out.
   const rects: ClipperPath[] = []
   for (let row = 0; row < rows; row += 1) {
-    let col = 0
-    while (col < cols) {
+    let col = rowFirst[row]
+    const last = rowLast[row]
+    while (col <= last) {
       if (!marked[row * cols + col]) { col += 1; continue }
       const first = col
-      while (col < cols && marked[row * cols + col]) col += 1
+      while (col <= last && marked[row * cols + col]) col += 1
       const x0 = Math.floor((originX + first * cell) * scale)
       const x1 = Math.ceil((originX + col * cell) * scale)
       const y0 = Math.floor((originY + row * cell) * scale)
@@ -299,8 +323,8 @@ function smoothRings(paths: ClipperPath[], tolerance: number): ClipperPath[] {
 /** Per cell, 1 when its centre is inside `paths` (Clipper units, non-zero). */
 function rasterCellCentres(
   paths: ClipperPath[], originX: number, originY: number, cell: number, cols: number, rows: number,
+  inside: Uint8Array,
 ): Uint8Array {
-  const inside = new Uint8Array(cols * rows)
   const scale = DEFAULT_CLIPPER_SCALE
   const crossings: Array<Array<[number, number]>> = Array.from({ length: rows }, () => [])
   for (const path of paths) {
@@ -337,7 +361,7 @@ function rasterCellCentres(
  */
 function markConvexPolygon(
   polygon: Vec3[], originX: number, originY: number, cell: number, cols: number, rows: number,
-  marked: Uint8Array, covered: Uint8Array | null,
+  marked: Uint8Array, covered: Uint8Array | null, rowFirst: Int32Array, rowLast: Int32Array,
 ): boolean {
   let minY = Infinity, maxY = -Infinity
   for (const point of polygon) {
@@ -358,12 +382,15 @@ function markConvexPolygon(
         if (a.x < minX) minX = a.x
         if (a.x > maxX) maxX = a.x
       }
-      for (const y of [y0, y1]) {
-        if ((a.y - y) * (b.y - y) < 0) {
-          const x = a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)
-          if (x < minX) minX = x
-          if (x > maxX) maxX = x
-        }
+      if ((a.y - y0) * (b.y - y0) < 0) {
+        const x = a.x + (b.x - a.x) * (y0 - a.y) / (b.y - a.y)
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+      }
+      if ((a.y - y1) * (b.y - y1) < 0) {
+        const x = a.x + (b.x - a.x) * (y1 - a.y) / (b.y - a.y)
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
       }
     }
     if (!(maxX >= minX)) continue
@@ -373,6 +400,8 @@ function markConvexPolygon(
       const at = row * cols + col
       if (covered && covered[at]) continue
       marked[at] = 1
+      if (col < rowFirst[row]) rowFirst[row] = col
+      if (col > rowLast[row]) rowLast[row] = col
       any = true
     }
   }
