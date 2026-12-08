@@ -218,7 +218,7 @@ async function run() {
   equal(staleOutput.gcode, '')
   equal(staleOutput.warnings[0]?.code, 'stepdownPositive')
   const wrongOperation: Operation = { ...operation, kind: 'edge_route_inside' }
-  equal(computeOperationToolpath(project, wrongOperation)!.result.warnings[0]?.code, 'bowlTrayPocketOnly')
+  equal(computeOperationToolpath(project, wrongOperation)!.result.warnings[0]?.code, 'bowlTrayMillingOperationOnly')
   ok(generatePocketToolpath(trayProject(0.6), operation).moves.length > 0)
   equal(generatePocketToolpath(trayProject(0.25, 0.5), operation).moves.length, 0)
   const tooDeepTool = { ...project, tools: [{ ...tool, cuttingLength: 0.4 }] }

@@ -48,6 +48,7 @@ import {
   DEFAULT_CLIPPER_SCALE,
   applyContourDirection,
   applyContourDirectionBySide,
+  bowlTrayToolError,
   checkMaxCutDepthWarning,
   fromClipperPath,
   getOperationClearance,
@@ -5237,22 +5238,11 @@ function appendPocketCornerRelief(
   appendAll(allMoves, reliefMoves)
 }
 
-/** Shared preflight, including for callers that post cached motion. */
-export function bowlTrayToolError(project: Project, operation: Operation): ToolpathWarning | null {
-  const tool = project.tools.find(({ id }) => id === operation.toolRef)
-  if (tool?.type !== 'bowl_tray') return null
-  if (!normalizeToolForProject(tool, project).bowlTray) return { code: 'bowlTrayInvalidGeometry' }
-  if (operation.kind !== 'pocket' || project.meta.projectType !== 'milling') return { code: 'bowlTrayPocketOnly' }
-  if (!Number.isFinite(operation.stepdown) || operation.stepdown <= 0) return { code: 'stepdownPositive' }
-  if (!(operation.stepover > 0 && operation.stepover <= 1)) return { code: 'operationStepoverRatioRange' }
-  return null
-}
-
 export function bowlTrayPocketAdvisories(
   operation: Operation,
   tool: { diameter: number; bowlTray?: { flatRadius: number } },
 ): ToolpathWarning[] {
-  if (!tool.bowlTray || (operation.pass === 'finish' && !operation.finishFloor)) return []
+  if (operation.kind !== 'pocket' || !tool.bowlTray || (operation.pass === 'finish' && !operation.finishFloor)) return []
   const warnings: ToolpathWarning[] = []
   const flatWidth = 2 * tool.bowlTray.flatRadius
   if (!isTrochoidalPocket(operation) && tool.diameter * operation.stepover > flatWidth + 1e-9) {

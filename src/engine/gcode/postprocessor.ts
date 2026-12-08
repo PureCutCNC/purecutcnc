@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { bowlTrayPocketAdvisories, bowlTrayToolError } from '../toolpaths/pocket'
+import { bowlTrayPocketAdvisories } from '../toolpaths/pocket'
+import { bowlTrayFollowLineAdvisories } from '../toolpaths/carving'
 import { flatBottomVCarveChain, linkedRestSettings, operationChain, operationChainPrefix } from '../operations/operationChains'
 import { resolveVerticalOvercut, verticalOvercutCommentText, verticalOvercutWarning } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
@@ -29,7 +30,7 @@ import { warningSeverity, type ToolpathWarning } from '../toolpaths/warningCodes
 import { formatGCodeNumber, projectToMachinePoint } from './utils'
 import type { ToolpathPoint } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
-import { getOperationSafeZ } from '../toolpaths/geometry'
+import { bowlTrayToolError, getOperationSafeZ } from '../toolpaths/geometry'
 import { setupFrameForOperation, setupToCanonicalPoint } from '../setupOrientation'
 import { isBarStock, isSquareStock } from '../../types/barStock'
 import { rotaryTravelZ } from '../toolpaths/squareRotaryStock'
@@ -234,7 +235,9 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
     const profileWarning = bowlTrayToolError(input.project, operation)
     if (profileWarning) warnings.push(profileWarning)
     else if (row.tool.type === 'bowl_tray') {
-      profileAdvisories.push(...bowlTrayPocketAdvisories(operation, row.tool))
+      profileAdvisories.push(...(operation.kind === 'follow_line'
+        ? bowlTrayFollowLineAdvisories(operation)
+        : bowlTrayPocketAdvisories(operation, row.tool)))
       warnings.push(...toolpath.warnings.filter((warning) => warningSeverity(warning.code) === 'error'))
     }
     if (!operation.chainLink) {

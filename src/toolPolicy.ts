@@ -20,7 +20,7 @@ import { convertLength } from './utils/units'
 
 /** #957 owns the operation itself; this boundary is ready for its working name. */
 export function isToolCompatibleWithOperation(tool: Pick<Tool, 'type'>, kind: OperationKind | 'plasma_profile'): boolean {
-  if (tool.type === 'bowl_tray') return kind === 'pocket'
+  if (tool.type === 'bowl_tray') return kind === 'pocket' || kind === 'follow_line'
   if (isRotaryOperationKind(kind)) return tool.type === 'ball_endmill' || tool.type === 'flat_endmill'
   if (kind === 'plasma_profile') return tool.type === 'plasma'
   if (tool.type === 'plasma') return false
