@@ -142,3 +142,30 @@ test('Flat-bottom V-carve model verification lists untouched outside stock separ
     await expect(untouched.locator('[data-verify-finding]')).toHaveCount(2)
   }
 })
+
+test('bowl/tray Verify checks a safe Pocket export and still reports an unmodeled engraving', async ({ app, ui }) => {
+  test.setTimeout(120_000)
+  const { page } = app
+  const project = await page.evaluate(async () => {
+    const fixtureUrl = '/src/test/bowlTrayVerificationFixture.ts'
+    const { bowlTrayVerificationProject } = await import(fixtureUrl) as typeof import('../src/test/bowlTrayVerificationFixture')
+    return bowlTrayVerificationProject()
+  })
+  await seedProject(page, JSON.stringify(project))
+  await ui.operations.rowByName(page, 'Bowl engraving').click()
+  await ui.viewMenu.tabSimulation(page).click()
+  await ui.verify.modeButton(page).click()
+
+  await ui.verify.comparison(page).selectOption('internalExported')
+  await ui.verify.run(page).click()
+  await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'done', { timeout: 60_000 })
+  await expect(ui.verify.operation(page, 'bowl-pocket')).toHaveAttribute('data-verify-verdict', 'verified')
+  await expect(ui.verify.operation(page, 'bowl-engrave')).toHaveAttribute('data-verify-verdict', 'verified')
+
+  await ui.verify.comparison(page).selectOption('modelInternal')
+  await ui.verify.run(page).click()
+  await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-stale', 'current', { timeout: 60_000 })
+  const engraving = ui.verify.operation(page, 'bowl-engrave')
+  await expect(engraving).toHaveAttribute('data-verify-verdict', 'deviation')
+  await expect(engraving.locator('[data-verify-finding]').filter({ hasText: 'Gouge' })).toHaveCount(1)
+})

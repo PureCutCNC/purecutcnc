@@ -3499,9 +3499,8 @@ function cutTrochoidalRingMoves(
     // Retract and rapid to the guide start: this ring starts a new chain.
     nextPosition = retractToSafe(moves, nextPosition, safeZ)
     const rapidTo: ToolpathPoint = { x: built.points[0].x, y: built.points[0].y, z: safeZ }
-    if (nextPosition) {
-      moves.push({ kind: 'rapid', from: nextPosition, to: rapidTo, source: 'trochoidal-transition' })
-    }
+    // The first rapid is also a positioning directive for the postprocessor.
+    moves.push({ kind: 'rapid', from: nextPosition ?? rapidTo, to: rapidTo, source: 'trochoidal-transition' })
     // XY travel stays at safe Z; only the descent starts lower. The drop is
     // through the footprint the level above already cleared, which is what
     // lets the bore skip it.

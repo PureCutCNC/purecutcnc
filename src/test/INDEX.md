@@ -4,6 +4,7 @@ Shared test-only infrastructure.
 
 ## Files
 
+- `bowlTrayVerificationFixture.ts` — a bowl/tray pocket, an open engraving guide, and a lowered origin for Verify regressions.
 - `flatBottomVerificationFixture.ts` — a beveled pocket with untouched exterior stock for model verification.
 - `cpuRatio.ts` — ratio-based CPU-work measurement helper for stable performance assertions; use it with an invariant-work reference rather than an absolute timing budget
 - `spreadLimit.ts` — `maxSpreadableLength()`, the largest array this engine can spread into a call, measured by search rather than hard-coded (issue #668). Tests that must exceed the argument limit assert against the measured value, so a fixture that quietly stopped exceeding it fails instead of passing while proving nothing
