@@ -643,6 +643,8 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
 
     const controls = createOrbitControls(camera, renderer.domElement, {
       onChange: () => {
+        // Camera fits also run while hidden; the active RAF draws on show (#1368).
+        if (!isActiveRef.current) return
         renderer.render(scene, camera)
       },
       onPresetChange: (preset) => {

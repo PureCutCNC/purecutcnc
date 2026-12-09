@@ -15,6 +15,42 @@
  */
 
 import { test, expect } from './fixtures'
+import { seedCamQuickOperationProject } from './camOperations.helpers'
+
+test('hidden 3D viewport skips project-load draws and draws on the first frame shown', async ({ app, ui }) => {
+  const canvas = ui.viewport3d.canvas(app.page)
+  await expect(ui.panelHandles.sketchStage(app.page)).toBeVisible()
+  await expect(canvas).toHaveCount(1)
+  await canvas.evaluate((element) => {
+    const canvas = element as HTMLCanvasElement
+    const gl = canvas.getContext('webgl2')
+    if (!gl) throw new Error('3D viewport needs WebGL2 for the render regression')
+    const clear = gl.clear.bind(gl)
+    canvas.dataset.webglClears = '0'
+    gl.clear = (mask) => {
+      canvas.dataset.webglClears = String(Number(canvas.dataset.webglClears) + 1)
+      clear(mask)
+    }
+    // The component's RAF is already registered, so this callback observes
+    // its draw on the first active frame, without another interaction.
+    const firstShownFrame = () => {
+      if (canvas.closest('[role="tabpanel"]')?.getAttribute('aria-hidden') === 'false') {
+        canvas.dataset.firstShownClears = canvas.dataset.webglClears
+      } else {
+        requestAnimationFrame(firstShownFrame)
+      }
+    }
+    requestAnimationFrame(firstShownFrame)
+  })
+
+  await seedCamQuickOperationProject(app.page)
+  // Wait for the asynchronous scene build and camera fit, not an idle delay.
+  await expect(ui.viewport3d.overlay(app.page)).toHaveAttribute('data-model-triangles', /^[1-9]\d*$/)
+  await expect(canvas).toHaveAttribute('data-webgl-clears', '0')
+  await ui.viewMenu.tab3d(app.page).click()
+  await expect(canvas).toBeVisible()
+  await expect(canvas).toHaveAttribute('data-first-shown-clears', /^[1-9]\d*$/)
+})
 
 /**
  * View-preset dropdown smoke test (issue #243).
