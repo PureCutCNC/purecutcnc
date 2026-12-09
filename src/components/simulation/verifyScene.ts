@@ -26,6 +26,7 @@
 import { useEffect } from 'react'
 import * as THREE from 'three'
 import { VERIFY_CELL_UNVERIFIED, type VerifyFinding } from '../../app/verify/verifyRun'
+import { VERIFY_CELL_EXPORTED_LEFTOVER, VERIFY_CELL_EXTRA_REMOVAL } from '../../app/verify/verifyStock'
 import type { CellTintColour } from '../../engine/simulation/cellTint'
 import {
   MODEL_DEVIATION_GOUGE,
@@ -46,7 +47,9 @@ export function verifyTintColours(three: ThreeThemePalette): Array<CellTintColou
   colours[MODEL_DEVIATION_INTENDED_LEFTOVER] = { rgb: three.verifyIntendedLeftover, alpha: TINT_ALPHA }
   colours[MODEL_DEVIATION_UNINTENDED_LEFTOVER] = { rgb: three.verifyUnintendedLeftover, alpha: TINT_ALPHA }
   colours[VERIFY_CELL_UNVERIFIED] = { rgb: three.verifyUnverified, alpha: TINT_ALPHA }
-  return Array.from({ length: VERIFY_CELL_UNVERIFIED + 1 }, (_, code) => colours[code] ?? null)
+  colours[VERIFY_CELL_EXTRA_REMOVAL] = colours[MODEL_DEVIATION_GOUGE]
+  colours[VERIFY_CELL_EXPORTED_LEFTOVER] = colours[MODEL_DEVIATION_UNINTENDED_LEFTOVER]
+  return Array.from({ length: colours.length }, (_, code) => colours[code] ?? null)
 }
 
 function css(rgb: number): string {
@@ -62,6 +65,8 @@ export function verifyKindColours(three: ThreeThemePalette): VerifyKindColours {
     unverified: css(three.verifyUnverified),
     missingCut: css(three.verifyMarker),
     extraCut: css(three.verifyMarker),
+    extraRemoval: css(three.verifyGouge),
+    exportedLeftover: css(three.verifyUnintendedLeftover),
     feed: css(three.verifyMarker),
   }
 }

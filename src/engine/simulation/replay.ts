@@ -1493,12 +1493,14 @@ interface ChunkedReplay {
  * Replay items in synchronous slices, yielding to the event loop between them.
  * Returns null as soon as `signal` aborts — including between the last move and
  * the caller's use of the result — so a superseded selection never pays for the
- * rest of a build or installs a partial grid.
+ * rest of a build or installs a partial grid. The optional callback observes
+ * heights after each item, before the final boundary crossings are resolved.
  */
-async function replayItemsIntoGridChunked(
+export async function replayItemsIntoGridChunked(
   grid: SimulationGrid,
-  items: SimulationReplayItem[],
+  items: readonly SimulationReplayItem[],
   options: SimulationChunkOptions,
+  onItemComplete?: (itemIndex: number) => void,
 ): Promise<ChunkedReplay | null> {
   const yieldToPaint = options.yieldToPaint ?? yieldMacrotask
   const sliceMs = options.sliceMs ?? DEFAULT_SLICE_MS
@@ -1516,7 +1518,7 @@ async function replayItemsIntoGridChunked(
   reserveReplayMoves(grid, items)
   DEFERRING_CROSSINGS.add(grid)
   try {
-    for (const item of items) {
+    for (const [itemIndex, item] of items.entries()) {
       const slot = replayToolSlot(grid, item)
       for (const move of item.toolpath.moves) {
         if (!moveIsMaterialRemoving(move)) {
@@ -1531,6 +1533,7 @@ async function replayItemsIntoGridChunked(
           sliceStart = Date.now()
         }
       }
+      onItemComplete?.(itemIndex)
     }
   } finally {
     DEFERRING_CROSSINGS.delete(grid)

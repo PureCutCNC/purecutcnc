@@ -22,8 +22,9 @@ tolerance marks it out of date.
   `motion.moves` (`exportedReplayItem`); Internal ↔ Exported reports the
   parity verdict and deviations per operation (locations turned into the
   setup frame) and replays the internal paths into the model check's grid
-  (`modelVerificationGridOptions`) for the markers to sit on. Yields between
-  operations, cancellable. Every covered operation is reported; a missing
+  (`modelVerificationGridOptions`) for the markers to sit on. For flat setups
+  covering a bowl/tray cut it also includes the paired stock comparison.
+  Yields between operations, cancellable. Every covered operation is reported; a missing
   path, a missing tool, a refused or unreadable program, or a run-level reason
   (no model, Around setup, no machine…) reads `unverified` with structured
   reason codes. The overlay's cell codes are the model classes plus
@@ -34,7 +35,13 @@ tolerance marks it out of date.
   `VERIFY_MIN_REGION_CELLS` and collapses intended leftover (a finish's
   scallops) to one finding per responsible operation. Earlier operations get
   no model verdict of their own: they read `included` (or `unverified`). Untouched exterior stock after Flat-bottom V-carve is reported separately.
-- `bowlTrayVerifyRun.test.ts` — posted safe approach checks and all supported bowl/tray patterns across the three Verify comparisons (#1358).
+- `verifyStock.ts` — paired, cancellable replay for Internal ↔ Exported with a
+  bowl/tray cut (#1361). Compares cumulative cell-centre heights on matching
+  grids and assigns connected above-tolerance regions to the last cut that
+  lowered the deeper side. Adds stock overlay codes and region findings.
+- `bowlTrayVerifyRun.test.ts` — posted safe approach, bowl/tray strategy matrix,
+  and signed stock findings, including units, Bottom setup, unavailable runs,
+  cumulative cut attribution and cancellation (#1358, #1361).
 - `verifyRun.test.ts` — a real block-and-pocket run of each comparison with
   the bundled GRBL definition: corners read unintended, the missing path is
   listed unverified, the GRBL program verifies against its toolpath, no

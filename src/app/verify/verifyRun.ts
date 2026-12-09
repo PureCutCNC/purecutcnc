@@ -23,13 +23,13 @@
  * - **Model ↔ Exported** posts each operation with the project's machine,
  *   reads the program back (`verifyExportedOperation(...).motion.moves`, in
  *   stock space) and replays those moves instead.
- * - **Internal ↔ Exported** reports slice 1's parity verdict per operation,
- *   and replays the internal toolpaths into the same grid the model check
- *   uses, so its deviations have stock to sit on.
+ * - **Internal ↔ Exported** reports motion parity per operation. A flat
+ *   setup with a bowl/tray cut also compares the cumulative stock after
+ *   internal and exported replay at the same grid resolution.
  *
- * The work is synchronous per operation; the run yields between operations
- * and before the model comparison, so the panel stays responsive and can be
- * cancelled. Nothing here reads React, the store or the DOM.
+ * Posting yields between operations, and the paired stock replay also yields
+ * while it cuts and classifies the grids. Nothing here reads React, the store
+ * or the DOM.
  *
  * Every operation the run covers is reported, and one the comparison could not
  * be made for reads `unverified` with its reasons — it is never left out.
@@ -44,6 +44,7 @@ import { canonicalToSetupPoint } from '../../engine/setupOrientation'
 import { createSimulationGrid } from '../../engine/simulation/grid'
 import {
   MODEL_DEVIATION_CLASSES,
+  defaultModelVerticalTolerance,
   modelVerificationGridOptions,
   verifyAgainstModel,
   type ModelDeviationClass,
@@ -57,7 +58,8 @@ import { toolpathInSetupFrame } from '../../engine/setupFrameProject'
 import { normalizeToolForProject } from '../../engine/toolpaths/geometry'
 import type { ToolpathResult } from '../../engine/toolpaths/types'
 import type { MachiningSetup, Operation, Project } from '../../types/project'
-import { comparisonUsesExport, type VerifyRequest } from './verifyRequest'
+import { comparisonUsesExport, usesBowlStockComparison, type VerifyRequest } from './verifyRequest'
+import { compareStock, type StockFindingKind } from './verifyStock'
 
 // ── Result types ────────────────────────────────────────────────────────────
 
@@ -80,9 +82,9 @@ export interface VerifyReason {
   axis?: string
 }
 
-export type VerifyFindingKind = Exclude<ModelDeviationClass, 'ok'> | ExportDeviationKind
+export type VerifyFindingKind = Exclude<ModelDeviationClass, 'ok'> | ExportDeviationKind | StockFindingKind
 
-/** One listed deviation: a model region or a parity deviation. Setup-local coordinates. */
+/** One listed deviation: a stock region or a motion deviation. Setup-local coordinates. */
 export interface VerifyFinding {
   id: string
   kind: VerifyFindingKind
@@ -94,7 +96,7 @@ export interface VerifyFinding {
   /** Where it is worst. */
   at: { x: number; y: number; z: number }
   bounds: { minX: number; minY: number; maxX: number; maxY: number }
-  /** A region's height range (lowest and highest of the cut and the model); absent for a parity deviation. */
+  /** Lowest and highest compared heights in a region; absent for a motion deviation. */
   zRange?: { min: number; max: number }
   expectedFeed?: number
   actualFeed?: number
@@ -114,7 +116,7 @@ export interface VerifyOperationReport {
   verdict: VerifyVerdict
   reasons: VerifyReason[]
   findings: VerifyFinding[]
-  /** Parity deviations found in all; more than `findings` when the list was capped. */
+  /** Deviations found in all; more than `findings` when the motion list was capped. */
   deviationCount: number
 }
 
@@ -136,6 +138,8 @@ export interface VerifyRunResult {
   operations: VerifyOperationReport[]
   /** Model regions no operation cut (material no cut reached). */
   unattributed: VerifyFinding[]
+  /** Present when the covered cuts qualify for a paired stock comparison. */
+  stockComparison?: 'compared' | 'unavailable'
   /** Null for an Around setup or when nothing was compared. */
   display: VerifyDisplay | null
 }
@@ -211,6 +215,7 @@ interface Stage {
   reports: Map<string, VerifyOperationReport>
   /** Items in cut order, with the operation each replays. */
   items: SimulationReplayItem[]
+  exportedItems: SimulationReplayItem[]
   unverifiedOperations: Set<string>
 }
 
@@ -255,7 +260,8 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
   if (input.operations.length === 0) return unverifiedRun(input, { code: 'noOperations' })
   if (comparisonUsesExport(comparison) && !definition) return unverifiedRun(input, { code: 'noMachine' })
 
-  const stage: Stage = { reports: new Map(), items: [], unverifiedOperations: new Set() }
+  const stockComparison = comparison === 'internalExported' && usesBowlStockComparison(project, setup, input.operations)
+  const stage: Stage = { reports: new Map(), items: [], exportedItems: [], unverifiedOperations: new Set() }
   const total = input.operations.length + 1
   options.onProgress?.(0, total)
   const view = setup.kind === 'around' ? null : flatView(project, setup)
@@ -299,6 +305,8 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
         if (parity.verdict === 'unverified') {
           markUnverified(entry, [...(parity.reason ? [{ code: parity.reason }] : []), ...motionReasons(motion.reasons)])
           stage.unverifiedOperations.add(operation.id)
+        } else if (stockComparison) {
+          stage.exportedItems.push(exportedReplayItem(internal, motion))
         }
         entry.findings = parity.deviations.map((deviation, n) => {
           const local = view?.frame ? canonicalToSetupPoint(deviation.location, view.frame) : deviation.location
@@ -322,9 +330,15 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
 
   await yieldNow()
   if (cancelled()) return null
-  const result = comparison === 'internalExported'
-    ? await internalStock(input, stage, view, yieldNow, cancelled)
-    : await modelComparison(input, stage)
+  let result: VerifyRunResult | null
+  if (stockComparison && view && stage.unverifiedOperations.size === 0) {
+    result = await pairedStock(input, stage, view, yieldNow, options.signal)
+  } else if (comparison === 'internalExported') {
+    result = await internalStock(input, stage, view, yieldNow, cancelled)
+    if (result && stockComparison) result.stockComparison = 'unavailable'
+  } else {
+    result = await modelComparison(input, stage)
+  }
   if (result) options.onProgress?.(total, total)
   return result
 }
@@ -434,6 +448,43 @@ async function modelComparison(input: VerifyRunInput, stage: Stage): Promise<Ver
     operations: input.operations.map((operation) => stage.reports.get(operation.id)!),
     unattributed,
     display: { grid: model.grid, cellCodes },
+  }
+}
+
+async function pairedStock(
+  { request, operations }: VerifyRunInput,
+  stage: Stage,
+  view: NonNullable<ReturnType<typeof flatView>>,
+  yieldNow: () => Promise<void>,
+  signal?: AbortSignal,
+): Promise<VerifyRunResult | null> {
+  const inSetup = (item: SimulationReplayItem) => ({ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) })
+  const comparison = await compareStock(
+    view.localProject, modelVerificationGridOptions(view.localProject, request.detailCells),
+    stage.items.map(inSetup), stage.exportedItems.map(inSetup), {
+      tolerance: request.tolerance ?? defaultModelVerticalTolerance(request.project.meta.units),
+      minRegionCells: VERIFY_MIN_REGION_CELLS,
+      yieldNow,
+      signal,
+    },
+  )
+  if (!comparison || signal?.aborted) return null
+  const unattributed: VerifyFinding[] = []
+  for (const finding of comparison.findings) {
+    const entry = finding.operationId === null ? undefined : stage.reports.get(finding.operationId)
+    if (entry) {
+      entry.findings.push(finding)
+      entry.deviationCount += 1
+      entry.verdict = 'deviation'
+    } else {
+      unattributed.push(finding)
+    }
+  }
+  return {
+    request, status: 'verified', reason: null, stockComparison: 'compared',
+    operations: operations.map((operation) => stage.reports.get(operation.id)!),
+    unattributed,
+    display: comparison.display,
   }
 }
 

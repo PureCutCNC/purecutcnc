@@ -69,6 +69,7 @@ function noTransientState(): void {}
 
 const LEGEND_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['gouge', 'intendedLeftover', 'unintendedLeftover', 'unverified']
 const MARKER_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['missingCut', 'extraCut', 'feed', 'unverified']
+const STOCK_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['extraRemoval', 'exportedLeftover', ...MARKER_KINDS]
 
 /**
  * The run's one-line result. A model comparison judges the stock after the
@@ -172,7 +173,10 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
   }
 
   const summary = result && result.status === 'verified' ? summaryText(t, result) : null
-  const legend = shownComparison === 'internalExported' ? MARKER_KINDS : LEGEND_KINDS
+  const legend = result?.stockComparison === 'compared' ? STOCK_KINDS
+    : shownComparison === 'internalExported' ? MARKER_KINDS : LEGEND_KINDS
+  const hint = verify.bowlStockComparison ? 'verify.comparisonHint.bowlStock' : VERIFY_COMPARISON_KEYS[comparison].hint
+  const toleranceHint = verify.bowlStockComparison ? 'verify.stockToleranceHint' : 'verify.toleranceHint'
 
   return (
     <CanvasWorkflowPanel
@@ -202,9 +206,9 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
           ))}
         </select>
       </label>
-      <p className="verify-panel__hint">{t(VERIFY_COMPARISON_KEYS[comparison].hint)}</p>
-      {comparisonUsesModel(comparison) && (
-        <label className="verify-panel__field" title={t('verify.toleranceHint')}>
+      <p className="verify-panel__hint">{t(hint)}</p>
+      {(comparisonUsesModel(comparison) || verify.bowlStockComparison) && (
+        <label className="verify-panel__field" title={t(toleranceHint)}>
           <span className="verify-panel__label">{t('verify.toleranceLabel', { unit: units === 'inch' ? 'in' : 'mm' })}</span>
           <input
             className="verify-panel__tolerance"
@@ -249,6 +253,9 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
             <p className="verify-panel__notice">{t('verify.runUnverified', { reason: verifyReasonText(t, result.reason) })}</p>
           )}
           {summary && <p className="verify-panel__summary">{summary}</p>}
+          {result.stockComparison === 'unavailable' && (
+            <p className="verify-panel__notice" role="status">{t('verify.stockUnavailable')}</p>
+          )}
           <ul className="verify-panel__legend" aria-label={t('verify.legendLabel')}>
             {legend.map((kind) => (
               <li key={kind}>

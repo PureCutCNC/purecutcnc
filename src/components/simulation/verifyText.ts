@@ -82,6 +82,8 @@ export const VERIFY_KIND_KEYS: Record<VerifyFindingKind | 'unverified', MessageK
   unintendedLeftover: 'verify.kind.unintendedLeftover',
   missingCut: 'verify.kind.missingCut',
   extraCut: 'verify.kind.extraCut',
+  extraRemoval: 'verify.kind.extraRemoval',
+  exportedLeftover: 'verify.kind.exportedLeftover',
   feed: 'verify.kind.feed',
   unverified: 'verify.kind.unverified',
 }

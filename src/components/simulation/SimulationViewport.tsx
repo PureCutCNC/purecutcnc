@@ -866,10 +866,10 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
     needsRenderRef.current = true
   }, [threePalette, verifyDisplay])
 
-  // Internal ↔ Exported draws its deviations as markers on the stock it ran.
+  // Internal ↔ Exported draws motion deviations as markers and stock regions as tints.
   const verifyMarkers = useMemo(() => (
     verifyDisplay && verifyResult?.request.comparison === 'internalExported'
-      ? verifyResult.operations.flatMap((operation) => operation.findings)
+      ? verifyResult.operations.flatMap((operation) => operation.findings.filter(({ area }) => area === null))
       : null
   ), [verifyDisplay, verifyResult])
   // A new result, or leaving Verify, drops the selection.
