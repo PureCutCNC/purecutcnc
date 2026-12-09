@@ -12,6 +12,24 @@ the whole of it before writing a timing assertion. #1111 is a fourth variant —
 an assertion that measured machine load rather than the kernel, moved out of the
 default build instead of re-tuned (see "Opt-in timing" below).
 
+## Timing gates are opt-in (issue #1357)
+
+No timing threshold runs in `npm test` or the PR build. Wrap the measurement
+and its assertion in `runPerfGate(name, () => { ... })` from
+[`src/test/cpuRatio.ts`](../src/test/cpuRatio.ts): without `PURECUT_PERF=1` it
+prints one skip line and measures nothing, so every correctness and
+counted-work assertion around it still runs. `npm run test:perf` runs each file
+that calls `runPerfGate` alone, with the flag set, and
+`.github/workflows/perf-gates-nightly.yml` does that on `main` every night and
+opens an issue when a gate fails.
+
+Why: in the month to 2026-12-08, one ratio (`arcReconstruction.test.ts`, at
+Windows timer granularity) failed 13 PR unit runs, and another
+(`rotaryNeighbours.test.ts`) failed on macOS, with no regression behind either.
+Under the build's parallel pool a threshold measures the machine as well as the
+code. Prefer counted work where it can carry the guard; the recipe below is for
+the threshold that `runPerfGate` enforces when the flag is on.
+
 ## No absolute millisecond budget survives
 
 Not in wall clock, and not in CPU time either:
@@ -59,9 +77,11 @@ Windows desktop build failed `entrySearchPerf.test.ts` and `meshSlicing.test.ts`
 exactly this way (#903). `cpuRatio` handles it: each rep repeats the work until
 its summed readings span 20 clock steps and reports the per-run mean, which
 leaves Linux and macOS at one run per rep. Nothing to do in a new test beyond
-using `cpuRatio`/`bestCpuMs` rather than reading `process.cpuUsage()` directly;
-a hand-rolled size ratio (`arcReconstruction.test.ts`) must skip, loudly, when
-its baseline is below the clock step.
+using `cpuRatio`/`bestCpuMs` rather than reading `process.cpuUsage()` directly.
+A hand-rolled single-run reading is exactly what failed:
+`arcReconstruction.test.ts` read one run per size, so a one-tick baseline
+(15ms -> 62ms) passed its zero check and failed the ratio on unchanged code
+(#1357); it now measures each size with `bestCpuMs`.
 
 ## A ratio between two input sizes is a different instrument
 

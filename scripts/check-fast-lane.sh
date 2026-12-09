@@ -78,7 +78,10 @@ protected_bucket() {
     # scripts/gcode-conformance/ joined with the QtPlasmaC simulator check
     # (#954), which gates the plasma post output: a weakened verdict rule or a
     # softened negative fixture there would pass plasma programs unverified.
-    scripts/check-*|scripts/run-tests.ts|scripts/docs-check-core.ts|scripts/backlog-hygiene.ts|scripts/gcode-conformance/*|tools/resume-work/*|tools/manual-impact/*)
+    # run-perf-gates.ts and runPerfGate in src/test/cpuRatio.ts decide whether a
+    # CPU-time gate runs at all, and flake-digest.ts is what surfaces flaky
+    # tests (#1357).
+    scripts/check-*|scripts/run-tests.ts|scripts/run-perf-gates.ts|scripts/flake-digest.ts|src/test/cpuRatio.ts|scripts/docs-check-core.ts|scripts/backlog-hygiene.ts|scripts/gcode-conformance/*|tools/resume-work/*|tools/manual-impact/*)
       echo 'process & gate machinery' ;;
     *) return 1 ;;
   esac

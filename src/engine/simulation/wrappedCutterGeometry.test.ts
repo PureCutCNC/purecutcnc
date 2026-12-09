@@ -57,7 +57,7 @@ import type {
   BarStock, Operation, Project, SketchFeature, ToolType,
 } from '../../types/project'
 import { computeMeshBounds, serializeImportedMesh } from '../importedMesh'
-import { cpuRatio } from '../../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../../test/cpuRatio'
 import { projectWithFeatures } from '../../test/projectFixtures'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
 import { defaultRoundWorkholding } from '../../store/helpers/roundWorkholding'
@@ -1180,6 +1180,6 @@ testPlaybackParityAndReset()
 testSeamCopies()
 testFinishedPlaybackMatchesBatchAtSeamOverlap()
 testPartialPlaybackClipsElapsedFootprint()
-testBallReplayTiming()
-testCircumferentialRampTiming()
+runPerfGate('wrapped ball replay vs flat kernel', testBallReplayTiming)
+runPerfGate('circumferential ramp vs nearest-pose reference', testCircumferentialRampTiming)
 console.log('\nAll wrapped cutter geometry tests PASSED.')

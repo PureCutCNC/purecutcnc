@@ -98,7 +98,20 @@ jobs:
         run: npx playwright install chromium
 
       - name: Run Playwright e2e lane
-        run: npm run ${{ matrix.command }} -- --reporter=list
+        # No --reporter here: it would replace playwright.config.ts's CI
+        # reporters, and with them the JSON results uploaded below (#1357).
+        run: npm run ${{ matrix.command }}
+
+      - name: Upload Playwright JSON results
+        # Small on its own so the flake digest (flake-digest.yml, #1357) fetches
+        # only this, not the traces beside it.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-json-${{ matrix.lane }}
+          path: test-results/playwright-results.json
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Upload Playwright results and retry traces
         if: always()

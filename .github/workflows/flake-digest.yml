@@ -1,0 +1,47 @@
+name: CI flake digest
+
+# Rewrites the body of the single "CI flake digest" issue from the last 14 days
+# of PR Build Check and the native PR unit tests (#1357): e2e tests that failed
+# and passed on retry, e2e tests that failed on several branches, and unit files
+# that failed before a re-run of the same commit passed. It never comments and
+# never files an issue per flake; what to fix or quarantine is a maintainer's
+# call.
+
+on:
+  schedule:
+    # 08:00 UTC, after the nightly runs.
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: flake-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    name: Flake digest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Rewrite the digest issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npx tsx scripts/flake-digest.ts

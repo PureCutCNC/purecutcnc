@@ -31,7 +31,7 @@
  */
 
 import { defaultTool, newProject, type Operation, type Project, type Tab } from '../../types/project'
-import { cpuRatio } from '../../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../../test/cpuRatio'
 import { applyTabsToEdgeRoute } from './tabs'
 import type { ToolpathMove, ToolpathResult } from './types'
 
@@ -91,24 +91,26 @@ const reference = cutAt(TAB_TOP + 2)
 assert(applyTabsToEdgeRoute(tabbed, operation, subject) === subject, 'subject moves must miss every tab')
 assert(applyTabsToEdgeRoute(tabbed, operation, reference) === reference, 'reference moves must miss every tab')
 
-const { ratio, subjectMs, referenceMs } = cpuRatio(
-  { run: () => { applyTabsToEdgeRoute(tabbed, operation, subject) } },
-  { run: () => { applyTabsToEdgeRoute(tabbed, operation, reference) } },
-)
-assert(referenceMs > 0, 'reference must do measurable work or the ratio is meaningless')
+runPerfGate('tab pass box reject', () => {
+  const { ratio, subjectMs, referenceMs } = cpuRatio(
+    { run: () => { applyTabsToEdgeRoute(tabbed, operation, subject) } },
+    { run: () => { applyTabsToEdgeRoute(tabbed, operation, reference) } },
+  )
+  assert(referenceMs > 0, 'reference must do measurable work or the ratio is meaningless')
 
-console.log(`tab pass box reject: subject ${subjectMs.toFixed(1)} ms, reference ${referenceMs.toFixed(1)} ms, ratio ${ratio.toFixed(2)}`)
+  console.log(`tab pass box reject: subject ${subjectMs.toFixed(1)} ms, reference ${referenceMs.toFixed(1)} ms, ratio ${ratio.toFixed(2)}`)
 
-// Measured on an Intel MacBookPro15,1, three runs each, with another
-// single-threaded job sharing the machine:
-//   with the box reject:           ratio 1.17-1.18 (subject 47 ms, reference 40-41 ms)
-//   box reject removed (mutation): ratio 22.86-24.01 (subject 993-996 ms, reference 42-43 ms),
-//                                  reference column unchanged
-// Threshold at the geometric mid-point of the worst pair, sqrt(1.18 x 22.86) = 5.2:
-// about 4.4x headroom either side.
-assert(
-  ratio < 5.2,
-  `moves far from every tab must not be clipped against each one (ratio ${ratio.toFixed(2)})`,
-)
+  // Measured on an Intel MacBookPro15,1, three runs each, with another
+  // single-threaded job sharing the machine:
+  //   with the box reject:           ratio 1.17-1.18 (subject 47 ms, reference 40-41 ms)
+  //   box reject removed (mutation): ratio 22.86-24.01 (subject 993-996 ms, reference 42-43 ms),
+  //                                  reference column unchanged
+  // Threshold at the geometric mid-point of the worst pair, sqrt(1.18 x 22.86) = 5.2:
+  // about 4.4x headroom either side.
+  assert(
+    ratio < 5.2,
+    `moves far from every tab must not be clipped against each one (ratio ${ratio.toFixed(2)})`,
+  )
+})
 
 console.log('tabsPerf: ok')

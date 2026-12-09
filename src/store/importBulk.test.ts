@@ -19,7 +19,7 @@ import { rectProfile } from '../types/project'
 import { useProjectStore } from './projectStore'
 import { resolvedProjectFeatures } from './helpers/resolveFeatures'
 import { LARGE_IMPORT_THRESHOLD } from './slices/importMergeSlice'
-import { cpuRatio, type CpuWork } from '../test/cpuRatio'
+import { cpuRatio, type CpuWork, runPerfGate } from '../test/cpuRatio'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -130,18 +130,20 @@ function test2980RepeatedNamesBulkImport(): void {
   // project's own test pool), and at 33..48ms against a 100ms budget this
   // assertion was already within a whisker of flaking. See `src/test/cpuRatio.ts`
   // and AGENTS.md § Build & Verify.
-  const { ratio, subjectMs, referenceMs } = cpuRatio(
-    importWork(makeImport(2980, { repeatedNames: true })),
-    importWork(makeImport(2980, { repeatedNames: false })),
-  )
-  console.log(
-    `  2,980 repeated-name contours: ${subjectMs.toFixed(0)}ms CPU vs `
-    + `${referenceMs.toFixed(0)}ms unique-name reference (ratio ${ratio.toFixed(2)})`,
-  )
-  assert(ratio < 6,
-    `2,980 repeated-name contours cost ${ratio.toFixed(2)}x the unique-name reference `
-    + `(limit 6x; ${subjectMs.toFixed(0)}ms vs ${referenceMs.toFixed(0)}ms CPU) — `
-    + 'check that repeated-name allocation is still linear in batch size')
+  runPerfGate('repeated-name import vs unique-name reference', () => {
+    const { ratio, subjectMs, referenceMs } = cpuRatio(
+      importWork(makeImport(2980, { repeatedNames: true })),
+      importWork(makeImport(2980, { repeatedNames: false })),
+    )
+    console.log(
+      `  2,980 repeated-name contours: ${subjectMs.toFixed(0)}ms CPU vs `
+      + `${referenceMs.toFixed(0)}ms unique-name reference (ratio ${ratio.toFixed(2)})`,
+    )
+    assert(ratio < 6,
+      `2,980 repeated-name contours cost ${ratio.toFixed(2)}x the unique-name reference `
+      + `(limit 6x; ${subjectMs.toFixed(0)}ms vs ${referenceMs.toFixed(0)}ms CPU) — `
+      + 'check that repeated-name allocation is still linear in batch size')
+  })
 }
 
 function testThresholdBoundaryAndManyLayers(): void {

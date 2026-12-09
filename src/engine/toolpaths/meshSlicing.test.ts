@@ -21,7 +21,7 @@
  */
 
 import { buildMeshSliceIndex, sliceMeshAtZ, sliceMeshAtZDetailed } from './meshSlicing'
-import { cpuRatio } from '../../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../../test/cpuRatio'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -376,15 +376,17 @@ function testOpenContourCostsWhatTheClosedRingCosts(): void {
   assert(closedResult.openChainCount === 0,
     `reference must slice closed, got ${closedResult.openChainCount}`)
 
-  const { ratio, subjectMs, referenceMs } = cpuRatio(
-    { run: () => { sliceMeshAtZDetailed(openIndex, 0) }, setup: () => openIndex.sliceCache.clear() },
-    { run: () => { sliceMeshAtZDetailed(closedIndex, 0) }, setup: () => closedIndex.sliceCache.clear() },
-  )
-  console.log(`  open ${subjectMs.toFixed(1)}ms / closed ${referenceMs.toFixed(1)}ms = ${ratio.toFixed(2)}x`)
+  runPerfGate('open contour vs closed ring slicing', () => {
+    const { ratio, subjectMs, referenceMs } = cpuRatio(
+      { run: () => { sliceMeshAtZDetailed(openIndex, 0) }, setup: () => openIndex.sliceCache.clear() },
+      { run: () => { sliceMeshAtZDetailed(closedIndex, 0) }, setup: () => closedIndex.sliceCache.clear() },
+    )
+    console.log(`  open ${subjectMs.toFixed(1)}ms / closed ${referenceMs.toFixed(1)}ms = ${ratio.toFixed(2)}x`)
 
-  assert(ratio < MAX_OPEN_CONTOUR_COST_RATIO,
-    `open contour cost ${ratio.toFixed(2)}x the closed ring `
-    + `(${subjectMs.toFixed(1)}ms vs ${referenceMs.toFixed(1)}ms), budget ${MAX_OPEN_CONTOUR_COST_RATIO}x`)
+    assert(ratio < MAX_OPEN_CONTOUR_COST_RATIO,
+      `open contour cost ${ratio.toFixed(2)}x the closed ring `
+      + `(${subjectMs.toFixed(1)}ms vs ${referenceMs.toFixed(1)}ms), budget ${MAX_OPEN_CONTOUR_COST_RATIO}x`)
+  })
 }
 
 testCubeMidSlice()

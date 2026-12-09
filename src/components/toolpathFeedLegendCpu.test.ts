@@ -28,7 +28,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { cpuRatio } from '../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../test/cpuRatio'
 import type { ToolpathMove, ToolpathResult } from '../engine/toolpaths/types'
 import { feedColourLegendSteps, scanFeedColourLegendSteps } from './toolpathVisibility'
 
@@ -73,24 +73,26 @@ const reference = {
   },
 }
 
-// Warm the JIT and prime the cache outside the measurement.
-subject.run()
-reference.run()
+runPerfGate('cached feed legend vs a full move scan', () => {
+  // Warm the JIT and prime the cache outside the measurement.
+  subject.run()
+  reference.run()
 
-const measured = cpuRatio(subject, reference)
-console.log(`toolpathFeedLegendCpu: ${JSON.stringify(measured)}`)
-assert.ok(measured.referenceMs > 0, 'reference must do measurable work or the ratio is meaningless')
+  const measured = cpuRatio(subject, reference)
+  console.log(`toolpathFeedLegendCpu: ${JSON.stringify(measured)}`)
+  assert.ok(measured.referenceMs > 0, 'reference must do measurable work or the ratio is meaningless')
 
-// Threshold = geometric midpoint of the worst pair, per AGENTS.md §Performance.
-//
-// Baseline (cache intact, 16 × 25k cut moves, 5 runs): ratio 0.000052–0.000091,
-// subjectMs 0.003–0.005, referenceMs 53.8–61.7.
-// Regression (cache hit deleted, mutation-verified): ratio 0.974,
-// subjectMs 60.8, referenceMs 62.4 — the reference stayed put, so it is not
-// contaminated. sqrt(0.000091 × 0.974) ≈ 0.0094. The bound leaves ~100x
-// headroom over the worst baseline and fails hard the moment the render path
-// rescans moves.
-assert.ok(
-  measured.ratio < 0.0095,
-  `cached legend derivation must stay far below a full move scan (ratio ${measured.ratio.toFixed(5)})`,
-)
+  // Threshold = geometric midpoint of the worst pair, per AGENTS.md §Performance.
+  //
+  // Baseline (cache intact, 16 × 25k cut moves, 5 runs): ratio 0.000052–0.000091,
+  // subjectMs 0.003–0.005, referenceMs 53.8–61.7.
+  // Regression (cache hit deleted, mutation-verified): ratio 0.974,
+  // subjectMs 60.8, referenceMs 62.4 — the reference stayed put, so it is not
+  // contaminated. sqrt(0.000091 × 0.974) ≈ 0.0094. The bound leaves ~100x
+  // headroom over the worst baseline and fails hard the moment the render path
+  // rescans moves.
+  assert.ok(
+    measured.ratio < 0.0095,
+    `cached legend derivation must stay far below a full move scan (ratio ${measured.ratio.toFixed(5)})`,
+  )
+})

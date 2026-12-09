@@ -93,19 +93,29 @@ export function weightOf(weights: PlatformWeights, relPath: string): number {
  * independent of the input order and of the platform's path separator.
  */
 export function partitionFiles(files: readonly string[], count: number, weights: PlatformWeights): string[][] {
-  const weighted = files.map((file) => ({ file, key: weightKey(file), weight: weightOf(weights, file) }))
-  weighted.sort((a, b) => b.weight - a.weight || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
   const shards: string[][] = Array.from({ length: count }, () => [])
   const loads = new Array<number>(count).fill(0)
-  for (const entry of weighted) {
+  for (const file of longestFirst(files, weights)) {
     let target = 0
     for (let i = 1; i < count; i += 1) {
       if (loads[i] < loads[target]) target = i
     }
-    shards[target].push(entry.file)
-    loads[target] += entry.weight
+    shards[target].push(file)
+    loads[target] += weightOf(weights, file)
   }
   return shards
+}
+
+/**
+ * `files` heaviest first, ties by path: the order a pool should start them in
+ * (#1357). Started last, one long file runs alone after every other lane has
+ * drained, which makes it the pool's wall time on its own.
+ */
+export function longestFirst(files: readonly string[], weights: PlatformWeights): string[] {
+  return files
+    .map((file) => ({ file, key: weightKey(file), weight: weightOf(weights, file) }))
+    .sort((a, b) => b.weight - a.weight || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .map((entry) => entry.file)
 }
 
 /**

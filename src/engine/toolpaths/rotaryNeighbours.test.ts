@@ -74,7 +74,7 @@
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { cpuRatio } from '../../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../../test/cpuRatio'
 import { defaultTool, newProject, rectProfile, roundStock } from '../../types/project'
 import type { Operation, Project, SketchFeature } from '../../types/project'
 import { barCentre, barMaxRadius, barPivotZ, squareStock } from '../../types/barStock'
@@ -961,37 +961,39 @@ check('the target-only surface and the neighbour mesh never share a cache entry'
 })
 
 check('a Turn rough with a neighbour stays within 2.5x of the same op without one', () => {
-  const withNeighbour = boltFixture()
-  const alone = boltFixture({ neighbour: false })
-  const neighbourOp = rotaryOperation(withNeighbour.project, [withNeighbour.turnId], 'rotary_rough', {
-    toolRef: 'flat', rotaryPassDirection: 'around',
+  runPerfGate('Turn rough with a neighbour vs without', () => {
+    const withNeighbour = boltFixture()
+    const alone = boltFixture({ neighbour: false })
+    const neighbourOp = rotaryOperation(withNeighbour.project, [withNeighbour.turnId], 'rotary_rough', {
+      toolRef: 'flat', rotaryPassDirection: 'around',
+    })
+    const aloneOp = rotaryOperation(alone.project, [alone.turnId], 'rotary_rough', {
+      toolRef: 'flat', rotaryPassDirection: 'around',
+    })
+    // Warm both paths once, outside the measured region.
+    const neighbourRun = () => { generate(withNeighbour.project, neighbourOp) }
+    const aloneRun = () => { generate(alone.project, aloneOp) }
+    neighbourRun()
+    aloneRun()
+    // Measured on this fixture (Linux, one process, 5 subject reps / 3 reference
+    // reps through `cpuRatio`): subject ~330 ms, reference ~155 ms, ratio ~2.1x
+    // -- the neighbour mesh roughly doubles the height-map raster. The approved
+    // cap is 2.5x, which is where the threshold sits; the numbers are printed so
+    // the next reader can re-derive it.
+    const ratio = cpuRatio(
+      { run: neighbourRun, setup: () => neighbourRun },
+      { run: aloneRun, setup: () => aloneRun },
+    )
+    console.log(
+      `     cpuRatio ${ratio.ratio.toFixed(2)}x (${ratio.subjectMs.toFixed(1)} ms with the neighbour, `
+        + `${ratio.referenceMs.toFixed(1)} ms without)`,
+    )
+    assert.ok(
+      ratio.ratio <= 2.5,
+      `neighbour rough is ${ratio.ratio.toFixed(2)}x the same op without it `
+        + `(${ratio.subjectMs.toFixed(1)} ms vs ${ratio.referenceMs.toFixed(1)} ms)`,
+    )
   })
-  const aloneOp = rotaryOperation(alone.project, [alone.turnId], 'rotary_rough', {
-    toolRef: 'flat', rotaryPassDirection: 'around',
-  })
-  // Warm both paths once, outside the measured region.
-  const neighbourRun = () => { generate(withNeighbour.project, neighbourOp) }
-  const aloneRun = () => { generate(alone.project, aloneOp) }
-  neighbourRun()
-  aloneRun()
-  // Measured on this fixture (Linux, one process, 5 subject reps / 3 reference
-  // reps through `cpuRatio`): subject ~330 ms, reference ~155 ms, ratio ~2.1x
-  // -- the neighbour mesh roughly doubles the height-map raster. The approved
-  // cap is 2.5x, which is where the threshold sits; the numbers are printed so
-  // the next reader can re-derive it.
-  const ratio = cpuRatio(
-    { run: neighbourRun, setup: () => neighbourRun },
-    { run: aloneRun, setup: () => aloneRun },
-  )
-  console.log(
-    `     cpuRatio ${ratio.ratio.toFixed(2)}x (${ratio.subjectMs.toFixed(1)} ms with the neighbour, `
-      + `${ratio.referenceMs.toFixed(1)} ms without)`,
-  )
-  assert.ok(
-    ratio.ratio <= 2.5,
-    `neighbour rough is ${ratio.ratio.toFixed(2)}x the same op without it `
-      + `(${ratio.subjectMs.toFixed(1)} ms vs ${ratio.referenceMs.toFixed(1)} ms)`,
-  )
 })
 
 if (failures > 0) {

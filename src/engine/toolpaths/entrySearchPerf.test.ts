@@ -46,7 +46,7 @@
  */
 
 import type { Point } from '../../types/project'
-import { cpuRatio } from '../../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../../test/cpuRatio'
 import { synthesizeEntry, type EntryClearanceRegion, type EntryPolicy } from './entry'
 import type { ToolpathMove } from './types'
 
@@ -203,25 +203,27 @@ test('80 keep-out islands do not multiply the cost of every candidate cell', () 
   // counts below are what guard the pass count, and they catch the outer
   // contour's pass too, which no subject/reference ratio can see: it scales both
   // halves alike.
-  const subject = slotWithKeepOuts()
-  const reference = bareSlot()
-  placeHelix(subject)
-  placeHelix(reference)
-  const { ratio, subjectMs, referenceMs } = cpuRatio(
-    { run: () => { placeHelix(subject) } },
-    { run: () => { placeHelix(reference) } },
-  )
-  console.log(
-    `  80 keep-out islands: ${subjectMs.toFixed(0)}ms CPU vs `
-    + `${referenceMs.toFixed(0)}ms bare-slot reference (ratio ${ratio.toFixed(2)})`,
-  )
-  assert(
-    ratio < 38,
-    `a slot carrying 80 keep-out islands costs ${ratio.toFixed(2)}x the bare slot `
-    + `(limit 38x; ${subjectMs.toFixed(0)}ms vs ${referenceMs.toFixed(0)}ms CPU) — `
-    + 'check that a candidate cell still skips a contour whose cached bounding box '
-    + 'cannot beat the running minimum, and still makes one pass over the ones it keeps',
-  )
+  runPerfGate('helix entry search with 80 keep-out islands vs bare slot', () => {
+    const subject = slotWithKeepOuts()
+    const reference = bareSlot()
+    placeHelix(subject)
+    placeHelix(reference)
+    const { ratio, subjectMs, referenceMs } = cpuRatio(
+      { run: () => { placeHelix(subject) } },
+      { run: () => { placeHelix(reference) } },
+    )
+    console.log(
+      `  80 keep-out islands: ${subjectMs.toFixed(0)}ms CPU vs `
+      + `${referenceMs.toFixed(0)}ms bare-slot reference (ratio ${ratio.toFixed(2)})`,
+    )
+    assert(
+      ratio < 38,
+      `a slot carrying 80 keep-out islands costs ${ratio.toFixed(2)}x the bare slot `
+      + `(limit 38x; ${subjectMs.toFixed(0)}ms vs ${referenceMs.toFixed(0)}ms CPU) — `
+      + 'check that a candidate cell still skips a contour whose cached bounding box '
+      + 'cannot beat the running minimum, and still makes one pass over the ones it keeps',
+    )
+  })
 })
 
 // ── the exact instrument ──────────────────────────────────────────────
