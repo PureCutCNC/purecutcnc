@@ -26,3 +26,14 @@ export {
   type MergeCamjFoldersInput,
   type MergeCamjFoldersResult,
 } from './camj'
+export {
+  inspectClip3dBuffer,
+  type Clip3dInspection,
+  type Clip3dComponentSummary,
+} from './vectric/clip3d'
+export {
+  tessellateClip3dFile,
+  type VectricMeshBody,
+} from './vectric/vectricImportClient'
+export { VectricImportError, type VectricImportErrorCode } from './vectric/errors'
+

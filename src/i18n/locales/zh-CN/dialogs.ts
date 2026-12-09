@@ -629,4 +629,22 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.rotarySolid.profile.error.outOfBar': '轮廓超出棒料端部。',
   'dialogs.rotarySolid.profile.error.missingSource': '源形状已不存在。',
   'dialogs.rotarySolid.profile.error.unsupported': '所选形状不是绘制的轮廓。',
+
+  // ── Vectric .3dClip & .crv3d 导入 ──
+  'dialogs.importGeometry.formatLabel.3dclip': 'Vectric 3D 剪贴画 (.3dClip)',
+  'dialogs.importGeometry.tessellatingClip3d': '正在解压并三角化 3D 浮雕',
+  'dialogs.importGeometry.clip3dPreviewAlt': '内嵌 Vectric 3D 剪贴画预览',
+  'dialogs.importGeometry.clip3dMeta': '{creator} v{version} · {components} 个组件',
+  'dialogs.importGeometry.clip3dGrid': '{nx} × {ny} 网格 · {width} × {height} × {depth} {unit}',
+  'dialogs.importGeometry.error.silhouetteZStepsRange': '轮廓 Z 步数必须在 8 到 512 之间。',
+  'dialogs.importGeometry.error.vectricTolerance': '请输入大于零的曲面公差。',
+  'dialogs.importGeometry.error.vectricInvalidContainer': '此文件不是有效的 Vectric 项目或剪贴画容器。',
+  'dialogs.importGeometry.error.vectricUnsupportedVersion': '不支持的 Vectric 文件版本。',
+  'dialogs.importGeometry.error.vectricCorruptArchive': 'Vectric 文件似乎已被截断或损坏。',
+  'dialogs.importGeometry.error.vectricLzmaFailed': '解压 Vectric 3D 高度场数据流失败。',
+  'dialogs.importGeometry.error.vectricNoGeometry': '未找到可导入的几何图形或 3D 浮雕。',
+  'dialogs.importGeometry.error.vectricTooManyTriangles': '曲面公差过小（超出 {limit} 三角面限制）。请增大曲面公差后重试。',
+  'dialogs.importGeometry.error.vectricOutOfMemory': '三角化 3D 浮雕时内存不足。请增大曲面公差后重试。',
+  'dialogs.importGeometry.error.vectricWorkerFailed': 'Vectric 后台导入进程意外终止。',
+  'dialogs.importGeometry.error.vectricDetail': '{message}（{detail}）',
 }

@@ -32,6 +32,8 @@ import {
 import { translate } from '../../i18n/store'
 import { StepImportError, type StepOutputUnit } from '../../import/stepProtocol'
 import { tessellateStepFile, type StepBody, type TessellateStepFileOptions } from '../../import/stepImportClient'
+import { VectricImportError, tessellateClip3dFile } from '../../import'
+import type { TessellateClip3dOptions, VectricMeshBody } from '../../import/vectric/vectricImportClient'
 import { getStockBounds, type ImportedModelSourceFormat, type PersistedImportedMesh, type Stock } from '../../types/project'
 import type { Units } from '../../utils/units'
 
@@ -42,6 +44,7 @@ function sourceTypeLabel(sourceType: ImportedModelSourceFormat): string {
   if (sourceType === 'stl') return 'STL'
   if (sourceType === 'obj') return 'OBJ'
   if (sourceType === 'step') return 'STEP'
+  if (sourceType === '3dclip') return 'Vectric 3D Clipart (.3dClip)'
   return 'Unknown'
 }
 
@@ -50,7 +53,7 @@ function parseSilhouetteZStepsInput(value: string): number | null {
   if (!trimmed) return null
   const parsed = Number(trimmed)
   if (!Number.isInteger(parsed) || parsed < 8 || parsed > 512) {
-    throw new Error('Silhouette Z steps must be between 8 and 512.')
+    throw new Error(translate('dialogs.importGeometry.error.silhouetteZStepsRange'))
   }
   return parsed
 }
@@ -73,6 +76,12 @@ export interface StepImportSettings {
   tolerance: string
 }
 
+/** `.3dClip`-only inputs, required when `modelFormat` is `'3dclip'`. */
+export interface Clip3dImportSettings {
+  /** Surface tolerance as typed, in project units. */
+  tolerance: string
+}
+
 export interface ImportModelFileParams {
   modelFormat: ImportedModelSourceFormat
   modelBuffer: ArrayBuffer
@@ -82,11 +91,14 @@ export interface ImportModelFileParams {
   axisSwap: ModelAxisOrientation
   silhouetteZSteps: string
   step?: StepImportSettings
-  /** Aborting before the import commits leaves the project untouched; STEP tessellation stops at once. */
+  clip3d?: Clip3dImportSettings
+  /** Aborting before the import commits leaves the project untouched; STEP/Vectric tessellation stops at once. */
   signal?: AbortSignal
   onProgress: (stage: string, pct: number) => void
   /** Test seam; production tessellates in the STEP worker. */
   tessellateStep?: (buffer: ArrayBuffer, options: TessellateStepFileOptions) => Promise<StepBody[]>
+  /** Test seam; production tessellates in the Vectric worker. */
+  tessellateClip3d?: (buffer: ArrayBuffer, options: TessellateClip3dOptions) => Promise<{ bodies: VectricMeshBody[]; sourceUnits: Units }>
   /** Test seam; production uses `window.alert`. */
   notify?: (message: string) => void
 }
@@ -227,6 +239,49 @@ async function loadStepBodies(params: ImportModelFileParams, modelScale: number)
 }
 
 /**
+ * `.3dClip`: decompress LZMA1 heightfield(s) and triangulate watertight meshes
+ * in the Vectric worker, then orient and scale into project space.
+ */
+async function loadClip3dBodies(params: ImportModelFileParams, modelScale: number): Promise<LoadedBodies> {
+  const { clip3d, modelBuffer, axisSwap, signal, onProgress } = params
+  if (!clip3d) throw new Error('A .3dClip import needs its surface tolerance.')
+  const trimmedTol = clip3d.tolerance.trim()
+  const tolerance = Number(trimmedTol)
+  if (!trimmedTol || !Number.isFinite(tolerance) || tolerance <= 0) {
+    throw new VectricImportError({ code: 'invalid-tolerance' })
+  }
+
+  onProgress(translate('dialogs.importGeometry.tessellatingClip3d'), 5)
+  const tessellate = params.tessellateClip3d ?? tessellateClip3dFile
+  const { bodies: clipBodies } = await tessellate(modelBuffer, {
+    surfaceToleranceInSourceUnits: tolerance / modelScale,
+    signal,
+    onProgress: (stage, pct) => onProgress(stage, Math.min(14, Math.max(5, Math.round(pct * 0.14)))),
+  })
+  if (clipBodies.length === 0) throw new VectricImportError({ code: 'no-geometry' })
+
+  onProgress('Normalizing mesh', 14)
+  let minZ = Infinity
+  let maxZ = -Infinity
+  const bodies = clipBodies.map(({ name, mesh }) => {
+    applyAxisOrientationToPositions(mesh.positions, axisSwap)
+    const normalized = normalizeImportedMeshForStorage(flipImportedMeshPlanY(mesh, axisSwap), modelScale)
+    minZ = Math.min(minZ, normalized.bounds.minZ)
+    maxZ = Math.max(maxZ, normalized.bounds.maxZ)
+    return { name, mesh: normalized }
+  })
+
+  if (bodies.length > MAX_IMPORT_BODIES) {
+    return {
+      bodies: [{ name: '', mesh: concatenateTriangleMeshes(bodies.map((body) => body.mesh)) }],
+      height: maxZ - minZ,
+      truncationWarning: bodyCapWarning('.3dClip', bodies.length),
+    }
+  }
+  return { bodies, height: maxZ - minZ, truncationWarning: null }
+}
+
+/**
  * Feature names for the imported bodies. A single body takes the file name, as
  * it always has. Several bodies take the names their file gives them — a STEP
  * assembly names its parts — and otherwise the numbered file name. Repeats
@@ -257,11 +312,15 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
   const { modelFormat, fileName, projectUnits, sourceUnits, signal, onProgress } = params
   const modelLabel = sourceTypeLabel(modelFormat)
   const modelScale = sourceUnits === projectUnits ? 1 : (sourceUnits === 'inch' ? 25.4 : 1 / 25.4)
-  const requestedSilhouetteZSteps = parseSilhouetteZStepsInput(params.silhouetteZSteps)
+  const requestedSilhouetteZSteps = modelFormat === '3dclip'
+    ? null
+    : parseSilhouetteZStepsInput(params.silhouetteZSteps)
 
   const loaded = modelFormat === 'step'
     ? await loadStepBodies(params, modelScale)
-    : loadMeshBodies(params, modelFormat, modelScale)
+    : modelFormat === '3dclip'
+      ? await loadClip3dBodies(params, modelScale)
+      : loadMeshBodies(params, modelFormat === 'obj' ? 'obj' : 'stl', modelScale)
   const { bodies } = loaded
   placeBodiesInStock(bodies, useProjectStore.getState().project.stock)
   const resolvedZSteps = requestedSilhouetteZSteps ?? recommendedSilhouetteZSteps(loaded.height, projectUnits)
@@ -298,7 +357,7 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
   signal?.throwIfAborted()
 
   // Commit.
-  const baseName = fileName.replace(/\.(stl|obj|step|stp)$/i, '')
+  const baseName = fileName.replace(/\.(stl|obj|step|stp|3dclip)$/i, '')
   const names = bodyFeatureNames(baseName, bodies.map((body) => body.name))
   const { addFeature, addFeatureFolder, updateFeatureFolder } = useProjectStore.getState()
 
