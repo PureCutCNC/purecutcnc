@@ -17,7 +17,7 @@
 import { test, expect } from './fixtures'
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
-import type { Project } from '../src/types/project'
+import { defaultTool, IDENTITY_MATRIX, newProject, type Project, type Tool } from '../src/types/project'
 import {
   seedCamQuickOperationProject,
   seedCamQuickOperationProjectWithLowTab,
@@ -682,6 +682,60 @@ test.describe('CAM operation browser smoke', () => {
     // The XY approach composes with the Z entry rather than hiding behind it,
     // and is the half of #695 that #708 unlocks on an edge route.
     await expect(ui.cam.operationField(app.page, 'XY approach & exit')).toHaveCount(1)
+  })
+
+  test('engraving keeps a bowl/tray cutter selectable, reloadable and exportable with advisories', async ({ app, ui }) => {
+    const { page } = app
+    const project = newProject('Bowl/tray engraving', 'inch')
+    const bowl: Tool = {
+      ...defaultTool('inch', 2), name: 'Bowl engraving cutter', type: 'bowl_tray',
+      diameter: 0.75, cornerRadius: 0.25, cuttingLength: 0.625,
+    }
+    project.tools = [defaultTool('inch'), bowl]
+    project.featureDefinitions.guide = {
+      id: 'guide', kind: 'polygon', operation: 'subtract', dimensions: [], text: null, stl: null,
+      profile: {
+        start: { x: 0.75, y: 1.5 },
+        segments: [{ type: 'line', to: { x: 3.25, y: 1.5 } }],
+        closed: false,
+      },
+    }
+    project.features = [{
+      id: 'guide', name: 'Engraving guide', definitionId: 'guide', transform: IDENTITY_MATRIX,
+      constraints: [], folderId: null, authoringFace: 'top', z_top: 0.75, z_bottom: 0,
+      visible: true, locked: false,
+    }]
+    project.featureTree = [{ type: 'feature', featureId: 'guide' }]
+    await seedProject(page, JSON.stringify({
+      ...project, meta: { ...project.meta, machineDefinitions: undefined, machineId: 'grbl' },
+    }))
+
+    const menu = await openRowContextMenu(page, rowByName(page, 'Engraving guide'))
+    await ui.contextMenu.item(menu, 'Create operation').hover()
+    await clickMenuItem(ui.contextMenu.submenu(page), 'Create engraving')
+    const toolField = ui.cam.operationField(page, 'Tool')
+    await toolField.locator('.ui-select__trigger').click()
+    await toolField.getByRole('option', { name: /^Bowl engraving cutter/ }).click()
+    await expect(page.getByText(/Fine engraving details may merge/).first()).toBeVisible()
+
+    const saved = await getProject(page)
+    expect(saved.operations).toHaveLength(1)
+    expect((saved.operations as Record<string, unknown>[])[0]).toMatchObject({
+      kind: 'follow_line', bowlTrayToolState: { toolRef: bowl.id, enabled: true },
+    })
+    await seedProject(page, JSON.stringify(saved))
+    const engraving = ui.operations.rowByName(page, 'Engrave')
+    if (!(await engraving.evaluate((element) => element.classList.contains('tree-row--selected')))) await engraving.click()
+    await expect(toolField).toContainText('Bowl engraving cutter')
+
+    const strategyGroup = ui.cam.operationGroup(page, 'Strategy')
+    if (await strategyGroup.getAttribute('aria-expanded') === 'false') await strategyGroup.click()
+    const strategy = ui.cam.operationField(page, 'Strategy')
+    await strategy.locator('.ui-select__trigger').click()
+    await strategy.getByRole('option', { name: 'Trochoidal (slot)', exact: true }).click()
+    await expect(page.getByText(/groove floor may be narrower/).first()).toBeVisible()
+    await ui.operations.headerExportButton(page).click()
+    await expect(ui.exportDialog.exportButton(page)).toBeEnabled()
   })
 
   test('Engrave strategy dropdown switches between Direct and Trochoidal', async ({ app, ui }) => {

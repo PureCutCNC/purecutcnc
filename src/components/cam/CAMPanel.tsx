@@ -1280,6 +1280,7 @@ export function CAMPanel({
               { value: '', label: camT('cam.operation.noTool') },
               ...project.tools.filter((tool) => (tool.type === 'bowl_tray' && tool.id === operation.toolRef)
                 || (isToolCompatibleWithOperation(tool, operation.kind)
+                && (tool.type !== 'bowl_tray' || project.meta.projectType === 'milling')
                 && (!flatBottomPass || tool.type === (operation.chainLink?.role === 'required' ? 'v_bit' : 'flat_endmill'))
                 && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit'))).map((tool) => ({
                 value: tool.id,

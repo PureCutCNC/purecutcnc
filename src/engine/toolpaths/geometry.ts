@@ -157,6 +157,22 @@ export function resolveFeatureZSpan(project: Pick<Project, 'dimensions'>, featur
   }
 }
 
+/** Shared preflight, including for callers that post cached motion. */
+export function bowlTrayToolError(project: Project, operation: Operation): ToolpathWarning | null {
+  const tool = project.tools.find(({ id }) => id === operation.toolRef)
+  if (tool?.type !== 'bowl_tray') return null
+  if (!normalizeToolForProject(tool, project).bowlTray) return { code: 'bowlTrayInvalidGeometry' }
+  if (project.meta.projectType !== 'milling' || !isToolCompatibleWithOperation(tool, operation.kind)) {
+    return { code: 'bowlTrayMillingOperationOnly' }
+  }
+  if (operation.kind === 'follow_line') {
+    return Number.isFinite(operation.carveDepth) && operation.carveDepth > 0 ? null : { code: 'carveDepthPositive' }
+  }
+  if (!Number.isFinite(operation.stepdown) || operation.stepdown <= 0) return { code: 'stepdownPositive' }
+  if (!(operation.stepover > 0 && operation.stepover <= 1)) return { code: 'operationStepoverRatioRange' }
+  return null
+}
+
 export function normalizeToolForProject(tool: Tool, project: Project): NormalizedTool {
   const normalizedTool = tool.units === project.meta.units ? tool : convertToolUnits(tool, project.meta.units)
   const milling = normalizedTool.type !== 'plasma'

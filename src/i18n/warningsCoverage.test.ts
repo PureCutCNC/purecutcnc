@@ -41,7 +41,7 @@ const ALL_CODES = [
   'cutDepthExceedsToolMax', 'cutDepthExceedsToolMaxForFeature',
   'entryStrategyFallback', 'entryHelixDiameterClamped', 'debug',
   'xyLeadUnsupported', 'xyLeadRegionMask', 'xyLeadNoViablePath', 'xyLeadNeedsRampedEntry',
-  'bowlTrayInvalidGeometry', 'bowlTrayPocketOnly', 'bowlTrayPocketEntry', 'bowlTrayStepover',
+  'bowlTrayInvalidGeometry', 'bowlTrayMillingOperationOnly', 'bowlTrayEngravingProfile', 'bowlTrayTrochoidalGrooveFloor', 'bowlTrayPocketEntry', 'bowlTrayStepover',
   'noToolAssigned', 'vBitAngleRange', 'maxCarveDepthPositive', 'toolDiameterPositive', 'stepdownPositive',
   'targetsNotFound', 'targetsMissing', 'targetsNoGeometry', 'stepoverRatioRange', 'operationStepoverRatioRange',
   'rotaryStepdownBelowMinimum', 'rotaryWorkBudgetExceeded', 'rotaryFinishWithoutRough',

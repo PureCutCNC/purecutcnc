@@ -22,6 +22,7 @@ import type { ToolpathWarning } from './warningCodes'
 import { expandFeatureGeometry } from '../../text'
 import type { ToolpathBounds, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
 import {
+  bowlTrayToolError,
   checkMaxCutDepthWarning,
   flattenProfile,
   getOperationSafeZ,
@@ -214,6 +215,12 @@ interface PreparedCarveTarget {
   work: PreparedDirectCarve | PreparedTrochoidalCarve
 }
 
+export function bowlTrayFollowLineAdvisories(operation: Operation): ToolpathWarning[] {
+  return isTrochoidalCarve(operation)
+    ? [{ code: 'bowlTrayEngravingProfile' }, { code: 'bowlTrayTrochoidalGrooveFloor' }]
+    : [{ code: 'bowlTrayEngravingProfile' }]
+}
+
 export function generateFollowLineToolpath(
   project: Project,
   operation: Operation,
@@ -241,6 +248,9 @@ export function generateFollowLineToolpath(
       bounds: null,
     }
   }
+
+  const profileError = bowlTrayToolError(project, operation)
+  if (profileError) return { operationId: operation.id, moves: [], warnings: [profileError], bounds: null }
 
   const toolRecord = findOperationTool(project, operation)
 
@@ -329,7 +339,7 @@ export function generateFollowLineToolpath(
     .map((feature) => expandFeatureGeometry(feature))
   const targetFeatures = targetGeometries.flat()
 
-  const warnings: ToolpathWarning[] = []
+  const warnings = tool.bowlTray ? bowlTrayFollowLineAdvisories(operation) : []
   const depthWarning = checkMaxCutDepthWarning(tool, operation.carveDepth)
   if (depthWarning) {
     warnings.push(depthWarning)
