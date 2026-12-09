@@ -67,6 +67,7 @@ function testFailedUnitFiles(): void {
 
 function testIsUnitJob(): void {
   assert.ok(isUnitJob('build'))
+  assert.ok(isUnitJob('Unit tests - linux (3/4)'))
   assert.ok(isUnitJob('Unit tests - windows-latest shards / Shard 2/3'))
   assert.ok(!isUnitJob('Unit tests - windows-latest'), 'the gate job only reports the shards\' result')
   assert.ok(!isUnitJob('E2E - CAM and interaction'))

@@ -17,6 +17,8 @@ available; do not treat one-off diagnostics as normal quality gates.
 - [`run-tests.ts`](run-tests.ts) — discover and run structural `src/**/*.test.ts` and `tools/**/*.test.ts` files in isolated processes; logs per-file timings and writes a machine-readable report when `RUN_TESTS_REPORT` is set; `RUN_TESTS_SHARD=<i>/<n>` runs one weighted shard (#1305).
 - [`flake-digest.ts`](flake-digest.ts) — rewrite the single "CI flake digest" issue from 14 days of PR CI: e2e tests flaky on retry or failing on several branches, unit files that failed before a passing re-run (`flake-digest.yml`, daily; `--dry-run` prints the body; #1357). Covered by [`flake-digest.test.ts`](flake-digest.test.ts), which `npm test` runs.
 - [`run-perf-gates.ts`](run-perf-gates.ts) — run each test file that calls `runPerfGate` alone with `PURECUT_PERF=1`, so CPU-time gates measure the code rather than the parallel pool (`npm run test:perf`, nightly in `perf-gates-nightly.yml`; #1357).
+- [`check-shard-coverage.ts`](check-shard-coverage.ts) — the required `build` check's verdict on the Linux unit shards: fails on a missing or unfinished shard report, a failed or timed-out file, a test that ran in no shard or two, or a skip outside `KNOWN_FAILING_TESTS` (#1357). Covered by [`check-shard-coverage.test.ts`](check-shard-coverage.test.ts).
+- [`test-files.ts`](test-files.ts) — the unit-test file set and `KNOWN_FAILING_TESTS`, shared by `run-tests.ts` and `check-shard-coverage.ts`.
 - [`test-shard.ts`](test-shard.ts) — the shard split for `run-tests.ts`, weighted by this platform's table in [`test-weights.json`](test-weights.json) (CI per-file ms for files over 5 s on Linux, macOS and Windows; unknown files get the platform's mean), covered by [`test-shard.test.ts`](test-shard.test.ts), which `npm test` runs. See **Test shard weights** below.
 - [`update-test-weights.ts`](update-test-weights.ts) — regenerate `test-weights.json` from a finished PR-check run: `npx tsx scripts/update-test-weights.ts <run-id>` (or `--dir <folder>` of `structural-timings.json` reports).
 - [`build-summary.sh`](build-summary.sh) — run `npm run build` once and print a compact failing-stage + extracted-errors summary (full output saved to a log whose path is printed); `--from-log FILE` summarizes an existing build log instead of re-running. Agents should use this instead of re-running the build to grep for failures.
@@ -26,7 +28,7 @@ available; do not treat one-off diagnostics as normal quality gates.
 
 ### Test shard weights
 
-[`native-unit-tests-pr.yml`](../.github/workflows/native-unit-tests-pr.yml) runs the unit tests on Windows and macOS as 3 shards per OS through [`native-unit-tests.yml`](../.github/workflows/native-unit-tests.yml) (#1305) — on a PR labelled `full-ci` or a dispatch — and [nightly on `main`](../.github/workflows/native-unit-tests-nightly.yml) (#1329); the timing reports the weights are refreshed from come from those runs. The split is only as even as `test-weights.json` is current; a new slow test file is unknown to it and lands wherever the greedy pass puts a default-weight file, so one shard grows while the others don't.
+[`pr-check.yml`](../.github/workflows/pr-check.yml) runs the unit tests on Linux as 4 shards on every PR, behind the required `build` check, which [`check-shard-coverage.ts`](check-shard-coverage.ts) fails unless the shards together ran every test file exactly once with none failing (#1357). [`native-unit-tests-pr.yml`](../.github/workflows/native-unit-tests-pr.yml) runs them on Windows and macOS as 3 shards per OS through [`native-unit-tests.yml`](../.github/workflows/native-unit-tests.yml) (#1305) — on a PR labelled `full-ci` or a dispatch — and [nightly on `main`](../.github/workflows/native-unit-tests-nightly.yml) (#1329); the timing reports the weights are refreshed from come from those runs. The split is only as even as `test-weights.json` is current; a new slow test file is unknown to it and lands wherever the greedy pass puts a default-weight file, so one shard grows while the others don't.
 
 **Signals that the table is stale.** Any of these means refresh it:
 
@@ -34,7 +36,7 @@ available; do not treat one-off diagnostics as normal quality gates.
 - one shard of an OS takes noticeably longer than its siblings (more than about 2 minutes apart);
 - you added or substantially grew a test file that takes more than about 30 s.
 
-**Refresh.** Pick a finished, green PR-check run on a branch that contains the new tests (its `build` job must have finished too, since it supplies the Linux report), then:
+**Refresh.** Pick a finished, green run on a branch that contains the new tests: any PR-check run refreshes Linux; a `full-ci` or nightly native run refreshes Windows and macOS. Platforms the run did not measure keep their table. Then:
 
 ```bash
 gh run list --workflow pr-check.yml --status success --limit 5
@@ -42,9 +44,9 @@ npx tsx scripts/update-test-weights.ts <run-id>
 npx tsx scripts/test-shard.test.ts
 ```
 
-The script refuses to write unless Linux, macOS and Windows reports are all present and cover every test file without failures, then prints the predicted shard loads per platform; they should be within a few percent of each other. Commit `scripts/test-weights.json` in the PR that adds the slow test, or in its own small PR.
+The script refuses to write unless each platform it found covers every test file without failures, then prints the predicted shard loads per platform; they should be within a few percent of each other. Commit `scripts/test-weights.json` in the PR that adds the slow test, or in its own small PR.
 
-**When to add a shard.** If an OS's slowest shard stays over about 10 minutes after a refresh, raise `shard: [1, 2, 3]`, the `/3` in `RUN_TESTS_SHARD` and the `/3` in the job name in `native-unit-tests.yml` together, and `SHARDS` in `update-test-weights.ts`. A single file slower than the target sets the floor; shrinking that test is the only fix.
+**When to add a shard.** If an OS's slowest shard stays over about 10 minutes after a refresh, raise its count in `SHARDS_BY_PLATFORM` (`test-shard.ts`) together with the workflow's matrix, `RUN_TESTS_SHARD` and job name: `native-unit-tests.yml` for macOS and Windows; `pr-check.yml` for Linux, plus the count passed to `check-shard-coverage.ts` there. A single file slower than the target sets the floor; shrinking that test is the only fix.
 
 ## Optional delegated-agent harness
 

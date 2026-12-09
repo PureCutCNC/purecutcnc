@@ -81,7 +81,7 @@ protected_bucket() {
     # run-perf-gates.ts and runPerfGate in src/test/cpuRatio.ts decide whether a
     # CPU-time gate runs at all, and flake-digest.ts is what surfaces flaky
     # tests (#1357).
-    scripts/check-*|scripts/run-tests.ts|scripts/run-perf-gates.ts|scripts/flake-digest.ts|src/test/cpuRatio.ts|scripts/docs-check-core.ts|scripts/backlog-hygiene.ts|scripts/gcode-conformance/*|tools/resume-work/*|tools/manual-impact/*)
+    scripts/check-*|scripts/run-tests.ts|scripts/test-files.ts|scripts/test-shard.ts|scripts/run-perf-gates.ts|scripts/flake-digest.ts|src/test/cpuRatio.ts|scripts/docs-check-core.ts|scripts/backlog-hygiene.ts|scripts/gcode-conformance/*|tools/resume-work/*|tools/manual-impact/*)
       echo 'process & gate machinery' ;;
     *) return 1 ;;
   esac

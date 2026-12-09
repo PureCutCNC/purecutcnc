@@ -26,46 +26,23 @@
  */
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { cpus, freemem, totalmem } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, relative, resolve } from 'node:path'
+import { discoverTestFiles, KNOWN_FAILING_TESTS } from './test-files'
 import { longestFirst, parseShard, partitionFiles, unweightedSlowFiles, weightsFor, type WeightsTable } from './test-shard'
 
 const require = createRequire(import.meta.url)
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..')
-const srcRoot = join(repoRoot, 'src')
-const toolsRoot = join(repoRoot, 'tools')
 const tsxCliPath = require.resolve('tsx/cli')
 const testExecutable = process.execPath
 
-// Tests that are known-failing for reasons unrelated to the build's freshness.
-// Each entry should be paired with a follow-up issue/task tracking its fix.
-// Paths are relative to repo root.
-const KNOWN_FAILING_TESTS = new Set<string>([])
-
-function findTestFiles(root: string): string[] {
-  const results: string[] = []
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir)) {
-      const full = join(dir, entry)
-      const stats = statSync(full)
-      if (stats.isDirectory()) {
-        walk(full)
-      } else if (stats.isFile() && entry.endsWith('.test.ts')) {
-        results.push(full)
-      }
-    }
-  }
-  if (existsSync(root)) walk(root)
-  return results.sort()
-}
-
 const startedAt = new Date().toISOString()
 const startedNs = process.hrtime.bigint()
-const discoveredFiles = [srcRoot, toolsRoot].flatMap(findTestFiles)
+const discoveredFiles = discoverTestFiles(repoRoot)
 if (discoveredFiles.length === 0) {
   console.error('run-tests: no .test.ts files found under src/ or tools/')
   process.exit(1)
