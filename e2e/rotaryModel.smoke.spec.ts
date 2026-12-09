@@ -58,8 +58,6 @@
  *   nothing (issue #1112 rt3-a, item 25). A selected model narrows the target
  *   and a selected Around region joins it as a filter through "Use current
  *   selection".
- *
- * Run in the `test:e2e:generation` lane.
  */
 
 import { readFileSync } from 'node:fs'

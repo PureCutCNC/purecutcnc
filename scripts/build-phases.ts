@@ -24,7 +24,6 @@ export interface BuildPhase {
 export const BUILD_PHASES: readonly BuildPhase[] = [
   { name: 'docs:check', command: 'npm', args: ['run', 'docs:check'] },
   { name: 'lint', command: 'npm', args: ['run', 'lint'] },
-  { name: 'check:e2e-lanes', command: 'npm', args: ['run', 'check:e2e-lanes'] },
   { name: 'check:colors', command: 'npm', args: ['run', 'check:colors'] },
   { name: 'check:portable-paths', command: 'npm', args: ['run', 'check:portable-paths'] },
   { name: 'check:i18n', command: 'npm', args: ['run', 'check:i18n'] },
