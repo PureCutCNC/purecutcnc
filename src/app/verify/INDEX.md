@@ -34,6 +34,7 @@ tolerance marks it out of date.
   `VERIFY_MIN_REGION_CELLS` and collapses intended leftover (a finish's
   scallops) to one finding per responsible operation. Earlier operations get
   no model verdict of their own: they read `included` (or `unverified`). Untouched exterior stock after Flat-bottom V-carve is reported separately.
+- `bowlTrayVerifyRun.test.ts` — posted safe approach checks and all supported bowl/tray patterns across the three Verify comparisons (#1358).
 - `verifyRun.test.ts` — a real block-and-pocket run of each comparison with
   the bundled GRBL definition: corners read unintended, the missing path is
   listed unverified, the GRBL program verifies against its toolpath, no
