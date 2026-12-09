@@ -192,7 +192,7 @@ export type { SketchCanvasHandle }
  * production builds; a module constant so the draw pass does not repeat the
  * check on every frame.
  */
-const CANVAS_TEST_SEAMS = import.meta.env.DEV
+const CANVAS_TEST_SEAMS = __PC_TEST_SEAM__
 
 export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(function SketchCanvas(
   {
@@ -691,7 +691,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
     // show instead of the store it has not written yet. Dev-only, like the
     // canvas' own view-state seam.
     const element = canvasRef.current
-    if (import.meta.env.DEV && element) {
+    if (__PC_TEST_SEAM__ && element) {
       if (projected) {
         element.dataset.movePreviewX = String(projected.point.x)
         element.dataset.movePreviewY = String(projected.point.y)

@@ -1,9 +1,10 @@
 /**
  * Production worker startup, from the built artifact (issue #675, slice 4).
  *
- * The e2e suite runs against the Vite **dev** server, because the `__pcTest`
- * seeding seam is guarded by `import.meta.env.DEV` and is tree-shaken out of a
- * production build. That leaves a gap exactly where workers are most fragile:
+ * The e2e suite runs against the Vite dev server or the `--mode e2e` bundle,
+ * both of which keep the `__pcTest` seeding seam (`__PC_TEST_SEAM__`, #1357);
+ * a release build drops it. That leaves the release artifact unexercised
+ * exactly where workers are most fragile:
  * bundling, chunk naming, and whether `new URL(..., import.meta.url)` still
  * resolves once the app is served from a hashed asset directory under a
  * non-root path.

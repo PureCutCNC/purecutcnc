@@ -73,7 +73,7 @@ function isPhoneSizedTouchDevice() {
 
 // Dev-only: #icons shows the sprite gallery for visual QA.
 const isIconGalleryRoute =
-  import.meta.env.DEV &&
+  __PC_TEST_SEAM__ &&
   typeof window !== 'undefined' &&
   window.location.hash === '#icons'
 
@@ -96,9 +96,9 @@ function rootElement() {
 }
 
 // Dev/test seam: exposes the live store for Playwright smoke tests.
-// This is a NO-OP in production builds — import.meta.env.DEV is a compile-time
+// This is a NO-OP in production builds — __PC_TEST_SEAM__ is a compile-time
 // constant and the entire block is dead-code-eliminated by Vite.
-if (import.meta.env.DEV) {
+if (__PC_TEST_SEAM__) {
   let _pcTestReady: Promise<typeof import('./store/projectStore')> | null = null
   function _pcTestStore() {
     if (!_pcTestReady) {
@@ -106,6 +106,10 @@ if (import.meta.env.DEV) {
     }
     return _pcTestReady
   }
+
+  // Specs load app modules through this instead of `import('/src/…')`, which
+  // only the dev server can answer (#1357).
+  window.__pcImport = async (path: string) => (await import('./e2eSeamModules')).loadE2eSeamModule(path)
 
   window.__pcTest = {
     getProject: async () => {
@@ -299,6 +303,7 @@ if (typeof window !== 'undefined' && window.__pcBootWatchdog !== undefined) {
 declare global {
   interface Window {
     __pcBootWatchdog?: number
+    __pcImport?: (path: string) => Promise<unknown>
     __pcTest?: {
       getProject: () => Promise<Record<string, unknown>>
       getHoveredFeatureId: () => Promise<string | null>

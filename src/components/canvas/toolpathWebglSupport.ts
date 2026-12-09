@@ -63,7 +63,7 @@ export function requestToolpathWebglContext(
 }
 
 /**
- * Acquire the overlay context from the app's compile-time `import.meta.env.DEV`
+ * Acquire the overlay context from the app's compile-time `__PC_TEST_SEAM__`
  * so the production bundle passes `false` and the test flag is never consulted.
  */
 export function acquireToolpathWebgl(

@@ -70,7 +70,7 @@ async function installExportSaveProbe(
   mode: 'success' | 'cancel' | 'pending',
 ): Promise<void> {
   await page.evaluate(async (probeMode) => {
-    const module = await import('/src/platform/index.ts') as {
+    const module = await window.__pcImport('/src/platform/index.ts') as {
       platform: { saveTextFile: (...args: unknown[]) => Promise<string | null> }
     }
     const probe = window as unknown as {
@@ -101,7 +101,7 @@ async function exportSaveCalls(page: Page): Promise<unknown[][]> {
 
 async function lastExportPath(page: Page): Promise<string | null> {
   return page.evaluate(async () => {
-    const module = await import('/src/store/projectStore.ts') as {
+    const module = await window.__pcImport('/src/store/projectStore.ts') as {
       useProjectStore: { getState: () => { lastExportPath: string | null } }
     }
     return module.useProjectStore.getState().lastExportPath
@@ -570,7 +570,7 @@ test.describe('Export G-code destination smoke (#1081)', () => {
     // Same document and same remembered export path, but a rename and a
     // changed operation selection alter the suggested name. It must still ask.
     await app.page.evaluate(async () => {
-      const module = await import('/src/store/projectStore.ts') as {
+      const module = await window.__pcImport('/src/store/projectStore.ts') as {
         useProjectStore: { getState: () => { setProjectName: (name: string) => void } }
       }
       module.useProjectStore.getState().setProjectName('Renamed Part')

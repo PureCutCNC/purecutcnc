@@ -216,10 +216,10 @@ async function plasmaKerfProbes(sketch: Locator, page: Page): Promise<KerfProbes
     const previewUrl = '/src/components/plasmaKerfPreview.ts'
     const viewUrl = '/src/components/canvas/viewTransform.ts'
     const generateUrl = '/src/engine/toolpaths/generateOperation.ts'
-    const { useProjectStore } = await import(storeUrl) as typeof import('../src/store/projectStore')
-    const { plasmaKerfGeometry, plasmaKerfWidth } = await import(previewUrl) as typeof import('../src/components/plasmaKerfPreview')
-    const { computeFitViewState, computeSketchViewTransform, worldToCanvas } = await import(viewUrl) as typeof import('../src/components/canvas/viewTransform')
-    const { computeOperationToolpath } = await import(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
+    const { useProjectStore } = await window.__pcImport(storeUrl) as typeof import('../src/store/projectStore')
+    const { plasmaKerfGeometry, plasmaKerfWidth } = await window.__pcImport(previewUrl) as typeof import('../src/components/plasmaKerfPreview')
+    const { computeFitViewState, computeSketchViewTransform, worldToCanvas } = await window.__pcImport(viewUrl) as typeof import('../src/components/canvas/viewTransform')
+    const { computeOperationToolpath } = await window.__pcImport(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
 
     const project = useProjectStore.getState().project
     const operation = project.operations.find((candidate) => candidate.kind === 'plasma_profile')

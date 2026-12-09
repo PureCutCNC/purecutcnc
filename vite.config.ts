@@ -46,9 +46,16 @@ const realSharedProjectRoot = realNodeModulesRoot ? resolve(realNodeModulesRoot,
 const realManifoldRoot = realNodeModulesRoot ? resolve(realNodeModulesRoot, 'manifold-3d') : null
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
   plugins: [react()],
   base: './',
+  // The Playwright seam (`window.__pcTest`, `window.__pcImport` and the other
+  // test-only switches) is on in the dev server and in the `--mode e2e` bundle
+  // the CI e2e shards serve, and folds to `false` in every other build, which
+  // drops it from release artifacts (#1357; checked by check:seam-absent).
+  define: {
+    __PC_TEST_SEAM__: JSON.stringify(command === 'serve' || mode === 'e2e'),
+  },
   build: {
     // The `fonts` chunk is inherently large: the CNC text-to-geometry feature
     // statically bundles 11 typeface glyph-outline JSON files (src/text/index.ts),
@@ -99,4 +106,4 @@ export default defineConfig({
       ],
     },
   },
-})
+}))

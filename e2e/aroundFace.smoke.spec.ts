@@ -194,8 +194,8 @@ async function generatedOperation(page: Page, operationId: string): Promise<Oper
   return page.evaluate(async (id) => {
     const storeUrl = '/src/store/projectStore.ts'
     const generateUrl = '/src/engine/toolpaths/generateOperation.ts'
-    const { useProjectStore } = await import(storeUrl) as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
+    const { useProjectStore } = await window.__pcImport(storeUrl) as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
     const project = useProjectStore.getState().project
     const operation = project.operations.find((candidate) => candidate.id === id)
     if (!operation) throw new Error(`e2e: the project has no operation ${id}`)
@@ -615,7 +615,7 @@ test('a square bar cuts sheet work over a Turn above it and offers Start at Turn
   // its length, before anything is drawn: the sheet is drawable again and the
   // pocket drawn now lands below the Turn in the tree.
   const turnId = await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().setStockShape('square')
     const created = useProjectStore.getState().addRotarySolid({ kind: 'turn', start: 5, length: 110, diameter: 20 })
     return created.ok ? created.featureId : null
@@ -653,7 +653,7 @@ test('a square bar cuts sheet work over a Turn above it and offers Start at Turn
   // Move the Turn below the pocket in the tree: it has not cut that section
   // yet, so the pocket is kept with the reason.
   await page.evaluate(async (id) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().moveFeatureTreeFeature(id, null, null)
   }, turnId!)
   await expect(row.locator('[data-uncut-work]')).toHaveAttribute('title', /^Kept, but it cannot be cut: turn this section round first\./)
@@ -689,7 +689,7 @@ test('kept Around sheet work warns on its tree row and operation after the bar t
   // the feature row and the operation say why they can no longer cut. Neither
   // is dropped or hidden.
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().setStockShape('square')
   })
   const featureWarning = featureRow(page, featureId).locator('[data-uncut-work]')

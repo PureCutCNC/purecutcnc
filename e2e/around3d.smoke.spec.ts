@@ -204,8 +204,8 @@ async function pocketPath(page: Page, operationId: string): Promise<PocketPathRe
   return page.evaluate(async (id) => {
     const storeUrl = '/src/store/projectStore.ts'
     const generateUrl = '/src/engine/toolpaths/generateOperation.ts'
-    const { useProjectStore } = await import(storeUrl) as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
+    const { useProjectStore } = await window.__pcImport(storeUrl) as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
     const project = useProjectStore.getState().project
     const operation = project.operations.find((candidate) => candidate.id === id)
     if (!operation) throw new Error(`e2e: the project has no operation ${id}`)
@@ -239,10 +239,10 @@ async function wrappedLine(page: Page, operationId: string): Promise<WrappedLine
     const generateUrl = '/src/engine/toolpaths/generateOperation.ts'
     const rotaryUrl = '/src/engine/rotaryFrame.ts'
     const projectUrl = '/src/types/project.ts'
-    const { useProjectStore } = await import(storeUrl) as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
-    const { stockSpacePoint } = await import(rotaryUrl) as typeof import('../src/engine/rotaryFrame')
-    const { isRoundStock, roundStockCentre } = await import(projectUrl) as typeof import('../src/types/project')
+    const { useProjectStore } = await window.__pcImport(storeUrl) as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
+    const { stockSpacePoint } = await window.__pcImport(rotaryUrl) as typeof import('../src/engine/rotaryFrame')
+    const { isRoundStock, roundStockCentre } = await window.__pcImport(projectUrl) as typeof import('../src/types/project')
     const project = useProjectStore.getState().project
     const operation = project.operations.find((candidate) => candidate.id === id)
     if (!operation) throw new Error(`e2e: the project has no operation ${id}`)

@@ -85,7 +85,7 @@ export class GpuToolpathRenderer {
     this.canvas = canvas
     // A software-only context is slower than Canvas, so ask for a real GPU and
     // take the existing fallback path when the browser refuses (issue #1087).
-    const context = acquireToolpathWebgl(canvas, import.meta.env.DEV)
+    const context = acquireToolpathWebgl(canvas, __PC_TEST_SEAM__)
     if (!context) throw new Error('WebGL2 is unavailable; retaining Canvas toolpaths')
     try {
       this.renderer = new WebGLRenderer({ canvas, context })
@@ -136,7 +136,7 @@ export class GpuToolpathRenderer {
     const previous = this.cache.get(toolpath)
     if (previous?.slotScale === slotScale) return previous
     if (previous) this.release(previous)
-    const start = import.meta.env.DEV ? performance.now() : 0
+    const start = __PC_TEST_SEAM__ ? performance.now() : 0
     const buckets = toolpathLayerBuckets(toolpath)
     const feeds = new Map<number, ToolpathMove[]>()
     for (const move of buckets.cuts) {
@@ -157,7 +157,7 @@ export class GpuToolpathRenderer {
       levels: new Map(),
     }
     this.cache.set(toolpath, prepared)
-    if (import.meta.env.DEV) {
+    if (__PC_TEST_SEAM__) {
       this.stats.preparations++
       this.stats.preparationMs += performance.now() - start
     }
@@ -227,7 +227,7 @@ export class GpuToolpathRenderer {
     this.retain(entries.map(entry => entry.toolpath))
     if (this.disposed || this.lost || this.renderer.getContext().isContextLost()) return false
     if (width <= 0 || height <= 0) return false
-    const started = import.meta.env.DEV ? performance.now() : 0
+    const started = __PC_TEST_SEAM__ ? performance.now() : 0
     if (this.viewport.x !== width || this.viewport.y !== height) {
       this.renderer.setSize(width, height, false)
       this.mask.setSize(width, height)
@@ -261,7 +261,7 @@ export class GpuToolpathRenderer {
       this.annotations.render(this.renderer, this.camera, toolpath, emphasized,
         vt, width, height, visibility, palette, deferArrows, selectedLevel)
     }
-    if (import.meta.env.DEV) {
+    if (__PC_TEST_SEAM__) {
       this.stats.submissions++
       if (entries.length > 0 && this.stats.firstToolpathSubmissionMs === 0) this.stats.firstToolpathSubmissionMs = performance.now() - started
       this.canvas.dataset.pocStats = JSON.stringify(this.stats)

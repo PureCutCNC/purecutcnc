@@ -210,6 +210,105 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  e2e-bundle:
+    # Shadow run (#1357, phase 2): the e2e suite against a `--mode e2e` bundle,
+    # beside the lanes below and not yet required. It builds once, without
+    # waiting for lint or tsc, and the shards serve that build.
+    name: E2E bundle - build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the e2e bundle
+        run: npm run build:e2e
+
+      - name: Upload the e2e bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-bundle
+          path: dist-e2e/
+          if-no-files-found: error
+          retention-days: 1
+
+  e2e-bundle-shards:
+    name: E2E bundle (${{ matrix.shard }}/6)
+    needs: e2e-bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download the e2e bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: e2e-bundle
+          path: dist-e2e
+
+      - name: Install Playwright Chromium
+        # No --with-deps, as in the lanes below (#564).
+        run: npx playwright install chromium
+
+      - name: Run Playwright e2e shard
+        # The bundle runs tests within a file in parallel, so --shard splits
+        # the suite by test rather than by file. No --reporter (#1357).
+        env:
+          PURECUT_E2E_BUNDLE: '1'
+        run: npx playwright test --shard=${{ matrix.shard }}/6
+
+      - name: Upload Playwright JSON results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-json-bundle-${{ matrix.shard }}
+          path: test-results/playwright-results.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload Playwright results and retry traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-bundle-${{ matrix.shard }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Playwright failure report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-bundle-${{ matrix.shard }}
+          path: playwright-report/
+          if-no-files-found: ignore
+          retention-days: 14
+
   e2e:
     if: ${{ always() }}
     needs: e2e-lanes

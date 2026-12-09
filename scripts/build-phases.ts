@@ -32,6 +32,7 @@ export const BUILD_PHASES: readonly BuildPhase[] = [
   { name: 'typecheck', command: 'npx', args: ['tsc', '-b'] },
   { name: 'test', command: 'npm', args: ['test'] },
   { name: 'vite build', command: 'npx', args: ['vite', 'build'] },
+  { name: 'check:seam-absent', command: 'npm', args: ['run', 'check:seam-absent'] },
 ]
 
 export const SKIP_TESTS_FLAG = '--skip-tests'

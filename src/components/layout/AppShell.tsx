@@ -924,7 +924,7 @@ export function AppShell({
             PureCutCNC{appVersion ? ` ${appVersion}` : ''}
           </button>
         )}
-        {import.meta.env.DEV && (
+        {__PC_TEST_SEAM__ && (
           <span className="statusbar-shell-mode" title={t('appShell.status.shellMode')}>{shellMode}</span>
         )}
       </footer>

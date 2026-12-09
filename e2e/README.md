@@ -119,6 +119,23 @@ test('pocket operation appears in context menu', async ({ app, ui }) => {
 **That's it.** No harness-internal changes, no duplicate boot/guard logic,
 no raw selectors. The fixture + helpers absorb everything.
 
+## Dev server or bundle
+
+`npm run test:e2e` starts the Vite dev server. CI also runs the suite against
+the `npm run build:e2e` bundle (`PURECUT_E2E_BUNDLE=1`), which loads pages
+much faster and keeps the test seam through `__PC_TEST_SEAM__` (#1357):
+
+```bash
+npm run build:e2e
+PURECUT_E2E_BUNDLE=1 npx playwright test e2e/viewportViews.smoke.spec.ts
+```
+
+A bundle cannot serve source files by path, so a spec loads app modules in
+the page with `window.__pcImport('/src/store/projectStore.ts')`, never
+`import('/src/…')`. Each path must be listed in `src/e2eSeamModules.ts`;
+`src/e2eSeamModules.test.ts` fails otherwise. Rebuild the bundle after
+changing app code: it is not watched.
+
 ## Tauri boot caveat
 
 The app runs in plain Chromium because `src/platform/index.ts` falls back
@@ -131,6 +148,6 @@ future change adds Tauri IPC calls at boot time that are not guarded by
 - No geometry/coordinate/segment-kind assertions (store suites own that).
 - No screenshot/pixel diffing; no WebGL canvas-content assertions.
 - No Tauri native file-dialog flows — project state is seeded via the
-  guarded `window.__pcTest` dev seam.
+  guarded `window.__pcTest` test seam.
 
 - #994 coverage stays in the existing `test:e2e:project-input` lane: `setupFaces.smoke.spec.ts` checks both directions/flip axes, desktop preview/capture, landscape touch, visibility/overlay, edit refusal and measurement-only annotations; `featureDistribution.smoke.spec.ts` checks canvas/tree guide capture, cancellation and Apply/undo; `textLayout.smoke.spec.ts` checks read-only path guides and Apply/undo; `sketchEditSession.smoke.spec.ts` checks foreign reference trim capture and subject refusal. The fixtures preserve authoring faces and guide definitions.

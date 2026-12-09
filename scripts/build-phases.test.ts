@@ -29,6 +29,7 @@ function testFullBuildIsUnchanged(): void {
     'typecheck',
     'test',
     'vite build',
+    'check:seam-absent',
   ])
   assert.deepEqual(selectBuildPhases([]), BUILD_PHASES)
 }

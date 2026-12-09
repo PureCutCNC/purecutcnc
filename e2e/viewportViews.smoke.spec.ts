@@ -87,10 +87,10 @@ test('simulation GPU keeps tab tops and cut-through rims at two angles', async (
   // The reported tab bridge can be only one sampled cell wide. Render that
   // heightfield through the actual surface geometry and shader in WebGL.
   await app.page.addScriptTag({ type: 'module', content: `
-    import * as THREE from '/node_modules/.vite/deps/three.js';
-    import { createHeightfieldTexture, createStockPlaneGeometry } from '/src/engine/simulation/gpuMesh.ts';
-    import { createHeightfieldMaterial } from '/src/engine/simulation/heightfieldShader.ts';
-    import { createInstancedBoundaryGroup, createWallStripTemplate } from '/src/engine/simulation/instancedBoundary.ts';
+    const THREE = await window.__pcImport('three');
+    const { createHeightfieldTexture, createStockPlaneGeometry } = await window.__pcImport('/src/engine/simulation/gpuMesh.ts');
+    const { createHeightfieldMaterial } = await window.__pcImport('/src/engine/simulation/heightfieldShader.ts');
+    const { createInstancedBoundaryGroup, createWallStripTemplate } = await window.__pcImport('/src/engine/simulation/instancedBoundary.ts');
 
     const grid = {
       originX: 0, originY: 0, cellSize: 1, cols: 3, rows: 3,
@@ -214,9 +214,9 @@ test('simulation shades a tab rim flat without flattening real slopes', async ({
   // full width of every tab, on the top surface, at any detail. The rule lives
   // in GLSL, so only a rendered sample can catch a regression in it.
   await app.page.addScriptTag({ type: 'module', content: `
-    import * as THREE from '/node_modules/.vite/deps/three.js';
-    import { createHeightfieldTexture, createStockPlaneGeometry } from '/src/engine/simulation/gpuMesh.ts';
-    import { createHeightfieldMaterial } from '/src/engine/simulation/heightfieldShader.ts';
+    const THREE = await window.__pcImport('three');
+    const { createHeightfieldTexture, createStockPlaneGeometry } = await window.__pcImport('/src/engine/simulation/gpuMesh.ts');
+    const { createHeightfieldMaterial } = await window.__pcImport('/src/engine/simulation/heightfieldShader.ts');
 
     const cols = 7;
     const rows = 7;
@@ -311,10 +311,10 @@ test('simulation shades a shallow ball finish smoothly at any zoom', async ({ ap
   // out. The rule and the lighting live in GLSL, so only rendered pixels can
   // catch a regression in them.
   await app.page.addScriptTag({ type: 'module', content: `
-    import * as THREE from '/node_modules/.vite/deps/three.js';
-    import { createHeightfieldTexture, createStockPlaneGeometry } from '/src/engine/simulation/gpuMesh.ts';
-    import { createHeightfieldMaterial } from '/src/engine/simulation/heightfieldShader.ts';
-    import { createInstancedBoundaryGroup } from '/src/engine/simulation/instancedBoundary.ts';
+    const THREE = await window.__pcImport('three');
+    const { createHeightfieldTexture, createStockPlaneGeometry } = await window.__pcImport('/src/engine/simulation/gpuMesh.ts');
+    const { createHeightfieldMaterial } = await window.__pcImport('/src/engine/simulation/heightfieldShader.ts');
+    const { createInstancedBoundaryGroup } = await window.__pcImport('/src/engine/simulation/instancedBoundary.ts');
 
     // Parallel ball passes 2.7 cells apart (ball radius 8.5 cells, as a 1/4"
     // ball is on a 20" top at detail 1360) on a gently tilted base, so edges on
@@ -491,10 +491,10 @@ test('simulation keeps a wall crisp above half a cell and shades a step at or be
   // as surface rather than as a wall. A wall onto a through cut stays a wall at
   // any height.
   await app.page.addScriptTag({ type: 'module', content: `
-    import * as THREE from '/node_modules/.vite/deps/three.js';
-    import { createHeightfieldTexture, createStockPlaneGeometry } from '/src/engine/simulation/gpuMesh.ts';
-    import { createHeightfieldMaterial } from '/src/engine/simulation/heightfieldShader.ts';
-    import { createInstancedBoundaryGroup } from '/src/engine/simulation/instancedBoundary.ts';
+    const THREE = await window.__pcImport('three');
+    const { createHeightfieldTexture, createStockPlaneGeometry } = await window.__pcImport('/src/engine/simulation/gpuMesh.ts');
+    const { createHeightfieldMaterial } = await window.__pcImport('/src/engine/simulation/heightfieldShader.ts');
+    const { createInstancedBoundaryGroup } = await window.__pcImport('/src/engine/simulation/instancedBoundary.ts');
 
     const cols = 8;
     const rows = 8;
@@ -628,9 +628,9 @@ test('simulation draws a slanted wall straight, with tops, walls and underside s
   // rendered pixels show whether they moved them alike. The cut lands in two
   // halves, the second through a partial refresh, as playback does it.
   await app.page.addScriptTag({ type: 'module', content: `
-    import * as THREE from '/node_modules/.vite/deps/three.js';
-    import { buildSimulationStockScene } from '/src/engine/simulation/simulationScene.ts';
-    import { applyMoveToGrid } from '/src/engine/simulation/replay.ts';
+    const THREE = await window.__pcImport('three');
+    const { buildSimulationStockScene } = await window.__pcImport('/src/engine/simulation/simulationScene.ts');
+    const { applyMoveToGrid } = await window.__pcImport('/src/engine/simulation/replay.ts');
 
     // A through cut by a large flat cutter whose edge runs along z = x + 0.5:
     // material where a cell's centre lies past it. Drawn on cell edges the
@@ -805,9 +805,9 @@ test('simulation lights a gently sloped wall evenly along its length', async ({ 
   // crossings the replay kernel records, it is one straight face. The same
   // heights with no crossings recorded (cell edges) are the comparison.
   await app.page.addScriptTag({ type: 'module', content: `
-    import * as THREE from '/node_modules/.vite/deps/three.js';
-    import { buildSimulationStockScene } from '/src/engine/simulation/simulationScene.ts';
-    import { applyMoveToGrid } from '/src/engine/simulation/replay.ts';
+    const THREE = await window.__pcImport('three');
+    const { buildSimulationStockScene } = await window.__pcImport('/src/engine/simulation/simulationScene.ts');
+    const { applyMoveToGrid } = await window.__pcImport('/src/engine/simulation/replay.ts');
 
     // A through cut by a large flat cutter whose edge runs along z = x / 6 + 0.3.
     const cols = 48;
@@ -895,10 +895,10 @@ test('simulation shades the exact cut inside a cell from its winner moves', asyn
   // shader evaluates those moves exactly at every pixel once a cell spans two
   // pixels or more.
   await app.page.addScriptTag({ type: 'module', content: `
-    import * as THREE from '/node_modules/.vite/deps/three.js';
-    import { buildSimulationStockScene } from '/src/engine/simulation/simulationScene.ts';
-    import { applyMoveToGrid } from '/src/engine/simulation/replay.ts';
-    import { appendMoveTableEntry, createMoveTable, moveTableToolSlot } from '/src/engine/simulation/moveTable.ts';
+    const THREE = await window.__pcImport('three');
+    const { buildSimulationStockScene } = await window.__pcImport('/src/engine/simulation/simulationScene.ts');
+    const { applyMoveToGrid } = await window.__pcImport('/src/engine/simulation/replay.ts');
+    const { appendMoveTableEntry, createMoveTable, moveTableToolSlot } = await window.__pcImport('/src/engine/simulation/moveTable.ts');
 
     const cols = 20;
     const rows = 20;

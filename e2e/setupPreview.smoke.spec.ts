@@ -200,7 +200,7 @@ test('switching the workspace face waits for the new setup\'s acquisition before
   project.operations.push({ ...bottom, id: 'op-bottom-2', name: 'Bottom pass 2' })
   const steps = await page.evaluate(async ({ project, topId }) => {
     const probeUrl = '/e2e/setupSimulationProbe.ts'
-    const { runFaceTransitionProbe } = await import(probeUrl) as typeof import('./setupSimulationProbe')
+    const { runFaceTransitionProbe } = await window.__pcImport(probeUrl) as typeof import('./setupSimulationProbe')
     return runFaceTransitionProbe(project, 'op-bottom-2', topId)
   }, { project, topId: project.setups[0].id })
 
@@ -280,10 +280,10 @@ test('the sketch draws both setups, the other muted, on Canvas and on GPU in a m
     const canvasUrl = '/src/components/canvas/previewPrimitives.ts'
     const paletteUrl = '/src/components/canvas/canvasPalette.ts'
     const viewUrl = '/src/components/canvas/viewTransform.ts'
-    const { GpuToolpathRenderer } = await import(gpuUrl) as typeof import('../src/components/canvas/gpuToolpathRenderer')
-    const { drawToolpath } = await import(canvasUrl) as typeof import('../src/components/canvas/previewPrimitives')
-    const { canvasColors } = await import(paletteUrl) as typeof import('../src/components/canvas/canvasPalette')
-    const { reflectContextForView } = await import(viewUrl) as typeof import('../src/components/canvas/viewTransform')
+    const { GpuToolpathRenderer } = await window.__pcImport(gpuUrl) as typeof import('../src/components/canvas/gpuToolpathRenderer')
+    const { drawToolpath } = await window.__pcImport(canvasUrl) as typeof import('../src/components/canvas/previewPrimitives')
+    const { canvasColors } = await window.__pcImport(paletteUrl) as typeof import('../src/components/canvas/canvasPalette')
+    const { reflectContextForView } = await window.__pcImport(viewUrl) as typeof import('../src/components/canvas/viewTransform')
     const size = { width: 240, height: 160 }
     const gpuCanvas = document.createElement('canvas')
     const reference = document.createElement('canvas')

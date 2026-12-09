@@ -60,13 +60,13 @@ export function useExecutorPreference(): ExecutorPreferenceBinding {
 
   const workerAvailable = workerBackendAvailable()
   const resolved = useMemo(
-    () => effectiveExecutorKind(stored, workerAvailable, import.meta.env.DEV),
+    () => effectiveExecutorKind(stored, workerAvailable, __PC_TEST_SEAM__),
     [stored, workerAvailable],
   )
   // The dev-only seam must not be silent: a developer who once picked the old
   // "Main thread" option would otherwise never exercise the worker locally.
   useEffect(() => {
-    if (import.meta.env.DEV && workerAvailable && resolved === 'inline') {
+    if (__PC_TEST_SEAM__ && workerAvailable && resolved === 'inline') {
       console.warn(`Dev build: toolpaths generate on the main thread because localStorage "${EXECUTOR_PREFERENCE_STORAGE_KEY}" is "inline". Remove it to use the worker.`)
     }
   }, [resolved, workerAvailable])

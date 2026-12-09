@@ -72,7 +72,7 @@ try {
   assert.equal(switched.requests[0].options.premultipliedAlpha, true)
 
   // Production (`development === false`) ignores the switch even if the flag is
-  // present: it is unreachable unless import.meta.env.DEV folded to true.
+  // present: it is unreachable unless __PC_TEST_SEAM__ folded to true.
   assert.equal(allowSoftwareWebgl(false), false)
   const production = canvasReturning(granted)
   assert.equal(acquireToolpathWebgl(production.canvas, false), granted)
