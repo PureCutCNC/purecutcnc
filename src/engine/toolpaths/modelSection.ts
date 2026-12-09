@@ -185,21 +185,28 @@ const MIN_UNDERCUT_MARGIN = 0.001
 /** Most raster cells one slab may use; past it the cells grow to fit. */
 const MAX_UNDERCUT_RASTER_CELLS = 16_000_000
 
-let rasterScratch: { marked: Uint8Array; covered: Uint8Array } | null = null
-
 /**
- * Two zeroed rasters of `cells` cells, reused from one call to the next: a slab
- * of a large model rasterises up to {@link MAX_UNDERCUT_RASTER_CELLS} cells, and
- * allocating two of them per slab per model is mostly garbage collection.
+ * The two rasters a slab marks, reused by the slabs of one keep-out plan: a
+ * slab of a large model rasterises up to {@link MAX_UNDERCUT_RASTER_CELLS}
+ * cells, and allocating two of them per slab per model is mostly garbage
+ * collection. The plan owns it, so it is released with the plan rather than
+ * held for the life of the worker.
  */
-function rasterBuffers(cells: number): { marked: Uint8Array; covered: Uint8Array } {
-  if (!rasterScratch || rasterScratch.marked.length < cells) {
-    rasterScratch = { marked: new Uint8Array(cells), covered: new Uint8Array(cells) }
-    return rasterScratch
+export interface UndercutRasterScratch {
+  buffers: { marked: Uint8Array; covered: Uint8Array } | null
+}
+
+/** Two zeroed rasters of `cells` cells from `scratch`, grown when too small. */
+function rasterBuffers(scratch: UndercutRasterScratch, cells: number): { marked: Uint8Array; covered: Uint8Array } {
+  const held = scratch.buffers
+  if (!held || held.marked.length < cells) {
+    const buffers = { marked: new Uint8Array(cells), covered: new Uint8Array(cells) }
+    scratch.buffers = buffers
+    return buffers
   }
-  rasterScratch.marked.fill(0, 0, cells)
-  rasterScratch.covered.fill(0, 0, cells)
-  return rasterScratch
+  held.marked.fill(0, 0, cells)
+  held.covered.fill(0, 0, cells)
+  return held
 }
 
 const modelPlanBounds = new WeakMap<STLTransformedData, { minX: number; minY: number; maxX: number; maxY: number }>()
@@ -246,6 +253,7 @@ export function modelSlabUndercutPaths(
   zHigh: number,
   keepOut: ClipperPath[],
   decimationTolerance: number,
+  scratch: UndercutRasterScratch = { buffers: null },
 ): ClipperPath[] {
   const index = getMeshSliceIndex(model)
   const epsilon = Math.max(Math.abs(index.maxZ - index.minZ) * 1e-6, 1e-6)
@@ -268,7 +276,7 @@ export function modelSlabUndercutPaths(
 
   // The keep-out's cells (centre inside, non-zero), skipped only while a cell
   // is small enough to lie within `margin` of it.
-  const { marked, covered: coveredBuffer } = rasterBuffers(cols * rows)
+  const { marked, covered: coveredBuffer } = rasterBuffers(scratch, cols * rows)
   const covered = cell * Math.SQRT1_2 < margin
     ? rasterCellCentres(keepOut, originX, originY, cell, cols, rows, coveredBuffer)
     : null
@@ -494,6 +502,7 @@ export function buildCumulativeModelKeepOutPlan(
   const undercutPaths: ClipperPath[] = []
   let protectedAbovePaths: ClipperPath[] = []
   let previousZ = Number.POSITIVE_INFINITY
+  const rasterScratch: UndercutRasterScratch = { buffers: null }
 
   for (const z of levels) {
     const sectionsAtLevel = new Map<string, ModelSection>()
@@ -509,7 +518,7 @@ export function buildCumulativeModelKeepOutPlan(
       // A model that fell back to its whole silhouette is already fully covered.
       if (!geometry || !section || (section.paths.length === 0 && section.openChainCount > 0)) return []
       const zHigh = previousZ > z ? previousZ : Number.POSITIVE_INFINITY
-      return modelSlabUndercutPaths(geometry, z, zHigh, protectedAbovePaths, decimationTolerance)
+      return modelSlabUndercutPaths(geometry, z, zHigh, protectedAbovePaths, decimationTolerance, rasterScratch)
     })
     previousZ = z
     if (undercuts.length > 0) {
