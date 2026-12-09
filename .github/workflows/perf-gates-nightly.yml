@@ -1,0 +1,80 @@
+name: Perf gates nightly
+
+# The CPU-time gates on the latest `main`, once a night (#1357). `npm test`
+# skips them: a timing threshold under the build's parallel test pool measured
+# machine load and timer granularity as often as the code, and failed PRs that
+# changed nothing it guards. Here each gated file runs alone on an idle runner
+# with PURECUT_PERF=1. A failing run opens an issue, or comments on the open one;
+# a passing run closes it again.
+
+on:
+  schedule:
+    # 07:30 UTC: after the native nightly, so the two never share a runner pool slot.
+    - cron: '30 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: perf-gates-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  perf-gates:
+    name: Perf gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the CPU-time gates serially
+        run: npm run test:perf
+
+  report:
+    name: Report
+    if: ${{ always() }}
+    needs: perf-gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Open, update or close the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.perf-gates.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly perf gates are failing"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          summary="Perf gates: $RESULT, on \`$GITHUB_REF_NAME\` at $GITHUB_SHA. Run: $RUN_URL"
+          if [ "$RESULT" = "success" ]; then
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Passing again. $summary"
+              gh issue close "$open" --repo "$GITHUB_REPOSITORY" --reason completed
+            fi
+            exit 0
+          fi
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Still failing. $summary"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label bug --body "The nightly run of the CPU-time gates failed (#1357). PR builds skip these gates, so a merged change can slow a guarded path unnoticed until this run.
+
+          $summary
+
+          The run log names the failing file. Reproduce it on an idle machine with \`PURECUT_PERF=1 npx tsx <file>\`, or all of them with \`npm run test:perf\`. A single failure that passes on a re-run is load, not a regression: dispatch the workflow again before investigating. This issue closes itself on the next passing night."
+          fi
+          exit 1

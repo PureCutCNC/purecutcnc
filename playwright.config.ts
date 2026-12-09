@@ -22,8 +22,11 @@ export default defineConfig({
   // run in parallel via workers.
   fullyParallel: !isCI,
   timeout: 60000,
+  // CI keeps the per-test log lines (list), the annotations (github) and a JSON
+  // record of every attempt, flaky passes included, that the workflow uploads
+  // (#1357). Do not pass --reporter on the command line: it replaces this list.
   reporter: isCI
-    ? [['github'], ['json', { outputFile: 'test-results/playwright-results.json' }], ['html', { outputFolder: 'playwright-report', open: 'never' }]]
+    ? [['list'], ['github'], ['json', { outputFile: 'test-results/playwright-results.json' }], ['html', { outputFolder: 'playwright-report', open: 'never' }]]
     : 'list',
   expect: { timeout: 10000 },
   use: {

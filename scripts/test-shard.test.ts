@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs'
 import {
   buildWeights,
   DEFAULT_WEIGHT_MS,
+  longestFirst,
   parseShard,
   partitionFiles,
   unweightedSlowFiles,
@@ -120,6 +121,21 @@ function testUnweightedSlowFiles(): void {
   assert.deepEqual(flagged.map((file) => file.rel), ['src/new-heavy.test.ts'])
 }
 
+function testLongestFirst(): void {
+  const weights = { defaultMs: 1000, files: { 'src/b.test.ts': 9000, 'src/c.test.ts': 9000, 'src/a.test.ts': 50 } }
+  const files = ['src/a.test.ts', 'src/d.test.ts', 'src/c.test.ts', 'src/b.test.ts']
+  assert.deepEqual(
+    longestFirst(files, weights),
+    ['src/b.test.ts', 'src/c.test.ts', 'src/d.test.ts', 'src/a.test.ts'],
+    'heaviest first, ties by path, unknown files at the default weight',
+  )
+  assert.deepEqual(longestFirst([...files].reverse(), weights), longestFirst(files, weights), 'independent of input order')
+  for (const shard of partitionFiles(filesFor('linux'), 3, weightsFor(table, 'linux'))) {
+    const weightsOf = shard.map((file) => weightOf(weightsFor(table, 'linux'), file))
+    assert.deepEqual(weightsOf, [...weightsOf].sort((a, b) => b - a), 'each shard comes out heaviest first')
+  }
+}
+
 function testParseShard(): void {
   assert.equal(parseShard(undefined), null)
   assert.equal(parseShard(''), null)
@@ -134,6 +150,7 @@ function testParseShard(): void {
 
 testCheckedInTable()
 testEveryFileExactlyOnce()
+testLongestFirst()
 testDeterministicAndOrderIndependent()
 testBalanced()
 testPlatformFallback()

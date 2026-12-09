@@ -14,16 +14,24 @@
  * runs all. A sharded run emits a CI warning for any slow file the table does
  * not know yet.
  *
+ * Order: each run starts its files heaviest first by the same weights (#1357),
+ * so a long file never starts last and runs alone after the other lanes drain.
+ *
+ * Watchdog: a file still running after `RUN_TESTS_FILE_TIMEOUT_MS` (default 20
+ * minutes) is killed with its whole process tree and reported as a TIMEOUT
+ * failure naming the file. `RUN_TESTS_REPORT` is rewritten after every file, so
+ * a run that dies or is cancelled still leaves the files it finished.
+ *
  * Wired into `npm run build` and runnable directly via `npm test`.
  */
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { cpus, freemem, totalmem } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, relative, resolve } from 'node:path'
-import { parseShard, partitionFiles, unweightedSlowFiles, weightsFor, type WeightsTable } from './test-shard'
+import { longestFirst, parseShard, partitionFiles, unweightedSlowFiles, weightsFor, type WeightsTable } from './test-shard'
 
 const require = createRequire(import.meta.url)
 const here = dirname(fileURLToPath(import.meta.url))
@@ -64,16 +72,18 @@ if (discoveredFiles.length === 0) {
 }
 
 const shard = parseShard(process.env.RUN_TESTS_SHARD)
-const weights = shard
-  ? weightsFor(JSON.parse(readFileSync(join(here, 'test-weights.json'), 'utf8')) as WeightsTable, process.platform)
-  : null
-let testFiles = discoveredFiles
-if (shard && weights) {
-  const byRel = new Map(discoveredFiles.map((file) => [relative(repoRoot, file), file]))
-  const shards = partitionFiles([...byRel.keys()], shard.count, weights)
-  testFiles = shards[shard.index - 1].map((rel) => byRel.get(rel) as string).sort()
-  console.log(`run-tests: shard ${shard.index}/${shard.count} runs ${testFiles.length} of ${discoveredFiles.length} files`)
+const weights = weightsFor(JSON.parse(readFileSync(join(here, 'test-weights.json'), 'utf8')) as WeightsTable, process.platform)
+const byRel = new Map(discoveredFiles.map((file) => [relative(repoRoot, file), file]))
+let selectedRels = [...byRel.keys()]
+if (shard) {
+  selectedRels = partitionFiles(selectedRels, shard.count, weights)[shard.index - 1]
+  console.log(`run-tests: shard ${shard.index}/${shard.count} runs ${selectedRels.length} of ${discoveredFiles.length} files`)
 }
+const testFiles = longestFirst(selectedRels, weights).map((rel) => byRel.get(rel) as string)
+
+const DEFAULT_FILE_TIMEOUT_MS = 20 * 60 * 1000
+const timeoutRaw = Number.parseInt(process.env.RUN_TESTS_FILE_TIMEOUT_MS ?? '', 10)
+const fileTimeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw > 0 ? timeoutRaw : DEFAULT_FILE_TIMEOUT_MS
 
 const jobsRaw = Number.parseInt(process.env.RUN_TESTS_JOBS ?? '', 10)
 const jobs = Number.isFinite(jobsRaw) && jobsRaw >= 1
@@ -87,7 +97,34 @@ interface FileResult {
   output: string
   exitCode: number
   launchError?: string
+  timedOut?: boolean
   durationMs: number
+}
+
+const liveChildren = new Set<ChildProcess>()
+
+/** Kill a test file and everything it started: workers, servers, browsers. */
+function killTree(child: ChildProcess): void {
+  if (child.pid === undefined || child.exitCode !== null) return
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+    return
+  }
+  try {
+    // Negative pid: the child's whole process group (it is spawned detached).
+    process.kill(-child.pid, 'SIGKILL')
+  } catch {
+    child.kill('SIGKILL')
+  }
+}
+
+// Detached children are outside the terminal's process group, so Ctrl+C no
+// longer reaches them directly: pass it on before exiting.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    for (const child of liveChildren) killTree(child)
+    process.exit(130)
+  })
 }
 
 function runOne(file: string): Promise<FileResult> {
@@ -98,22 +135,35 @@ function runOne(file: string): Promise<FileResult> {
     const child = spawn(testExecutable, [tsxCliPath, file], {
       cwd: repoRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
+      // Its own process group on POSIX, so the watchdog can kill the tree.
+      detached: process.platform !== 'win32',
     })
+    liveChildren.add(child)
+    let timedOut = false
+    const watchdog = setTimeout(() => {
+      timedOut = true
+      killTree(child)
+    }, fileTimeoutMs)
     const chunks: Buffer[] = []
-    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
-    child.stderr.on('data', (chunk: Buffer) => chunks.push(chunk))
+    child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
+    child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk))
+    const settle = (result: Omit<FileResult, 'rel' | 'output' | 'durationMs'>): void => {
+      clearTimeout(watchdog)
+      liveChildren.delete(child)
+      resolveResult({ rel, output: Buffer.concat(chunks).toString(), durationMs: durationMs(), ...result })
+    }
     child.on('error', (error) => {
-      resolveResult({ rel, output: Buffer.concat(chunks).toString(), exitCode: 1, launchError: error.message, durationMs: durationMs() })
+      settle({ exitCode: 1, launchError: error.message })
     })
     child.on('close', (code) => {
-      resolveResult({ rel, output: Buffer.concat(chunks).toString(), exitCode: code ?? 1, durationMs: durationMs() })
+      settle(timedOut ? { exitCode: 124, timedOut: true } : { exitCode: code ?? 1 })
     })
   })
 }
 
 let failed = 0
 let skipped = 0
-const results: Array<Pick<FileResult, 'rel' | 'exitCode' | 'durationMs' | 'launchError'>> = []
+const results: Array<Pick<FileResult, 'rel' | 'exitCode' | 'durationMs' | 'launchError' | 'timedOut'>> = []
 const skippedFiles: string[] = []
 
 // Print skips up front so the parallel section only contains executed files.
@@ -130,22 +180,56 @@ for (const file of testFiles) {
   }
 }
 
+const reportPath = process.env.RUN_TESTS_REPORT
+
+/**
+ * Write the timing report so far. Called after every file, so a run that dies
+ * or is cancelled still leaves what finished; `complete` is true only on the
+ * final write.
+ */
+function writeReport(complete: boolean): void {
+  if (!reportPath) return
+  const report = {
+    schemaVersion: 1,
+    complete,
+    startedAt,
+    wallDurationMs: Math.round(Number(process.hrtime.bigint() - startedNs) / 1e6),
+    sumFileDurationMs: results.reduce((total, result) => total + result.durationMs, 0),
+    runner: { platform: process.platform, arch: process.arch, node: process.version, cpuCount: cpus().length, totalMemoryBytes: totalmem(), freeMemoryBytesAtEnd: freemem(), jobs },
+    ...(shard ? { shard } : {}),
+    discovered: discoveredFiles.length,
+    executed: results.length,
+    failed,
+    skipped,
+    files: results.map(({ rel, exitCode, durationMs, launchError, timedOut }) => ({
+      path: rel, exitCode, durationMs, ...(launchError ? { launchError } : {}), ...(timedOut ? { timedOut } : {}),
+    })).sort((a, b) => a.path.localeCompare(b.path)),
+    skippedFiles,
+  }
+  mkdirSync(dirname(resolve(reportPath)), { recursive: true })
+  writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n')
+}
+
 // Bounded pool: each completed file prints its buffered section atomically,
 // in completion order — the header names the file, so ordering stays
 // unambiguous and the `── rel ──` / `run-tests: FAILED rel (exit N)` markers
 // consumed by scripts/build-summary.sh are unchanged.
 function reportResult(result: FileResult): void {
-  results.push({ rel: result.rel, exitCode: result.exitCode, durationMs: result.durationMs, launchError: result.launchError })
+  results.push({ rel: result.rel, exitCode: result.exitCode, durationMs: result.durationMs, launchError: result.launchError, timedOut: result.timedOut })
   process.stdout.write(`\n── ${result.rel} ─────────────────────────\n`)
   if (result.output.length > 0) process.stdout.write(result.output)
   console.log(`run-tests: TIMING ${result.rel} ${result.durationMs}ms (exit ${result.exitCode})`)
   if (result.exitCode !== 0) {
     failed += 1
+    if (result.timedOut) {
+      console.error(`run-tests: TIMEOUT ${result.rel} still running after ${fileTimeoutMs}ms; killed it and its children`)
+    }
     if (result.launchError) {
       console.error(`run-tests: failed to launch ${testExecutable} ${tsxCliPath}: ${result.launchError}`)
     }
     console.error(`run-tests: FAILED ${result.rel} (exit ${result.exitCode})`)
   }
+  writeReport(false)
 }
 
 async function runPool(): Promise<void> {
@@ -169,33 +253,15 @@ const wallDurationMs = Math.round(Number(process.hrtime.bigint() - startedNs) / 
 const slowest = [...results].sort((a, b) => b.durationMs - a.durationMs).slice(0, 10)
 console.log(`run-tests: wall ${wallDurationMs}ms, ${jobs} jobs, ${failed} failed, ${skipped} skipped`)
 for (const result of slowest) console.log(`run-tests: SLOW ${result.rel} ${result.durationMs}ms`)
-if (weights) {
+if (shard) {
   for (const result of unweightedSlowFiles(results, weights)) {
     // GitHub annotation: shows on the PR's checks summary.
     console.log(`::warning title=Test shard weights::${result.rel} took ${Math.round(result.durationMs / 1000)}s on ${process.platform} but has no entry in scripts/test-weights.json; refresh the table (scripts/INDEX.md, "Test shard weights").`)
   }
 }
 
-const reportPath = process.env.RUN_TESTS_REPORT
-if (reportPath) {
-  const report = {
-    schemaVersion: 1,
-    startedAt,
-    wallDurationMs,
-    sumFileDurationMs: results.reduce((total, result) => total + result.durationMs, 0),
-    runner: { platform: process.platform, arch: process.arch, node: process.version, cpuCount: cpus().length, totalMemoryBytes: totalmem(), freeMemoryBytesAtEnd: freemem(), jobs },
-    ...(shard ? { shard } : {}),
-    discovered: discoveredFiles.length,
-    executed: results.length,
-    failed,
-    skipped,
-    files: results.map(({ rel, exitCode, durationMs, launchError }) => ({ path: rel, exitCode, durationMs, ...(launchError ? { launchError } : {}) })).sort((a, b) => a.path.localeCompare(b.path)),
-    skippedFiles,
-  }
-  mkdirSync(dirname(resolve(reportPath)), { recursive: true })
-  writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n')
-  console.log(`run-tests: timing report ${reportPath}`)
-}
+writeReport(true)
+if (reportPath) console.log(`run-tests: timing report ${reportPath}`)
 
 if (failed > 0) {
   console.error(`\nrun-tests: ${failed} test file(s) failed`)

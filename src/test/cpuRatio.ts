@@ -128,3 +128,30 @@ export function cpuRatio(
   const referenceMs = bestCpuMs(reference, 3)
   return { ratio: subjectMs / referenceMs, subjectMs, referenceMs }
 }
+
+/** The environment flag that turns timing gates on (issue #1357). */
+export const PERF_GATES_ENV = 'PURECUT_PERF'
+
+/** True when this run asked for the CPU-time gates: `PURECUT_PERF=1`. */
+export function perfGatesEnabled(): boolean {
+  return process.env[PERF_GATES_ENV] === '1'
+}
+
+/**
+ * Run a CPU-time gate only when `PURECUT_PERF=1` (issue #1357).
+ *
+ * A timing threshold measures the machine as well as the code, and in the
+ * required build it failed far more often on load and clock granularity than on
+ * a regression: 13 of the Windows unit failures in a month were one ratio. So
+ * the default run skips the measurement and the threshold entirely, printing
+ * one line, and keeps every correctness and counted-work assertion around it.
+ * Set the flag to measure and enforce the threshold on an otherwise idle
+ * machine: `PURECUT_PERF=1 npx tsx path/to/file.test.ts`.
+ */
+export function runPerfGate(name: string, gate: () => void): void {
+  if (!perfGatesEnabled()) {
+    console.log(`  perf gate skipped: ${name} (set ${PERF_GATES_ENV}=1 to measure it)`)
+    return
+  }
+  gate()
+}

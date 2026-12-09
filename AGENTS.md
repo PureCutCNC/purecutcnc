@@ -249,7 +249,9 @@ Always run `npm run build` from the project root to verify changes compile befor
 ### Performance assertions
 
 **Scope:** applies *only* when writing a timing assertion into a test. A ratio
-against invariant work, never an absolute millisecond budget. The full recipe
+against invariant work, never an absolute millisecond budget, and always inside
+`runPerfGate` so it runs only under `PURECUT_PERF=1` (`npm run test:perf` and the
+nightly perf workflow), never in `npm test` (#1357). The full recipe
 (including why CPU time still drifts, the `cpuRatio` helper, and two worked
 examples) lives in [`docs/PERF_ASSERTIONS.md`](docs/PERF_ASSERTIONS.md) — read
 it before writing a timing assertion.

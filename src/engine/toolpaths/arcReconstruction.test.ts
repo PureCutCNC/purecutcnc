@@ -23,6 +23,7 @@
 import { findArcRunsInPoints } from './arcReconstruction'
 import type { PartialArcFitOptions } from './arcReconstruction'
 import type { Point } from '../../types/project'
+import { bestCpuMs, runPerfGate } from '../../test/cpuRatio'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -172,14 +173,9 @@ function measureNonFittingSearch(count: number): { runs: number; elapsedMs: numb
  */
 function bestNonFittingCpuMs(count: number, reps = 3): number {
   const points = nonFittingPoints(count)
-  let best = Infinity
-  for (let rep = 0; rep < reps; rep += 1) {
-    const before = process.cpuUsage()
-    findArcRunsInPoints(points, FIT_OPTIONS)
-    const delta = process.cpuUsage(before)
-    best = Math.min(best, (delta.user + delta.system) / 1000)
-  }
-  return best
+  // bestCpuMs repeats a run until its readings span 20 CPU clock steps, so the
+  // 15.6ms Windows tick cannot turn one tick into the whole baseline (#1357).
+  return bestCpuMs({ run: () => { findArcRunsInPoints(points, FIT_OPTIONS) }, reps }, reps)
 }
 
 function testBoundsLargeNonFittingSearch(): void {
@@ -210,31 +206,21 @@ function testBoundsLargeNonFittingSearch(): void {
   // ItsCircle` before reaching this point), so this assertion only has to guard
   // a structural return to unbounded scanning.
   //
-  // Warm each size once so JIT tiering/compilation stays out of the measured
-  // region (mirrors the guidance in src/test/cpuRatio.ts).
-  findArcRunsInPoints(nonFittingPoints(400), FIT_OPTIONS)
-  findArcRunsInPoints(nonFittingPoints(800), FIT_OPTIONS)
+  runPerfGate('arc search 400 -> 800 point scaling', () => {
+    // Warm each size once so JIT tiering/compilation stays out of the measured
+    // region (mirrors the guidance in src/test/cpuRatio.ts).
+    findArcRunsInPoints(nonFittingPoints(400), FIT_OPTIONS)
+    findArcRunsInPoints(nonFittingPoints(800), FIT_OPTIONS)
 
-  const small = bestNonFittingCpuMs(400)
-  const large = bestNonFittingCpuMs(800)
-
-  // On Windows, process.cpuUsage() rounds to whole milliseconds, so a sub-ms
-  // baseline reads exactly 0 and `large / small` is undefined (Infinity) — a
-  // measurement floor, not a regression (the assertion passed there on
-  // 2026-08-12 and failed spuriously on 2026-08-27). The deterministic
-  // window-contract tests above are the primary guard and run on every
-  // platform; this ratio only backstops a structural return to unbounded
-  // scanning, so skip it where it cannot be measured, loudly.
-  if (small === 0) {
-    console.log(`arc-search scaling ratio skipped: baseline below timer resolution `
-      + `(${small.toFixed(1)}ms -> ${large.toFixed(1)}ms CPU)`)
-  } else {
+    const small = bestNonFittingCpuMs(400)
+    const large = bestNonFittingCpuMs(800)
+    assert(small > 0, 'the 400-point baseline must do measurable work or the ratio is meaningless')
     const ratio = large / small
 
     assert(ratio < 4,
       `expected sub-cubic scaling for 2x the input (linear ~2x, cubic ~8x), got ${ratio.toFixed(1)}x `
       + `(${small.toFixed(1)}ms -> ${large.toFixed(1)}ms CPU)`)
-  }
+  })
 }
 
 testFindsLongestValidArcRun()

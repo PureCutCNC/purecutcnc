@@ -23,7 +23,7 @@
 import { classifyImportShapes, inferNestedSolidOperation } from './classifier'
 import type { ImportGeometryMode, ImportedShape } from './types'
 import { polygonProfile, rectProfile } from '../types/project'
-import { cpuRatio } from '../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../test/cpuRatio'
 
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error('FAIL: ' + msg)
@@ -570,18 +570,20 @@ function test_large_disjoint_dxf_auto_batch_is_bounded(): void {
   // Not an input-size ratio: at 1,490 -> 2,980 the regression moved the number
   // only 3.19x -> 4.07x, inside the baseline's own 3.03..3.48x spread. Scaling
   // ratios see complexity changes, not constant factors.
-  const { ratio, subjectMs, referenceMs } = cpuRatio(
-    { run: () => { classifyImportShapes(shapes, 'auto', 'dxf') } },
-    { run: () => { classifyImportShapes(reference, 'auto', 'dxf') } },
-  )
-  console.log(
-    `  2,980 disjoint DXF contours: ${subjectMs.toFixed(0)}ms CPU vs `
-    + `${referenceMs.toFixed(0)}ms concentric reference (ratio ${ratio.toFixed(2)})`,
-  )
-  assert(ratio < 7,
-    `2,980 disjoint DXF contours cost ${ratio.toFixed(2)}x the concentric reference `
-    + `(limit 7x; ${subjectMs.toFixed(0)}ms vs ${referenceMs.toFixed(0)}ms CPU) — `
-    + 'check that pairwise nesting work is still gated by a cheap bbox reject')
+  runPerfGate('bbox-gated nesting vs concentric reference', () => {
+    const { ratio, subjectMs, referenceMs } = cpuRatio(
+      { run: () => { classifyImportShapes(shapes, 'auto', 'dxf') } },
+      { run: () => { classifyImportShapes(reference, 'auto', 'dxf') } },
+    )
+    console.log(
+      `  2,980 disjoint DXF contours: ${subjectMs.toFixed(0)}ms CPU vs `
+      + `${referenceMs.toFixed(0)}ms concentric reference (ratio ${ratio.toFixed(2)})`,
+    )
+    assert(ratio < 7,
+      `2,980 disjoint DXF contours cost ${ratio.toFixed(2)}x the concentric reference `
+      + `(limit 7x; ${subjectMs.toFixed(0)}ms vs ${referenceMs.toFixed(0)}ms CPU) — `
+      + 'check that pairwise nesting work is still gated by a cheap bbox reject')
+  })
 }
 
 // ── run ───────────────────────────────────────────────────────────────

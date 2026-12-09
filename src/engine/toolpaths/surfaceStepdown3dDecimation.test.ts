@@ -45,7 +45,7 @@ import {
 } from './surfaceStepdown3d'
 import type { ClipperPath } from './types'
 import { asSketchFeature, projectWithFeatures, resolvedFeature } from '../../test/projectFixtures'
-import { cpuRatio } from '../../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../../test/cpuRatio'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -624,7 +624,7 @@ let failed = 0
 // reference and makes the regression look smaller than it is. Measuring first
 // puts the baseline and regressed runs in the same machine state.
 const tests: Array<{ name: string; fn: () => void }> = [
-  { name: 'decimation cost ratio against an undecimable reference', fn: test_decimation_cost_ratio },
+  { name: 'decimation cost ratio against an undecimable reference', fn: () => runPerfGate('3D stepdown decimation vs undecimable reference', test_decimation_cost_ratio) },
   { name: 'closed-ring RDP bounds deviation and never deletes a ring', fn: test_ring_simplifier_bounds_deviation },
   { name: 'a coarse mesh is charged no decimation margin', fn: test_coarse_mesh_pays_no_margin },
   { name: 'decimation thins mesh slice contours', fn: test_decimation_thins_slice_contours },

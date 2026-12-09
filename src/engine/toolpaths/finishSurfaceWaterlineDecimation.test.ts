@@ -53,7 +53,7 @@ import {
 } from './modelProtection'
 import type { ClipperPath } from './types'
 import { projectWithFeatures } from '../../test/projectFixtures'
-import { cpuRatio } from '../../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../../test/cpuRatio'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -537,7 +537,7 @@ const tests: Array<[string, () => void]> = [
   ['only a reachable floor earns a level', test_only_a_reachable_floor_earns_a_level],
   ['float noise on one plane merges to one floor', test_float_noise_on_one_plane_merges],
   ['the budget refuses a mesh it cannot bound', test_the_budget_refuses_a_mesh_it_cannot_bound],
-  ['decimation cost ratio against an undecimable reference', test_decimation_cost_ratio],
+  ['decimation cost ratio against an undecimable reference', () => runPerfGate('waterline decimation vs undecimable reference', test_decimation_cost_ratio)],
 ]
 
 let failed = 0

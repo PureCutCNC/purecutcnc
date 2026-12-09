@@ -29,7 +29,7 @@
 
 import { generateEdgeRouteToolpath } from './edge'
 import { projectWithFeatures } from '../../test/projectFixtures'
-import { cpuRatio } from '../../test/cpuRatio'
+import { cpuRatio, runPerfGate } from '../../test/cpuRatio'
 import {
   circleProfile,
   defaultTool,
@@ -250,24 +250,26 @@ function cutSamples(project: Project): Point[] {
 //   filter removed (mutation): ratio 12.64-15.37 (three runs), reference 3.4-3.5ms
 // Threshold at the geometric mid-point of the worst pair, sqrt(3.85 * 12.64) ~= 7.0.
 {
-  const operation = outsideOperation({ entryStrategy: 'plunge' })
-  const subject = withNear(farParts(80))
-  const reference = withNear()
-  generateEdgeRouteToolpath(subject, operation)
-  generateEdgeRouteToolpath(reference, operation)
-  const { ratio, subjectMs, referenceMs } = cpuRatio(
-    { run: () => { generateEdgeRouteToolpath(subject, operation) } },
-    { run: () => { generateEdgeRouteToolpath(reference, operation) } },
-  )
-  console.log(
-    `  80 far parts: ${subjectMs.toFixed(1)}ms CPU vs ${referenceMs.toFixed(1)}ms without them `
-    + `(ratio ${ratio.toFixed(2)})`,
-  )
-  assert(
-    ratio < 7.0,
-    `an outside route on a sheet of 80 far parts costs ${ratio.toFixed(2)}x the same route alone `
-    + `(limit 7.0x; ${subjectMs.toFixed(1)}ms vs ${referenceMs.toFixed(1)}ms CPU) — `
-    + 'check that obstacles outside the route frame are dropped before the mask and domain are built',
-  )
+  runPerfGate('outside route with 80 far parts vs the route alone', () => {
+    const operation = outsideOperation({ entryStrategy: 'plunge' })
+    const subject = withNear(farParts(80))
+    const reference = withNear()
+    generateEdgeRouteToolpath(subject, operation)
+    generateEdgeRouteToolpath(reference, operation)
+    const { ratio, subjectMs, referenceMs } = cpuRatio(
+      { run: () => { generateEdgeRouteToolpath(subject, operation) } },
+      { run: () => { generateEdgeRouteToolpath(reference, operation) } },
+    )
+    console.log(
+      `  80 far parts: ${subjectMs.toFixed(1)}ms CPU vs ${referenceMs.toFixed(1)}ms without them `
+      + `(ratio ${ratio.toFixed(2)})`,
+    )
+    assert(
+      ratio < 7.0,
+      `an outside route on a sheet of 80 far parts costs ${ratio.toFixed(2)}x the same route alone `
+      + `(limit 7.0x; ${subjectMs.toFixed(1)}ms vs ${referenceMs.toFixed(1)}ms CPU) — `
+      + 'check that obstacles outside the route frame are dropped before the mask and domain are built',
+    )
+  })
   console.log('  ✓ per-route cost does not grow with far parts')
 }
