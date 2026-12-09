@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { sameToolPresets } from '../../toolPresets'
+import { sameToolPresets, toolDefaultStepover } from '../../toolPresets'
 import { featureHasClosedGeometry, featureHasShapeWithOperation } from '../../text'
 import { convertLength } from '../../utils/units'
 import { spacingToScallopHeight } from '../../engine/toolpaths/scallopHeight'
@@ -67,6 +67,8 @@ export function toolMatchesTemplate(existingTool: Tool, candidate: Omit<Tool, 'i
     && existingTool.units === candidate.units
     && existingTool.type === candidate.type
     && existingTool.diameter === candidate.diameter
+    && existingTool.cornerRadius === candidate.cornerRadius
+    && existingTool.cuttingLength === candidate.cuttingLength
     && existingTool.vBitAngle === candidate.vBitAngle
     && existingTool.flutes === candidate.flutes
     && existingTool.material === candidate.material
@@ -426,7 +428,7 @@ export function defaultOperationForTarget(
     stepdown: kind === 'finish_surface_cleanup'
       ? convertLength(1, 'mm', project.meta.units)
       : tool.defaultStepdown,
-    stepover: tool.defaultStepover,
+    stepover: toolDefaultStepover(tool),
     feed: kind === 'plasma_profile' ? convertLength(tool.defaultFeed, tool.units, project.meta.units) : tool.defaultFeed,
     // A plasma tool's plunge feed is its drop feed (#983) and follows the same
     // tool-units -> project-units conversion as the cut feed above: a tool the

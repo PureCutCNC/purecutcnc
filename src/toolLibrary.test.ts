@@ -71,6 +71,22 @@ for (const tool of library.tools) {
   assert(tool.maxCutDepth >= 0, `${tool.key}: maxCutDepth cannot be negative`)
 }
 
+// Keep each Whiteside model available in both unit systems, with a pitch within its flat width.
+for (const [model, units, diameter, radius, cuttingLength] of [
+  [1370, 'inch', 0.4375, 0.125, 0.3125],
+  [1370, 'mm', 11.1125, 3.175, 7.9375],
+  [1372, 'inch', 0.75, 0.25, 0.625],
+  [1372, 'mm', 19.05, 6.35, 15.875],
+] as const) {
+  const key = `bowl_tray_whiteside_${model}_${units}`
+  const tool = library.tools.find((entry) => entry.key === key)
+  assert(tool?.type === 'bowl_tray' && tool.units === units, `${key}: missing Bowl / tray cutter`)
+  deepStrictEqual([tool.diameter, tool.cornerRadius, tool.cuttingLength, tool.maxCutDepth], [
+    diameter, radius, cuttingLength, cuttingLength,
+  ])
+  assert(tool.defaultStepover * diameter <= diameter - 2 * radius, `${key}: stepover must fit the flat width`)
+}
+
 // ── V-bits ───────────────────────────────────────────────────────────
 
 const vBits = library.tools.filter((tool) => tool.type === 'v_bit')

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { BowlTrayGeometry } from '../../bowlTrayGeometry'
 import type { ToolType } from '../../types/project'
 import type { AroundFrame } from '../aroundFrame'
 import type { ToolpathWarning } from '../toolpaths/warningCodes'
@@ -69,6 +70,8 @@ export interface FlatRoundBarDescriptor {
 }
 
 export interface SimulationGrid {
+  /** This grid uses cell-sampled shading for a bowl/tray cutter. */
+  bowlTrayReplay?: true
   originX: number
   originY: number
   cellSize: number
@@ -156,5 +159,6 @@ export interface SimulationReplayItem {
   toolType: ToolType
   toolRadius: number
   vBitAngle: number | null
+  bowlTray?: BowlTrayGeometry
   toolpath: import('../toolpaths/types').ToolpathResult
 }

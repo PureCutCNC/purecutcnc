@@ -16,7 +16,7 @@
 
 import {
   IDENTITY_MATRIX,
-  LATEST_PROJECT_VERSION,
+  BASE_PROJECT_VERSION,
   type FeatureInstance,
   type MachiningSetup,
   type Project,
@@ -50,7 +50,7 @@ function withAuthoritativeFeatures(base: Project, features: TestFeatureRow[]): P
   })
   return normalizeProject({
     ...base,
-    version: LATEST_PROJECT_VERSION,
+    version: BASE_PROJECT_VERSION,
     featureDefinitions,
     features: instances,
   } as ProjectFormatInput)

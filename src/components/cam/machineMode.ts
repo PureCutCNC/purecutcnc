@@ -31,6 +31,7 @@
  * as exactly what it already is.
  */
 
+import { TOOL_TYPES } from '../../types/project'
 import { projectType } from '../../store/helpers/projectType'
 import type { Operation, OperationKind, Project, ToolType } from '../../types/project'
 
@@ -39,11 +40,8 @@ export type MachineMode = 'router' | 'plasma'
 /** How the Add operation menu treats a kind. */
 export type OperationOffer = 'available' | 'hidden' | 'needs-plasma-project'
 
-/** The canonical order every offered tool-type list keeps, whatever the mode. */
-const CANONICAL_TOOL_TYPES: readonly ToolType[] = ['flat_endmill', 'ball_endmill', 'v_bit', 'drill', 'plasma']
-
 /** The milling family: every tool type a router CAM panel authors. */
-const MILLING_TOOL_TYPES: readonly ToolType[] = ['flat_endmill', 'ball_endmill', 'v_bit', 'drill']
+const MILLING_TOOL_TYPES: readonly ToolType[] = TOOL_TYPES.filter((type) => type !== 'plasma')
 
 /** The project's mode, from its type (issue #1028): plasma, or router for milling and rotary. */
 export function machineMode(project: Project): MachineMode {
@@ -101,7 +99,7 @@ export function selectableToolTypes(mode: MachineMode, current?: ToolType): Tool
     offered.add('plasma')
   }
 
-  return CANONICAL_TOOL_TYPES.filter((type) => offered.has(type))
+  return TOOL_TYPES.filter((type) => offered.has(type))
 }
 
 /** Whether the tool library offers an entry of this type in this mode. */

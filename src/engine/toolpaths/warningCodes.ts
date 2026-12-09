@@ -101,6 +101,10 @@ export type ToolpathWarningCode =
   // edge route
   | 'edgeRouteWrongKind'
   | 'edgeRouteNoTargets'
+  | 'bowlTrayInvalidGeometry'
+  | 'bowlTrayPocketOnly'
+  | 'bowlTrayPocketEntry'
+  | 'bowlTrayStepover'
   | 'toolDiameterPositive'
   | 'stepdownPositive'
   | 'edgeRouteNoValidTargets'
@@ -672,6 +676,8 @@ export type ToolpathWarningSeverity = 'warning' | 'error'
  * (already an error), so only the square case blocks a save.
  */
 const ERROR_CODES: ReadonlySet<ToolpathWarningCode> = new Set<ToolpathWarningCode>([
+  'bowlTrayInvalidGeometry',
+  'bowlTrayPocketOnly',
   'exportMachineTypeMismatch',
   'exportMachineMissingRotaryAxis',
   'exportMachineTemplateInvalid',

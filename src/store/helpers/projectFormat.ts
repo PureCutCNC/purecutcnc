@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { invalidBowlTrayField } from '../../bowlTrayGeometry'
 import {
   circleProfile,
   defaultClampClearanceXY,
@@ -24,7 +25,7 @@ import {
   defaultTopSetup,
   getStockBounds,
   IDENTITY_MATRIX,
-  LATEST_PROJECT_VERSION, cloneTextLayout,
+  BASE_PROJECT_VERSION, LATEST_PROJECT_VERSION, TOOL_TYPES, cloneTextLayout,
   normalizeRoundStock,
 } from '../../types/project'
 import type {
@@ -579,6 +580,13 @@ export function decodeProjectFormat(
   rescue?: MachineRescuer,
 ): DecodedProjectFormat {
   assertProjectEnvelope(input)
+  for (const [index, tool] of input.tools.entries()) {
+    if (!isRecord(tool) || (tool.type !== undefined && !TOOL_TYPES.includes(tool.type))) {
+      throw new Error('Invalid cutting tool type in row ' + (index + 1) + '.')
+    }
+    const field = invalidBowlTrayField(tool)
+    if (field) throw new Error('Invalid cutting profile field ' + field + ' in tool row ' + (index + 1) + '.')
+  }
   const sourceVersion = typeof input.version === 'string' ? input.version : null
   const convertedLegacy = sourceVersion === null
     || sourceVersion === '1.0'
@@ -601,8 +609,9 @@ export function decodeProjectFormat(
   const savedOperations = input.operations
   const owners = new Map(savedOperations.map((operation) => [operation.id, operation]))
   const operations = savedOperations.map((operation) => {
-    const { linkedPassToolRef, numberedToolState, flatBottomVCarveEnabled, flatBottomVCarve, ...rest } = operation as typeof operation & {
+    const { linkedPassToolRef, bowlTrayToolState, numberedToolState, flatBottomVCarveEnabled, flatBottomVCarve, ...rest } = operation as typeof operation & {
       linkedPassToolRef?: unknown
+      bowlTrayToolState?: unknown
       flatBottomVCarveEnabled?: unknown
       numberedToolState?: unknown
     }
@@ -626,6 +635,14 @@ export function decodeProjectFormat(
         ...(flatBottomVCarve.excludedWallIds !== undefined ? { excludedWallIds: flatBottomVCarve.excludedWallIds } : {}),
       },
     } : rest
+    if (bowlTrayToolState !== undefined) {
+      if (!isRecord(bowlTrayToolState) || typeof bowlTrayToolState.enabled !== 'boolean'
+        || typeof bowlTrayToolState.toolRef !== 'string'
+        || !input.tools.some((tool) => tool.type === 'bowl_tray' && tool.id === bowlTrayToolState.toolRef)) {
+        throw new Error('Invalid saved operation settings for the bowl / tray cutter.')
+      }
+      return { ...restored, toolRef: bowlTrayToolState.toolRef, enabled: bowlTrayToolState.enabled }
+    }
     if (numberedToolState !== undefined) {
       if (!isRecord(numberedToolState) || typeof numberedToolState.enabled !== 'boolean'
         || (numberedToolState.toolRef !== null && typeof numberedToolState.toolRef !== 'string')) {
@@ -691,7 +708,7 @@ function canonicalizeStock(stock: Stock): Stock {
 
 /** Normalize a decoded project without ever placing resolved geometry in features. */
 export function normalizeProject(input: ProjectFormatInput, migrationInfo?: ProjectMigrationInfo): Project {
-  // Read before the envelope below is stamped with LATEST_PROJECT_VERSION:
+  // Read before the envelope below is stamped with the output format:
   // the retract-height migration keys on what the file claims to be.
   const sourceVersion = typeof input.version === 'string' ? input.version : null
   // Positions whose retractHeight was actually read from the file. Everything
@@ -802,7 +819,7 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
 
   const authoritativeProject: Project = {
     ...input,
-    version: LATEST_PROJECT_VERSION,
+    version: input.tools.some((tool) => tool.type === 'bowl_tray') ? LATEST_PROJECT_VERSION : BASE_PROJECT_VERSION,
     // A placeholder only: the type the project actually gets is resolved just
     // below from the normalized machine snapshot, and nothing between the two
     // points reads `meta.projectType` (issue #1028).

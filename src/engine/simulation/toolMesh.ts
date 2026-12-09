@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { bowlTraySection, type BowlTrayGeometry } from '../../bowlTrayGeometry'
 import * as THREE from 'three'
 import type { ToolType } from '../../types/project'
 import type { ThreeThemePalette } from '../../theme/palette'
@@ -22,6 +23,7 @@ export interface ToolMeshInfo {
   toolType: ToolType
   toolRadius: number
   vBitAngle: number | null
+  bowlTray?: BowlTrayGeometry
   /** Length of the flute / cutting portion. Falls back to ~3× diameter when omitted. */
   cutLength?: number
   /** Length of the shank above the flutes. Falls back to ~4× diameter, clamped. */
@@ -93,6 +95,16 @@ export function buildToolMesh(info: ToolMeshInfo): THREE.Group {
 
       cutterTopY = radius + cylinderLength
       cutterMesh = cylinder
+      break
+    }
+    case 'bowl_tray': {
+      const profile = info.bowlTray
+      if (!profile) return group
+      const section = bowlTraySection(profile).map(({ radius, height }) => new THREE.Vector2(radius, height))
+      section.push(new THREE.Vector2(0, profile.cuttingLength))
+      cutterMesh = new THREE.Mesh(new THREE.LatheGeometry(section, 32), cutterMaterial)
+      group.add(cutterMesh)
+      cutterTopY = profile.cuttingLength
       break
     }
     case 'v_bit': {

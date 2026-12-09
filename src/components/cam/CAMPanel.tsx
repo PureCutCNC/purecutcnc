@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { bowlTrayGeometry, bowlTraySection } from '../../bowlTrayGeometry'
+import { toolDefaultStepover } from '../../toolPresets'
 import { operationChain } from '../../engine/operations/operationChains'
 import { GeneratedRestRegions } from './GeneratedRestRegions'
 import { verticalOvercutFieldNotice } from './verticalOvercutNotice'
@@ -308,12 +310,34 @@ function DraftNumberInput({ value, min, max, onCommit }: DraftNumberInputProps) 
   )
 }
 
+function BowlTraySection({ tool }: { tool: Tool }) {
+  const profile = bowlTrayGeometry(tool)
+  if (!profile) return null
+  const section = bowlTraySection(profile)
+  const mirrored = section.slice(1).reverse().map(({ radius, height }) => ({ radius: -radius, height }))
+  const points = [...mirrored, ...section].map(({ radius, height }) => radius + ',' + (profile.cuttingLength - height)).join(' ')
+  const padding = Math.max(profile.radius, profile.cuttingLength) * 0.08
+  return (
+    <svg
+      role="img"
+      aria-label={camT('cam.tool.bowlTraySection')}
+      viewBox={[-profile.radius - padding, -padding, 2 * (profile.radius + padding), profile.cuttingLength + 2 * padding].join(' ')}
+      width="100"
+      height="65"
+    >
+      <polygon points={points} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke" />
+    </svg>
+  )
+}
+
 function toolTypeLabel(type: ToolType): string {
   switch (type) {
     case 'flat_endmill':
       return camT('cam.toolType.flatEndmill')
     case 'ball_endmill':
       return camT('cam.toolType.ballEndmill')
+    case 'bowl_tray':
+      return camT('cam.toolType.bowlTray')
     case 'v_bit':
       return camT('cam.toolType.vBit')
     case 'drill':
@@ -1254,9 +1278,10 @@ export function CAMPanel({
             value={operation.toolRef ?? ''}
             options={[
               { value: '', label: camT('cam.operation.noTool') },
-              ...project.tools.filter((tool) => isToolCompatibleWithOperation(tool, operation.kind)
+              ...project.tools.filter((tool) => (tool.type === 'bowl_tray' && tool.id === operation.toolRef)
+                || (isToolCompatibleWithOperation(tool, operation.kind)
                 && (!flatBottomPass || tool.type === (operation.chainLink?.role === 'required' ? 'v_bit' : 'flat_endmill'))
-                && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit')).map((tool) => ({
+                && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit'))).map((tool) => ({
                 value: tool.id,
                 label: tool.type === 'plasma' ? tool.name
                   : `${tool.name} · ${toolNumberLabel(tool.number, projectToolNumber(project.tools, tool.id))}`,
@@ -1280,7 +1305,7 @@ export function CAMPanel({
                   ...(operation.kind !== 'finish_surface_cleanup'
                     ? { stepdown: toolInProjectUnits.defaultStepdown }
                     : {}),
-                  stepover: toolInProjectUnits.defaultStepover,
+                  stepover: toolDefaultStepover(toolInProjectUnits),
                   rpm: toolInProjectUnits.defaultRpm,
                   ...(isVCarve && toolInProjectUnits.maxCutDepth > 0 ? {
                     maxCarveDepth: toolInProjectUnits.maxCutDepth,
@@ -1510,6 +1535,11 @@ export function CAMPanel({
               {camT('cam.operation.impliedScallop', { value: stepoverScallop })}
             </span>
           ) : null}
+          {operationTool?.bowlTray && !isTrochoidalPocket(operation) && (
+            <span className="properties-hint">{camT('cam.operation.bowlTrayStepover', {
+              ratio: (operationTool.bowlTray.flatRadius / operationTool.radius).toFixed(3),
+            })}</span>
+          )}
           {/* Trochoidal measures the stepover against the CHANNEL, not the
               cutter, so the same number means a different distance than it does
               on every other pattern. The resolved pitch says which, at the
@@ -2216,13 +2246,21 @@ export function CAMPanel({
                             value: type,
                             label: toolTypeLabel(type),
                           }))}
-                          onChange={(nextType) => updateTool(selectedTool.id, {
-                            ...(nextType === 'plasma' ? defaultPlasmaTool(selectedTool.units)
-                              : selectedTool.type === 'plasma' ? defaultTool(selectedTool.units) : {}),
-                            id: selectedTool.id, name: selectedTool.name,
-                            type: nextType,
-                            vBitAngle: nextType === 'v_bit' ? (selectedTool.vBitAngle ?? 60) : null,
-                          })}
+                          onChange={(nextType) => {
+                            const millingDefaults = selectedTool.type === 'plasma' ? defaultTool(selectedTool.units) : selectedTool
+                            updateTool(selectedTool.id, {
+                              ...(nextType === 'plasma' ? defaultPlasmaTool(selectedTool.units)
+                                : selectedTool.type === 'plasma' ? millingDefaults : {}),
+                              ...(nextType === 'bowl_tray' && selectedTool.type !== 'bowl_tray' ? {
+                                cornerRadius: millingDefaults.diameter / 4,
+                                cuttingLength: millingDefaults.diameter,
+                                defaultStepover: Math.min(millingDefaults.defaultStepover, 0.5),
+                              } : {}),
+                              id: selectedTool.id, name: selectedTool.name,
+                              type: nextType,
+                              vBitAngle: nextType === 'v_bit' ? (selectedTool.vBitAngle ?? 60) : null,
+                            })
+                          }}
                         />
                       </label>
                       <label className="properties-field">
@@ -2245,6 +2283,32 @@ export function CAMPanel({
                           onCommit={(value) => updateTool(selectedTool.id, { diameter: value })}
                         />
                       </label>
+                      {selectedTool.type === 'bowl_tray' && (
+                        <>
+                          <label className="properties-field">
+                            <span>{camT('cam.tool.cornerRadius')}</span>
+                            <DraftLengthInput
+                              value={selectedTool.cornerRadius ?? 0}
+                              units={selectedTool.units}
+                              min={0.0001}
+                              onCommit={(cornerRadius) => updateTool(selectedTool.id, { cornerRadius })}
+                            />
+                          </label>
+                          <label className="properties-field">
+                            <span>{camT('cam.tool.cuttingLength')}</span>
+                            <DraftLengthInput
+                              value={selectedTool.cuttingLength ?? 0}
+                              units={selectedTool.units}
+                              min={selectedTool.cornerRadius ?? 0.0001}
+                              onCommit={(cuttingLength) => updateTool(selectedTool.id, { cuttingLength })}
+                            />
+                          </label>
+                          <div className="properties-field">
+                            <span>{camT('cam.tool.bowlTraySection')}</span>
+                            <BowlTraySection tool={selectedTool} />
+                          </div>
+                        </>
+                      )}
                       {selectedTool.type === 'plasma' ? (
                         <>
                           <label className="properties-field">

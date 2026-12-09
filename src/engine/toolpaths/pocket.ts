@@ -3907,6 +3907,7 @@ function generateRoughBandMoves(
   trochoidalBudget: TrochoidalOperationBudget | null = null,
   modelSections: readonly ImportedModelSection[] = [],
   restDomain?: LinkedRestDomain,
+  flatRadius?: number,
 ): { moves: ToolpathMove[]; stepLevels: number[]; warnings: ToolpathWarning[] } {
   const moves: ToolpathMove[] = []
   const warnings: ToolpathWarning[] = []
@@ -4069,7 +4070,10 @@ function generateRoughBandMoves(
   const seedStart = roughCoverage.seedCircles
     ? seedStartRadius(operation, toolRadius)
     : 0
-  const smoothRadius = cornerSmoothingRadius(operation.roundOutsideCorners, toolRadius, effectiveStepover)
+  // Corner cleanup tests what the bottom actually covers. The outside radius
+  // still owns the centre domain and all travel and wall-clearance checks.
+  const floorReach = flatRadius ?? toolRadius
+  const smoothRadius = cornerSmoothingRadius(operation.roundOutsideCorners, floorReach, effectiveStepover)
   const engagementCacheEnabled = telemetry !== null && operation.pocketFeedReduction === 'engagement'
   const wallCleanup = operation.kind === 'pocket' && operation.roundOutsideCorners
     && operation.cleanWallCorners === true
@@ -4260,7 +4264,7 @@ function generateRoughBandMoves(
           remainingSeedPlans,
           remainingOffsetSections,
           (section, current, levelZ) => offsetSectionEntryPoint(
-            section, current, levelZ, direction, smoothRadius, wallCleanup, toolRadius,
+            section, current, levelZ, direction, smoothRadius, wallCleanup, floorReach,
           ),
           currentPosition,
           z,
@@ -4288,7 +4292,7 @@ function generateRoughBandMoves(
             entryPolicy: levelEntryPolicy,
             tangentLink: plan.tangentLink,
             wallCleanup,
-            toolRadius,
+            toolRadius: floorReach,
             xyLead: levelXyLead,
             trochoidal: levelTrochoidal,
           },
@@ -5233,9 +5237,40 @@ function appendPocketCornerRelief(
   appendAll(allMoves, reliefMoves)
 }
 
+/** Shared preflight, including for callers that post cached motion. */
+export function bowlTrayToolError(project: Project, operation: Operation): ToolpathWarning | null {
+  const tool = project.tools.find(({ id }) => id === operation.toolRef)
+  if (tool?.type !== 'bowl_tray') return null
+  if (!normalizeToolForProject(tool, project).bowlTray) return { code: 'bowlTrayInvalidGeometry' }
+  if (operation.kind !== 'pocket' || project.meta.projectType !== 'milling') return { code: 'bowlTrayPocketOnly' }
+  if (!Number.isFinite(operation.stepdown) || operation.stepdown <= 0) return { code: 'stepdownPositive' }
+  if (!(operation.stepover > 0 && operation.stepover <= 1)) return { code: 'operationStepoverRatioRange' }
+  return null
+}
+
+export function bowlTrayPocketAdvisories(
+  operation: Operation,
+  tool: { diameter: number; bowlTray?: { flatRadius: number } },
+): ToolpathWarning[] {
+  if (!tool.bowlTray || (operation.pass === 'finish' && !operation.finishFloor)) return []
+  const warnings: ToolpathWarning[] = []
+  const flatWidth = 2 * tool.bowlTray.flatRadius
+  if (!isTrochoidalPocket(operation) && tool.diameter * operation.stepover > flatWidth + 1e-9) {
+    warnings.push({ code: 'bowlTrayStepover', params: { maxPercent: (100 * flatWidth / tool.diameter).toFixed(2) } })
+  }
+  if (operation.entryStrategy && operation.entryStrategy !== 'plunge') {
+    warnings.push({ code: 'bowlTrayPocketEntry' })
+  }
+  return warnings
+}
+
 export function generatePocketToolpath(project: Project, operation: Operation, restDomain?: LinkedRestDomain,
   resolvedOverride?: ResolvedPocketResult,
 ): PocketToolpathResult {
+  const profileWarning = bowlTrayToolError(project, operation)
+  if (profileWarning) {
+    return { operationId: operation.id, moves: [], warnings: [profileWarning], bounds: null, stepLevels: [] }
+  }
   if (resolvedOverride) return generatePocketToolpathSingle(project, operation, undefined, undefined, restDomain, resolvedOverride)
   if (isFeatureFirst(operation)) {
     const parts = perFeatureOperations(operation, project)
@@ -5367,7 +5402,7 @@ function generatePocketToolpathSingle(
   const centreInset = tool.radius + Math.max(0, operation.stockToLeaveRadial ?? 0)
   const modelSections = resolvePocketModelSections(project, operation, tool.radius)
   const allMoves: ToolpathMove[] = []
-  const warnings = [...resolved.warnings]
+  const warnings = [...resolved.warnings, ...bowlTrayPocketAdvisories(operation, tool)]
   const maxBandDepth = resolved.bands.reduce((max, band) => Math.max(max, Math.abs(band.topZ - band.bottomZ)), 0)
   const depthWarning = checkMaxCutDepthWarning(tool, maxBandDepth)
   if (depthWarning) {
@@ -5523,6 +5558,7 @@ function generatePocketToolpathSingle(
         trochoidalBudget,
         modelSections,
         restDomain,
+        tool.bowlTray?.flatRadius,
       )
     const { moves, stepLevels, warnings: bandWarnings } = result
     moves.forEach((move) => allMoves.push(move))

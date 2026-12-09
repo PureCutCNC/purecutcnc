@@ -72,6 +72,7 @@ function solveRayInterval(
   // radial coordinate never increases (|angle| >= 90°) cannot reach it. That
   // also keeps cos positive, so one sin and one exact sqrt replace a second
   // trigonometric call in the hottest loop.
+  if (toolType === 'bowl_tray') return null
   if (angle >= Math.PI / 2 || angle <= -Math.PI / 2) return null
   const sin = Math.sin(angle)
   const absoluteSin = Math.abs(sin)
@@ -212,6 +213,8 @@ export function cutterSurfaceZ(
   }
 
   switch (toolType) {
+    case 'bowl_tray':
+      return null
     case 'plasma':
       // Not a milling cutter surface. The replay kernel does not ask for one:
       // `applyMoveToGrid` inlines a flat, full-depth one-kerf cut for a torch

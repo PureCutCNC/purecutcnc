@@ -700,7 +700,8 @@ export interface GridSettings {
 // Tools
 // ============================================================
 
-export type ToolType = 'flat_endmill' | 'ball_endmill' | 'v_bit' | 'drill' | 'plasma'
+export const TOOL_TYPES = ['flat_endmill', 'ball_endmill', 'bowl_tray', 'v_bit', 'drill', 'plasma'] as const
+export type ToolType = typeof TOOL_TYPES[number]
 
 export interface ToolPreset {
   name: string
@@ -722,6 +723,9 @@ export interface Tool {
   type: ToolType
   /** Cutter diameter, or full kerf width for plasma consumables. */
   diameter: number
+  /** Bowl/tray cutting dimensions in tool units. */
+  cornerRadius?: number
+  cuttingLength?: number
   /** Plasma heights in tool units; delay in seconds. Absent on milling tools. */
   pierceHeight?: number
   cutHeight?: number
@@ -1358,8 +1362,9 @@ export interface Project {
  *  `entryStrategy` is live rather than a dormant default (issue #891); '3.3'
  *  marks files whose embedded machine definition may carry `outputDialect`
  *  (issue #953). 3.3 changes no stored data: it exists so a build that would
- *  ignore the dialect and export G-code announces that the file is newer. */
-  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3'
+ *  ignore the dialect and export G-code announces that the file is newer.
+   *  3.4 marks projects containing a bowl/tray cutting profile (#1286). */
+  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4'
   meta: ProjectMeta
   grid: GridSettings
   stock: Stock
@@ -2173,7 +2178,8 @@ export function profileExceedsStock(profile: SketchProfile, stock: Stock): boole
 }
 
 /** The newest project schema version this build understands. */
-export const LATEST_PROJECT_VERSION = '3.3'
+export const LATEST_PROJECT_VERSION = '3.4'
+export const BASE_PROJECT_VERSION = '3.3'
 
 /**
  * True when a loaded project's `version` is newer than this build supports
@@ -2198,7 +2204,7 @@ export function newProject(name = 'Untitled', units: ProjectMeta['units'] = 'inc
   const now = new Date().toISOString()
   const stock = defaultStock(undefined, undefined, undefined, units)
   return {
-    version: LATEST_PROJECT_VERSION,
+    version: BASE_PROJECT_VERSION,
     meta: {
       name,
       created: now,

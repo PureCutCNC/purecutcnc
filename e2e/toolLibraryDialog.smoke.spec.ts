@@ -18,7 +18,7 @@ import { test, expect } from './fixtures'
 import { readFile } from 'node:fs/promises'
 import { getProject, seedProject, seedProjectType, openRowContextMenu, rowByName, clickMenuItem } from './helpers'
 import { seedCamQuickOperationProject } from './camOperations.helpers'
-import { defaultTool, type Tool } from '../src/types/project'
+import { defaultTool, IDENTITY_MATRIX, newProject, rectProfile, type Project, type Tool } from '../src/types/project'
 import { defaultPlasmaTool } from '../src/toolPolicy'
 import type { ToolLibraryFile } from '../src/toolLibrary'
 
@@ -646,6 +646,92 @@ test('plasma tool editor persists consumable fields and hides milling controls (
   expect((cleared.tools as Array<Record<string, unknown>>).find((tool) => tool.id === plasma.id)!.qtplasmacMaterialNumber).toBeUndefined()
 })
 
+test('creates a bowl/tray bit and runs one shallow Pocket through simulation and export', async ({ app, ui }) => {
+  const { page } = app
+  const base = newProject('Shallow tray', 'inch')
+  base.featureDefinitions.tray = {
+    id: 'tray',
+    kind: 'rect',
+    profile: rectProfile(0.75, 0.75, 2.5, 1.5),
+    dimensions: [],
+    operation: 'subtract',
+    text: null,
+    stl: null,
+  }
+  base.features = [{
+    id: 'tray',
+    name: 'Tray',
+    definitionId: 'tray',
+    transform: IDENTITY_MATRIX,
+    constraints: [],
+    folderId: null,
+    authoringFace: 'top',
+    z_top: 0.75, z_bottom: 0.25,
+    visible: true, locked: false,
+  }]
+  base.featureTree = [{ type: 'feature', featureId: 'tray' }]
+  await seedProject(page, JSON.stringify({
+    ...base, meta: { ...base.meta, machineDefinitions: undefined, machineId: 'grbl' },
+  }))
+  await page.getByRole('tab', { name: 'Tools' }).click()
+  await page.getByRole('button', { name: 'Add tool', exact: true }).click()
+  const toolPanel = page.locator('.cam-tool-properties')
+  const type = toolPanel.locator('.properties-field').filter({ has: page.getByText('Type', { exact: true }) })
+  await type.locator('.ui-select__trigger').click()
+  await type.getByRole('option', { name: 'Bowl / tray', exact: true }).click()
+  await expect(toolPanel.getByRole('img', { name: 'Cutter section' })).toBeVisible()
+  for (const [label, value] of [['Name', 'Tray cutter'], ['Diameter', '0.75'], ['Cutting length', '0.625'],
+    ['Corner radius', '0.25'], ['Stepover ratio', '0.29']]) {
+    const field = toolPanel.getByLabel(label, { exact: true })
+    await field.fill(value)
+    await field.press('Tab')
+  }
+  const editorSave = await getProject(page) as unknown as Project
+  const cutter = editorSave.tools.find(({ name }) => name === 'Tray cutter')!
+  expect(cutter).toMatchObject({ type: 'bowl_tray', diameter: 0.75, cornerRadius: 0.25, cuttingLength: 0.625 })
+
+  const menu = await openRowContextMenu(page, page.locator('[data-feature-id=tray]'))
+  await ui.contextMenu.item(menu, 'Create operation').hover()
+  await clickMenuItem(ui.contextMenu.submenu(page), 'Create pocket')
+  const select = ui.cam.operationField(page, 'Tool')
+  await select.locator('.ui-select__trigger').click()
+  await select.getByRole('option', { name: /^Tray cutter/ }).click()
+  await ui.cam.operationGroup(page, 'Strategy').click()
+  await expect(page.getByText('Maximum stepover ratio for a flat floor: 0.333')).toBeVisible()
+  const save = await getProject(page) as unknown as Project
+  expect(save.version).toBe('3.4')
+  expect(save.operations).toHaveLength(1)
+  expect(save.operations[0]).toMatchObject({
+    kind: 'pocket', toolRef: null, enabled: false,
+    bowlTrayToolState: { toolRef: cutter.id, enabled: true },
+  })
+
+  await seedProject(page, JSON.stringify(save))
+  const row = ui.operations.rowByName(page, 'Pocket Rough')
+  if (!(await row.evaluate((element) => element.classList.contains('tree-row--selected')))) await row.click()
+  await expect(ui.cam.operationField(page, 'Tool')).toContainText('Tray cutter')
+  await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 30_000 })
+  await ui.viewMenu.tabSimulation(page).click()
+  await ui.simSetup.modeSelected(page).click()
+  await expect(ui.simSetup.playTool(page)).toBeEnabled({ timeout: 30_000 })
+  await ui.simSetup.playTool(page).click()
+  await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-simulation-playback-surface', 'heightfield')
+
+  await ui.operations.headerExportButton(page).click()
+  await expect(ui.exportDialog.exportButton(page)).toBeEnabled()
+  await ui.exportDialog.root(page).getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(ui.exportDialog.root(page)).toBeHidden()
+
+  const strategy = ui.cam.operationGroup(page, 'Strategy')
+  if (await strategy.getAttribute('aria-expanded') === 'false') await strategy.click()
+  const stepover = ui.cam.operationField(page, 'Stepover ratio').locator('input')
+  await stepover.fill('0.8')
+  await stepover.press('Tab')
+  await expect(page.getByText(/This stepover may leave ridges on the floor/).first()).toBeVisible()
+  await ui.operations.headerExportButton(page).click()
+  await expect(ui.exportDialog.exportButton(page)).toBeEnabled()
+})
+
 test('shows explicit and automatic cutter numbers in the Tools editor and operation picker', async ({ app, ui }) => {
   const page = app.page
   await seedCamQuickOperationProject(page)
@@ -809,7 +895,7 @@ test('bundled plasma consumable filters and imports with starting settings (#955
   await dialog.getByRole('option', { name: 'Plasma', exact: true }).click()
   await dialog.locator('.tl-filter-selects .ui-select__trigger').nth(1).click()
   await dialog.getByRole('option', { name: 'mm', exact: true }).click()
-  const row = dialog.locator('.tl-row').filter({ hasText: 'Powermax45 XP' })
+  const row = dialog.locator('.tl-row').filter({ hasText: '45 A Plasma' })
   await expect(row).toHaveCount(1)
   await row.getByRole('checkbox').check()
   await dialog.getByRole('button', { name: 'Import tool', exact: true }).click()

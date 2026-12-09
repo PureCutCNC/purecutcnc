@@ -57,6 +57,11 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
   'cam.operation.slopeHelp': '坡度取自刀尖接触曲面，相对于水平面测量。刀具可伸出边界。清空两个限值即可禁用。高度图无法表示倒扣。 边界遵循高度图的分辨率。',
 
   // ── Tool type labels ──
+  'cam.toolType.bowlTray': '碗盘铣刀',
+  'cam.tool.cornerRadius': '圆角半径',
+  'cam.tool.cuttingLength': '切削长度',
+  'cam.tool.bowlTraySection': '刀具截面',
+  'cam.operation.bowlTrayStepover': '平底加工的最大步距比：{ratio}',
   'cam.toolType.flatEndmill': '平底立铣刀',
   'cam.toolType.ballEndmill': '球头立铣刀',
   'cam.toolType.vBit': 'V形刀',

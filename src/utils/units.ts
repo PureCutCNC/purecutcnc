@@ -342,6 +342,8 @@ function convertTool(tool: Tool, from: Units, to: Units): Tool {
     ...tool,
     units: to,
     diameter: convertLength(tool.diameter, from, to),
+    ...(tool.cornerRadius === undefined ? {} : { cornerRadius: convertLength(tool.cornerRadius, from, to) }),
+    ...(tool.cuttingLength === undefined ? {} : { cuttingLength: convertLength(tool.cuttingLength, from, to) }),
     defaultFeed: convertLength(tool.defaultFeed, from, to),
     defaultPlungeFeed: convertLength(tool.defaultPlungeFeed, from, to),
     defaultStepdown: convertLength(tool.defaultStepdown, from, to),

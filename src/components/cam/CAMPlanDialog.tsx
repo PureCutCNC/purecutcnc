@@ -27,6 +27,7 @@ import {
 import { useI18n } from '../../i18n/i18nContext'
 import { useProjectStore } from '../../store/projectStore'
 import type { Operation } from '../../types/project'
+import { toolDefaultStepover } from '../../toolPresets'
 import { formatLength, parseLengthInput } from '../../utils/units'
 import { Icon } from '../Icon'
 import { camT } from './camI18n'
@@ -249,7 +250,7 @@ export function CAMPlanDialog({ initialPlan, onRecalculate, onClose, onCreated, 
                 ...(!userOverrides.includes('feed') ? { feed: selectedTool.defaultFeed } : {}),
                 ...(!userOverrides.includes('plungeFeed') ? { plungeFeed: selectedTool.defaultPlungeFeed } : {}),
                 ...(!userOverrides.includes('stepdown') ? { stepdown: selectedTool.defaultStepdown } : {}),
-                ...(!userOverrides.includes('stepover') ? { stepover: selectedTool.defaultStepover } : {}),
+                ...(!userOverrides.includes('stepover') ? { stepover: toolDefaultStepover(selectedTool) } : {}),
                 ...(!userOverrides.includes('rpm') ? { rpm: selectedTool.defaultRpm } : {}),
               } : {}),
             }

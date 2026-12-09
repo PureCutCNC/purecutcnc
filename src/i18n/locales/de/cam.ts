@@ -51,6 +51,11 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.operation.slopeHelp': 'Die Neigung folgt der Kontaktfläche der Werkzeugspitze, gemessen zur Horizontalen. Das Werkzeug kann über die Grenze hinausragen. Beide Grenzen leeren, um den Filter zu deaktivieren. Höhenkarten stellen keine Hinterschneidungen dar. Grenzen folgen der Auflösung der Höhenkarte.',
 
   // ── Tool type labels ──
+  'cam.toolType.bowlTray': 'Schalen- / Tablettfräser',
+  'cam.tool.cornerRadius': 'Eckenradius',
+  'cam.tool.cuttingLength': 'Schneidenlänge',
+  'cam.tool.bowlTraySection': 'Fräserquerschnitt',
+  'cam.operation.bowlTrayStepover': 'Maximale Zustellung für einen ebenen Boden: {ratio}',
   'cam.toolType.flatEndmill': 'Schaftfräser (flach)',
   'cam.toolType.ballEndmill': 'Kugelfräser',
   'cam.toolType.vBit': 'V-Nutfräser',

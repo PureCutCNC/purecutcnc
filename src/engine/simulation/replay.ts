@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { bowlTraySurfaceOffset, type BowlTrayGeometry } from '../../bowlTrayGeometry'
 import { findOperationTool } from '../../toolPolicy'
 import type { Operation, Project } from '../../types/project'
 import type { ToolpathWarning } from '../toolpaths/warningCodes'
@@ -62,6 +63,7 @@ function applyMoveKernel(
   toolType: SimulationReplayItem['toolType'],
   vBitAngle: number | null,
   winnerIndex: number | undefined,
+  bowlTray?: BowlTrayGeometry,
 ): ApplyMoveResult {
   const minX = Math.min(move.from.x, move.to.x) + -toolRadius
   const maxX = Math.max(move.from.x, move.to.x) + toolRadius
@@ -115,12 +117,12 @@ function applyMoveKernel(
   const crossings = DEFERRING_CROSSINGS.has(grid) ? undefined : grid.edgeCrossings
   const rimDistance = Math.max(0, toolRadius - cellSize)
   const rimDistanceSq = rimDistance * rimDistance
-  const shapedTip = isBall || isVBit
+  const shapedTip = isBall || isVBit || bowlTray !== undefined
   const crossingCutter = crossings ? SHARED_CUTTER : null
   if (crossingCutter) {
     crossingCutter.set(
       x0, y0, z0, segDx, segDy, segDz, invSegLengthSq, xyStationary, stationaryZ,
-      radiusSqWithTolerance, toolRadius, isBall ? 1 : isVBit ? 2 : isPlasma ? 3 : 0, vBitInvSlope, stockBottomZ,
+      radiusSqWithTolerance, toolRadius, isBall ? 1 : isVBit ? 2 : isPlasma ? 3 : 0, vBitInvSlope, stockBottomZ, bowlTray,
     )
   }
   let crossColMin = grid.cols
@@ -172,6 +174,8 @@ function applyMoveKernel(
         cutZ = toolCenterZ + toolRadius - Math.sqrt(toolRadiusSq - clampedSq)
       } else if (isVBit) {
         cutZ = toolCenterZ + Math.sqrt(distanceSq) * vBitInvSlope
+      } else if (bowlTray) {
+        cutZ = toolCenterZ + bowlTraySurfaceOffset(bowlTray, Math.sqrt(distanceSq))
       } else {
         // flat_endmill, drill and the plasma torch cut a flat bottom at the
         // tool center Z (the torch's is forced to the stock bottom above).
@@ -1102,14 +1106,19 @@ export function applyMoveToGrid(
   sweep: ToolpathMove = move,
   elapsed: number = 1,
   winnerIndex?: number,
+  bowlTray?: BowlTrayGeometry,
 ): ApplyMoveResult {
+  if (toolType === 'bowl_tray') {
+    if (!bowlTray || grid.wrap) return { changedCount: 0, dirtyRegion: null }
+    grid.bowlTrayReplay = true
+  }
   // A torch is a one-kerf flat through-cut with no rotary solid to resolve, and
   // a flat grid is already exact: both keep the original kernel.
   if (grid.wrap && toolType !== 'plasma') {
     return applyWrappedMoveKernel(grid, move, toolRadius, toolType, vBitAngle, sweep, elapsed)
   }
 
-  const result = applyMoveKernel(grid, move, toolRadius, toolType, vBitAngle, winnerIndex)
+  const result = applyMoveKernel(grid, move, toolRadius, toolType, vBitAngle, winnerIndex, bowlTray)
   if (!grid.wrap) return result
   // Periodic cutter overlap is dispatched outside the unchanged cell kernel.
   const { axis, period } = grid.wrap
@@ -1240,7 +1249,10 @@ class CrossingFinalizer {
   }
 
   /** Refine the crossings of every outline cell this move cut to its final height. */
-  move(move: ToolpathMove, toolRadius: number, toolType: SimulationReplayItem['toolType'], vBitAngle: number | null): void {
+  move(move: ToolpathMove, toolRadius: number, toolType: SimulationReplayItem['toolType'], vBitAngle: number | null,
+    bowlTray?: BowlTrayGeometry,
+  ): void {
+    if (toolType === 'bowl_tray' && !bowlTray) return
     const grid = this.grid
     // The deepest this move cuts anywhere: no outline cell in a tile that is
     // all higher than every cell the move reaches can have it as its bound.
@@ -1272,7 +1284,7 @@ class CrossingFinalizer {
           const y = grid.originY + (row + 0.5) * grid.cellSize
           if (x < minX + grid.originX || x > maxX + grid.originX || y < minY + grid.originY || y > maxY + grid.originY) continue
           if (!configured) {
-            configureCutter(this.cutter, move, toolRadius, toolType, vBitAngle, grid.stockBottomZ)
+            configureCutter(this.cutter, move, toolRadius, toolType, vBitAngle, grid.stockBottomZ, bowlTray)
             configured = true
           }
           const cut = this.cutter.cutAt(x, y)
@@ -1298,6 +1310,7 @@ function vBitInverseSlope(vBitAngle: number | null): number {
 function configureCutter(
   cutter: SweptCutter, move: ToolpathMove, toolRadius: number,
   toolType: SimulationReplayItem['toolType'], vBitAngle: number | null, stockBottomZ: number,
+  bowlTray?: BowlTrayGeometry,
 ): void {
   const segDx = move.to.x - move.from.x
   const segDy = move.to.y - move.from.y
@@ -1309,7 +1322,7 @@ function configureCutter(
     stationary ? 0 : 1 / segLengthSq, stationary, Math.min(move.from.z, move.to.z),
     reach * reach, toolRadius,
     toolType === 'ball_endmill' ? 1 : toolType === 'v_bit' ? 2 : toolType === 'plasma' ? 3 : 0,
-    toolType === 'v_bit' ? vBitInverseSlope(vBitAngle) : 0, stockBottomZ,
+    toolType === 'v_bit' ? vBitInverseSlope(vBitAngle) : 0, stockBottomZ, bowlTray,
   )
 }
 
@@ -1351,7 +1364,7 @@ export function finalizeEdgeCrossings(grid: SimulationGrid, items: readonly Simu
   const finalizer = new CrossingFinalizer(grid, grid.edgeCrossings)
   for (const item of items) {
     for (const move of item.toolpath.moves) {
-      if (moveIsMaterialRemoving(move)) finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle)
+      if (moveIsMaterialRemoving(move)) finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle, item.bowlTray)
     }
   }
 }
@@ -1386,7 +1399,7 @@ function replayItemIntoGrid(grid: SimulationGrid, item: SimulationReplayItem): {
       continue
     }
 
-    applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move))
+    applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move), item.bowlTray)
     processedMoveCount += 1
   }
 
@@ -1448,6 +1461,7 @@ function replayItemFor(
     toolType: toolRecord.type,
     toolRadius: tool.radius,
     vBitAngle: tool.vBitAngle,
+    ...(tool.bowlTray ? { bowlTray: tool.bowlTray } : {}),
     toolpath,
   }
 }
@@ -1509,7 +1523,7 @@ async function replayItemsIntoGridChunked(
           continue
         }
         if (options.signal?.aborted) return null
-        applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move))
+        applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move), item.bowlTray)
         processedMoveCount += 1
         if (Date.now() - sliceStart >= sliceMs) {
           await yieldToPaint()
@@ -1528,7 +1542,7 @@ async function replayItemsIntoGridChunked(
     for (const item of items) {
       for (const move of item.toolpath.moves) {
         if (!moveIsMaterialRemoving(move)) continue
-        finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle)
+        finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle, item.bowlTray)
         // Most moves cost a few compares here; reading the clock every move
         // would cost more than they do.
         if (++sinceClock < 256) continue
