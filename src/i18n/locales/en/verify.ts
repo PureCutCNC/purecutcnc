@@ -72,7 +72,7 @@ export const verifyEn = {
   'verify.unattributed': 'Material no operation cut',
   'verify.toleranceLabel': 'Tolerance ({unit})',
   'verify.toleranceHint': 'How far above or below the model the cut may stand and still be ok. Sideways it is never less than one grid cell.',
-  'verify.comparisonHint.bowlStock': 'Compares the motion and the stock left by the generated paths and the posted program.',
+  'verify.comparisonHint.profileStock': 'Compares the motion and the stock left by the generated paths and the posted program.',
   'verify.stockToleranceHint': 'How much the two stock surfaces may differ in height before a region is flagged.',
   'verify.stockUnavailable': 'Stock comparison unavailable for this run.',
   'verify.findingBy': 'last cut by {operation}',

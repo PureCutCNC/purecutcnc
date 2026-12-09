@@ -61,6 +61,8 @@ export const warningsZhCN: Record<keyof typeof warningsEn, string> = {
   'warnings.vBitAngleRange': 'V刀角度必须在 0 到 180 度之间',
   'warnings.maxCarveDepthPositive': '最大雕刻深度必须大于零',
   'warnings.bowlTrayInvalidGeometry': '请输入有效的碗盘铣刀切削直径、圆角半径和切削长度。',
+  'warnings.pointRoundoverInvalidGeometry': '请输入大于零的切削直径，切削长度应至少为直径的一半。',
+  'warnings.pointRoundoverDirectOnly': '尖头圆角铣刀适用于铣削设置中的直接跟随线条。',
   'warnings.bowlTrayMillingOperationOnly': '此碗盘铣刀支持型腔铣削和沿线雕刻。',
   'warnings.bowlTrayEngravingProfile': '此碗盘铣刀会切出平底圆角槽，细小的雕刻细节可能会连在一起。',
   'warnings.bowlTrayTrochoidalGrooveFloor': '槽底可能比设定的摆线加工槽宽更窄。',

@@ -33,7 +33,7 @@ import type { Operation, Project } from '../../types/project'
 import { setupOperations } from '../simulationSetup'
 import { runVerification, type VerifyRunResult } from './verifyRun'
 import {
-  usesBowlStockComparison,
+  usesProfileStockComparison,
   verifyOperations,
   verifyStaleness,
   verifyUptoOperationId,
@@ -53,7 +53,7 @@ export interface VerifyModel {
   /** Vertical tolerance for the stock and model comparisons; null for the default. */
   tolerance: number | null
   setTolerance: (tolerance: number | null) => void
-  bowlStockComparison: boolean
+  profileStockComparison: boolean
   status: VerifyRunStatus
   /** Operations done of the run's total while running. */
   progress: { done: number; total: number } | null
@@ -99,7 +99,7 @@ export function useVerifyModel({ project, selectedOperationId, detailCells, requ
   }), [comparison, detailCells, project, setup.id, tolerance, uptoOperationId])
 
   const covered = useMemo(() => verifyOperations(project, operations, uptoOperationId), [project, operations, uptoOperationId])
-  const bowlStockComparison = comparison === 'internalExported' && usesBowlStockComparison(project, setup, covered)
+  const profileStockComparison = comparison === 'internalExported' && usesProfileStockComparison(project, setup, covered)
 
   // The latest inputs for `run`, so the callback stays stable across renders.
   const latest = useRef({ request, setup, covered, requestToolpath })
@@ -170,5 +170,5 @@ export function useVerifyModel({ project, selectedOperationId, detailCells, requ
     ? null
     : operations.find((operation) => operation.id === uptoOperationId)?.name ?? null
   const scope = useMemo(() => ({ setupName: setup.name, uptoOperationName }), [setup.name, uptoOperationName])
-  return { active, setActive, comparison, setComparison, tolerance, setTolerance, bowlStockComparison, status, progress, result: shownResult, staleness, scope, run, cancel }
+  return { active, setActive, comparison, setComparison, tolerance, setTolerance, profileStockComparison, status, progress, result: shownResult, staleness, scope, run, cancel }
 }

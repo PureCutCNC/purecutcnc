@@ -67,7 +67,7 @@ export const verifyEs: Record<keyof typeof verifyEn, string> = {
   'verify.unattributed': 'Material que ninguna operación cortó',
   'verify.toleranceLabel': 'Tolerancia ({unit})',
   'verify.toleranceHint': 'Cuánto puede quedar el corte por encima o por debajo del modelo y seguir siendo correcto. Lateralmente nunca es menor que una celda de la cuadrícula.',
-  'verify.comparisonHint.bowlStock': 'Compara los movimientos y el material restante de las trayectorias generadas y del programa exportado.',
+  'verify.comparisonHint.profileStock': 'Compara los movimientos y el material restante de las trayectorias generadas y del programa exportado.',
   'verify.stockToleranceHint': 'Diferencia de altura permitida entre las dos superficies antes de marcar una región.',
   'verify.stockUnavailable': 'La comparación de material no está disponible para esta ejecución.',
   'verify.findingBy': 'último corte de {operation}',

@@ -700,7 +700,7 @@ export interface GridSettings {
 // Tools
 // ============================================================
 
-export const TOOL_TYPES = ['flat_endmill', 'ball_endmill', 'bowl_tray', 'v_bit', 'drill', 'plasma'] as const
+export const TOOL_TYPES = ['flat_endmill', 'ball_endmill', 'bowl_tray', 'point_roundover', 'v_bit', 'drill', 'plasma'] as const
 export type ToolType = typeof TOOL_TYPES[number]
 
 export interface ToolPreset {
@@ -723,8 +723,9 @@ export interface Tool {
   type: ToolType
   /** Cutter diameter, or full kerf width for plasma consumables. */
   diameter: number
-  /** Bowl/tray cutting dimensions in tool units. */
+  /** Bowl/tray corner radius in tool units. */
   cornerRadius?: number
+  /** Cutting length of a bowl/tray or point-cutting roundover tool, in tool units. */
   cuttingLength?: number
   /** Plasma heights in tool units; delay in seconds. Absent on milling tools. */
   pierceHeight?: number
@@ -1363,8 +1364,9 @@ export interface Project {
  *  marks files whose embedded machine definition may carry `outputDialect`
  *  (issue #953). 3.3 changes no stored data: it exists so a build that would
  *  ignore the dialect and export G-code announces that the file is newer.
-   *  3.4 marks projects containing a bowl/tray cutting profile (#1286). */
-  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4'
+   *  3.4 marks projects containing a bowl/tray cutting profile (#1286).
+   *  3.5 marks projects containing a point-cutting roundover profile (#1365). */
+  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5'
   meta: ProjectMeta
   grid: GridSettings
   stock: Stock
@@ -2178,7 +2180,8 @@ export function profileExceedsStock(profile: SketchProfile, stock: Stock): boole
 }
 
 /** The newest project schema version this build understands. */
-export const LATEST_PROJECT_VERSION = '3.4'
+export const BOWL_TRAY_PROJECT_VERSION = '3.4'
+export const LATEST_PROJECT_VERSION = '3.5'
 export const BASE_PROJECT_VERSION = '3.3'
 
 /**

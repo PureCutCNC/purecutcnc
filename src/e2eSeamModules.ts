@@ -63,6 +63,7 @@ export const E2E_SEAM_MODULES: Record<string, () => Promise<unknown>> = {
   '/src/store/workspaceFace.ts': () => import('./store/workspaceFace'),
   '/src/test/bowlTrayVerificationFixture.ts': () => import('./test/bowlTrayVerificationFixture'),
   '/src/test/flatBottomVerificationFixture.ts': () => import('./test/flatBottomVerificationFixture'),
+  '/src/test/pointRoundoverFixture.ts': () => import('./test/pointRoundoverFixture'),
   '/src/text/index.ts': () => import('./text'),
   '/src/types/barStock.ts': () => import('./types/barStock'),
   '/src/types/project.ts': () => import('./types/project'),

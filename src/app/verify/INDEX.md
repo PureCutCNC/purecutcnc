@@ -23,7 +23,7 @@ tolerance marks it out of date.
   parity verdict and deviations per operation (locations turned into the
   setup frame) and replays the internal paths into the model check's grid
   (`modelVerificationGridOptions`) for the markers to sit on. For flat setups
-  covering a bowl/tray cut it also includes the paired stock comparison.
+  covering a bowl/tray or point-cutting roundover cut it also includes the paired stock comparison.
   Yields between operations, cancellable. Every covered operation is reported; a missing
   path, a missing tool, a refused or unreadable program, or a run-level reason
   (no model, Around setup, no machine…) reads `unverified` with structured
@@ -36,9 +36,10 @@ tolerance marks it out of date.
   scallops) to one finding per responsible operation. Earlier operations get
   no model verdict of their own: they read `included` (or `unverified`). Untouched exterior stock after Flat-bottom V-carve is reported separately.
 - `verifyStock.ts` — paired, cancellable replay for Internal ↔ Exported with a
-  bowl/tray cut (#1361). Compares cumulative cell-centre heights on matching
+  bowl/tray or point-cutting roundover cut (#1361, #1365). Compares cumulative cell-centre heights on matching
   grids and assigns connected above-tolerance regions to the last cut that
   lowered the deeper side. Adds stock overlay codes and region findings.
+- `pointRoundover.test.ts` — analytic roundover, Direct guide, playback, posted stock and Verify results, and project and library round trips (#1365).
 - `bowlTrayVerifyRun.test.ts` — posted safe approach, bowl/tray strategy matrix,
   and signed stock findings, including units, Bottom setup, unavailable runs,
   cumulative cut attribution and cancellation (#1358, #1361).

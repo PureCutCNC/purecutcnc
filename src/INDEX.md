@@ -31,6 +31,7 @@ Application source. React + TypeScript + Zustand. Tauri-wrapped for desktop.
 - [test/](test/INDEX.md) — shared helpers for constructing strict current-format test projects
 
 ## Loose files
+- `pointRoundoverGeometry.ts` — the on-axis roundover section, its radius at cutting height, and validation for stored cutter profiles.
 - `bowlTrayGeometry.ts` — shared dimensions and cutting-edge section for the Bowl / tray bit (#1286).
 - `toolPolicy.ts` — new plasma defaults, missing-field migration, operation/tool family guards and equality (issue #955); `plasmaTool.test.ts` covers defaults/library, persistence/units, creation/import/history, generation and cutter-only readers
 - `toolNumbers.ts` — explicit cutter numbers, positional defaults and collision detection shared by Tools and export

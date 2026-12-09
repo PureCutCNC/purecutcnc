@@ -57,6 +57,8 @@ export const warningsEs: Record<keyof typeof warningsEn, string> = {
   'warnings.vBitAngleRange': 'El ángulo de la broca en V debe estar entre 0 y 180 grados',
   'warnings.maxCarveDepthPositive': 'La profundidad máxima de grabado debe ser mayor que cero',
   'warnings.bowlTrayInvalidGeometry': 'Introduce un diámetro, un radio de esquina y una longitud de corte válidos para la fresa de cuencos y bandejas.',
+  'warnings.pointRoundoverInvalidGeometry': 'Introduce un diámetro de corte positivo y una longitud de corte de al menos la mitad de ese diámetro.',
+  'warnings.pointRoundoverDirectOnly': 'Usa la fresa de redondeo con punta en una configuración de fresado con Seguir línea y la estrategia Directa.',
   'warnings.bowlTrayMillingOperationOnly': 'Esta fresa para cuencos y bandejas admite el vaciado y el grabado a lo largo de una línea.',
   'warnings.bowlTrayEngravingProfile': 'Esta fresa crea una ranura de fondo plano con lados redondeados. Los detalles finos del grabado pueden unirse.',
   'warnings.bowlTrayTrochoidalGrooveFloor': 'El fondo de la ranura puede ser más estrecho que el canal trocoidal programado.',

@@ -612,6 +612,22 @@
       "defaultStepdown": 2.54,
       "defaultStepover": 0.3,
       "maxCutDepth": 15.875
+    },
+    {
+      "key": "point_roundover_1_2_inch",
+      "name": "1/2\" Point-cutting Roundover Bit",
+      "units": "inch",
+      "type": "point_roundover",
+      "diameter": 0.5,
+      "cuttingLength": 0.5,
+      "flutes": 2,
+      "material": "carbide",
+      "defaultRpm": 18000,
+      "defaultFeed": 30,
+      "defaultPlungeFeed": 12,
+      "defaultStepdown": 0.1,
+      "defaultStepover": 0.4,
+      "maxCutDepth": 0.5
     }
   ]
 }

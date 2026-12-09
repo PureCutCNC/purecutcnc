@@ -67,7 +67,7 @@ export const verifyDe: Record<keyof typeof verifyEn, string> = {
   'verify.unattributed': 'Material, das keine Operation bearbeitet hat',
   'verify.toleranceLabel': 'Toleranz ({unit})',
   'verify.toleranceHint': 'Wie weit der Schnitt über oder unter dem Modell liegen darf und noch als in Ordnung gilt. Seitlich nie weniger als eine Rasterzelle.',
-  'verify.comparisonHint.bowlStock': 'Vergleicht die Bewegungen und das verbleibende Material der erzeugten Werkzeugwege und des ausgegebenen Programms.',
+  'verify.comparisonHint.profileStock': 'Vergleicht die Bewegungen und das verbleibende Material der erzeugten Werkzeugwege und des ausgegebenen Programms.',
   'verify.stockToleranceHint': 'Zulässiger Höhenunterschied zwischen den beiden Materialoberflächen, bevor ein Bereich markiert wird.',
   'verify.stockUnavailable': 'Für diesen Durchlauf ist kein Materialvergleich verfügbar.',
   'verify.findingBy': 'zuletzt bearbeitet von {operation}',

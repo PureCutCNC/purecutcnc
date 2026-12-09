@@ -216,7 +216,7 @@ export class PlaybackController {
   ) {
     this.baseGrid = baseGrid
     this.liveGrid = cloneSimulationGrid(baseGrid)
-    if (tool.bowlTray) this.liveGrid.bowlTrayReplay = true
+    if (tool.bowlTray || tool.toolType === 'point_roundover') this.liveGrid.profiledCutterReplay = true
     const maxSegmentLength = options.maxSegmentLength ?? Math.max(tool.toolRadius * 1.5, 0.5)
     const segments = subdivideSegments(moves, maxSegmentLength)
     this.moves = segments.map((segment) => segment.move)

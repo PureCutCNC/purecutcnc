@@ -22,7 +22,7 @@ import type { ToolpathWarning } from './warningCodes'
 import { expandFeatureGeometry } from '../../text'
 import type { ToolpathBounds, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
 import {
-  bowlTrayToolError,
+  cutterProfileToolError,
   checkMaxCutDepthWarning,
   flattenProfile,
   getOperationSafeZ,
@@ -249,7 +249,7 @@ export function generateFollowLineToolpath(
     }
   }
 
-  const profileError = bowlTrayToolError(project, operation)
+  const profileError = cutterProfileToolError(project, operation)
   if (profileError) return { operationId: operation.id, moves: [], warnings: [profileError], bounds: null }
 
   const toolRecord = findOperationTool(project, operation)

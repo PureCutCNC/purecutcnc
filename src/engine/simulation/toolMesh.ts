@@ -15,6 +15,7 @@
  */
 
 import { bowlTraySection, type BowlTrayGeometry } from '../../bowlTrayGeometry'
+import { pointRoundoverSection } from '../../pointRoundoverGeometry'
 import * as THREE from 'three'
 import type { ToolType } from '../../types/project'
 import type { ThreeThemePalette } from '../../theme/palette'
@@ -55,7 +56,7 @@ function resolveShankLength(diameter: number, explicit: number | undefined): num
  * at the current (toolCenterZ) position.
  */
 export function buildToolMesh(info: ToolMeshInfo): THREE.Group {
-  const radius = Math.max(info.toolRadius, 0.05)
+  const radius = info.toolType === 'point_roundover' ? info.toolRadius : Math.max(info.toolRadius, 0.05)
   const diameter = radius * 2
   const cutLength = resolveCutLength(radius, info.cutLength)
   const shankLength = resolveShankLength(diameter, info.shankLength)
@@ -105,6 +106,14 @@ export function buildToolMesh(info: ToolMeshInfo): THREE.Group {
       cutterMesh = new THREE.Mesh(new THREE.LatheGeometry(section, 32), cutterMaterial)
       group.add(cutterMesh)
       cutterTopY = profile.cuttingLength
+      break
+    }
+    case 'point_roundover': {
+      cutterTopY = Math.max(radius, cutLength)
+      const section = pointRoundoverSection(radius, cutterTopY).map(({ radius, height }) => new THREE.Vector2(radius, height))
+      section.push(new THREE.Vector2(0, cutterTopY))
+      cutterMesh = new THREE.Mesh(new THREE.LatheGeometry(section, 32), cutterMaterial)
+      group.add(cutterMesh)
       break
     }
     case 'v_bit': {

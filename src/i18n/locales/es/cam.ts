@@ -50,6 +50,8 @@ export const camEs: Record<keyof typeof camEn, string> = {
   'cam.operation.slopeMax': 'Pendiente máxima (°)',
   'cam.operation.slopeHelp': 'La pendiente sigue la superficie de contacto de la punta, medida desde la horizontal. La herramienta puede sobresalir del límite. Borre ambos límites para desactivar. Los mapas de altura no representan socavados. Los límites siguen la resolución del mapa de altura.',
   'cam.toolType.bowlTray': 'Fresa para cuencos y bandejas',
+  'cam.toolType.pointRoundover': 'Fresa de redondeo con punta',
+  'cam.tool.pointRoundoverPlacement': 'Usa Seguir línea con la estrategia Directa. Dibuja la guía por donde debe pasar la punta. El radio de redondeo es la mitad del diámetro de corte.',
   'cam.tool.cornerRadius': 'Radio de esquina',
   'cam.tool.cuttingLength': 'Longitud de corte',
   'cam.tool.bowlTraySection': 'Sección de la fresa',

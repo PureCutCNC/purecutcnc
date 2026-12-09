@@ -15,12 +15,13 @@
  */
 
 import { bowlTraySurfaceOffset, type BowlTrayGeometry } from '../../bowlTrayGeometry'
+import { pointRoundoverSurfaceOffset } from '../../pointRoundoverGeometry'
 import { findOperationTool } from '../../toolPolicy'
 import type { Operation, Project } from '../../types/project'
 import type { ToolpathWarning } from '../toolpaths/warningCodes'
 import { normalizeToolForProject } from '../toolpaths/geometry'
 import type { ToolpathMove, ToolpathResult } from '../toolpaths/types'
-import { outlineMasks, refineEdgeCrossings, stampEdgeCrossings, SweptCutter } from './edgeCrossings'
+import { cutterProfileCode, outlineMasks, refineEdgeCrossings, stampEdgeCrossings, SweptCutter } from './edgeCrossings'
 import { createSimulationGrid } from './grid'
 import { appendMoveTableEntry, moveTableDistanceSq, moveTableRadius, moveTableReach, moveTableToolSlot, reserveMoveTable, WINNER_UNKNOWN } from './moveTable'
 import { cutterRayIntervalInPlace } from './tools'
@@ -97,6 +98,7 @@ function applyMoveKernel(
   const radiusSqWithTolerance = radiusWithTolerance * radiusWithTolerance
   const isBall = toolType === 'ball_endmill'
   const isVBit = toolType === 'v_bit'
+  const isPointRoundover = toolType === 'point_roundover'
   // A torch is a flat through-cut: one kerf wide, the full sheet deep, at any Z
   // its path carries (the torch rides at cut height above the sheet). Like
   // `isBall`/`isVBit`, the profile is chosen once per move, not per cell.
@@ -117,12 +119,12 @@ function applyMoveKernel(
   const crossings = DEFERRING_CROSSINGS.has(grid) ? undefined : grid.edgeCrossings
   const rimDistance = Math.max(0, toolRadius - cellSize)
   const rimDistanceSq = rimDistance * rimDistance
-  const shapedTip = isBall || isVBit || bowlTray !== undefined
+  const shapedTip = isBall || isVBit || isPointRoundover || bowlTray !== undefined
   const crossingCutter = crossings ? SHARED_CUTTER : null
   if (crossingCutter) {
     crossingCutter.set(
       x0, y0, z0, segDx, segDy, segDz, invSegLengthSq, xyStationary, stationaryZ,
-      radiusSqWithTolerance, toolRadius, isBall ? 1 : isVBit ? 2 : isPlasma ? 3 : 0, vBitInvSlope, stockBottomZ, bowlTray,
+      radiusSqWithTolerance, toolRadius, cutterProfileCode(toolType), vBitInvSlope, stockBottomZ, bowlTray,
     )
   }
   let crossColMin = grid.cols
@@ -176,6 +178,8 @@ function applyMoveKernel(
         cutZ = toolCenterZ + Math.sqrt(distanceSq) * vBitInvSlope
       } else if (bowlTray) {
         cutZ = toolCenterZ + bowlTraySurfaceOffset(bowlTray, Math.sqrt(distanceSq))
+      } else if (isPointRoundover) {
+        cutZ = toolCenterZ + pointRoundoverSurfaceOffset(toolRadius, Math.sqrt(distanceSq))
       } else {
         // flat_endmill, drill and the plasma torch cut a flat bottom at the
         // tool center Z (the torch's is forced to the stock bottom above).
@@ -1110,7 +1114,10 @@ export function applyMoveToGrid(
 ): ApplyMoveResult {
   if (toolType === 'bowl_tray') {
     if (!bowlTray || grid.wrap) return { changedCount: 0, dirtyRegion: null }
-    grid.bowlTrayReplay = true
+    grid.profiledCutterReplay = true
+  } else if (toolType === 'point_roundover') {
+    if (grid.wrap) return { changedCount: 0, dirtyRegion: null }
+    grid.profiledCutterReplay = true
   }
   // A torch is a one-kerf flat through-cut with no rotary solid to resolve, and
   // a flat grid is already exact: both keep the original kernel.
@@ -1321,7 +1328,7 @@ function configureCutter(
     move.from.x, move.from.y, move.from.z, segDx, segDy, move.to.z - move.from.z,
     stationary ? 0 : 1 / segLengthSq, stationary, Math.min(move.from.z, move.to.z),
     reach * reach, toolRadius,
-    toolType === 'ball_endmill' ? 1 : toolType === 'v_bit' ? 2 : toolType === 'plasma' ? 3 : 0,
+    cutterProfileCode(toolType),
     toolType === 'v_bit' ? vBitInverseSlope(vBitAngle) : 0, stockBottomZ, bowlTray,
   )
 }

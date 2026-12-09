@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { invalidBowlTrayField } from '../../bowlTrayGeometry'
+import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
 import { defaultPlasmaTool, isToolCompatibleWithOperation } from '../../toolPolicy'
 import { isToolNumber } from '../../toolNumbers'
 import { invalidToolPresetField } from '../../toolPresets'
@@ -154,11 +154,11 @@ export function createToolsSlice(
         const tool = s.project.tools.find((candidate) => candidate.id === id)
         if (!tool) return {}
         const nextTool = { ...tool, ...patch }
-        if (tool.type === 'bowl_tray' && nextTool.type !== 'bowl_tray') {
-          delete nextTool.cornerRadius
-          delete nextTool.cuttingLength
+        if (tool.type !== nextTool.type) {
+          if (nextTool.type !== 'bowl_tray') delete nextTool.cornerRadius
+          if (nextTool.type !== 'bowl_tray' && nextTool.type !== 'point_roundover') delete nextTool.cuttingLength
         }
-        if (invalidBowlTrayField(nextTool)) return {}
+        if (invalidCutterProfileField(nextTool)) return {}
         if (nextTool.number !== undefined && !isToolNumber(nextTool.number)) return {}
         if (nextTool.type === 'plasma') {
           if (patch.number !== undefined || patch.presets !== undefined) return {}
@@ -173,7 +173,8 @@ export function createToolsSlice(
           ...s.project,
           tools: s.project.tools.map((candidate) => candidate.id === id ? updatedTool : candidate),
           operations: s.project.operations.map((operation) =>
-            operation.toolRef === id && updatedTool.type !== 'bowl_tray' && !isToolCompatibleWithOperation(updatedTool, operation.kind)
+            operation.toolRef === id && updatedTool.type !== 'bowl_tray' && updatedTool.type !== 'point_roundover'
+              && !isToolCompatibleWithOperation(updatedTool, operation.kind)
               ? { ...operation, toolRef: null } : operation),
           meta: { ...s.project.meta, modified: new Date().toISOString() },
         }

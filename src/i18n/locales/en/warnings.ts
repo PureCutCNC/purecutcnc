@@ -64,6 +64,8 @@ export const warningsEn = {
   'warnings.vBitAngleRange': 'V-bit angle must be between 0 and 180 degrees',
   'warnings.maxCarveDepthPositive': 'Max carve depth must be greater than zero',
   'warnings.bowlTrayInvalidGeometry': 'Enter a valid cutting diameter, corner radius and cutting length for the bowl / tray tool.',
+  'warnings.pointRoundoverInvalidGeometry': 'Enter a positive cutting diameter and a cutting length at least half that diameter.',
+  'warnings.pointRoundoverDirectOnly': 'The point-cutting roundover tool needs a direct engraving path in a milling setup.',
   'warnings.bowlTrayMillingOperationOnly': 'This bowl / tray cutter can be used for milling pockets and engraving along a line.',
   'warnings.bowlTrayEngravingProfile': 'This bowl / tray cutter makes a flat-bottom groove with rounded sides. Fine engraving details may merge.',
   'warnings.bowlTrayTrochoidalGrooveFloor': 'The groove floor may be narrower than the programmed trochoidal channel.',

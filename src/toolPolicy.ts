@@ -21,16 +21,22 @@ import { convertLength } from './utils/units'
 /** #957 owns the operation itself; this boundary is ready for its working name. */
 export function isToolCompatibleWithOperation(tool: Pick<Tool, 'type'>, kind: OperationKind | 'plasma_profile'): boolean {
   if (tool.type === 'bowl_tray') return kind === 'pocket' || kind === 'follow_line'
+  if (tool.type === 'point_roundover') return kind === 'follow_line'
   if (isRotaryOperationKind(kind)) return tool.type === 'ball_endmill' || tool.type === 'flat_endmill'
   if (kind === 'plasma_profile') return tool.type === 'plasma'
   if (tool.type === 'plasma') return false
   return true
 }
 
+export function supportsPointRoundover(project: Project, operation: Operation): boolean {
+  return project.meta.projectType === 'milling' && operation.kind === 'follow_line' && operation.carveStrategy !== 'trochoidal'
+}
+
 /** Resolve only tools belonging to the operation's machining family. */
 export function findOperationTool(project: Project, operation: Operation): Tool | null {
   const tool = project.tools.find((candidate) => candidate.id === operation.toolRef)
-  return tool && isToolCompatibleWithOperation(tool, operation.kind) ? tool : null
+  if (!tool || !isToolCompatibleWithOperation(tool, operation.kind)) return null
+  return tool.type === 'point_roundover' && !supportsPointRoundover(project, operation) ? null : tool
 }
 
 /** Milling-only readers must not treat a torch as a cutter, even for future plasma operations. */
@@ -42,7 +48,7 @@ export function findMillingOperationTool(project: Project, operation: Operation)
 /** Keep valid/dangling legacy references unchanged; detach a known incompatible family. */
 export function withCompatibleOperationTool(project: Project, operation: Operation): Operation {
   const tool = project.tools.find((candidate) => candidate.id === operation.toolRef)
-  return tool && tool.type !== 'bowl_tray' && !isToolCompatibleWithOperation(tool, operation.kind) ? { ...operation, toolRef: null } : operation
+  return tool && tool.type !== 'bowl_tray' && tool.type !== 'point_roundover' && !isToolCompatibleWithOperation(tool, operation.kind) ? { ...operation, toolRef: null } : operation
 }
 
 /**
