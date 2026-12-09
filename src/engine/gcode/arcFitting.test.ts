@@ -58,6 +58,32 @@ const MAX_DEG = 90
 
 // ── accepted circular chord run ────────────────────────────────
 
+// ── closed sliver loop must not become a full circle ───────────
+
+function testRejectsClosedSliverLoop(): void {
+  console.log('Testing closed sliver loop stays linear...')
+
+  // A three-chord closed loop about 0.4 mm long, taken from a surface-rough
+  // toolpath. Its three distinct points lie on one circle (r ~ 2.985 mm), so a
+  // point-residual fit accepts them, and start = end then emitted a full
+  // circle through the part. The chords go forward twice and come back the
+  // short way, sweeping 0 net, so no arc may replace them.
+  const z = -1
+  const p0 = pt(25.464, 40.216, z)
+  const p1 = pt(25.297, 40.257, z)
+  const p2 = pt(25.053, 40.299, z)
+  const moves: ToolpathMove[] = [cut(p0, p1), cut(p1, p2), cut(p2, p0)]
+
+  for (const tol of [TOL, 0.05]) {
+    const result = fitArcsInMachineMoves(moves, tol, MAX_DEG)
+    const arcs = result.filter(d => d.kind === 'arc').length
+    assert(arcs === 0, `closed sliver loop at tol ${tol} must stay linear, got ${arcs} arcs`)
+    assert(result.length === 3, `expected the 3 source moves back, got ${result.length}`)
+    const ends = result.map(d => (d.kind === 'linear' ? d.point : d.endPoint))
+    assert(ends[2].x === p0.x && ends[2].y === p0.y, 'last move must return to the loop start')
+  }
+}
+
 function testAcceptedCircularRun(): void {
   console.log('Testing accepted circular chord run...')
 
@@ -1315,5 +1341,6 @@ testRFormatRejectsUnrepresentableChord()
 testInchOutputUsesMillimetreBudget()
 testSnappingNeverWorsensAgreement()
 testRFormatRepairsRoundingShortfallOnly()
+testRejectsClosedSliverLoop()
 
 console.log('arcFitting tests passed')
