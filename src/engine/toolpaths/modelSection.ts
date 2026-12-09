@@ -286,22 +286,42 @@ export function modelSlabUndercutPaths(
   }
   if (!any) return []
 
-  // Each row's runs as rectangles, then the shadow beyond the keep-out.
-  const rects: ClipperPath[] = []
+  // Each row's runs as rectangles, then the shadow beyond the keep-out. A run
+  // that repeats the one above it, column for column, extends that rectangle
+  // instead of starting another: the same region in fewer rectangles for the
+  // union below to sweep.
+  interface RunRect { first: number; end: number; firstRow: number; lastRow: number }
+  const finished: RunRect[] = []
+  let open = new Map<number, RunRect>()
   for (let row = 0; row < rows; row += 1) {
+    const next = new Map<number, RunRect>()
     let col = rowFirst[row]
     const last = rowLast[row]
     while (col <= last) {
       if (!marked[row * cols + col]) { col += 1; continue }
       const first = col
       while (col <= last && marked[row * cols + col]) col += 1
-      const x0 = Math.floor((originX + first * cell) * scale)
-      const x1 = Math.ceil((originX + col * cell) * scale)
-      const y0 = Math.floor((originY + row * cell) * scale)
-      const y1 = Math.ceil((originY + (row + 1) * cell) * scale)
-      rects.push([{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }])
+      const key = first * (cols + 1) + col
+      const above = open.get(key)
+      if (above) {
+        above.lastRow = row
+        open.delete(key)
+        next.set(key, above)
+      } else {
+        next.set(key, { first, end: col, firstRow: row, lastRow: row })
+      }
     }
+    for (const rect of open.values()) finished.push(rect)
+    open = next
   }
+  for (const rect of open.values()) finished.push(rect)
+  const rects: ClipperPath[] = finished.map(({ first, end, firstRow, lastRow }) => {
+    const x0 = Math.floor((originX + first * cell) * scale)
+    const x1 = Math.ceil((originX + end * cell) * scale)
+    const y0 = Math.floor((originY + firstRow * cell) * scale)
+    const y1 = Math.ceil((originY + (lastRow + 1) * cell) * scale)
+    return [{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }]
+  })
   // The staircase of cell edges, straightened within half the margin:
   // the growth below keeps the result outside the true shadow all the same.
   const shadow = smoothRings(unionClipperPaths(rects), margin / 2)
