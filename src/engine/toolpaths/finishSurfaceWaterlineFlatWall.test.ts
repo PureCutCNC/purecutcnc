@@ -31,6 +31,13 @@
  * it, none beyond the allowance on either, and more vertices tangent to the
  * wall than before, so the wall is not being left alone.
  *
+ * A ring is tangent to its wall by construction, and rounding can leave one a
+ * few microns inside it. The exact drop is made with the radius short by the
+ * generator's 0.01 mm length tolerance so that such a ring stays at its level;
+ * at the full radius it is lifted onto the wall's top and the wall is left
+ * unfinished. The mesa's rings land outside the wall, so that case is checked
+ * on the support itself, on a vertical wall.
+ *
  * Only ring vertices are judged. This mesa's rings have four vertices and the
  * Z between two of them is interpolated, which is a separate matter from what
  * a vertex is dropped on.
@@ -39,7 +46,10 @@
  */
 
 import { generateFinishSurfaceToolpath } from './finishSurface'
+import { buildHeightMap, safeToolTipZAt } from './finishSurfaceParallel'
+import { buildWaterlineCutterSupport } from './finishSurfaceWaterline'
 import { normalizeToolForProject } from './geometry'
+import type { NormalizedTool } from './types'
 import {
   mesaCentre,
   mesaWaterlineProject,
@@ -47,7 +57,7 @@ import {
   type MesaProjectOptions,
 } from '../../test/waterlineMesaFixture'
 
-function assert(condition: boolean, message: string): void {
+function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
 }
 
@@ -121,6 +131,77 @@ function testFlatCutterStaysOutOfSteepWall(): void {
   }
 }
 
+/** The generator's length tolerance, in mm. */
+const LENGTH_EPSILON = 0.01
+
+const flatTool = (radius: number): NormalizedTool =>
+  ({ type: 'flat_endmill', diameter: 2 * radius, radius, vBitAngle: null }) as NormalizedTool
+
+/**
+ * A plateau at Z 3 for x < `edge`, a floor at Z 0 beyond it, and a vertical
+ * wall between, over 0 <= y <= 4.
+ */
+function verticalWall(edge: number): { positions: Float32Array; index: Uint32Array } {
+  const quads = [
+    [[0, 0, 3], [edge, 0, 3], [edge, 4, 3], [0, 4, 3]],
+    [[edge, 0, 0], [10, 0, 0], [10, 4, 0], [edge, 4, 0]],
+    [[edge, 0, 0], [edge, 4, 0], [edge, 4, 3], [edge, 0, 3]],
+  ]
+  const positions: number[] = []
+  const index: number[] = []
+  for (const quad of quads) {
+    const offset = positions.length / 3
+    for (const corner of quad) positions.push(...corner)
+    index.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3)
+  }
+  return { positions: new Float32Array(positions), index: new Uint32Array(index) }
+}
+
+function testRingJustInsideItsWallStaysAtItsLevel(): void {
+  console.log('Testing a ring rounding left just inside its wall is not lifted onto the wall\'s top...')
+  // Cell centres fall at 4.9 and 5.1 and the wall stands at 5.09, so the map
+  // reads the floor for a cutter that overhangs the wall by up to 0.09 mm.
+  const edge = 5.09
+  const mesh = verticalWall(edge)
+  const map = buildHeightMap(mesh.positions, mesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
+  const tool = flatTool(1.5)
+  const support = buildWaterlineCutterSupport(mesh, map, tool, LENGTH_EPSILON, true)
+  assert(support !== null, 'a flat end mill at zero stock has an exact support')
+  const y = 2
+
+  // A few microns inside the wall, as rounding leaves a tangent ring: it stays
+  // on the floor. At the full radius it would stand on the plateau, 3 mm up.
+  const tangentX = edge + tool.radius - 0.005
+  const tangentMapped = safeToolTipZAt(tangentX, y, map, tool)
+  assert(Math.abs(tangentMapped) < 1e-9, `the map must read the floor here for the test to mean anything (read ${tangentMapped})`)
+  const tangentZ = support.tipZAt(tangentX, y, tangentMapped)
+  console.log(`  0.005 mm inside the wall: tip Z ${tangentZ.toFixed(3)}`)
+  assert(Math.abs(tangentZ) < 1e-9,
+    `expected a cutter 0.005 mm inside the wall to stay on the floor, got tip Z ${tangentZ.toFixed(3)}`)
+
+  // Further inside than the tolerance: the drop still finds the wall.
+  const insideX = edge + tool.radius - 0.03
+  const insideMapped = safeToolTipZAt(insideX, y, map, tool)
+  assert(Math.abs(insideMapped) < 1e-9, `the map must read the floor here for the test to mean anything (read ${insideMapped})`)
+  const insideZ = support.tipZAt(insideX, y, insideMapped)
+  console.log(`  0.030 mm inside the wall: tip Z ${insideZ.toFixed(3)}`)
+  assert(Math.abs(insideZ - 3) < 1e-6,
+    `expected a cutter 0.03 mm inside the wall to stand on the plateau, got tip Z ${insideZ.toFixed(3)}`)
+}
+
+function testSupportIsBuiltOnlyWhenRead(): void {
+  console.log('Testing the exact support is built only for a flat end mill at zero stock...')
+  const mesh = verticalWall(5.09)
+  const map = buildHeightMap(mesh.positions, mesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
+  assert(buildWaterlineCutterSupport(mesh, map, flatTool(1.5), LENGTH_EPSILON, false) === null,
+    'with stock to leave no ring reads the support, so it is not built')
+  const ball = { ...flatTool(1.5), type: 'ball_endmill' } as NormalizedTool
+  assert(buildWaterlineCutterSupport(mesh, map, ball, LENGTH_EPSILON, true) === null,
+    'a ball\'s rings are not dropped on the exact support')
+}
+
 testFlatCutterStaysOutOfSteepWall()
+testRingJustInsideItsWallStaysAtItsLevel()
+testSupportIsBuiltOnlyWhenRead()
 
 console.log('finishSurfaceWaterlineFlatWall tests passed')
