@@ -13,8 +13,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  # The build is three kinds of job (#1357): the non-test gates, the unit
+  # suite as weighted shards, and `build`, the required check, which passes
+  # only when both did and the shards together ran every test file once.
+  gates:
+    name: Gates
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -29,11 +34,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build
+      - name: Build without the unit tests
         env:
-          RUN_TESTS_REPORT: test-results/structural-timings.json
           BUILD_PHASE_REPORT: test-results/build-phases.json
-        run: npm run build
+        run: npm run build:gates
 
       - name: Install Playwright Chromium for packaged-worker smoke
         run: npx playwright install chromium
@@ -41,16 +45,91 @@ jobs:
       - name: Check packaged worker startup
         run: npm run check:worker-production
 
-      - name: Upload build timing reports
+      - name: Upload build timing report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-timings
-          path: |
-            test-results/build-phases.json
-            test-results/structural-timings.json
+          path: test-results/build-phases.json
           if-no-files-found: ignore
           retention-days: 14
+
+  unit-shards:
+    name: Unit tests - linux (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        env:
+          # Weighted by the linux table in scripts/test-weights.json; refresh it
+          # as "Test shard weights" in scripts/INDEX.md describes.
+          RUN_TESTS_SHARD: ${{ matrix.shard }}/4
+          RUN_TESTS_REPORT: test-results/structural-timings.json
+        run: npm test
+
+      - name: Upload test timing report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-timings-linux-${{ matrix.shard }}
+          path: test-results/structural-timings.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  build:
+    name: build
+    # Report a verdict whenever the inputs ran, so the required check never
+    # waits on a skipped job; not in a run a newer push cancelled.
+    if: ${{ !cancelled() }}
+    needs: [gates, unit-shards]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Download the shard reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: unit-test-timings-linux-*
+          path: shard-reports
+
+      - name: Verify the gates passed and the shards ran every test once
+        env:
+          GATES_RESULT: ${{ needs.gates.result }}
+          SHARDS_RESULT: ${{ needs.unit-shards.result }}
+        run: |
+          status=0
+          if [ "$GATES_RESULT" != "success" ]; then echo "::error::Gates: $GATES_RESULT"; status=1; fi
+          if [ "$SHARDS_RESULT" != "success" ]; then echo "::error::Unit test shards: $SHARDS_RESULT"; status=1; fi
+          # tsx alone, at the lockfile's version: the check needs nothing else
+          # from node_modules, and a full npm ci would sit on the critical path.
+          tsx_version=$(node -p "require('./package-lock.json').packages['node_modules/tsx'].version")
+          npx --yes "tsx@$tsx_version" scripts/check-shard-coverage.ts 4 shard-reports || status=1
+          exit $status
 
   # The macOS and Windows unit tests, and their required "Unit tests - <os>"
   # checks, run in native-unit-tests-pr.yml (#1239, #1305, #1329).

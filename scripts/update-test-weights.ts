@@ -20,12 +20,13 @@
  *   npx tsx scripts/update-test-weights.ts <run-id>
  *   npx tsx scripts/update-test-weights.ts --dir <folder-of-reports>
  *
- * With a run id it downloads that run's `build-timings` (Linux) and
- * `unit-test-timings-*` (Windows and macOS shards) artifacts with `gh`. With
- * `--dir` it reads every `structural-timings.json` under the folder instead.
- * It refuses to write unless Linux, macOS and Windows are all present and each
- * platform's reports cover every test file with no failures (a failed or
- * missing shard), then prints the predicted shard loads. Use a finished run.
+ * With a run id it downloads that run's `unit-test-timings-*` artifacts with
+ * `gh`: the Linux shards of any PR-check run (#1357), and the Windows and macOS
+ * shards of a `full-ci` or nightly run. With `--dir` it reads every
+ * `structural-timings.json` under the folder instead. Each platform present
+ * must cover every test file with no failures (a failed or missing shard); a
+ * platform the run did not measure keeps its current table. It then prints the
+ * predicted shard loads. Use a finished run.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -33,10 +34,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildWeights, partitionFiles, weightOf, type TimingReport } from './test-shard'
+import { buildWeights, mergeWeights, partitionFiles, SHARDS_BY_PLATFORM, weightOf, type TimingReport, type WeightsTable } from './test-shard'
 
-const SHARDS = 3
-const REQUIRED_PLATFORMS = ['linux', 'darwin', 'win32']
 const here = dirname(fileURLToPath(import.meta.url))
 const outPath = join(here, 'test-weights.json')
 
@@ -66,7 +65,7 @@ if (args[0] === '--dir' && args[1]) {
   dir = mkdtempSync(join(tmpdir(), 'test-weights-'))
   cleanup = true
   source = `pr-check run ${args[0]}`
-  execFileSync('gh', ['run', 'download', args[0], '-D', dir, '-p', 'build-timings', '-p', 'unit-test-timings-*'], { stdio: 'inherit' })
+  execFileSync('gh', ['run', 'download', args[0], '-D', dir, '-p', 'unit-test-timings-*'], { stdio: 'inherit' })
 } else {
   console.error('usage: npx tsx scripts/update-test-weights.ts <run-id> | --dir <folder>')
   process.exit(2)
@@ -85,9 +84,9 @@ try {
     entry.discovered = Math.max(entry.discovered, report.discovered)
     covered.set(report.runner.platform, entry)
   }
-  for (const platform of REQUIRED_PLATFORMS) {
-    if (!covered.has(platform)) problems.push(`no ${platform} report (is the run finished?)`)
-  }
+  // Each platform present must be complete; a platform absent from the run
+  // keeps its current table (Linux runs on every PR, the others only with
+  // full-ci or nightly).
   for (const [platform, entry] of covered) {
     if (entry.files.size !== entry.discovered) {
       problems.push(`${platform}: reports cover ${entry.files.size} of ${entry.discovered} files (missing or failed shard?)`)
@@ -95,9 +94,10 @@ try {
   }
   if (problems.length > 0) throw new Error(`not writing ${outPath}:\n  ${problems.join('\n  ')}`)
 
-  const table = buildWeights(reports, source)
+  const existing = JSON.parse(readFileSync(outPath, 'utf8')) as WeightsTable
+  const table = mergeWeights(existing, buildWeights(reports, source))
   writeFileSync(outPath, JSON.stringify(table, null, 2) + '\n')
-  console.log(`wrote ${outPath} from ${source}`)
+  console.log(`wrote ${outPath}: ${table.source}`)
 
   // Predicted shard loads, from the measured durations of this same run.
   for (const report of reports.filter((r, i, all) => all.findIndex((o) => o.runner.platform === r.runner.platform) === i)) {
@@ -107,7 +107,7 @@ try {
       for (const file of r.files) measured.set(file.path, file.durationMs)
     }
     const weights = table.platforms[platform]
-    const shards = partitionFiles([...measured.keys()], SHARDS, weights)
+    const shards = partitionFiles([...measured.keys()], SHARDS_BY_PLATFORM[platform] ?? 3, weights)
     const loads = shards.map((shard) => Math.round(shard.reduce((sum, file) => sum + (measured.get(file) ?? weightOf(weights, file)), 0) / 1000))
     console.log(`${platform}: ${Object.keys(weights.files).length} weighted files, default ${weights.defaultMs}ms, shard file-seconds ${loads.join(' / ')}`)
   }

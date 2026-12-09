@@ -35,6 +35,12 @@
 export const WEIGHT_THRESHOLD_MS = 5000
 /** A sharded run flags an unweighted file slower than this (CI warning). */
 export const UNWEIGHTED_WARNING_MS = 30000
+/**
+ * Shards per platform: Linux runs in pr-check.yml (#1357), macOS and Windows in
+ * native-unit-tests.yml. Change a count together with its workflow's matrix.
+ */
+export const SHARDS_BY_PLATFORM: Readonly<Record<string, number>> = { linux: 4, darwin: 3, win32: 3 }
+
 /** Fallback when a platform table is missing entirely. */
 export const DEFAULT_WEIGHT_MS = 1000
 
@@ -158,4 +164,19 @@ export function unweightedSlowFiles(
   weights: PlatformWeights,
 ): Array<{ rel: string; durationMs: number }> {
   return results.filter((result) => result.durationMs >= UNWEIGHTED_WARNING_MS && weights.files[weightKey(result.rel)] === undefined)
+}
+
+/**
+ * `fresh`'s platforms replace `existing`'s and the rest are kept, so one
+ * platform's table can be refreshed from a run that measured only it (#1357):
+ * Linux shards run on every PR, macOS and Windows only on labelled PRs and
+ * nightly.
+ */
+export function mergeWeights(existing: WeightsTable, fresh: WeightsTable): WeightsTable {
+  const refreshed = Object.keys(fresh.platforms).sort()
+  const kept = Object.keys(existing.platforms).filter((platform) => !(platform in fresh.platforms)).sort()
+  const source = kept.length === 0
+    ? fresh.source
+    : `${refreshed.join(', ')}: ${fresh.source}; ${kept.join(', ')}: ${existing.source}`
+  return { schemaVersion: 2, source, platforms: { ...existing.platforms, ...fresh.platforms } }
 }

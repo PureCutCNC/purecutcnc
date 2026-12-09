@@ -20,6 +20,7 @@ import {
   buildWeights,
   DEFAULT_WEIGHT_MS,
   longestFirst,
+  mergeWeights,
   parseShard,
   partitionFiles,
   unweightedSlowFiles,
@@ -136,6 +137,24 @@ function testLongestFirst(): void {
   }
 }
 
+function testMergeWeights(): void {
+  const existing: WeightsTable = {
+    schemaVersion: 2,
+    source: 'pr-check run 1',
+    platforms: {
+      linux: { defaultMs: 900, files: { 'src/a.test.ts': 9000 } },
+      darwin: { defaultMs: 1500, files: { 'src/a.test.ts': 20000 } },
+    },
+  }
+  const fresh: WeightsTable = { schemaVersion: 2, source: 'pr-check run 2', platforms: { linux: { defaultMs: 800, files: {} } } }
+  const merged = mergeWeights(existing, fresh)
+  assert.deepEqual(merged.platforms.linux, fresh.platforms.linux, 'the refreshed platform is replaced whole')
+  assert.deepEqual(merged.platforms.darwin, existing.platforms.darwin, 'an unmeasured platform is kept')
+  assert.equal(merged.source, 'linux: pr-check run 2; darwin: pr-check run 1', 'the source says where each table came from')
+  const all = mergeWeights(existing, { ...fresh, platforms: { ...existing.platforms, ...fresh.platforms } })
+  assert.equal(all.source, 'pr-check run 2', 'a full refresh names one source')
+}
+
 function testParseShard(): void {
   assert.equal(parseShard(undefined), null)
   assert.equal(parseShard(''), null)
@@ -151,6 +170,7 @@ function testParseShard(): void {
 testCheckedInTable()
 testEveryFileExactlyOnce()
 testLongestFirst()
+testMergeWeights()
 testDeterministicAndOrderIndependent()
 testBalanced()
 testPlatformFallback()

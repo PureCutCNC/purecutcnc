@@ -185,9 +185,14 @@ function findFiles(dir: string, name: string): string[] {
 /** Workflows whose runs the digest reads; only `pr-check.yml` runs e2e. */
 const WORKFLOWS = ['pr-check.yml', 'native-unit-tests-pr.yml']
 
-/** A failed job that runs the unit suite: the build, or a native shard. */
+/**
+ * A failed job that runs the unit suite: a Linux shard, a native shard, or
+ * `build`, which ran the whole suite until it was sharded (#1357).
+ */
 export function isUnitJob(name: string): boolean {
-  return name === 'build' || /^Unit tests - .*shards \/ Shard \d+\/\d+$/.test(name)
+  return name === 'build'
+    || /^Unit tests - linux \(\d+\/\d+\)$/.test(name)
+    || /^Unit tests - .*shards \/ Shard \d+\/\d+$/.test(name)
 }
 
 function listRuns(repo: string, workflow: string, since: string): ApiRun[] {
