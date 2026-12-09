@@ -26,7 +26,7 @@
  */
 
 import { findOperationTool } from '../../toolPolicy'
-import type { Operation, Project } from '../../types/project'
+import type { MachiningSetup, Operation, Project } from '../../types/project'
 import { visibleReplayOperations } from '../simulationCompute'
 
 /** The three comparisons the Verify mode offers. */
@@ -45,6 +45,11 @@ export function comparisonUsesModel(comparison: VerifyComparison): boolean {
   return comparison !== 'internalExported'
 }
 
+/** The flat setups whose covered cuts get a stock comparison in addition to motion parity. */
+export function usesBowlStockComparison(project: Project, setup: MachiningSetup, operations: readonly Operation[]): boolean {
+  return setup.kind !== 'around' && operations.some((operation) => findOperationTool(project, operation)?.type === 'bowl_tray')
+}
+
 export interface VerifyRequest {
   /** The project revision the run read. */
   project: Project
@@ -54,7 +59,7 @@ export interface VerifyRequest {
   /** The selected operation the run is cumulative up to, or null for the whole setup. */
   uptoOperationId: string | null
   detailCells: number
-  /** Vertical tolerance for the model comparisons, in project units; the default when null or absent. */
+  /** Vertical tolerance for the stock and model comparisons, in project units; the default when null or absent. */
   tolerance?: number | null
 }
 

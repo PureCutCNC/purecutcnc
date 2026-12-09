@@ -143,13 +143,15 @@ test('Flat-bottom V-carve model verification lists untouched outside stock separ
   }
 })
 
-test('bowl/tray Verify checks a safe Pocket export and still reports an unmodeled engraving', async ({ app, ui }) => {
+test('bowl/tray Verify shows posted stock differences and still reports an unmodeled engraving', async ({ app, ui }, testInfo) => {
   test.setTimeout(120_000)
   const { page } = app
   const project = await page.evaluate(async () => {
     const fixtureUrl = '/src/test/bowlTrayVerificationFixture.ts'
     const { bowlTrayVerificationProject } = await import(fixtureUrl) as typeof import('../src/test/bowlTrayVerificationFixture')
-    return bowlTrayVerificationProject()
+    const project = bowlTrayVerificationProject()
+    const [pocket, engrave] = project.operations
+    return { ...project, operations: [{ ...pocket, pocketPattern: 'seeded_offset', stepover: 0.3 }, engrave] }
   })
   await seedProject(page, JSON.stringify(project))
   await ui.operations.rowByName(page, 'Bowl engraving').click()
@@ -157,10 +159,20 @@ test('bowl/tray Verify checks a safe Pocket export and still reports an unmodele
   await ui.verify.modeButton(page).click()
 
   await ui.verify.comparison(page).selectOption('internalExported')
+  await expect(ui.verify.tolerance(page)).toHaveValue('0.0005')
   await ui.verify.run(page).click()
   await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'done', { timeout: 60_000 })
-  await expect(ui.verify.operation(page, 'bowl-pocket')).toHaveAttribute('data-verify-verdict', 'verified')
+  const pocket = ui.verify.operation(page, 'bowl-pocket')
+  await expect(pocket).toHaveAttribute('data-verify-verdict', 'deviation')
   await expect(ui.verify.operation(page, 'bowl-engrave')).toHaveAttribute('data-verify-verdict', 'verified')
+  await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-verify-overlay', 'cells')
+  const extraRemoval = pocket.locator('[data-verify-finding="extraRemoval"]').first()
+  await expect(extraRemoval).toContainText('Extra material removed')
+  await expect(extraRemoval).toContainText('in²')
+  await expect(pocket.locator('[data-verify-finding="exportedLeftover"]').first()).toContainText('Material left by export')
+  await extraRemoval.click()
+  await expect(extraRemoval).toHaveAttribute('aria-pressed', 'true')
+  await page.screenshot({ path: testInfo.outputPath('verify-bowl-stock.png') })
 
   await ui.verify.comparison(page).selectOption('modelInternal')
   await ui.verify.run(page).click()

@@ -33,6 +33,7 @@ import type { Operation, Project } from '../../types/project'
 import { setupOperations } from '../simulationSetup'
 import { runVerification, type VerifyRunResult } from './verifyRun'
 import {
+  usesBowlStockComparison,
   verifyOperations,
   verifyStaleness,
   verifyUptoOperationId,
@@ -49,9 +50,10 @@ export interface VerifyModel {
   setActive: (active: boolean) => void
   comparison: VerifyComparison
   setComparison: (comparison: VerifyComparison) => void
-  /** Vertical tolerance for the model comparisons; null for the default. */
+  /** Vertical tolerance for the stock and model comparisons; null for the default. */
   tolerance: number | null
   setTolerance: (tolerance: number | null) => void
+  bowlStockComparison: boolean
   status: VerifyRunStatus
   /** Operations done of the run's total while running. */
   progress: { done: number; total: number } | null
@@ -96,9 +98,12 @@ export function useVerifyModel({ project, selectedOperationId, detailCells, requ
     project, setupId: setup.id, comparison, uptoOperationId, detailCells, tolerance,
   }), [comparison, detailCells, project, setup.id, tolerance, uptoOperationId])
 
+  const covered = useMemo(() => verifyOperations(project, operations, uptoOperationId), [project, operations, uptoOperationId])
+  const bowlStockComparison = comparison === 'internalExported' && usesBowlStockComparison(project, setup, covered)
+
   // The latest inputs for `run`, so the callback stays stable across renders.
-  const latest = useRef({ request, setup, operations, requestToolpath })
-  latest.current = { request, setup, operations, requestToolpath }
+  const latest = useRef({ request, setup, covered, requestToolpath })
+  latest.current = { request, setup, covered, requestToolpath }
 
   const cancel = useCallback(() => {
     controllerRef.current?.abort()
@@ -111,8 +116,7 @@ export function useVerifyModel({ project, selectedOperationId, detailCells, requ
     controllerRef.current?.abort()
     const controller = new AbortController()
     controllerRef.current = controller
-    const { request: ran, setup: ranSetup, operations: setupOps, requestToolpath: acquire } = latest.current
-    const covered = verifyOperations(ran.project, setupOps, ran.uptoOperationId)
+    const { request: ran, setup: ranSetup, covered, requestToolpath: acquire } = latest.current
     setStatus('running')
     setProgress({ done: 0, total: covered.length + 1 })
     void (async () => {
@@ -166,5 +170,5 @@ export function useVerifyModel({ project, selectedOperationId, detailCells, requ
     ? null
     : operations.find((operation) => operation.id === uptoOperationId)?.name ?? null
   const scope = useMemo(() => ({ setupName: setup.name, uptoOperationName }), [setup.name, uptoOperationName])
-  return { active, setActive, comparison, setComparison, tolerance, setTolerance, status, progress, result: shownResult, staleness, scope, run, cancel }
+  return { active, setActive, comparison, setComparison, tolerance, setTolerance, bowlStockComparison, status, progress, result: shownResult, staleness, scope, run, cancel }
 }
