@@ -175,8 +175,8 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
   const summary = result && result.status === 'verified' ? summaryText(t, result) : null
   const legend = result?.stockComparison === 'compared' ? STOCK_KINDS
     : shownComparison === 'internalExported' ? MARKER_KINDS : LEGEND_KINDS
-  const hint = verify.bowlStockComparison ? 'verify.comparisonHint.bowlStock' : VERIFY_COMPARISON_KEYS[comparison].hint
-  const toleranceHint = verify.bowlStockComparison ? 'verify.stockToleranceHint' : 'verify.toleranceHint'
+  const hint = verify.profileStockComparison ? 'verify.comparisonHint.profileStock' : VERIFY_COMPARISON_KEYS[comparison].hint
+  const toleranceHint = verify.profileStockComparison ? 'verify.stockToleranceHint' : 'verify.toleranceHint'
 
   return (
     <CanvasWorkflowPanel
@@ -207,7 +207,7 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
         </select>
       </label>
       <p className="verify-panel__hint">{t(hint)}</p>
-      {(comparisonUsesModel(comparison) || verify.bowlStockComparison) && (
+      {(comparisonUsesModel(comparison) || verify.profileStockComparison) && (
         <label className="verify-panel__field" title={t(toleranceHint)}>
           <span className="verify-panel__label">{t('verify.toleranceLabel', { unit: units === 'inch' ? 'in' : 'mm' })}</span>
           <input

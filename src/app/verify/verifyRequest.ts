@@ -45,9 +45,12 @@ export function comparisonUsesModel(comparison: VerifyComparison): boolean {
   return comparison !== 'internalExported'
 }
 
-/** The flat setups whose covered cuts get a stock comparison in addition to motion parity. */
-export function usesBowlStockComparison(project: Project, setup: MachiningSetup, operations: readonly Operation[]): boolean {
-  return setup.kind !== 'around' && operations.some((operation) => findOperationTool(project, operation)?.type === 'bowl_tray')
+/** Flat setups with a covered bowl/tray or point-cutting roundover cut also compare stock. */
+export function usesProfileStockComparison(project: Project, setup: MachiningSetup, operations: readonly Operation[]): boolean {
+  return setup.kind !== 'around' && operations.some((operation) => {
+    const type = findOperationTool(project, operation)?.type
+    return type === 'bowl_tray' || type === 'point_roundover'
+  })
 }
 
 export interface VerifyRequest {

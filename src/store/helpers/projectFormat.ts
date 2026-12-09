@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { invalidBowlTrayField } from '../../bowlTrayGeometry'
+import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
 import {
   circleProfile,
   defaultClampClearanceXY,
@@ -25,7 +25,7 @@ import {
   defaultTopSetup,
   getStockBounds,
   IDENTITY_MATRIX,
-  BASE_PROJECT_VERSION, LATEST_PROJECT_VERSION, TOOL_TYPES, cloneTextLayout,
+  BASE_PROJECT_VERSION, BOWL_TRAY_PROJECT_VERSION, LATEST_PROJECT_VERSION, TOOL_TYPES, cloneTextLayout,
   normalizeRoundStock,
 } from '../../types/project'
 import type {
@@ -584,7 +584,7 @@ export function decodeProjectFormat(
     if (!isRecord(tool) || (tool.type !== undefined && !TOOL_TYPES.includes(tool.type))) {
       throw new Error('Invalid cutting tool type in row ' + (index + 1) + '.')
     }
-    const field = invalidBowlTrayField(tool)
+    const field = invalidCutterProfileField(tool)
     if (field) throw new Error('Invalid cutting profile field ' + field + ' in tool row ' + (index + 1) + '.')
   }
   const sourceVersion = typeof input.version === 'string' ? input.version : null
@@ -609,9 +609,10 @@ export function decodeProjectFormat(
   const savedOperations = input.operations
   const owners = new Map(savedOperations.map((operation) => [operation.id, operation]))
   const operations = savedOperations.map((operation) => {
-    const { linkedPassToolRef, bowlTrayToolState, numberedToolState, flatBottomVCarveEnabled, flatBottomVCarve, ...rest } = operation as typeof operation & {
+    const { linkedPassToolRef, bowlTrayToolState, pointRoundoverToolState, numberedToolState, flatBottomVCarveEnabled, flatBottomVCarve, ...rest } = operation as typeof operation & {
       linkedPassToolRef?: unknown
       bowlTrayToolState?: unknown
+      pointRoundoverToolState?: unknown
       flatBottomVCarveEnabled?: unknown
       numberedToolState?: unknown
     }
@@ -635,13 +636,15 @@ export function decodeProjectFormat(
         ...(flatBottomVCarve.excludedWallIds !== undefined ? { excludedWallIds: flatBottomVCarve.excludedWallIds } : {}),
       },
     } : rest
-    if (bowlTrayToolState !== undefined) {
-      if (!isRecord(bowlTrayToolState) || typeof bowlTrayToolState.enabled !== 'boolean'
-        || typeof bowlTrayToolState.toolRef !== 'string'
-        || !input.tools.some((tool) => tool.type === 'bowl_tray' && tool.id === bowlTrayToolState.toolRef)) {
-        throw new Error('Invalid saved operation settings for the bowl / tray cutter.')
+    if (bowlTrayToolState !== undefined || pointRoundoverToolState !== undefined) {
+      const type = pointRoundoverToolState === undefined ? 'bowl_tray' : 'point_roundover'
+      const state = type === 'bowl_tray' ? bowlTrayToolState : pointRoundoverToolState
+      if (!isRecord(state) || typeof state.enabled !== 'boolean' || typeof state.toolRef !== 'string'
+        || !input.tools.some((tool) => tool.type === type && tool.id === state.toolRef)) {
+        const label = type === 'bowl_tray' ? 'bowl / tray' : 'point-cutting roundover'
+        throw new Error(`Invalid saved operation settings for the ${label} cutter.`)
       }
-      return { ...restored, toolRef: bowlTrayToolState.toolRef, enabled: bowlTrayToolState.enabled }
+      return { ...restored, toolRef: state.toolRef, enabled: state.enabled }
     }
     if (numberedToolState !== undefined) {
       if (!isRecord(numberedToolState) || typeof numberedToolState.enabled !== 'boolean'
@@ -819,7 +822,8 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
 
   const authoritativeProject: Project = {
     ...input,
-    version: input.tools.some((tool) => tool.type === 'bowl_tray') ? LATEST_PROJECT_VERSION : BASE_PROJECT_VERSION,
+    version: input.tools.some((tool) => tool.type === 'point_roundover') ? LATEST_PROJECT_VERSION
+      : input.tools.some((tool) => tool.type === 'bowl_tray') ? BOWL_TRAY_PROJECT_VERSION : BASE_PROJECT_VERSION,
     // A placeholder only: the type the project actually gets is resolved just
     // below from the normalized machine snapshot, and nothing between the two
     // points reads `meta.projectType` (issue #1028).

@@ -56,7 +56,7 @@ function verifyInput(project: Project, comparison: VerifyComparison, paths: Map<
 async function verify(project: Project, comparison: VerifyComparison, paths: Map<string, ToolpathResult>, tolerance?: number) {
   const result = await runVerification(verifyInput(project, comparison, paths, tolerance), { yieldNow: async () => {} })
   ok(result && result.status === 'verified', comparison + ': ' + JSON.stringify(result?.reason))
-  ok(result.display?.grid.bowlTrayReplay, comparison + ' must replay the real bowl profile')
+  ok(result.display?.grid.profiledCutterReplay, comparison + ' must replay the real bowl profile')
   return result
 }
 

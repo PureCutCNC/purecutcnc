@@ -924,3 +924,56 @@ test('milling creation with only plasma tools and no library remains unassigned 
   const current = await getProject(app.page)
   expect((current.operations as Array<Record<string, unknown>>)[0].toolRef).toBeNull()
 })
+
+test('imports a point-cutting roundover for Direct Follow Line and verifies its posted stock', async ({ app, ui }, testInfo) => {
+  test.setTimeout(120_000)
+  const { page } = app
+  const project = await page.evaluate(async () => {
+    const fixtureUrl = '/src/test/pointRoundoverFixture.ts'
+    const { pointRoundoverProject } = await window.__pcImport(fixtureUrl) as typeof import('../src/test/pointRoundoverFixture')
+    return pointRoundoverProject()
+  })
+  const [operation] = project.operations
+  await seedProject(page, JSON.stringify({ ...project, tools: [], operations: [{ ...operation, toolRef: null }] }))
+
+  const toolsTab = page.getByRole('tab', { name: 'Tools' })
+  if (await toolsTab.getAttribute('aria-selected') !== 'true') await toolsTab.click()
+  await page.getByRole('button', { name: /Import from library/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Import tools from library' })
+  await dialog.getByRole('checkbox', { name: /Point-cutting Roundover Bit/ }).check()
+  await dialog.getByRole('button', { name: 'Import tool', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  const imported = (await getProject(page) as unknown as Project).tools[0]
+  expect(imported).toMatchObject({ type: 'point_roundover', diameter: 0.5, cuttingLength: 0.5 })
+
+  await page.locator('.cam-tool-tree .tree-row--feature').filter({ hasText: 'Point-cutting Roundover Bit' }).click()
+  const toolPanel = page.locator('.cam-tool-properties')
+  await expect(toolPanel.getByRole('img', { name: 'Cutter section' })).toBeVisible()
+  await expect(toolPanel.getByText(/roundover radius is half the cutting diameter/)).toBeVisible()
+
+  const operationsTab = page.getByRole('tab', { name: 'Operations' })
+  if (await operationsTab.getAttribute('aria-selected') !== 'true') await operationsTab.click()
+  const row = ui.operations.rowByName(page, 'Roundover')
+  if (!(await row.evaluate((element) => element.classList.contains('tree-row--selected')))) await row.click()
+  const toolField = ui.cam.operationField(page, 'Tool')
+  await toolField.locator('.ui-select__trigger').click()
+  await toolField.getByRole('option', { name: /Point-cutting Roundover Bit/ }).click()
+
+  const saved = await getProject(page)
+  expect(saved.version).toBe('3.5')
+  expect((saved.operations as unknown[])[0]).toMatchObject({
+    toolRef: null, enabled: false, pointRoundoverToolState: { toolRef: imported.id, enabled: true },
+  })
+  await seedProject(page, JSON.stringify(saved))
+  if (!(await row.evaluate((element) => element.classList.contains('tree-row--selected')))) await row.click()
+  await expect(toolField).toContainText('Point-cutting Roundover Bit')
+  await ui.viewMenu.tabSimulation(page).click()
+  await ui.verify.modeButton(page).click()
+  await ui.verify.comparison(page).selectOption('internalExported')
+  await expect(ui.verify.tolerance(page)).toHaveValue('0.0005')
+  await ui.verify.run(page).click()
+  await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'done', { timeout: 60_000 })
+  await expect(ui.verify.operation(page, operation.id)).toHaveAttribute('data-verify-verdict', 'verified')
+  await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-verify-overlay', 'cells')
+  await page.screenshot({ path: testInfo.outputPath('point-roundover-verify.png') })
+})

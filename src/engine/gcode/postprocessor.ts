@@ -30,7 +30,7 @@ import { warningSeverity, type ToolpathWarning } from '../toolpaths/warningCodes
 import { formatGCodeNumber, projectToMachinePoint } from './utils'
 import type { ToolpathPoint } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
-import { bowlTrayToolError, getOperationSafeZ } from '../toolpaths/geometry'
+import { cutterProfileToolError, getOperationSafeZ } from '../toolpaths/geometry'
 import { setupFrameForOperation, setupToCanonicalPoint } from '../setupOrientation'
 import { isBarStock, isSquareStock } from '../../types/barStock'
 import { rotaryTravelZ } from '../toolpaths/squareRotaryStock'
@@ -232,9 +232,11 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
   const profileAdvisories: ToolpathWarning[] = []
   const operations = input.operations.map((row) => {
     const { operation, toolpath } = row
-    const profileWarning = bowlTrayToolError(input.project, operation)
+    const profileWarning = cutterProfileToolError(input.project, operation)
     if (profileWarning) warnings.push(profileWarning)
-    else if (row.tool.type === 'bowl_tray') {
+    else if (row.tool.type === 'point_roundover') {
+      warnings.push(...toolpath.warnings.filter((warning) => warningSeverity(warning.code) === 'error'))
+    } else if (row.tool.type === 'bowl_tray') {
       profileAdvisories.push(...(operation.kind === 'follow_line'
         ? bowlTrayFollowLineAdvisories(operation)
         : bowlTrayPocketAdvisories(operation, row.tool)))

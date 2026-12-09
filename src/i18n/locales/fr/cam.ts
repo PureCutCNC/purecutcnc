@@ -50,6 +50,8 @@ export const camFr: Record<keyof typeof camEn, string> = {
   'cam.operation.slopeMax': 'Pente maximale (°)',
   'cam.operation.slopeHelp': 'La pente suit la surface de contact de la pointe, mesurée depuis l’horizontale. L’outil peut dépasser la limite. Effacez les deux limites pour désactiver. Les cartes de hauteur ne représentent pas les contre-dépouilles. Les limites suivent la résolution de la carte de hauteur.',
   'cam.toolType.bowlTray': 'Fraise pour bols et plateaux',
+  'cam.toolType.pointRoundover': 'Fraise à arrondir pointue',
+  'cam.tool.pointRoundoverPlacement': 'Utilisez Suivre la ligne en mode Direct. Tracez le guide sur le parcours de la pointe. Le rayon de l’arrondi vaut la moitié du diamètre de coupe.',
   'cam.tool.cornerRadius': 'Rayon de coin',
   'cam.tool.cuttingLength': 'Longueur de coupe',
   'cam.tool.bowlTraySection': 'Section de la fraise',

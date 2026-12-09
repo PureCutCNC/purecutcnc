@@ -4,6 +4,7 @@ Shared test-only infrastructure.
 
 ## Files
 
+- `pointRoundoverFixture.ts` — a flat block and a configurable Direct Follow Line guide for testing a rounded edge or centered groove.
 - `bowlTrayVerificationFixture.ts` — a bowl/tray pocket, an open engraving guide, and a lowered origin for Verify regressions.
 - `flatBottomVerificationFixture.ts` — a beveled pocket with untouched exterior stock for model verification.
 - `cpuRatio.ts` — ratio-based CPU-work measurement helper for stable performance assertions; use it with an invariant-work reference rather than an absolute timing budget

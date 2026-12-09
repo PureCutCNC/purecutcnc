@@ -64,6 +64,8 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.vBitAngleRange': 'Der V-Nutfräser-Winkel muss zwischen 0 und 180 Grad liegen',
   'warnings.maxCarveDepthPositive': 'Max. Gravurtiefe muss größer als null sein',
   'warnings.bowlTrayInvalidGeometry': 'Gib gültige Werte für Durchmesser, Eckenradius und Schneidenlänge des Schalenfräsers ein.',
+  'warnings.pointRoundoverInvalidGeometry': 'Gib einen positiven Schneidendurchmesser und eine Schneidenlänge von mindestens dem halben Durchmesser ein.',
+  'warnings.pointRoundoverDirectOnly': 'Verwende den Spitzen-Rundungsfräser in einer Fräsaufspannung mit „Linie folgen“ und der Strategie „Direkt“.',
   'warnings.bowlTrayMillingOperationOnly': 'Dieser Schalenfräser eignet sich zum Taschenfräsen und Gravieren entlang einer Linie.',
   'warnings.bowlTrayEngravingProfile': 'Dieser Schalenfräser erzeugt eine Nut mit flachem Boden und gerundeten Seiten. Feine Gravurdetails können ineinander übergehen.',
   'warnings.bowlTrayTrochoidalGrooveFloor': 'Der Nutboden kann schmaler sein als der programmierte trochoidale Kanal.',

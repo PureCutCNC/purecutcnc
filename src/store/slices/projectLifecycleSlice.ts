@@ -302,15 +302,18 @@ export function createProjectLifecycleSlice(
         deps.rawSet({ machineLoadDiagnostics: info.machineDiagnostics })
       }
       const hasNumberedTools = p.tools.some((tool) => tool.number !== undefined)
-      const bowlTrayToolIds = new Set(p.tools.filter((tool) => tool.type === 'bowl_tray').map((tool) => tool.id))
+      const toolTypes = new Map(p.tools.map(({ id, type }) => [id, type]))
       const updated = {
         ...p,
         // Older readers must never post a linked pass or flat-bottom clearance
         // without understanding the corresponding boundary.
         operations: p.operations.map((operation) => {
-          if (operation.toolRef && bowlTrayToolIds.has(operation.toolRef)) return {
+          const type = operation.toolRef ? toolTypes.get(operation.toolRef) : undefined
+          if (type === 'bowl_tray' || type === 'point_roundover') return {
             ...operation,
-            bowlTrayToolState: { toolRef: operation.toolRef, enabled: operation.enabled },
+            [type === 'bowl_tray' ? 'bowlTrayToolState' : 'pointRoundoverToolState']: {
+              toolRef: operation.toolRef, enabled: operation.enabled,
+            },
             toolRef: null,
             enabled: false,
           }

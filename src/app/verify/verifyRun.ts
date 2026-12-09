@@ -24,7 +24,7 @@
  *   reads the program back (`verifyExportedOperation(...).motion.moves`, in
  *   stock space) and replays those moves instead.
  * - **Internal ↔ Exported** reports motion parity per operation. A flat
- *   setup with a bowl/tray cut also compares the cumulative stock after
+ *   setup with a bowl/tray or point-cutting roundover cut also compares the cumulative stock after
  *   internal and exported replay at the same grid resolution.
  *
  * Posting yields between operations, and the paired stock replay also yields
@@ -58,7 +58,7 @@ import { toolpathInSetupFrame } from '../../engine/setupFrameProject'
 import { normalizeToolForProject } from '../../engine/toolpaths/geometry'
 import type { ToolpathResult } from '../../engine/toolpaths/types'
 import type { MachiningSetup, Operation, Project } from '../../types/project'
-import { comparisonUsesExport, usesBowlStockComparison, type VerifyRequest } from './verifyRequest'
+import { comparisonUsesExport, usesProfileStockComparison, type VerifyRequest } from './verifyRequest'
 import { compareStock, type StockFindingKind } from './verifyStock'
 
 // ── Result types ────────────────────────────────────────────────────────────
@@ -260,7 +260,7 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
   if (input.operations.length === 0) return unverifiedRun(input, { code: 'noOperations' })
   if (comparisonUsesExport(comparison) && !definition) return unverifiedRun(input, { code: 'noMachine' })
 
-  const stockComparison = comparison === 'internalExported' && usesBowlStockComparison(project, setup, input.operations)
+  const stockComparison = comparison === 'internalExported' && usesProfileStockComparison(project, setup, input.operations)
   const stage: Stage = { reports: new Map(), items: [], exportedItems: [], unverifiedOperations: new Set() }
   const total = input.operations.length + 1
   options.onProgress?.(0, total)

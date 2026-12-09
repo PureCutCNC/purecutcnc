@@ -15,6 +15,7 @@
  */
 
 import { bowlTrayGeometry, bowlTraySection } from '../../bowlTrayGeometry'
+import { invalidCutterProfileField, pointRoundoverSection } from '../../pointRoundoverGeometry'
 import { toolDefaultStepover } from '../../toolPresets'
 import { operationChain } from '../../engine/operations/operationChains'
 import { GeneratedRestRegions } from './GeneratedRestRegions'
@@ -65,7 +66,7 @@ import type {
   ToolType,
   XyLeadStrategy,
 } from '../../types/project'
-import { findMillingOperationTool, isSelectableQtPlasmacMaterialNumber, isToolCompatibleWithOperation, defaultPlasmaTool } from '../../toolPolicy'
+import { findMillingOperationTool, isSelectableQtPlasmacMaterialNumber, isToolCompatibleWithOperation, defaultPlasmaTool, supportsPointRoundover } from '../../toolPolicy'
 import { defaultTool, defaultRetractOffset, isTrochoidalEdgeRoughing, isTrochoidalPocket } from '../../types/project'
 import type { ToolpathResult } from '../../engine/toolpaths'
 import { normalizeToolForProject } from '../../engine/toolpaths/geometry'
@@ -310,18 +311,20 @@ function DraftNumberInput({ value, min, max, onCommit }: DraftNumberInputProps) 
   )
 }
 
-function BowlTraySection({ tool }: { tool: Tool }) {
-  const profile = bowlTrayGeometry(tool)
-  if (!profile) return null
-  const section = bowlTraySection(profile)
+function CutterSection({ tool }: { tool: Tool }) {
+  const cuttingLength = tool.cuttingLength
+  if (cuttingLength === undefined || invalidCutterProfileField(tool)) return null
+  const toolRadius = tool.diameter / 2
+  const bowl = bowlTrayGeometry(tool)
+  const section = bowl ? bowlTraySection(bowl) : pointRoundoverSection(toolRadius, cuttingLength)
   const mirrored = section.slice(1).reverse().map(({ radius, height }) => ({ radius: -radius, height }))
-  const points = [...mirrored, ...section].map(({ radius, height }) => radius + ',' + (profile.cuttingLength - height)).join(' ')
-  const padding = Math.max(profile.radius, profile.cuttingLength) * 0.08
+  const points = [...mirrored, ...section].map(({ radius, height }) => radius + ',' + (cuttingLength - height)).join(' ')
+  const padding = Math.max(toolRadius, cuttingLength) * 0.08
   return (
     <svg
       role="img"
       aria-label={camT('cam.tool.bowlTraySection')}
-      viewBox={[-profile.radius - padding, -padding, 2 * (profile.radius + padding), profile.cuttingLength + 2 * padding].join(' ')}
+      viewBox={[-toolRadius - padding, -padding, 2 * (toolRadius + padding), cuttingLength + 2 * padding].join(' ')}
       width="100"
       height="65"
     >
@@ -338,6 +341,8 @@ function toolTypeLabel(type: ToolType): string {
       return camT('cam.toolType.ballEndmill')
     case 'bowl_tray':
       return camT('cam.toolType.bowlTray')
+    case 'point_roundover':
+      return camT('cam.toolType.pointRoundover')
     case 'v_bit':
       return camT('cam.toolType.vBit')
     case 'drill':
@@ -1278,9 +1283,10 @@ export function CAMPanel({
             value={operation.toolRef ?? ''}
             options={[
               { value: '', label: camT('cam.operation.noTool') },
-              ...project.tools.filter((tool) => (tool.type === 'bowl_tray' && tool.id === operation.toolRef)
+              ...project.tools.filter((tool) => ((tool.type === 'bowl_tray' || tool.type === 'point_roundover') && tool.id === operation.toolRef)
                 || (isToolCompatibleWithOperation(tool, operation.kind)
                 && (tool.type !== 'bowl_tray' || project.meta.projectType === 'milling')
+                && (tool.type !== 'point_roundover' || supportsPointRoundover(project, operation))
                 && (!flatBottomPass || tool.type === (operation.chainLink?.role === 'required' ? 'v_bit' : 'flat_endmill'))
                 && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit'))).map((tool) => ({
                 value: tool.id,
@@ -2258,6 +2264,8 @@ export function CAMPanel({
                                 cuttingLength: millingDefaults.diameter,
                                 defaultStepover: Math.min(millingDefaults.defaultStepover, 0.5),
                               } : {}),
+                              ...(nextType === 'point_roundover' && selectedTool.type !== 'point_roundover'
+                                ? { cuttingLength: millingDefaults.diameter } : {}),
                               id: selectedTool.id, name: selectedTool.name,
                               type: nextType,
                               vBitAngle: nextType === 'v_bit' ? (selectedTool.vBitAngle ?? 60) : null,
@@ -2286,29 +2294,34 @@ export function CAMPanel({
                         />
                       </label>
                       {selectedTool.type === 'bowl_tray' && (
+                        <label className="properties-field">
+                          <span>{camT('cam.tool.cornerRadius')}</span>
+                          <DraftLengthInput
+                            value={selectedTool.cornerRadius ?? 0}
+                            units={selectedTool.units}
+                            min={0.0001}
+                            onCommit={(cornerRadius) => updateTool(selectedTool.id, { cornerRadius })}
+                          />
+                        </label>
+                      )}
+                      {(selectedTool.type === 'bowl_tray' || selectedTool.type === 'point_roundover') && (
                         <>
-                          <label className="properties-field">
-                            <span>{camT('cam.tool.cornerRadius')}</span>
-                            <DraftLengthInput
-                              value={selectedTool.cornerRadius ?? 0}
-                              units={selectedTool.units}
-                              min={0.0001}
-                              onCommit={(cornerRadius) => updateTool(selectedTool.id, { cornerRadius })}
-                            />
-                          </label>
                           <label className="properties-field">
                             <span>{camT('cam.tool.cuttingLength')}</span>
                             <DraftLengthInput
                               value={selectedTool.cuttingLength ?? 0}
                               units={selectedTool.units}
-                              min={selectedTool.cornerRadius ?? 0.0001}
+                              min={selectedTool.type === 'point_roundover' ? selectedTool.diameter / 2 : selectedTool.cornerRadius ?? 0.0001}
                               onCommit={(cuttingLength) => updateTool(selectedTool.id, { cuttingLength })}
                             />
                           </label>
                           <div className="properties-field">
                             <span>{camT('cam.tool.bowlTraySection')}</span>
-                            <BowlTraySection tool={selectedTool} />
+                            <CutterSection tool={selectedTool} />
                           </div>
+                          {selectedTool.type === 'point_roundover' && (
+                            <p className="properties-hint">{camT('cam.tool.pointRoundoverPlacement')}</p>
+                          )}
                         </>
                       )}
                       {selectedTool.type === 'plasma' ? (

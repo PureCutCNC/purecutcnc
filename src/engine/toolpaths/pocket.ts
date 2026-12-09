@@ -48,7 +48,7 @@ import {
   DEFAULT_CLIPPER_SCALE,
   applyContourDirection,
   applyContourDirectionBySide,
-  bowlTrayToolError,
+  cutterProfileToolError,
   checkMaxCutDepthWarning,
   fromClipperPath,
   getOperationClearance,
@@ -5256,7 +5256,7 @@ export function bowlTrayPocketAdvisories(
 export function generatePocketToolpath(project: Project, operation: Operation, restDomain?: LinkedRestDomain,
   resolvedOverride?: ResolvedPocketResult,
 ): PocketToolpathResult {
-  const profileWarning = bowlTrayToolError(project, operation)
+  const profileWarning = cutterProfileToolError(project, operation)
   if (profileWarning) {
     return { operationId: operation.id, moves: [], warnings: [profileWarning], bounds: null, stepLevels: [] }
   }

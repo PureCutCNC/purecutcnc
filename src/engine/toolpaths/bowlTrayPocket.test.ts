@@ -150,7 +150,7 @@ async function run() {
   near(stockAt(grid, 3.26, 1.5).z, 0.75)
   const chunked = await simulateOperationHeightfieldChunked(project, operation, result, simOptions)
   deepStrictEqual(chunked?.grid.topZ, grid.topZ)
-  equal(chunked?.grid.bowlTrayReplay, true)
+  equal(chunked?.grid.profiledCutterReplay, true)
 
   const playback = new PlaybackController(createSimulationGrid(project, simOptions), result.moves, {
     toolType: tool.type, toolRadius: profile.radius, vBitAngle: null, bowlTray: profile,

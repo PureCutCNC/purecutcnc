@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { invalidBowlTrayField } from './bowlTrayGeometry'
+import { invalidCutterProfileField } from './pointRoundoverGeometry'
 import { TOOL_TYPES } from './types/project'
 import { normalizePlasmaTool, plasmaToolDefaults } from './toolPolicy'
 import { isToolNumber } from './toolNumbers'
@@ -58,7 +58,7 @@ function parseToolLibraryEntry(value: unknown, index: number): ToolLibraryEntry 
   const name = readString(value.name, `Library Tool ${index + 1}`)
   const units = TOOL_UNITS.includes(value.units as Tool['units']) ? (value.units as Tool['units']) : null
   const type = TOOL_TYPES.includes(value.type as ToolType) ? (value.type as ToolType) : null
-  if (invalidToolPresetField(value.presets, type) || invalidBowlTrayField(value)) return null
+  if (invalidToolPresetField(value.presets, type) || invalidCutterProfileField(value)) return null
   if (units && type === 'plasma') {
     try {
       const tool = normalizePlasmaTool({ ...plasmaToolDefaults(units), ...value, id: key, name, units, type } as Tool)
@@ -113,7 +113,8 @@ function parseToolLibraryEntry(value: unknown, index: number): ToolLibraryEntry 
     type,
     diameter,
     vBitAngle: type === 'v_bit' ? (vBitAngle ?? 60) : null,
-    ...(type === 'bowl_tray' ? { cornerRadius: Number(value.cornerRadius), cuttingLength: Number(value.cuttingLength) } : {}),
+    ...(type === 'bowl_tray' ? { cornerRadius: Number(value.cornerRadius) } : {}),
+    ...(type === 'bowl_tray' || type === 'point_roundover' ? { cuttingLength: Number(value.cuttingLength) } : {}),
     flutes,
     material,
     defaultRpm,
@@ -174,7 +175,8 @@ function toolLibraryEntry(tool: Omit<Tool, 'id'>, key: string): ToolLibraryEntry
   return {
     key, name, units, type, diameter, vBitAngle, flutes, material, defaultRpm, defaultFeed,
     defaultPlungeFeed, defaultStepdown, defaultStepover, maxCutDepth,
-    ...(type === 'bowl_tray' ? { cornerRadius, cuttingLength } : {}),
+    ...(type === 'bowl_tray' ? { cornerRadius } : {}),
+    ...(type === 'bowl_tray' || type === 'point_roundover' ? { cuttingLength } : {}),
     ...(type === 'plasma' ? {
       pierceHeight: pierceHeight ?? 0,
       cutHeight: cutHeight ?? 0,
@@ -209,7 +211,7 @@ function validateCustomToolLibrary(value: unknown): ToolLibraryFile {
     if (source.number !== undefined && (source.type === 'plasma' || !isToolNumber(source.number))) {
       throw new ToolLibraryFileError('field', row, 'number')
     }
-    const invalidProfile = invalidBowlTrayField(source)
+    const invalidProfile = invalidCutterProfileField(source)
     if (invalidProfile) throw new ToolLibraryFileError('field', row, invalidProfile)
     const invalidPreset = invalidToolPresetField(source.presets, source.type)
     if (invalidPreset) throw new ToolLibraryFileError('field', row, invalidPreset)

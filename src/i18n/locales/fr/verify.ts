@@ -67,7 +67,7 @@ export const verifyFr: Record<keyof typeof verifyEn, string> = {
   'verify.unattributed': 'Matière qu’aucune opération n’a usinée',
   'verify.toleranceLabel': 'Tolérance ({unit})',
   'verify.toleranceHint': 'Écart admis au-dessus ou au-dessous du modèle pour que la coupe reste correcte. Latéralement, jamais moins d’une cellule de la grille.',
-  'verify.comparisonHint.bowlStock': 'Compare les mouvements et la matière restante des parcours générés et du programme exporté.',
+  'verify.comparisonHint.profileStock': 'Compare les mouvements et la matière restante des parcours générés et du programme exporté.',
   'verify.stockToleranceHint': 'Écart de hauteur autorisé entre les deux surfaces avant de signaler une zone.',
   'verify.stockUnavailable': 'La comparaison de la matière est indisponible pour cette exécution.',
   'verify.findingBy': 'dernière coupe par {operation}',

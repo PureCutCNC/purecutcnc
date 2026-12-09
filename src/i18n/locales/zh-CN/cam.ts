@@ -58,6 +58,8 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
 
   // ── Tool type labels ──
   'cam.toolType.bowlTray': '碗盘铣刀',
+  'cam.toolType.pointRoundover': '尖头圆角铣刀',
+  'cam.tool.pointRoundoverPlacement': '选择直接跟随线条。沿刀尖应经过的位置绘制导线。圆角半径等于切削直径的一半。',
   'cam.tool.cornerRadius': '圆角半径',
   'cam.tool.cuttingLength': '切削长度',
   'cam.tool.bowlTraySection': '刀具截面',

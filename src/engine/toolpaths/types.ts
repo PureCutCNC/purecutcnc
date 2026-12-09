@@ -133,6 +133,7 @@ export interface ToolpathGenerationTrace {
 
 export interface NormalizedTool {
   bowlTray?: BowlTrayGeometry
+  cuttingLength?: number
   id: string
   name: string
   sourceUnits: Units

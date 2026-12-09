@@ -471,9 +471,9 @@ export function useSimulationModel({
     // Both maxCutDepth and diameter come from `normalizeToolForProject`, so they're
     // already in project units — mm or inch, whichever the project uses. All the
     // derived dimensions below stay unit-agnostic by staying diameter-relative.
-    const toolCutLength = normalizedSelectedTool.maxCutDepth > 0
-      ? normalizedSelectedTool.maxCutDepth
-      : diameter * 3
+    const toolCutLength = normalizedSelectedTool.cuttingLength ?? (
+      normalizedSelectedTool.maxCutDepth > 0 ? normalizedSelectedTool.maxCutDepth : diameter * 3
+    )
     const toolShankLength = diameter * 2
     // Split long source moves so a single move's cell-loop bounding box stays
     // close to the swept path (long diagonals would otherwise test a huge

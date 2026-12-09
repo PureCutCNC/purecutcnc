@@ -57,6 +57,8 @@ export const warningsFr: Record<keyof typeof warningsEn, string> = {
   'warnings.vBitAngleRange': 'L’angle de fraise en V doit être compris entre 0 et 180 degrés',
   'warnings.maxCarveDepthPositive': 'La profondeur maximale de gravure doit être supérieure à zéro',
   'warnings.bowlTrayInvalidGeometry': 'Saisissez un diamètre, un rayon de coin et une longueur de coupe valides pour la fraise à bols et plateaux.',
+  'warnings.pointRoundoverInvalidGeometry': 'Saisissez un diamètre de coupe positif et une longueur de coupe au moins égale à la moitié de ce diamètre.',
+  'warnings.pointRoundoverDirectOnly': 'Utilisez la fraise à arrondir pointue avec Suivre la ligne en mode Direct dans un montage de fraisage.',
   'warnings.bowlTrayMillingOperationOnly': 'Cette fraise à bols et plateaux permet de fraiser des poches et de graver le long d’une ligne.',
   'warnings.bowlTrayEngravingProfile': 'Cette fraise forme une rainure à fond plat et aux côtés arrondis. Les détails fins de la gravure peuvent se rejoindre.',
   'warnings.bowlTrayTrochoidalGrooveFloor': 'Le fond de la rainure peut être plus étroit que le canal trochoïdal programmé.',

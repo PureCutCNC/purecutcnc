@@ -62,7 +62,7 @@ import { generateFinishSurfaceCleanupToolpath } from './finishSurfaceCleanup'
 import { generateFinishSurfaceToolpath } from './finishSurface'
 import { generateFollowLineToolpath } from './carving'
 import { generatePocketToolpath } from './pocket'
-import { bowlTrayToolError } from './geometry'
+import { cutterProfileToolError } from './geometry'
 import { generateRoughSurfaceToolpath } from './roughSurface'
 import { generateSurfaceCleanToolpath } from './surface'
 import { generateVCarveMedialToolpath } from './vcarveMedial'
@@ -214,7 +214,7 @@ export function computeOperationToolpath(
   operation: Operation,
   options: ComputeOperationOptions = {},
 ): OperationToolpathEnvelope | null {
-  const profileWarning = bowlTrayToolError(project, operation)
+  const profileWarning = cutterProfileToolError(project, operation)
   if (profileWarning) {
     return { result: { operationId: operation.id, moves: [], warnings: [profileWarning], bounds: null }, raw: null }
   }

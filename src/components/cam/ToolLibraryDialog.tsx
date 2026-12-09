@@ -49,6 +49,8 @@ function toolTypeLabel(type: ToolType): string {
       return camT('cam.toolType.ballEndmill')
     case 'bowl_tray':
       return camT('cam.toolType.bowlTray')
+    case 'point_roundover':
+      return camT('cam.toolType.pointRoundover')
     case 'v_bit':
       return camT('cam.toolType.vBit')
     case 'drill':

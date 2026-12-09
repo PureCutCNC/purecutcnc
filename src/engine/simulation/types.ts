@@ -70,8 +70,8 @@ export interface FlatRoundBarDescriptor {
 }
 
 export interface SimulationGrid {
-  /** This grid uses cell-sampled shading for a bowl/tray cutter. */
-  bowlTrayReplay?: true
+  /** This grid contains a cutting profile evaluated by cell-sampled shading. */
+  profiledCutterReplay?: true
   originX: number
   originY: number
   cellSize: number

@@ -56,6 +56,8 @@ export const camEn = {
 
   // ── Tool type labels ──
   'cam.toolType.bowlTray': 'Bowl / tray',
+  'cam.toolType.pointRoundover': 'Point-cutting roundover',
+  'cam.tool.pointRoundoverPlacement': 'Set the engraving strategy to direct. Draw the guide where the tip should run. The roundover radius is half the cutting diameter.',
   'cam.tool.cornerRadius': 'Corner radius',
   'cam.tool.cuttingLength': 'Cutting length',
   'cam.tool.bowlTraySection': 'Cutter section',

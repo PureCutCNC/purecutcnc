@@ -52,6 +52,8 @@ export const camDe: Record<keyof typeof camEn, string> = {
 
   // ── Tool type labels ──
   'cam.toolType.bowlTray': 'Schalen- / Tablettfräser',
+  'cam.toolType.pointRoundover': 'Spitzen-Rundungsfräser',
+  'cam.tool.pointRoundoverPlacement': 'Verwende „Linie folgen“ mit der Strategie „Direkt“. Zeichne die Führung entlang der Fräserspitze. Der Rundungsradius ist der halbe Schneidendurchmesser.',
   'cam.tool.cornerRadius': 'Eckenradius',
   'cam.tool.cuttingLength': 'Schneidenlänge',
   'cam.tool.bowlTraySection': 'Fräserquerschnitt',

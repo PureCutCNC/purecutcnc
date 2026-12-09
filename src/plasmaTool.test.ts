@@ -257,7 +257,7 @@ assert.deepEqual({ ...bundledPlasma, key: undefined, name: undefined }, { ...sta
 const bundledInch = bundled.tools.find((tool) => tool.type === 'plasma' && tool.units === 'inch')
 assert.ok(bundledInch, 'the default inch filter also offers a plasma consumable')
 assert.deepEqual({ ...bundledInch, key: undefined, name: undefined }, { ...startingInch, key: undefined, name: undefined })
-assert.equal(bundled.tools.filter((tool) => tool.type !== 'plasma').length, 38, 'all bundled milling tools remain')
+assert.equal(bundled.tools.filter((tool) => tool.type !== 'plasma').length, 39, 'the bundled milling tools include the roundover example')
 
 // Exercise the public creation action, including an unavailable/empty library.
 for (const kind of ['pocket', 'v_carve', 'v_carve_medial', 'follow_line', 'edge_route_outside'] as const) {

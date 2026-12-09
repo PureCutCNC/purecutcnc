@@ -15,6 +15,7 @@
  */
 
 import { bowlTrayGeometry } from '../../bowlTrayGeometry'
+import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
 import ClipperLib from 'clipper-lib'
 import { copyCurveChords, markCurveChord, offsetPathsWithCurves } from './curveChordEvidence'
 import type { ToolpathWarning } from './warningCodes'
@@ -28,7 +29,7 @@ import type {
   Tool,
 } from '../../types/project'
 import { sampleProfilePoints } from '../../types/project'
-import { isToolCompatibleWithOperation } from '../../toolPolicy'
+import { isToolCompatibleWithOperation, supportsPointRoundover } from '../../toolPolicy'
 import { convertToolUnits } from '../../utils/units'
 import { DEFAULT_CLIPPER_SCALE } from '../clipperScale'
 import type {
@@ -158,8 +159,13 @@ export function resolveFeatureZSpan(project: Pick<Project, 'dimensions'>, featur
 }
 
 /** Shared preflight, including for callers that post cached motion. */
-export function bowlTrayToolError(project: Project, operation: Operation): ToolpathWarning | null {
+export function cutterProfileToolError(project: Project, operation: Operation): ToolpathWarning | null {
   const tool = project.tools.find(({ id }) => id === operation.toolRef)
+  if (tool?.type === 'point_roundover') {
+    if (invalidCutterProfileField(tool)) return { code: 'pointRoundoverInvalidGeometry' }
+    if (!supportsPointRoundover(project, operation)) return { code: 'pointRoundoverDirectOnly' }
+    return Number.isFinite(operation.carveDepth) && operation.carveDepth > 0 ? null : { code: 'carveDepthPositive' }
+  }
   if (tool?.type !== 'bowl_tray') return null
   if (!normalizeToolForProject(tool, project).bowlTray) return { code: 'bowlTrayInvalidGeometry' }
   if (project.meta.projectType !== 'milling' || !isToolCompatibleWithOperation(tool, operation.kind)) {
@@ -177,6 +183,8 @@ export function normalizeToolForProject(tool: Tool, project: Project): Normalize
   const normalizedTool = tool.units === project.meta.units ? tool : convertToolUnits(tool, project.meta.units)
   const milling = normalizedTool.type !== 'plasma'
   const bowlTray = bowlTrayGeometry(normalizedTool)
+  const cuttingLength = bowlTray?.cuttingLength
+    ?? (normalizedTool.type === 'point_roundover' ? normalizedTool.cuttingLength : undefined)
   return {
     id: tool.id,
     name: tool.name,
@@ -190,6 +198,7 @@ export function normalizeToolForProject(tool: Tool, project: Project): Normalize
       pierceDelay: normalizedTool.pierceDelay ?? 0, qtplasmacMaterialNumber: normalizedTool.qtplasmacMaterialNumber,
     } : {}),
     ...(bowlTray ? { bowlTray } : {}),
+    ...(cuttingLength !== undefined ? { cuttingLength } : {}),
     vBitAngle: normalizedTool.type === 'v_bit' ? normalizedTool.vBitAngle ?? 60 : null,
     flutes: milling ? normalizedTool.flutes : 0,
     material: normalizedTool.material,
@@ -204,8 +213,8 @@ export function normalizeToolForProject(tool: Tool, project: Project): Normalize
     defaultPlungeFeed: normalizedTool.defaultPlungeFeed,
     defaultStepdown: milling ? normalizedTool.defaultStepdown : 0,
     defaultStepover: milling ? normalizedTool.defaultStepover : 0,
-    maxCutDepth: bowlTray
-      ? Math.min(normalizedTool.maxCutDepth > 0 ? normalizedTool.maxCutDepth : Infinity, bowlTray.cuttingLength)
+    maxCutDepth: cuttingLength !== undefined
+      ? Math.min(normalizedTool.maxCutDepth > 0 ? normalizedTool.maxCutDepth : Infinity, cuttingLength)
       : milling ? normalizedTool.maxCutDepth : 0,
   }
 }

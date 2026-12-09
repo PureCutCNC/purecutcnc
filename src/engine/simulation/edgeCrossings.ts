@@ -36,7 +36,19 @@
  */
 
 import { bowlTrayReach, bowlTraySurfaceOffset, type BowlTrayGeometry } from '../../bowlTrayGeometry'
+import { pointRoundoverReach, pointRoundoverSurfaceOffset } from '../../pointRoundoverGeometry'
+import type { ToolType } from '../../types/project'
 import { SHALLOW_SLOPE_CELLS } from './stepThreshold'
+
+export function cutterProfileCode(type: ToolType): number {
+  switch (type) {
+    case 'ball_endmill': return 1
+    case 'v_bit': return 2
+    case 'plasma': return 3
+    case 'point_roundover': return 4
+    default: return 0
+  }
+}
 
 /** Bytes per cell in `grid.edgeCrossings`. */
 export const EDGE_CROSSING_STRIDE = 4
@@ -84,7 +96,7 @@ export class SweptCutter {
   private reachSq = 0
   private radius = 0
   private radiusSq = 0
-  /** 0 flat (endmill, drill), 1 ball, 2 V-bit, 3 plasma. */
+  /** 0 flat (endmill, drill), 1 ball, 2 V-bit, 3 plasma, 4 point-cutting roundover. */
   private profile = 0
   private bowlTray?: BowlTrayGeometry
   private vBitInvSlope = 0
@@ -144,6 +156,7 @@ export class SweptCutter {
     if (this.bowlTray) return centerZ + bowlTraySurfaceOffset(this.bowlTray, Math.sqrt(distanceSq))
     if (this.profile === 1) return centerZ + this.radius - Math.sqrt(this.radiusSq - Math.min(this.radiusSq, distanceSq))
     if (this.profile === 2) return centerZ + Math.sqrt(distanceSq) * this.vBitInvSlope
+    if (this.profile === 4) return centerZ + pointRoundoverSurfaceOffset(this.radius, Math.sqrt(distanceSq))
     return centerZ
   }
 
@@ -165,6 +178,8 @@ export class SweptCutter {
     } else if (this.profile === 1 && rise < this.radius) {
       const below = this.radius - Math.max(0, rise)
       reach = Math.sqrt(Math.max(0, this.radiusSq - below * below))
+    } else if (this.profile === 4) {
+      reach = pointRoundoverReach(this.radius, rise)
     } else if (this.profile === 2 && this.vBitInvSlope > 0) {
       reach = Math.min(reach, Math.max(0, rise) / this.vBitInvSlope)
     }
