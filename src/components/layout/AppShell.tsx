@@ -41,6 +41,7 @@ import { useI18n } from '../../i18n/i18nContext'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { UnitConversionDialog } from '../project/UnitConversionDialog'
 import { UnitConversionContext } from '../project/UnitConversionContext'
+import { ImportProjectDialog } from '../project/ImportProjectDialog'
 
 
 
@@ -147,6 +148,7 @@ export function AppShell({
   )
   const [statusBarExpanded, setStatusBarExpanded] = useState(false)
   const [pendingUnits, setPendingUnits] = useState<Project['meta']['units'] | null>(null)
+  const [showImportProjectDialog, setShowImportProjectDialog] = useState(false)
   const [appVersion, setAppVersion] = useState<string | null>(null)
 
   // Web only: surface the running version as an "About" affordance. The desktop
@@ -493,6 +495,22 @@ export function AppShell({
                 <span className="feature-count">
                   {project.features.length + project.featureFolders.length + project.tabs.length + project.clamps.length + 6}
                 </span>
+                {/* On tablet the top command bar has no width slack at 1024/1180px,
+                    so Import project lives in the Project drawer header instead. */}
+                {tabletShell && (
+                  <button
+                    className="tree-action-btn"
+                    type="button"
+                    title={t('file.importProject')}
+                    aria-label={t('file.importProject')}
+                    onClick={() => {
+                      setLeftDrawerOpen(false)
+                      setShowImportProjectDialog(true)
+                    }}
+                  >
+                    <Icon id="import" />
+                  </button>
+                )}
               </div>
               <div className="panel-content">{featureTree}</div>
             </section>
@@ -960,6 +978,9 @@ export function AppShell({
           onReinterpret={() => commitPendingUnits('reinterpret')}
           onCancel={() => setPendingUnits(null)}
         />
+      ) : null}
+      {showImportProjectDialog ? (
+        <ImportProjectDialog onClose={() => setShowImportProjectDialog(false)} />
       ) : null}
     </UnitConversionContext.Provider>
   )

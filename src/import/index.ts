@@ -32,8 +32,24 @@ export {
   type Clip3dComponentSummary,
 } from './vectric/clip3d'
 export {
+  inspectCrv3dFile,
   tessellateClip3dFile,
+  tessellateCrv3dSheetReliefs,
   type VectricMeshBody,
 } from './vectric/vectricImportClient'
+export {
+  importCrv3dSheetProject,
+  type Crv3dImportOptions,
+  type Crv3dImportResult,
+} from './vectric/buildCrv3dProjects'
+export {
+  PROJECT_IMPORT_ADAPTERS,
+  PROJECT_IMPORT_ACCEPT,
+  detectProjectImportAdapter,
+  type ProjectImportAdapter,
+  type ProjectConversionReport,
+  type ProjectConversionFinding,
+  type ProjectConversionStatus,
+} from './projectImporters'
 export { VectricImportError, type VectricImportErrorCode } from './vectric/errors'
-
+export type { Crv3dInspection, Crv3dSheetSummary } from './vectric/crv3d'

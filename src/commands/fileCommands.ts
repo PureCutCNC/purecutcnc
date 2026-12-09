@@ -22,6 +22,7 @@ import { useProjectStore } from '../store/projectStore'
 export type FileCommandId =
   | 'newProject'
   | 'openProject'
+  | 'importProject'
   | 'importGeometry'
   | 'exportModel'
   | 'printDesign'
@@ -40,6 +41,7 @@ export interface FileCommandDescriptor {
 
 interface UseFileCommandsArgs {
   onNewProject: () => void
+  onImportProject?: () => void
   onImportGeometry: () => void
   onExportModel: () => void
   onPrintDesign: () => void
@@ -47,6 +49,7 @@ interface UseFileCommandsArgs {
 
 export function useFileCommands({
   onNewProject,
+  onImportProject,
   onImportGeometry,
   onExportModel,
   onPrintDesign,
@@ -99,6 +102,14 @@ export function useFileCommands({
         enabled: true,
         active: false,
         onActivate: handleOpenProject,
+      },
+      importProject: {
+        id: 'importProject',
+        icon: 'import',
+        label: t('file.importProject'),
+        enabled: Boolean(onImportProject),
+        active: false,
+        onActivate: () => onImportProject?.(),
       },
       importGeometry: {
         id: 'importGeometry',
