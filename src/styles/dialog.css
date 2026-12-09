@@ -3488,3 +3488,84 @@
   margin-top: 6px;
 }
 
+.dialog--import-project {
+  width: min(560px, 94vw);
+}
+
+.vectric-preview-strip {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+}
+
+.vectric-preview-strip__img {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.vectric-preview-strip__meta {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.vectric-report {
+  display: grid;
+  gap: 10px;
+}
+
+.vectric-report__header {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.vectric-report__list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.vectric-report__item {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: var(--surface-subtle);
+}
+
+.vectric-report__badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+}
+
+.vectric-report__item--unsupported .vectric-report__badge,
+.vectric-report__item--conflicting .vectric-report__badge {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.vectric-report__cat {
+  font-weight: 600;
+}
+
+

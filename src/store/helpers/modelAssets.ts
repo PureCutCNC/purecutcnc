@@ -54,7 +54,7 @@ export function normalizeImportedModelStorage(
   // STEP and Vectric 3D reliefs are tessellated once at import and only their
   // mesh is stored, so embedded bytes can only come from a hand-edited file,
   // and there is no synchronous parser to recover them with. Leave as is.
-  if (stl.format === 'step' || stl.format === '3dclip') return stl
+  if (stl.format === 'step' || stl.format === '3dclip' || stl.format === 'crv3d') return stl
 
   const format: ImportedModelFormat = stl.format ?? 'stl'
   const mesh = loadImportedTriangleMesh(format, stl.fileData, stl.axisSwap ?? 'none')

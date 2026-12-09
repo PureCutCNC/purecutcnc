@@ -1,0 +1,506 @@
+/**
+ * Copyright 2026 Franja (Frank) Povazanj
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Orchestrates building one canonical PureCutCNC `Project`
+ * (`LATEST_PROJECT_VERSION`) from a single sheet of a Vectric `.crv3d` file,
+ * alongside a `ProjectConversionReport` listing everything mapped, omitted,
+ * unsupported, or requiring review.
+ */
+
+import {
+  deriveImportedModelArtifacts,
+  recommendedSilhouetteZSteps,
+} from '../../components/project/importedModelArtifacts'
+import {
+  flipImportedMeshPlanY,
+  normalizeImportedMeshForStorage,
+  serializeImportedMesh,
+} from '../../engine/importedMesh'
+import { orientationForFace } from '../../engine/setupOrientation'
+import { pruneUnusedModelAssets } from '../../store/helpers/modelAssets'
+import { normalizeProject, type ProjectFormatInput } from '../../store/helpers/projectFormat'
+import {
+  LATEST_PROJECT_VERSION,
+  defaultGrid,
+  defaultOrigin,
+  defaultStock,
+  defaultTopSetup,
+  newProject,
+  normalizeRoundStock,
+  rectProfile,
+  type FeatureFolder,
+  type MachiningSetup,
+  type MachineOrigin,
+  type Project,
+  type SketchFeature,
+  type Stock,
+} from '../../types/project'
+import { convertLength, type Units } from '../../utils/units'
+import type {
+  ProjectConversionFinding,
+  ProjectConversionReport,
+} from '../projectImporters'
+import { CfbArchive, byteSliceSourceFromBlob } from './cfb'
+import {
+  parseCrv3dArchive,
+  summarizeCrv3dDocument,
+  type Crv3dDocumentData,
+  type VectricCadSheet,
+} from './crv3d'
+import { VectricImportError } from './errors'
+import { translateSheetVectorsAndTabs } from './vectorsAndTabs'
+import { tessellateCrv3dSheetReliefs, type VectricMeshBody } from './vectricImportClient'
+
+export interface Crv3dImportOptions {
+  baseProjectName: string
+  targetUnits: Units
+  sheetUuid: string
+  /** Surface tolerance in `targetUnits` (`> 0`). */
+  surfaceTolerance: number
+  signal?: AbortSignal
+  onProgress?: (stage: string, percent: number) => void
+  /** Test seam for overriding relief tessellation. */
+  tessellateSheet?: (
+    file: Blob,
+    opts: Parameters<typeof tessellateCrv3dSheetReliefs>[1],
+  ) => Promise<VectricMeshBody[]>
+}
+
+export interface Crv3dImportResult {
+  project: Project
+  serializedCamj: string
+  report: ProjectConversionReport
+}
+
+export function serializeProjectAsCamj(project: Project): string {
+  const { nests: _nests, ...clean } = pruneUnusedModelAssets(project)
+  void _nests
+  return JSON.stringify(
+    {
+      ...clean,
+      version: LATEST_PROJECT_VERSION,
+      meta: { ...clean.meta, modified: new Date().toISOString() },
+    },
+    null,
+    2,
+  )
+}
+
+function computeSheetMachineOrigin(
+  sheet: VectricCadSheet,
+  stock: Stock,
+  unitScale: number,
+): MachineOrigin {
+  const height = Math.max(0.001, (sheet.y1 - sheet.y0) * unitScale)
+
+  // Vectric XY datum `(0, 0)` mapped into PureCutCNC sheet coordinates:
+  const ox = (0 - sheet.x0) * unitScale
+  const oy = (sheet.y1 - 0) * unitScale
+
+  // Keep origin inside reasonable proximity; avoid `(0, 0)` + `'Origin'` legacy migration trigger (`projectFormat.ts`)
+  const clampedX = Number.isFinite(ox) ? ox : 0
+  const clampedY = Number.isFinite(oy) ? oy : height
+  const isTopLeftCorner = Math.abs(clampedX) < 1e-9 && Math.abs(clampedY) < 1e-9
+
+  if (Math.abs(clampedX) < 1e-9 && Math.abs(clampedY - height) < 1e-9) {
+    return defaultOrigin(stock)
+  }
+
+  return {
+    name: isTopLeftCorner ? 'Sheet Datum' : 'Origin',
+    x: clampedX,
+    y: clampedY,
+    z: stock.thickness,
+    visible: true,
+  }
+}
+
+function buildStockForSingleSheet(sheet: VectricCadSheet, targetUnits: Units, unitScale: number): Stock {
+  const width = Math.max(convertLength(1, 'mm', targetUnits), (sheet.x1 - sheet.x0) * unitScale)
+  const height = Math.max(convertLength(1, 'mm', targetUnits), (sheet.y1 - sheet.y0) * unitScale)
+  const thickness = Math.max(convertLength(0.5, 'mm', targetUnits), sheet.thickness * unitScale)
+  const baseStock = defaultStock(width, height, thickness, targetUnits)
+
+  if (sheet.rotary?.isRotary) {
+    const diameter = Math.max(convertLength(1, 'mm', targetUnits), sheet.rotary.diameter * unitScale)
+    const length = Math.max(convertLength(1, 'mm', targetUnits), sheet.rotary.length * unitScale)
+    const axis = sheet.rotary.axis
+    const w = axis === 'x' ? length : diameter
+    const h = axis === 'x' ? diameter : length
+    return normalizeRoundStock({
+      shape: 'round',
+      axis,
+      material: baseStock.material,
+      color: baseStock.color,
+      visible: true,
+      thickness: diameter,
+      origin: { x: 0, y: 0 },
+      profile: rectProfile(0, 0, w, h),
+    })
+  }
+
+  return {
+    material: baseStock.material,
+    color: baseStock.color,
+    visible: true,
+    thickness,
+    origin: { x: 0, y: 0 },
+    profile: rectProfile(0, 0, width, height),
+  }
+}
+
+async function materializeReliefFeaturesForSheet(params: {
+  file: Blob
+  sheet: VectricCadSheet
+  unitScale: number
+  targetUnits: Units
+  surfaceToleranceIn: number
+  idCounters: { featureSeq: number }
+  signal?: AbortSignal
+  onProgress?: (stage: string, pct: number) => void
+  tessellateSheet: (
+    file: Blob,
+    opts: Parameters<typeof tessellateCrv3dSheetReliefs>[1],
+  ) => Promise<VectricMeshBody[]>
+}): Promise<{ features: SketchFeature[]; hasBottomModels: boolean }> {
+  const {
+    file,
+    sheet,
+    unitScale,
+    targetUnits,
+    surfaceToleranceIn,
+    idCounters,
+    signal,
+    onProgress,
+    tessellateSheet,
+  } = params
+
+  const bodies = await tessellateSheet(file, {
+    sheetUuid: sheet.sheetUuid,
+    sheetOffsetXIn: 0,
+    surfaceToleranceIn,
+    signal,
+    onProgress,
+  })
+  if (bodies.length === 0) return { features: [], hasBottomModels: false }
+
+  const features: SketchFeature[] = []
+  let hasBottomModels = false
+
+  for (let i = 0; i < bodies.length; i += 1) {
+    signal?.throwIfAborted()
+    const body = bodies[i]
+    if (body.face === 'bottom') hasBottomModels = true
+
+    // Convert Y-up world coordinates `(xs - x0, ys - y1, z)` into Y-down project coordinates `(X, Y, Z)`
+    const flipped = flipImportedMeshPlanY(body.mesh, 'none')
+    const normalizedMesh = normalizeImportedMeshForStorage(flipped, unitScale)
+    const modelHeight = Math.max(0.01, normalizedMesh.bounds.maxZ - normalizedMesh.bounds.minZ)
+    const zSteps = recommendedSilhouetteZSteps(modelHeight, targetUnits)
+
+    onProgress?.(`Projecting silhouette for ${body.name}`, 75 + Math.round(((i + 1) / bodies.length) * 20))
+    const artifacts = await deriveImportedModelArtifacts(normalizedMesh, {
+      silhouetteZSteps: zSteps,
+    })
+    if (!artifacts) continue
+
+    idCounters.featureSeq += 1
+    const featureId = `f${String(idCounters.featureSeq).padStart(4, '0')}`
+    const persistedMesh = serializeImportedMesh(normalizedMesh, 'crv3d')
+
+    features.push({
+      id: featureId,
+      name: body.name,
+      kind: 'stl',
+      folderId: null,
+      authoringFace: body.face,
+      stl: {
+        format: 'crv3d',
+        mesh: persistedMesh,
+        scale: 1,
+        axisSwap: 'none',
+        silhouettePaths: artifacts.silhouettePaths,
+        topViewDataUrl: artifacts.topViewDataUrl,
+      },
+      sketch: {
+        profile: artifacts.profile,
+        origin: { x: 0, y: 0 },
+        orientationAngle: 0,
+        dimensions: [],
+        constraints: [],
+      },
+      operation: 'model',
+      z_top: artifacts.meshZTop,
+      z_bottom: artifacts.meshZBottom,
+      visible: true,
+      locked: false,
+    })
+  }
+
+  return { features, hasBottomModels }
+}
+
+function createSetupsForFaces(hasBottomContent: boolean, stock: Stock): {
+  setups: MachiningSetup[]
+  activeSetupId: string
+} {
+  const topSetup = defaultTopSetup()
+  if (!hasBottomContent) {
+    return { setups: [topSetup], activeSetupId: topSetup.id }
+  }
+  const flipAxis = stock.shape === 'round' ? stock.axis : 'x'
+  const bottomSetup: MachiningSetup = {
+    id: 'su0002',
+    name: 'Bottom',
+    orientation: orientationForFace('bottom', flipAxis),
+    indexing: 'manual',
+    registration: [],
+    notes: '',
+    operationIds: [],
+  }
+  return {
+    setups: [topSetup, bottomSetup],
+    activeSetupId: topSetup.id,
+  }
+}
+
+function buildConversionReport(params: {
+  doc: Crv3dDocumentData
+  sheet: VectricCadSheet
+  sourceName: string
+  options: Crv3dImportOptions
+  vectorCount: number
+  tabCount: number
+  reliefFeatureCount: number
+  hasBottomContent: boolean
+  isRotary: boolean
+  vectorWarnings: string[]
+}): ProjectConversionReport {
+  const {
+    doc,
+    sheet,
+    sourceName,
+    options,
+    vectorCount,
+    tabCount,
+    reliefFeatureCount,
+    hasBottomContent,
+    isRotary,
+    vectorWarnings,
+  } = params
+  const summary = summarizeCrv3dDocument(doc)
+  const sheetSummary = summary.sheets.find((s) => s.sheetUuid === sheet.sheetUuid)
+  const findings: ProjectConversionFinding[] = []
+
+  findings.push({
+    status: 'mapped',
+    category: 'Stock',
+    message: `Imported sheet "${sheet.name}" stock (${sheet.x1 - sheet.x0} × ${sheet.y1 - sheet.y0} × ${sheet.thickness} in → ${options.targetUnits}).`,
+  })
+
+  if (vectorCount > 0) {
+    findings.push({
+      status: 'mapped',
+      category: '2D Vectors',
+      message: `Converted ${vectorCount} 2D vector contour(s) with analytic lines, arcs, and cubic Beziers.`,
+    })
+  }
+
+  if (reliefFeatureCount > 0) {
+    findings.push({
+      status: 'mapped',
+      category: '3D Reliefs',
+      message: `Tessellated ${reliefFeatureCount} composited 3D relief surface(s) (tolerance ${options.surfaceTolerance} ${options.targetUnits}).`,
+    })
+  }
+
+  if (doc.skippedToolpathBytes > 0) {
+    const sizeLabel =
+      doc.skippedToolpathBytes >= 1024 * 1024
+        ? `${(doc.skippedToolpathBytes / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(0.1, doc.skippedToolpathBytes / 1024).toFixed(1)} KB`
+    findings.push({
+      status: 'unsupported',
+      category: 'Toolpaths',
+      message: `Vectric toolpaths (${sizeLabel}) are not imported; create PureCutCNC operations for your machine.`,
+    })
+  }
+
+  if (tabCount > 0) {
+    findings.push({
+      status: 'conflicting',
+      category: 'Holding Tabs',
+      message: `Converted ${tabCount} contour holding tab(s) (3D ramp tabs map to PureCutCNC smooth tabs). Verify tab width, height, and placement before cutting.`,
+    })
+  } else if (isRotary && (sheetSummary?.tabCount ?? 0) > 0) {
+    findings.push({
+      status: 'unsupported',
+      category: 'Holding Tabs',
+      message: 'Contour holding tabs are not supported on rotary sheets and were omitted.',
+    })
+  }
+
+  if (hasBottomContent) {
+    findings.push({
+      status: 'conflicting',
+      category: 'Double-Sided Setup',
+      message: 'Sheet includes Bottom-side geometry; mapped to a Bottom setup with manual flip indexing. Verify flip axis and zero reference before machining.',
+    })
+  }
+
+  if (doc.sheets.length > 1) {
+    findings.push({
+      status: 'omitted',
+      category: 'Other Sheets',
+      message: `File contains ${doc.sheets.length} sheets; imported "${sheet.name}" only. Run Import Project again for other sheets.`,
+    })
+  }
+
+  for (const warning of vectorWarnings) {
+    findings.push({
+      status: 'conflicting',
+      category: '2D Geometry',
+      message: warning,
+    })
+  }
+
+  return {
+    format: 'Vectric Aspire (.crv3d)',
+    sourceName,
+    sheetName: sheet.name,
+    findings,
+  }
+}
+
+/**
+ * Execute a single-sheet `.crv3d` project import and return the new unsaved
+ * `Project`, its serialized `.camj` JSON, and an explicit `ProjectConversionReport`.
+ */
+export async function importCrv3dSheetProject(
+  file: Blob,
+  options: Crv3dImportOptions,
+): Promise<Crv3dImportResult> {
+  if (!Number.isFinite(options.surfaceTolerance) || options.surfaceTolerance <= 0) {
+    throw new VectricImportError({ code: 'invalid-tolerance' })
+  }
+
+  const unitScale = options.targetUnits === 'inch' ? 1 : 25.4
+  const surfaceToleranceIn = options.targetUnits === 'inch'
+    ? options.surfaceTolerance
+    : options.surfaceTolerance / 25.4
+  const tessellateSheet = options.tessellateSheet ?? tessellateCrv3dSheetReliefs
+
+  options.onProgress?.('Reading Vectric project archive', 5)
+  const cfb = await CfbArchive.open(byteSliceSourceFromBlob(file))
+  const doc = await parseCrv3dArchive(cfb)
+
+  const sheet = doc.sheets.find((s) => s.sheetUuid === options.sheetUuid)
+  if (!sheet) {
+    throw new VectricImportError({
+      code: 'no-geometry',
+      detail: 'Select a valid sheet to import.',
+    })
+  }
+
+  const projectName = doc.sheets.length > 1
+    ? `${options.baseProjectName} - ${sheet.name}`
+    : options.baseProjectName
+
+  const stock = buildStockForSingleSheet(sheet, options.targetUnits, unitScale)
+  const origin = computeSheetMachineOrigin(sheet, stock, unitScale)
+  const isRotary = stock.shape === 'round'
+
+  const idCounters = { folderSeq: 0, featureSeq: 0, tabSeq: 0 }
+  const vecResult = translateSheetVectorsAndTabs({
+    doc,
+    sheet,
+    placement: {
+      sheetX0In: sheet.x0,
+      sheetY1In: sheet.y1,
+      sheetOffsetXIn: 0,
+      unitScale,
+      targetUnits: options.targetUnits,
+      stockThickness: stock.thickness,
+    },
+    geometryMode: 'auto',
+    importTabs: !isRotary,
+    folderPrefix: null,
+    idCounters,
+  })
+
+  const folders: FeatureFolder[] = [...vecResult.folders]
+  const features: SketchFeature[] = [...vecResult.features]
+  let hasBottomContent = vecResult.hasBottomContent
+  let reliefFeatureCount = 0
+
+  const reliefRes = await materializeReliefFeaturesForSheet({
+    file,
+    sheet,
+    unitScale,
+    targetUnits: options.targetUnits,
+    surfaceToleranceIn,
+    idCounters,
+    signal: options.signal,
+    onProgress: options.onProgress,
+    tessellateSheet,
+  })
+  reliefFeatureCount = reliefRes.features.length
+  // Place 3D models at the front so `isFirstFeatureValid` is satisfied even when Subtracts follow
+  features.unshift(...reliefRes.features)
+  if (reliefRes.hasBottomModels) hasBottomContent = true
+
+  const starter = newProject(projectName)
+  const { setups, activeSetupId } = createSetupsForFaces(hasBottomContent && !isRotary, stock)
+
+  const rawInput: ProjectFormatInput = {
+    ...starter,
+    version: '2.1', // Allow `normalizeProject` to canonicalize `SketchFeature` rows into `3.3` definitions + instances
+    meta: {
+      ...starter.meta,
+      name: projectName,
+      units: options.targetUnits,
+      projectType: isRotary ? 'rotary' : 'milling',
+    },
+    grid: defaultGrid(options.targetUnits),
+    stock,
+    origin,
+    setups,
+    activeSetupId,
+    featureFolders: folders,
+    features,
+    tabs: vecResult.tabs,
+    operations: [],
+  }
+
+  const project = normalizeProject(rawInput)
+  const serializedCamj = serializeProjectAsCamj(project)
+  const report = buildConversionReport({
+    doc,
+    sheet,
+    sourceName: options.baseProjectName,
+    options,
+    vectorCount: vecResult.features.length,
+    tabCount: vecResult.tabs.length,
+    reliefFeatureCount,
+    hasBottomContent: hasBottomContent && !isRotary,
+    isRotary,
+    vectorWarnings: vecResult.warnings,
+  })
+
+  options.onProgress?.('Import complete', 100)
+  return { project, serializedCamj, report }
+}

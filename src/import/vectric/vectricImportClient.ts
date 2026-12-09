@@ -27,8 +27,10 @@ import { computeMeshBounds, type ImportedTriangleMesh } from '../../engine/impor
 import type { FlatFace } from '../../types/project'
 import type { Units } from '../../utils/units'
 import { MAX_STEP_TRIANGLES } from '../stepImportClient'
+import { CfbArchive, byteSliceSourceFromBlob } from './cfb'
 import { inspectClip3dBuffer } from './clip3d'
-import { materializeClip3dReliefs } from './compositor'
+import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
+import { parseCrv3dArchive, summarizeCrv3dDocument, type Crv3dInspection } from './crv3d'
 import { VectricImportError } from './errors'
 import { triangulateReliefGrid } from './heightfieldMesh'
 import type { VectricWorkerRequest, VectricWorkerResponse } from './vectricProtocol'
@@ -121,6 +123,29 @@ function runVectricWorker<T>(
   })
 }
 
+export async function inspectCrv3dFile(
+  file: Blob,
+  options?: {
+    signal?: AbortSignal
+    onProgress?: (stage: string, percent: number) => void
+    createWorker?: () => VectricWorkerHandle
+  },
+): Promise<Crv3dInspection> {
+  if (!options?.createWorker && !hasBrowserWorkerSupport()) {
+    options?.signal?.throwIfAborted()
+    const cfb = await CfbArchive.open(byteSliceSourceFromBlob(file))
+    const doc = await parseCrv3dArchive(cfb)
+    return summarizeCrv3dDocument(doc)
+  }
+
+  return runVectricWorker(
+    { kind: 'crv3d-inspect', file },
+    [],
+    (res) => (res.kind === 'crv3d-inspected' ? res.inspection : null),
+    options,
+  )
+}
+
 export interface TessellateClip3dOptions {
   surfaceToleranceInSourceUnits: number
   maxTriangles?: number
@@ -187,6 +212,86 @@ export async function tessellateClip3dFile(
           },
         })),
       }
+    },
+    options,
+  )
+}
+
+export interface TessellateCrv3dSheetOptions {
+  sheetUuid: string
+  sheetOffsetXIn: number
+  surfaceToleranceIn: number
+  maxTriangles?: number
+  signal?: AbortSignal
+  onProgress?: (stage: string, percent: number) => void
+  createWorker?: () => VectricWorkerHandle
+}
+
+export async function tessellateCrv3dSheetReliefs(
+  file: Blob,
+  options: TessellateCrv3dSheetOptions,
+): Promise<VectricMeshBody[]> {
+  const maxTriangles = options.maxTriangles ?? MAX_STEP_TRIANGLES
+  if (!Number.isFinite(options.surfaceToleranceIn) || options.surfaceToleranceIn <= 0) {
+    throw new VectricImportError({ code: 'invalid-tolerance' })
+  }
+
+  if (!options.createWorker && !hasBrowserWorkerSupport()) {
+    options.signal?.throwIfAborted()
+    const cfb = await CfbArchive.open(byteSliceSourceFromBlob(file))
+    const doc = await parseCrv3dArchive(cfb)
+    const sheet = doc.sheets.find((s) => s.sheetUuid === options.sheetUuid)
+    if (!sheet || !cfb.getStreamInfo('ModelObjects/ObjectData')) return []
+    const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
+    const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 4)
+    const surfaces = await materializeCrv3dSheetReliefs({
+      doc,
+      sheet,
+      poolCache,
+      surfaceToleranceIn: options.surfaceToleranceIn,
+    })
+    poolCache.clear()
+    return surfaces.map((surface) => {
+      const raw = triangulateReliefGrid(surface.grid, {
+        surfaceTolerance: options.surfaceToleranceIn,
+        maxTriangles,
+        worldShiftX: -sheet.x0 + options.sheetOffsetXIn,
+        worldShiftY: -sheet.y1,
+        stockThicknessInGridUnits: sheet.thickness,
+      })
+      return {
+        name: surface.name,
+        face: surface.face,
+        mesh: {
+          positions: raw.positions,
+          index: raw.index,
+          bounds: computeMeshBounds(raw.positions),
+        },
+      }
+    })
+  }
+
+  return runVectricWorker(
+    {
+      kind: 'crv3d-sheet-reliefs',
+      file,
+      sheetUuid: options.sheetUuid,
+      sheetOffsetXIn: options.sheetOffsetXIn,
+      surfaceToleranceIn: options.surfaceToleranceIn,
+      maxTriangles,
+    },
+    [],
+    (res) => {
+      if (res.kind !== 'meshes') return null
+      return res.bodies.map((b) => ({
+        name: b.name,
+        face: b.face,
+        mesh: {
+          positions: b.positions,
+          index: b.index,
+          bounds: computeMeshBounds(b.positions),
+        },
+      }))
     },
     options,
   )

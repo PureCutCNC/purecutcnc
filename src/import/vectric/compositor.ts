@@ -15,24 +15,46 @@
  */
 
 /**
- * Vectric 2.5D relief compositor for multi-component `.3dClip` trees.
+ * Vectric 2.5D relief scene-graph compositor (`.crv3d` `ModelObjects/ObjectData`
+ * and multi-component `.3dClip` trees).
  *
  * Implements:
+ *  - Bounded-RAM LRU decompression cache over `ModelObjects/ObjectData` pool entries
+ *  - Chained row-major `3×3` affine matrix evaluation (`M_chain = M_parent * node.m1`)
  *  - Transparent sentinel (`0x4B18967F = 9999999.0f`) exclusion during bilinear sampling
+ *  - Node Z modifiers: `fZScale * fScale1`, `fBaseZ * fZScale`, directional `fade`,
+ *    and directional plane `tiltDeg`
  *  - All 5 Vectric combine modes (`add`, `subtract`, `merge-low`, `merge-high`, `multiply`)
- *  - Composited relief surface materialization honoring component affine transforms
+ *  - `cmLevelNode` post-level `LevelEffectMirror` across sheet centerlines
+ *  - Per-side `modelingPlaneZ` baseline offset
+ *  - Composited relief surface per populated side
  */
 
+import type { FlatFace } from '../../types/project'
+import type { ByteSliceSource } from './cfb'
 import {
   MAX_RELIEF_GRID_CELLS,
   MAX_RELIEF_GRID_DIMENSION,
   TRANSPARENT_RELIEF_SENTINEL,
+  combineModeFromCode,
   decodeClip3dComponentGrid,
+  parseDecompressedReliefBytes,
+  validateReliefGridDimensions,
   type Clip3dInspection,
   type DecodedReliefGrid,
   type VectricCombineMode,
 } from './clip3d'
+import {
+  IDENTITY_MAT3,
+  type Crv3dDocumentData,
+  type Mat3RowMajor,
+  type VectricCadSheet,
+  type VectricPoolEntryDescriptor,
+  type VectricSceneNode,
+  type VectricSheetSideScene,
+} from './crv3d'
 import { VectricImportError } from './errors'
+import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw } from './lzma'
 
 /**
  * Safety ceiling on composited grid cells (`16,000,000` ≈ 4000 × 4000, ~61 MiB).
@@ -42,17 +64,12 @@ import { VectricImportError } from './errors'
  */
 export const MAX_COMPOSITE_GRID_CELLS = MAX_RELIEF_GRID_CELLS
 
-export type Mat3RowMajor = readonly [
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
-]
+export interface MaterializedReliefSurface {
+  name: string
+  face: FlatFace
+  combineMode: VectricCombineMode
+  grid: DecodedReliefGrid
+}
 
 export function multiplyMat3(a: Mat3RowMajor, b: Mat3RowMajor): Mat3RowMajor {
   return [
@@ -107,8 +124,9 @@ export function isTransparentHeight(z: number): boolean {
 }
 
 /**
- * Sample a pool relief at local pool coordinates `(xl, yl)` using bilinear
- * interpolation that excludes `TRANSPARENT_RELIEF_SENTINEL` (`0x4B18967F`).
+ * Bilinearly sample a `DecodedReliefGrid` at local coordinates `(xl, yl)`,
+ * strictly excluding `0x4B18967F` (`9999999.0f`) sentinel neighbors so relief
+ * boundaries never spike.
  */
 export function sampleReliefBilinear(grid: DecodedReliefGrid, xl: number, yl: number): number {
   if (grid.nx <= 0 || grid.ny <= 0 || grid.dx <= 0 || grid.dy <= 0) {
@@ -179,7 +197,166 @@ export function combineHeights(acc: number, val: number, mode: VectricCombineMod
   }
 }
 
-export function finalizeGridZBounds(
+function applyNodeHeightModifiers(node: VectricSceneNode, rawZ: number, px: number, py: number): number {
+  const zScale = Number.isFinite(node.fZScale) ? node.fZScale : 1
+  const scale1 = Number.isFinite(node.fScale1) ? node.fScale1 : 1
+  const baseZ = Number.isFinite(node.fBaseZ) ? node.fBaseZ : 0
+
+  let z = rawZ * (zScale * scale1) + baseZ * zScale
+
+  if (node.fadeOn && Math.abs(node.fadeAmt) > 1e-9) {
+    const ux = node.tx1 - node.tx0
+    const uy = node.ty1 - node.ty0
+    const lenSq = ux * ux + uy * uy
+    if (lenSq > 1e-12) {
+      const t = Math.max(0, Math.min(1, ((px - node.tx0) * ux + (py - node.ty0) * uy) / lenSq))
+      z *= 1 - node.fadeAmt * t
+    }
+  }
+
+  if (node.tiltOn && Math.abs(node.tiltDeg) > 1e-9) {
+    const ux = node.tx1 - node.tx0
+    const uy = node.ty1 - node.ty0
+    const len = Math.hypot(ux, uy)
+    const dirX = len > 1e-9 ? ux / len : 1
+    const dirY = len > 1e-9 ? uy / len : 0
+    const proj = (px - node.tx0) * dirX + (py - node.ty0) * dirY
+    z += proj * Math.tan((node.tiltDeg * Math.PI) / 180) * zScale * scale1
+  }
+
+  return z
+}
+
+function mirrorCombineModeFromCode(code: number): VectricCombineMode {
+  return combineModeFromCode(code)
+}
+
+/**
+ * Bounded-memory LRU cache that decompresses `ModelObjects/ObjectData` LZMA pool
+ * slices on demand from the underlying MS-CFB `ByteSliceSource`.
+ */
+export class PoolReliefCache {
+  private readonly cache = new Map<string, DecodedReliefGrid>()
+  private readonly source: ByteSliceSource
+  private readonly descriptors: ReadonlyMap<string, VectricPoolEntryDescriptor>
+  private readonly maxEntries: number
+
+  constructor(
+    source: ByteSliceSource,
+    descriptors: ReadonlyMap<string, VectricPoolEntryDescriptor>,
+    maxEntries = 4,
+  ) {
+    this.source = source
+    this.descriptors = descriptors
+    this.maxEntries = Math.max(1, maxEntries)
+  }
+
+  async get(modelGuidHex: string): Promise<DecodedReliefGrid | null> {
+    const existing = this.cache.get(modelGuidHex)
+    if (existing) {
+      this.cache.delete(modelGuidHex)
+      this.cache.set(modelGuidHex, existing)
+      return existing
+    }
+
+    const desc = this.descriptors.get(modelGuidHex)
+    if (!desc || desc.compressedLength <= 0 || desc.uncompressedLength < 64) {
+      return null
+    }
+    if (desc.uncompressedLength > MAX_LZMA_UNCOMPRESSED_BYTES) {
+      throw new VectricImportError({
+        code: 'corrupt-archive',
+        detail: `Relief pool stream uncompressed length ${desc.uncompressedLength} exceeds ${MAX_LZMA_UNCOMPRESSED_BYTES}-byte limit`,
+      })
+    }
+
+    const compressed = await this.source.readSlice(desc.streamOffset, desc.compressedLength)
+    // Peek and validate the 64-byte relief header before allocating the full buffer.
+    const header64 = decodeLzmaRaw(desc.lzmaProps, compressed, 64)
+    const headerView = new DataView(header64.buffer, header64.byteOffset, 64)
+    validateReliefGridDimensions(
+      headerView.getUint32(8, true),
+      headerView.getUint32(12, true),
+      desc.uncompressedLength,
+    )
+    const raw = decodeLzmaRaw(desc.lzmaProps, compressed, desc.uncompressedLength)
+    const decoded = parseDecompressedReliefBytes(raw)
+
+    this.cache.set(modelGuidHex, decoded)
+    while (this.cache.size > this.maxEntries) {
+      const oldest = this.cache.keys().next().value
+      if (oldest === undefined) break
+      this.cache.delete(oldest)
+    }
+    return decoded
+  }
+
+  clear(): void {
+    this.cache.clear()
+  }
+}
+
+interface PlacedInstance {
+  node: VectricSceneNode
+  worldMat: Mat3RowMajor
+  invWorldMat: Mat3RowMajor
+  poolEntry: VectricPoolEntryDescriptor
+}
+
+function collectPlacedInstances(
+  node: VectricSceneNode,
+  parentMat: Mat3RowMajor,
+  poolEntries: ReadonlyMap<string, VectricPoolEntryDescriptor>,
+  out: PlacedInstance[],
+): void {
+  if (!node.visible) return
+  const worldMat = multiplyMat3(parentMat, node.m1)
+  if (node.className === 'cmInstanceNode' && node.refPoolGuidHex) {
+    const poolEntry = poolEntries.get(node.refPoolGuidHex)
+    const invWorldMat = invertMat3(worldMat)
+    if (poolEntry && invWorldMat) {
+      out.push({ node, worldMat, invWorldMat, poolEntry })
+    }
+    return
+  }
+  for (const child of node.children) {
+    collectPlacedInstances(child, worldMat, poolEntries, out)
+  }
+}
+
+function hasAnyMirrorEffect(node: VectricSceneNode): boolean {
+  if (!node.visible) return false
+  if (node.levelEffects.some((e) => e.kind === 'mirror')) return true
+  return node.children.some(hasAnyMirrorEffect)
+}
+
+function transformedBoxBounds(
+  m: Mat3RowMajor,
+  xMin: number,
+  yMin: number,
+  xMax: number,
+  yMax: number,
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  const corners = [
+    applyMat3ToPoint(m, xMin, yMin),
+    applyMat3ToPoint(m, xMax, yMin),
+    applyMat3ToPoint(m, xMax, yMax),
+    applyMat3ToPoint(m, xMin, yMax),
+  ]
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const p of corners) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.y > maxY) maxY = p.y
+  }
+  return { minX, minY, maxX, maxY }
+}
+
+function finalizeGridZBounds(
   heights: Float32Array,
   nx: number,
   ny: number,
@@ -248,6 +425,278 @@ export function chooseOutputGridDimensions(
     dx: spanX / nx,
     dy: spanY / ny,
   }
+}
+
+async function evaluateNodeOntoGrid(
+  node: VectricSceneNode,
+  parentMat: Mat3RowMajor,
+  poolCache: PoolReliefCache,
+  sheet: VectricCadSheet,
+  gridDomain: { xMin: number; yMin: number; xMax: number; yMax: number; nx: number; ny: number; dx: number; dy: number },
+): Promise<Float32Array | null> {
+  if (!node.visible) return null
+  const worldMat = multiplyMat3(parentMat, node.m1)
+  const { xMin, yMin, nx, ny, dx, dy } = gridDomain
+  const total = nx * ny
+
+  if (node.className === 'cmInstanceNode') {
+    if (!node.refPoolGuidHex) return null
+    const invWorld = invertMat3(worldMat)
+    if (!invWorld) return null
+    const poolGrid = await poolCache.get(node.refPoolGuidHex)
+    if (!poolGrid) return null
+
+    const placedBounds = transformedBoxBounds(
+      worldMat,
+      poolGrid.ox + poolGrid.xMin,
+      poolGrid.oy + poolGrid.yMin,
+      poolGrid.ox + poolGrid.xMax,
+      poolGrid.oy + poolGrid.yMax,
+    )
+    const ixStart = Math.max(0, Math.floor((placedBounds.minX - xMin) / dx - 1))
+    const ixEnd = Math.min(nx - 1, Math.ceil((placedBounds.maxX - xMin) / dx + 1))
+    const iyStart = Math.max(0, Math.floor((placedBounds.minY - yMin) / dy - 1))
+    const iyEnd = Math.min(ny - 1, Math.ceil((placedBounds.maxY - yMin) / dy + 1))
+    if (ixStart > ixEnd || iyStart > iyEnd) return null
+
+    const buf = new Float32Array(total)
+    buf.fill(TRANSPARENT_RELIEF_SENTINEL)
+    let hasValid = false
+
+    for (let iy = iyStart; iy <= iyEnd; iy += 1) {
+      const ys = yMin + iy * dy
+      const rowOffset = iy * nx
+      for (let ix = ixStart; ix <= ixEnd; ix += 1) {
+        const xs = xMin + ix * dx
+        const xl = invWorld[0] * xs + invWorld[1] * ys + invWorld[2]
+        const yl = invWorld[3] * xs + invWorld[4] * ys + invWorld[5]
+        const sampled = sampleReliefBilinear(poolGrid, xl, yl)
+        if (!isTransparentHeight(sampled)) {
+          buf[rowOffset + ix] = applyNodeHeightModifiers(node, sampled, xl, yl)
+          hasValid = true
+        }
+      }
+    }
+    return hasValid ? buf : null
+  }
+
+  // Container node (`VectricModelManager`, `cmRootNode`, `cmLevelNode`, `cmGroupNode`)
+  let acc: Float32Array | null = null
+  for (const child of node.children) {
+    if (!child.visible) continue
+    const childBuf = await evaluateNodeOntoGrid(child, worldMat, poolCache, sheet, gridDomain)
+    if (!childBuf) continue
+    if (!acc) {
+      acc = new Float32Array(total)
+      acc.fill(TRANSPARENT_RELIEF_SENTINEL)
+    }
+    const mode = child.combineMode
+    for (let i = 0; i < total; i += 1) {
+      acc[i] = combineHeights(acc[i], childBuf[i], mode)
+    }
+  }
+
+  if (!acc) return null
+
+  // Post-level effects (`LevelEffectMirror` across sheet centerline)
+  for (const effect of node.levelEffects) {
+    if (effect.kind !== 'mirror') continue
+    const mirrorMode = mirrorCombineModeFromCode(effect.combineModeCode)
+    const mirrored = new Float32Array(total)
+    mirrored.fill(TRANSPARENT_RELIEF_SENTINEL)
+    const sheetCenterX = 0.5 * (sheet.x0 + sheet.x1)
+    const sheetCenterY = 0.5 * (sheet.y0 + sheet.y1)
+
+    if (effect.mirrorAxis === 2) {
+      // Flip across horizontal sheet centerline (Y mirror)
+      for (let iy = 0; iy < ny; iy += 1) {
+        const ys = yMin + iy * dy
+        const yReflected = 2 * sheetCenterY - ys
+        const srcIy = Math.round((yReflected - yMin) / dy)
+        if (srcIy < 0 || srcIy >= ny) continue
+        const dstRow = iy * nx
+        const srcRow = srcIy * nx
+        for (let ix = 0; ix < nx; ix += 1) {
+          mirrored[dstRow + ix] = acc[srcRow + ix]
+        }
+      }
+    } else {
+      // Default (`mirrorAxis === 1`): flip across vertical sheet centerline (X mirror)
+      for (let ix = 0; ix < nx; ix += 1) {
+        const xs = xMin + ix * dx
+        const xReflected = 2 * sheetCenterX - xs
+        const srcIx = Math.round((xReflected - xMin) / dx)
+        if (srcIx < 0 || srcIx >= nx) continue
+        for (let iy = 0; iy < ny; iy += 1) {
+          mirrored[iy * nx + ix] = acc[iy * nx + srcIx]
+        }
+      }
+    }
+
+    for (let i = 0; i < total; i += 1) {
+      acc[i] = combineHeights(acc[i], mirrored[i], mirrorMode)
+    }
+  }
+
+  // Apply container's own Z scale / base height / tilt / fade if non-identity
+  const hasContainerModifiers =
+    Math.abs(node.fZScale * node.fScale1 - 1) > 1e-6
+    || Math.abs(node.fBaseZ) > 1e-6
+    || (node.fadeOn && Math.abs(node.fadeAmt) > 1e-9)
+    || (node.tiltOn && Math.abs(node.tiltDeg) > 1e-9)
+
+  if (hasContainerModifiers) {
+    for (let iy = 0; iy < ny; iy += 1) {
+      const ys = yMin + iy * dy
+      const rowOffset = iy * nx
+      for (let ix = 0; ix < nx; ix += 1) {
+        const z = acc[rowOffset + ix]
+        if (!isTransparentHeight(z)) {
+          const xs = xMin + ix * dx
+          acc[rowOffset + ix] = applyNodeHeightModifiers(node, z, xs, ys)
+        }
+      }
+    }
+  }
+
+  return acc
+}
+
+/**
+ * Materialize all visible 3D relief surfaces for one sheet of a `.crv3d` project,
+ * composited into one surface per populated side.
+ */
+export async function materializeCrv3dSheetReliefs(params: {
+  doc: Crv3dDocumentData
+  sheet: VectricCadSheet
+  poolCache: PoolReliefCache
+  surfaceToleranceIn: number
+  maxCompositeCells?: number
+  onProgress?: (percent: number) => void
+}): Promise<MaterializedReliefSurface[]> {
+  const {
+    doc,
+    sheet,
+    poolCache,
+    surfaceToleranceIn: _surfaceToleranceIn,
+    maxCompositeCells = MAX_COMPOSITE_GRID_CELLS,
+    onProgress,
+  } = params
+  void _surfaceToleranceIn
+
+  const sheetScene = doc.sheetScenes.get(sheet.sheetUuid)
+  if (!sheetScene || sheetScene.sides.length === 0) return []
+
+  const results: MaterializedReliefSurface[] = []
+
+  const renderCompositedSide = async (side: VectricSheetSideScene): Promise<MaterializedReliefSurface | null> => {
+    const placed: PlacedInstance[] = []
+    collectPlacedInstances(side.root, IDENTITY_MAT3, doc.poolEntries, placed)
+    if (placed.length === 0) return null
+
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    let finestStep = Infinity
+
+    for (const inst of placed) {
+      const poolGrid = await poolCache.get(inst.poolEntry.modelGuidHex)
+      if (!poolGrid) continue
+      const b = transformedBoxBounds(
+        inst.worldMat,
+        poolGrid.ox + poolGrid.xMin,
+        poolGrid.oy + poolGrid.yMin,
+        poolGrid.ox + poolGrid.xMax,
+        poolGrid.oy + poolGrid.yMax,
+      )
+      if (b.minX < minX) minX = b.minX
+      if (b.minY < minY) minY = b.minY
+      if (b.maxX > maxX) maxX = b.maxX
+      if (b.maxY > maxY) maxY = b.maxY
+
+      const sx = Math.hypot(inst.worldMat[0], inst.worldMat[3])
+      const sy = Math.hypot(inst.worldMat[1], inst.worldMat[4])
+      const stepCandidate = Math.min(poolGrid.dx * Math.max(1e-3, sx), poolGrid.dy * Math.max(1e-3, sy))
+      if (stepCandidate < finestStep) finestStep = stepCandidate
+    }
+
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX || maxY <= minY) {
+      return null
+    }
+
+    // If any level mirrors across the sheet centerline, expand domain to include mirrored bounds!
+    if (hasAnyMirrorEffect(side.root)) {
+      const sheetCx = 0.5 * (sheet.x0 + sheet.x1)
+      const sheetCy = 0.5 * (sheet.y0 + sheet.y1)
+      const mx0 = 2 * sheetCx - maxX
+      const mx1 = 2 * sheetCx - minX
+      const my0 = 2 * sheetCy - maxY
+      const my1 = 2 * sheetCy - minY
+      minX = Math.min(minX, mx0)
+      maxX = Math.max(maxX, mx1)
+      minY = Math.min(minY, my0)
+      maxY = Math.max(maxY, my1)
+    }
+
+    // Aspire clips the composited sheet relief to the active sheet material bounds.
+    minX = Math.max(minX, sheet.x0)
+    maxX = Math.min(maxX, sheet.x1)
+    minY = Math.max(minY, sheet.y0)
+    maxY = Math.min(maxY, sheet.y1)
+    if (maxX <= minX || maxY <= minY) return null
+
+    const dims = chooseOutputGridDimensions(
+      maxX - minX,
+      maxY - minY,
+      Number.isFinite(finestStep) ? finestStep : 0.01,
+      maxCompositeCells,
+    )
+
+    const compositedHeights = await evaluateNodeOntoGrid(side.root, IDENTITY_MAT3, poolCache, sheet, {
+      xMin: minX,
+      yMin: minY,
+      xMax: maxX,
+      yMax: maxY,
+      ...dims,
+    })
+    if (!compositedHeights) return null
+
+    const planeOffsetZ =
+      Number.isFinite(side.modelingPlaneZ) && side.modelingPlaneZ < -1e-9
+        ? sheet.thickness + side.modelingPlaneZ
+        : Number.isFinite(side.modelingPlaneZ)
+          ? side.modelingPlaneZ
+          : 0
+
+    if (Math.abs(planeOffsetZ) > 1e-9) {
+      for (let i = 0; i < compositedHeights.length; i += 1) {
+        if (!isTransparentHeight(compositedHeights[i])) {
+          compositedHeights[i] += planeOffsetZ
+        }
+      }
+    }
+
+    const grid = finalizeGridZBounds(compositedHeights, dims.nx, dims.ny, minX, minY, maxX, maxY)
+    if (!grid) return null
+
+    const label = side.face === 'bottom' ? `${sheet.name} Relief (Bottom)` : `${sheet.name} Relief`
+    return {
+      name: label,
+      face: side.face,
+      combineMode: 'add',
+      grid,
+    }
+  }
+
+  for (let i = 0; i < sheetScene.sides.length; i += 1) {
+    const side = sheetScene.sides[i]
+    const surface = await renderCompositedSide(side)
+    if (surface) results.push(surface)
+    onProgress?.(Math.round(((i + 1) / sheetScene.sides.length) * 100))
+  }
+
+  return results
 }
 
 /**

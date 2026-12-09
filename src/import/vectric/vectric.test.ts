@@ -19,6 +19,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadPersistedTriangleMesh } from '../../engine/importedMesh'
+import { decodeProjectFormat } from '../../store/helpers/projectFormat'
+import { useProjectStore } from '../../store/projectStore'
+import { getStockBounds } from '../../types/project'
+import { CfbArchive, byteSliceSourceFromBytes } from './cfb'
 import {
   MAX_RELIEF_GRID_CELLS,
   TRANSPARENT_RELIEF_SENTINEL,
@@ -35,9 +40,11 @@ import {
   materializeClip3dReliefs,
   sampleReliefBilinear,
 } from './compositor'
+import { parseCrv3dArchive, summarizeCrv3dDocument } from './crv3d'
 import { VectricImportError } from './errors'
 import { triangulateReliefGrid } from './heightfieldMesh'
 import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
+import { importCrv3dSheetProject } from './buildCrv3dProjects'
 import { tessellateClip3dFile } from './vectricImportClient'
 
 const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__')
@@ -64,7 +71,6 @@ test('Real .3dClip fixture decodes TLV metadata, EOS-less LZMA1 heightfields, an
   assert.equal(inspection.estimatedGrid.nx, 421)
   assert.equal(inspection.estimatedGrid.ny, 421)
 
-  // Verify LZMA properties and partial 64-byte header peek on real compressed stream
   const desc0 = inspection.components[0].stream
   const parsedProps = parseLzmaProperties(desc0.lzmaProps)
   assert.equal(parsedProps.lc, 3)
@@ -77,7 +83,6 @@ test('Real .3dClip fixture decodes TLV metadata, EOS-less LZMA1 heightfields, an
   )
   assert.equal(header64.byteLength, 64)
 
-  // Decode both component grids and verify finite non-sentinel Z ranges
   const grid1 = decodeClip3dComponentGrid(clipBytes, inspection.components[0].stream)
   const grid2 = decodeClip3dComponentGrid(clipBytes, inspection.components[1].stream)
   assert.equal(grid1.nx, 421)
@@ -119,6 +124,74 @@ test('Real .3dClip fixture decodes TLV metadata, EOS-less LZMA1 heightfields, an
   assert.ok(compositedRes.bodies[0].mesh.index.length >= 6)
 })
 
+test('Real .crv3d fixture parses lazily (skipping Toolpaths/ToolpathData) and converts cleanly as an unsaved project', async () => {
+  const crvBytes = readFixture('torture_test.crv3d')
+
+  const probe = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const tpInfo = probe.getStreamInfo('Toolpaths/ToolpathData')
+  assert.ok(tpInfo && tpInfo.size > 0, 'expected Toolpaths/ToolpathData stream in fixture')
+
+  const doc = await parseCrv3dArchive(probe)
+  const summary = summarizeCrv3dDocument(doc)
+  assert.equal(summary.productName, 'Aspire')
+  assert.equal(summary.versionLabel, '12.010')
+  assert.ok(summary.previewDataUrl?.startsWith('data:image/'))
+  assert.equal(summary.sheets.length, 1)
+  assert.equal(summary.totalLayers, 4)
+  assert.equal(summary.totalPoolModels, 4)
+
+  const sheet = summary.sheets[0]
+  assert.equal(sheet.name, 'Sheet 1')
+  assert.equal(sheet.widthIn, 10)
+  assert.equal(sheet.heightIn, 10)
+  assert.equal(sheet.thicknessIn, 1)
+  assert.equal(sheet.vectorCount, 29)
+  assert.equal(sheet.topComponentCount, 8)
+
+  const blob = new Blob([crvBytes.slice().buffer])
+  const compRes = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'torture_test',
+    targetUnits: 'inch',
+    sheetUuid: sheet.sheetUuid,
+    surfaceTolerance: 0.005,
+  })
+
+  const decoded = decodeProjectFormat(JSON.parse(compRes.serializedCamj))
+  assert.equal(decoded.convertedLegacy, false)
+
+  const stockBounds = getStockBounds(compRes.project.stock)
+  assert.equal(stockBounds.maxX - stockBounds.minX, 10)
+  assert.equal(stockBounds.maxY - stockBounds.minY, 10)
+  assert.equal(compRes.project.stock.thickness, 1)
+  assert.deepEqual(
+    compRes.project.featureFolders.map((f) => f.name),
+    ['Layer 1', 'Layer 2', 'Layer 3'],
+  )
+  // 29 vector contours (17 plain contours + 12 outlined glyphs across 2 txtBlocks) + 1 composited 3D relief = 30 features
+  assert.equal(compRes.project.features.length, 30)
+  const assetIds = Object.keys(compRes.project.modelAssets)
+  assert.equal(assetIds.length, 1)
+  const reliefMesh = loadPersistedTriangleMesh(compRes.project.modelAssets[assetIds[0]])
+  assert.ok(reliefMesh && reliefMesh.index.length >= 6)
+  assert.ok(reliefMesh.bounds.minX >= -1e-4, `expected sheet-clipped minX >= 0, got ${reliefMesh.bounds.minX}`)
+  assert.ok(
+    reliefMesh.bounds.maxZ > 0.88 && reliefMesh.bounds.maxZ <= 0.91,
+    `expected composited maxZ ≈ 0.899, got ${reliefMesh.bounds.maxZ}`,
+  )
+
+  assert.equal(compRes.report.sheetName, 'Sheet 1')
+  assert.ok(compRes.report.findings.some((f) => f.category === 'Stock' && f.status === 'mapped'))
+  assert.ok(compRes.report.findings.some((f) => f.category === '2D Vectors' && f.status === 'mapped'))
+  assert.ok(compRes.report.findings.some((f) => f.category === '3D Reliefs' && f.status === 'mapped'))
+  assert.ok(compRes.report.findings.some((f) => f.category === 'Toolpaths' && f.status === 'unsupported'))
+
+  // Loading an imported project into the store with `markDirty: true` leaves it unsaved with no file path.
+  useProjectStore.getState().openProjectFromText(compRes.serializedCamj, null, { markDirty: true })
+  const storeAfterImport = useProjectStore.getState()
+  assert.equal(storeAfterImport.filePath, null)
+  assert.equal(storeAfterImport.dirty, true)
+})
+
 test('Limits report VectricImportError rather than silently downsampling', () => {
   const clipBytes = readFixture('example.3dClip')
   const inspection = inspectClip3dBuffer(clipBytes)
@@ -152,7 +225,7 @@ test('Limits report VectricImportError rather than silently downsampling', () =>
   )
 })
 
-test('Negative inputs: truncated streams, oversized headers, and corrupt LZMA throw VectricImportError', async () => {
+test('Negative inputs: truncated streams, oversized headers, and corrupt CFB/LZMA throw VectricImportError', async () => {
   const clipBytes = readFixture('example.3dClip')
   const inspection = inspectClip3dBuffer(clipBytes)
   const desc0 = inspection.components[0].stream
@@ -244,6 +317,31 @@ test('Negative inputs: truncated streams, oversized headers, and corrupt LZMA th
   assert.throws(
     () => decodeLzmaRaw(desc0.lzmaProps, flippedPayload, desc0.uncompressedLength),
     (err: unknown) => err instanceof VectricImportError && err.code === 'lzma-failed',
+  )
+
+  // 5. Negative MS-CFB (.crv3d) tests: invalid magic, truncated header, oversized FAT sector claim
+  const crvBytes = readFixture('torture_test.crv3d')
+  await assert.rejects(
+    () => CfbArchive.open(byteSliceSourceFromBytes(crvBytes.subarray(0, 128))),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'invalid-container',
+  )
+  const badMagic = new Uint8Array(crvBytes.subarray(0, 1024))
+  badMagic[0] = 0x00
+  await assert.rejects(
+    () => CfbArchive.open(byteSliceSourceFromBytes(badMagic)),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'invalid-container',
+  )
+  const oversizedFat = new Uint8Array(crvBytes.subarray(0, 4096))
+  new DataView(oversizedFat.buffer).setUint32(0x2c, 0x0fffffff, true)
+  await assert.rejects(
+    () => CfbArchive.open(byteSliceSourceFromBytes(oversizedFat)),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+  const badMiniShift = new Uint8Array(crvBytes.subarray(0, 4096))
+  new DataView(badMiniShift.buffer).setUint16(0x20, 30, true)
+  await assert.rejects(
+    () => CfbArchive.open(byteSliceSourceFromBytes(badMiniShift)),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'unsupported-version',
   )
 })
 
