@@ -43,7 +43,7 @@ export function useNavigationViewState(
   // recomputing the fit beside it. Dev-only, like the other test seams.
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!import.meta.env.DEV || !canvas) return
+    if (!__PC_TEST_SEAM__ || !canvas) return
     canvas.dataset.viewZoom = String(viewState.zoom)
     canvas.dataset.viewPanX = String(viewState.panX)
     canvas.dataset.viewPanY = String(viewState.panY)

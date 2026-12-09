@@ -11,6 +11,7 @@ lerna-debug.log*
 node_modules
 .vite
 dist
+dist-e2e
 src-tauri/target
 dist-ssr
 coverage

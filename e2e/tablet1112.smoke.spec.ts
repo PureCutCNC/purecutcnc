@@ -351,7 +351,7 @@ async function createRotarySolid(
  */
 async function addEllipseFeature(page: Page, x: number, y: number, rx: number, ry: number): Promise<void> {
   await page.evaluate(async (input: { x: number; y: number; rx: number; ry: number }) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().startAddEllipsePlacement()
     useProjectStore.getState().setPendingAddAnchor({ x: input.x, y: input.y })
     useProjectStore.getState().placePendingAddAt({ x: input.x + input.rx, y: input.y + input.ry })
@@ -370,9 +370,9 @@ async function drawRect(page: Page, x1: number, y1: number, x2: number, y2: numb
 /** The screen point of a stock coordinate, using the canvas's own fitted view. */
 async function stockPoint(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
   return page.evaluate(async (world) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const { computeFitViewState, computeSketchViewTransform, worldToCanvas } =
-      await import('../src/components/canvas/viewTransform')
+      await window.__pcImport('/src/components/canvas/viewTransform.ts') as typeof import('../src/components/canvas/viewTransform')
     const canvas = document.querySelector('canvas.sketch-canvas') as HTMLCanvasElement
     const rect = canvas.getBoundingClientRect()
     const project = useProjectStore.getState().project
@@ -394,9 +394,9 @@ async function sideViewBox(
   featureId: string,
 ): Promise<{ minX: number; minY: number; maxX: number; maxY: number }> {
   return page.evaluate(async (id) => {
-    const { getFeatureGeometryProfiles } = await import('/src/text/index.ts') as typeof import('../src/text')
-    const { resolveFeatureInstance } = await import('/src/store/helpers/resolveFeatures') as typeof import('../src/store/helpers/resolveFeatures')
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { getFeatureGeometryProfiles } = await window.__pcImport('/src/text/index.ts') as typeof import('../src/text')
+    const { resolveFeatureInstance } = await window.__pcImport('/src/store/helpers/resolveFeatures') as typeof import('../src/store/helpers/resolveFeatures')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const feature = resolveFeatureInstance(useProjectStore.getState().project, id)
     if (!feature) throw new Error(`e2e: no feature ${id}`)
     const profiles = getFeatureGeometryProfiles(feature)
@@ -433,9 +433,9 @@ async function edgeCoverage(
   to: { x: number; y: number },
 ): Promise<{ samples: number; painted: number; gaps: number }> {
   return page.evaluate(async (edge) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../../src/store/projectStore')
     const { computeFitViewState, computeSketchViewTransform, worldToCanvas } =
-      await import('../src/components/canvas/viewTransform')
+      await window.__pcImport('/src/components/canvas/viewTransform.ts') as typeof import('../src/components/canvas/viewTransform')
     const canvas = document.querySelector('canvas.sketch-canvas') as HTMLCanvasElement
     const ctx = canvas.getContext('2d')!
     const project = useProjectStore.getState().project
@@ -854,7 +854,7 @@ test.describe('landscape tablet (1180 × 820, touch)', () => {
     const ids = drawn.features.map((feature) => feature.id)
     const names = ['A', 'B', 'C']
     await page.evaluate(async ({ ids: featureIds, names: newNames }: { ids: string[]; names: string[] }) => {
-      const module = await import('/src/store/projectStore.ts') as {
+      const module = await window.__pcImport('/src/store/projectStore.ts') as {
         useProjectStore: {
           getState: () => { updateFeature: (id: string, patch: { name: string }) => void }
         }
@@ -1001,7 +1001,7 @@ test.describe('landscape tablet (1180 × 820, touch)', () => {
       'One more very long target name that cannot possibly fit inside one chip',
     ]
     await page.evaluate(async ({ ids: featureIds, names: newNames }: { ids: string[]; names: string[] }) => {
-      const module = await import('/src/store/projectStore.ts') as {
+      const module = await window.__pcImport('/src/store/projectStore.ts') as {
         useProjectStore: {
           getState: () => { updateFeature: (id: string, patch: { name: string }) => void }
         }
@@ -1930,7 +1930,7 @@ test.describe('portrait tablet (820 × 1180, touch)', () => {
       // would show, so its size and fit are worth asserting.
       for (const kind of ['turn', 'polygon'] as const) {
         await page.evaluate(async (next: 'turn' | 'polygon') => {
-          const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+          const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
           useProjectStore.getState().startAddRotarySolidPlacement(next)
         }, kind)
         const panel = page.locator('.rotary-solid-panel')
@@ -1948,7 +1948,7 @@ test.describe('portrait tablet (820 × 1180, touch)', () => {
           document.querySelector('.tablet-rotate-overlay')?.removeAttribute('style')
         })
         await page.evaluate(async () => {
-          const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+          const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
           useProjectStore.getState().cancelPendingAdd()
         })
         await expect(panel).toHaveCount(0)

@@ -104,7 +104,7 @@ async function prepareRoundBarWithRotary(page: Page): Promise<RoundBar> {
 async function switchToAround(page: Page): Promise<void> {
   const switched = await page.evaluate(async () => {
     const url = '/src/store/workspaceFace.ts'
-    const { switchWorkspaceFace } = await import(url) as typeof import('../src/store/workspaceFace')
+    const { switchWorkspaceFace } = await window.__pcImport(url) as typeof import('../src/store/workspaceFace')
     return switchWorkspaceFace('around')
   })
   expect(switched, 'the workspace switches to Around on a round bar with a rotary machine').toBe(true)
@@ -113,7 +113,7 @@ async function switchToAround(page: Page): Promise<void> {
 async function switchToTop(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const url = '/src/store/workspaceFace.ts'
-    const { switchWorkspaceFace } = await import(url) as typeof import('../src/store/workspaceFace')
+    const { switchWorkspaceFace } = await window.__pcImport(url) as typeof import('../src/store/workspaceFace')
     switchWorkspaceFace('top')
   })
 }
@@ -121,7 +121,7 @@ async function switchToTop(page: Page): Promise<void> {
 async function switchToBottom(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const url = '/src/store/workspaceFace.ts'
-    const { switchWorkspaceFace } = await import(url) as typeof import('../src/store/workspaceFace')
+    const { switchWorkspaceFace } = await window.__pcImport(url) as typeof import('../src/store/workspaceFace')
     switchWorkspaceFace('bottom')
   })
 }
@@ -129,8 +129,8 @@ async function switchToBottom(page: Page): Promise<void> {
 /** The sheet the page's own canvas code computes for the live project. */
 async function sheetInfo(page: Page): Promise<SheetInfo | null> {
   return page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { aroundSheet } = await import('/src/components/canvas/aroundSheet.ts') as typeof import('../src/components/canvas/aroundSheet')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { aroundSheet } = await window.__pcImport('/src/components/canvas/aroundSheet.ts') as typeof import('../src/components/canvas/aroundSheet')
     const sheet = aroundSheet(useProjectStore.getState().project)
     return sheet ? { axis: sheet.axis, zero: sheet.zero, sheetStart: sheet.sheetStart, circumference: sheet.circumference, rect: sheet.rect } : null
   })
@@ -143,9 +143,9 @@ async function sheetInfo(page: Page): Promise<SheetInfo | null> {
  */
 async function visibleWorldBounds(page: Page): Promise<{ minX: number; maxX: number; minY: number; maxY: number }> {
   return page.locator('canvas.sketch-canvas').evaluate(async (canvas) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const viewUrl = '/src/components/canvas/viewTransform.ts'
-    const { canvasToWorld, computeSketchViewTransform } = await import(viewUrl) as typeof import('../src/components/canvas/viewTransform')
+    const { canvasToWorld, computeSketchViewTransform } = await window.__pcImport(viewUrl) as typeof import('../src/components/canvas/viewTransform')
     const element = canvas as HTMLCanvasElement
     // Let React commit the view change and the effect publish it.
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
@@ -168,9 +168,9 @@ async function visibleWorldBounds(page: Page): Promise<{ minX: number; maxX: num
 /** The page coordinates of a world (stock/sheet) point, through the view the app draws. */
 async function worldPoint(page: Page, point: { x: number; y: number }): Promise<{ x: number; y: number }> {
   return page.locator('canvas.sketch-canvas').evaluate(async (canvas, world) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const viewUrl = '/src/components/canvas/viewTransform.ts'
-    const { computeFitViewState, computeSketchViewTransform, worldToCanvas } = await import(viewUrl) as typeof import('../src/components/canvas/viewTransform')
+    const { computeFitViewState, computeSketchViewTransform, worldToCanvas } = await window.__pcImport(viewUrl) as typeof import('../src/components/canvas/viewTransform')
     const element = canvas as HTMLCanvasElement
     const project = useProjectStore.getState().project
     const vt = computeSketchViewTransform(project, element.width, element.height, computeFitViewState(project, element.width, element.height))
@@ -191,7 +191,7 @@ async function clickWorld(page: Page, point: { x: number; y: number }): Promise<
 
 async function selectedFeatureIds(page: Page): Promise<string[]> {
   return page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     return useProjectStore.getState().selection.selectedFeatureIds
   })
 }
@@ -298,9 +298,9 @@ interface RotarySnapshot {
 
 async function rotarySnapshot(page: Page): Promise<RotarySnapshot> {
   return page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { resolveFeatureInstance } = await import('/src/store/helpers/resolveFeatures.ts') as typeof import('../src/store/helpers/resolveFeatures')
-    const { resolveCannedShapeProfiles } = await import('/src/cannedShapes/index.ts') as typeof import('../src/cannedShapes')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { resolveFeatureInstance } = await window.__pcImport('/src/store/helpers/resolveFeatures.ts') as typeof import('../src/store/helpers/resolveFeatures')
+    const { resolveCannedShapeProfiles } = await window.__pcImport('/src/cannedShapes/index.ts') as typeof import('../src/cannedShapes')
     const state = useProjectStore.getState()
     const project = state.project
     const feature = project.features.at(-1)
@@ -348,10 +348,10 @@ interface RotaryLineGeometry {
  */
 async function rotaryLineGeometry(page: Page): Promise<RotaryLineGeometry> {
   return page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { rotaryPatternFrame } = await import('/src/store/helpers/rotaryPatterns.ts') as typeof import('../src/store/helpers/rotaryPatterns')
-    const { resolveFeatureInstance } = await import('/src/store/helpers/resolveFeatures.ts') as typeof import('../src/store/helpers/resolveFeatures')
-    const { resolveCannedShapeProfiles } = await import('/src/cannedShapes/index.ts') as typeof import('../src/cannedShapes')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { rotaryPatternFrame } = await window.__pcImport('/src/store/helpers/rotaryPatterns.ts') as typeof import('../src/store/helpers/rotaryPatterns')
+    const { resolveFeatureInstance } = await window.__pcImport('/src/store/helpers/resolveFeatures.ts') as typeof import('../src/store/helpers/resolveFeatures')
+    const { resolveCannedShapeProfiles } = await window.__pcImport('/src/cannedShapes/index.ts') as typeof import('../src/cannedShapes')
     const project = useProjectStore.getState().project
     const frame = rotaryPatternFrame(project)
     if (!frame) throw new Error('e2e: the project has no rotary frame')
@@ -396,7 +396,7 @@ async function rotaryLineGeometry(page: Page): Promise<RotaryLineGeometry> {
  */
 async function addFollowLineOperation(page: Page, featureId: string): Promise<string> {
   return page.evaluate(async (id) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const operationId = useProjectStore.getState().addOperation(
       'follow_line',
       'rough',
@@ -416,9 +416,9 @@ interface GeneratedReadout {
 /** Compute one operation in the page: "up to date" is not proof of motion. */
 async function generatedOperation(page: Page, operationId: string): Promise<GeneratedReadout> {
   return page.evaluate(async (id) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
-    const { warningSeverity } = await import('/src/engine/toolpaths/warningCodes.ts') as typeof import('../src/engine/toolpaths/warningCodes')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
+    const { warningSeverity } = await window.__pcImport('/src/engine/toolpaths/warningCodes.ts') as typeof import('../src/engine/toolpaths/warningCodes')
     const project = useProjectStore.getState().project
     const operation = project.operations.find((candidate) => candidate.id === id)
     if (!operation) throw new Error(`e2e: the project has no operation ${id}`)
@@ -435,14 +435,14 @@ async function generatedOperation(page: Page, operationId: string): Promise<Gene
 
 async function undo(page: Page): Promise<void> {
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().undo()
   })
 }
 
 async function redo(page: Page): Promise<void> {
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().redo()
   })
 }
@@ -1225,7 +1225,7 @@ interface SolidSnapshot {
 /** The created solid and its operations, read from the live project. */
 async function solidSnapshot(page: Page): Promise<SolidSnapshot> {
   return page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const state = useProjectStore.getState()
     const project = state.project
     const models = project.features.filter((feature) => project.featureDefinitions[feature.definitionId]?.kind === 'stl')
@@ -1319,8 +1319,8 @@ async function liveBar(page: Page): Promise<{
  */
 async function editRoundBar(page: Page, change: { diameter?: number; length?: number; axis?: 'x' | 'y' }): Promise<void> {
   await page.evaluate(async (next) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { originAfterStockEdit, resizeRoundStock } = await import('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { originAfterStockEdit, resizeRoundStock } = await window.__pcImport('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
     const state = useProjectStore.getState()
     const stock = state.project.stock
     if (stock.shape !== 'round') throw new Error('e2e: the stock is not a round bar')
@@ -1332,8 +1332,8 @@ async function editRoundBar(page: Page, change: { diameter?: number; length?: nu
 /** A side edit on the live square blank, through the same helpers the panel uses. */
 async function editSquareSide(page: Page, side: number): Promise<void> {
   await page.evaluate(async (nextSide) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { originAfterStockEdit, resizeSquareStock } = await import('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { originAfterStockEdit, resizeSquareStock } = await window.__pcImport('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
     const state = useProjectStore.getState()
     const stock = state.project.stock
     if (stock.shape !== 'square') throw new Error('e2e: the stock is not a square blank')
@@ -1345,7 +1345,7 @@ async function editSquareSide(page: Page, side: number): Promise<void> {
 /** Convert the project's units through the same store action the units dialog takes. */
 async function convertUnits(page: Page, units: 'mm' | 'inch'): Promise<void> {
   await page.evaluate(async (next) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().setUnits(next, 'convert')
   }, units)
 }
@@ -1353,8 +1353,8 @@ async function convertUnits(page: Page, units: 'mm' | 'inch'): Promise<void> {
 /** The active face, read from the page's own store. */
 async function activeFaceOf(page: Page): Promise<string> {
   return page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { activeFace } = await import('/src/store/helpers/activeFace.ts') as typeof import('../src/store/helpers/activeFace')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { activeFace } = await window.__pcImport('/src/store/helpers/activeFace.ts') as typeof import('../src/store/helpers/activeFace')
     return activeFace(useProjectStore.getState().project)
   })
 }
@@ -1394,7 +1394,7 @@ test('the rotary group offers Turn and Polygon on every face of a round or squar
   // both work on a square blank (decision 13). Thread and Flutes stay listed
   // and are disabled with the reason instead of vanishing (decision 17).
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().setStockShape('square')
   })
   await expect(page.locator('.toolbar-creation-picker')).toHaveCount(1)
@@ -1489,7 +1489,7 @@ test('a canned model is selectable on every face', async ({ app, ui }) => {
   const modelId = (await solidSnapshot(page)).modelFeatureIds[0]!
 
   const selectedId = async (): Promise<string | null> => page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     return useProjectStore.getState().selection.selectedFeatureId
   })
   const row = page.locator(`[data-feature-id="${modelId}"]`)
@@ -1533,7 +1533,7 @@ async function storedCanned(page: Page, featureId: string): Promise<{
   transform: Record<string, number>
 }> {
   return page.evaluate(async (id: string) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const project = useProjectStore.getState().project
     const row = project.features.find((feature) => feature.id === id)
     if (!row) throw new Error(`e2e: no row ${id}`)
@@ -1563,7 +1563,7 @@ async function beginTurnMove(page: Page): Promise<{
   await prepareMmRoundBarWithRotary(page)
   await switchToAround(page)
   const turnId = await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const created = useProjectStore.getState().addRotarySolid({ kind: 'turn', start: 10, length: 20, diameter: 10 })
     if (!created.ok) throw new Error(`e2e: the Turn was refused (${created.reason})`)
     return created.featureId
@@ -1867,7 +1867,7 @@ test('turning the stock or leaving Around while a solid dialog is open creates n
   await ui.rotarySolid.field(page, 'length').fill('10')
   await expect(ui.rotarySolid.dialog(page)).toBeVisible()
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().setStockShape('square')
   })
   await expect(ui.rotarySolid.dialog(page)).toHaveCount(0)
@@ -1974,7 +1974,7 @@ test('a Turn revolves a drawn half-profile and Refresh copies the edited source'
   // Editing the source is not a live link: the Turn keeps its copy until
   // Refresh re-reads the spline, then it takes the new diameter.
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const state = useProjectStore.getState()
     const source = state.project.features.find((row) => row.name === 'Half profile')
     if (!source) throw new Error('the half-profile source exists')
@@ -2013,7 +2013,7 @@ test('a Turn revolves a drawn half-profile and Refresh copies the edited source'
   // Deleting the source cannot break the copy; Refresh is disabled with the
   // reason instead of silently doing nothing.
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const state = useProjectStore.getState()
     const source = state.project.features.find((row) => row.name === 'Half profile')
     if (source) state.deleteFeature(source.id)
@@ -2374,7 +2374,7 @@ test('a solid form is dropped when the bar, units, document or face behind it ch
   await openRotarySolidEntry(page, ui, 'polygon')
   await ui.rotarySolid.field(page, 'length').fill('4')
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     const state = useProjectStore.getState()
     state.setOrigin({ ...state.project.origin, x: state.project.origin.x + 5 })
   })
@@ -2455,10 +2455,10 @@ interface StoredSolidRadialSummary {
  */
 async function storedSolidRadialSummary(page: Page): Promise<StoredSolidRadialSummary> {
   return page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { deserializeImportedMesh } = await import('/src/engine/importedMesh.ts') as typeof import('../src/engine/importedMesh')
-    const { isSquareStock } = await import('/src/types/barStock.ts') as typeof import('../src/types/barStock')
-    const { getStockBounds } = await import('/src/types/project.ts') as typeof import('../src/types/project')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { deserializeImportedMesh } = await window.__pcImport('/src/engine/importedMesh.ts') as typeof import('../src/engine/importedMesh')
+    const { isSquareStock } = await window.__pcImport('/src/types/barStock.ts') as typeof import('../src/types/barStock')
+    const { getStockBounds } = await window.__pcImport('/src/types/project.ts') as typeof import('../src/types/project')
 
     const project = useProjectStore.getState().project
     const models = project.features.filter((feature) => project.featureDefinitions[feature.definitionId]?.kind === 'stl')

@@ -1478,7 +1478,7 @@ async function plasmaCanvasPoint(page: Page, point: { x: number; y: number }) {
   const project = await getProject(page)
   return page.evaluate(async ({ project, point }) => {
     const modulePath = '/src/components/canvas/viewTransform.ts'
-    const view = await import(modulePath) as typeof import('../src/components/canvas/viewTransform')
+    const view = await window.__pcImport(modulePath) as typeof import('../src/components/canvas/viewTransform')
     const canvas = document.querySelector<HTMLCanvasElement>('canvas.sketch-canvas')!
     const rect = canvas.getBoundingClientRect()
     const snapshot = project as unknown as Project

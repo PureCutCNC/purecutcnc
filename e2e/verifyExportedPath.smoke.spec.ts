@@ -123,7 +123,7 @@ test('Flat-bottom V-carve model verification lists untouched outside stock separ
   const { page } = app
   const project = await page.evaluate(async () => {
     const fixtureUrl = '/src/test/flatBottomVerificationFixture.ts'
-    const { flatBottomVerificationProject } = await import(fixtureUrl) as typeof import('../src/test/flatBottomVerificationFixture')
+    const { flatBottomVerificationProject } = await window.__pcImport(fixtureUrl) as typeof import('../src/test/flatBottomVerificationFixture')
     return flatBottomVerificationProject()
   })
   await seedProject(page, JSON.stringify(project))
@@ -148,7 +148,7 @@ test('bowl/tray Verify shows posted stock differences and still reports an unmod
   const { page } = app
   const project = await page.evaluate(async () => {
     const fixtureUrl = '/src/test/bowlTrayVerificationFixture.ts'
-    const { bowlTrayVerificationProject } = await import(fixtureUrl) as typeof import('../src/test/bowlTrayVerificationFixture')
+    const { bowlTrayVerificationProject } = await window.__pcImport(fixtureUrl) as typeof import('../src/test/bowlTrayVerificationFixture')
     const project = bowlTrayVerificationProject()
     const [pocket, engrave] = project.operations
     return { ...project, operations: [{ ...pocket, pocketPattern: 'seeded_offset', stepover: 0.3 }, engrave] }

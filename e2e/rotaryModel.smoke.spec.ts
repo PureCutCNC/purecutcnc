@@ -189,9 +189,9 @@ async function rotaryPath(page: Page, operationId: string): Promise<RotaryPathRe
     const storeUrl = '/src/store/projectStore.ts'
     const generateUrl = '/src/engine/toolpaths/generateOperation.ts'
     const projectUrl = '/src/types/project.ts'
-    const { useProjectStore } = await import(storeUrl) as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
-    const { isRoundStock, roundStockCentre } = await import(projectUrl) as typeof import('../src/types/project')
+    const { useProjectStore } = await window.__pcImport(storeUrl) as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport(generateUrl) as typeof import('../src/engine/toolpaths/generateOperation')
+    const { isRoundStock, roundStockCentre } = await window.__pcImport(projectUrl) as typeof import('../src/types/project')
     const project = useProjectStore.getState().project
     const operation = project.operations.find((candidate) => candidate.id === id)
     if (!operation) throw new Error(`e2e: the project has no operation ${id}`)
@@ -239,8 +239,8 @@ async function rotaryPassReadout(
   passDirection: RotaryPassDirection | null = null,
 ): Promise<RotaryPassReadout> {
   return page.evaluate(async ({ id, direction }) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
     const project = useProjectStore.getState().project
     const stored = project.operations.find((candidate) => candidate.id === id)
     if (!stored) throw new Error(`e2e: the project has no operation ${id}`)
@@ -619,8 +619,8 @@ interface PathSignature {
 /** The generated path of one operation, with along/Z extents and cut-only bounds. */
 async function pathSignature(page: Page, operationId: string): Promise<PathSignature> {
   return page.evaluate(async (id) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
     const project = useProjectStore.getState().project
     const operation = project.operations.find((candidate) => candidate.id === id)
     if (!operation) throw new Error(`e2e: the project has no operation ${id}`)
@@ -661,8 +661,8 @@ async function pathSignature(page: Page, operationId: string): Promise<PathSigna
 /** What one operation generates right now: moves, or a refusal. */
 async function generationOutcome(page: Page, operationId: string): Promise<{ moveCount: number; warningCodes: string[] }> {
   return page.evaluate(async (id) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
     const project = useProjectStore.getState().project
     const operation = project.operations.find((candidate) => candidate.id === id)
     if (!operation) throw new Error(`e2e: the project has no operation ${id}`)
@@ -841,9 +841,9 @@ async function drawnToolpathStats(page: Page): Promise<DrawnToolpathStats | null
  */
 async function expectedDrawnToolpathStats(page: Page): Promise<DrawnToolpathStats> {
   return page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
-    const { stockSpaceToolpath } = await import('/src/components/viewport3d/toolpathOverlay.ts') as typeof import('../src/components/viewport3d/toolpathOverlay')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
+    const { stockSpaceToolpath } = await window.__pcImport('/src/components/viewport3d/toolpathOverlay.ts') as typeof import('../src/components/viewport3d/toolpathOverlay')
     const project = useProjectStore.getState().project
     let segments = 0
     let minZ = Number.POSITIVE_INFINITY
@@ -924,7 +924,7 @@ test('turning the bar square, and resizing the square, invalidates the preview c
   // Round → square, same physical box. The generation cache keys on the stock,
   // so the old round path must not survive as the preview.
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().setStockShape('square')
   })
 
@@ -946,8 +946,8 @@ test('turning the bar square, and resizing the square, invalidates the preview c
   // stock object changes, so the preview and simulation must be regenerated for
   // it rather than reused from the first square.
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { originAfterStockEdit, resizeSquareStock } = await import('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { originAfterStockEdit, resizeSquareStock } = await window.__pcImport('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
     const state = useProjectStore.getState()
     const stock = state.project.stock
     if (stock.shape !== 'square') throw new Error('e2e: the stock is not a square blank')
@@ -979,8 +979,8 @@ test('a stock axis change on a populated Around setup does not transpose the mod
   /** Re-aim the round bar, keeping its length and diameter. */
   const setBarAxis = async (axis: 'x' | 'y'): Promise<void> => {
     await page.evaluate(async (nextAxis) => {
-      const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-      const { resizeRoundStock } = await import('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+      const { resizeRoundStock } = await window.__pcImport('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
       const state = useProjectStore.getState()
       const stock = state.project.stock
       if (stock.shape !== 'round') throw new Error('e2e: the stock is not a round bar')
@@ -1204,10 +1204,10 @@ interface StaticSquareSimulation {
  */
 async function staticSquareSimulation(page: Page, detailCells: number): Promise<StaticSquareSimulation> {
   return page.evaluate(async (detail) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
-    const { buildSimulationSetupInput } = await import('/src/app/simulationSetup.ts') as typeof import('../src/app/simulationSetup')
-    const { computeSimulationResult } = await import('/src/app/useSimulationModel.ts') as typeof import('../src/app/useSimulationModel')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
+    const { buildSimulationSetupInput } = await window.__pcImport('/src/app/simulationSetup.ts') as typeof import('../src/app/simulationSetup')
+    const { computeSimulationResult } = await window.__pcImport('/src/app/useSimulationModel.ts') as typeof import('../src/app/useSimulationModel')
     const project = useProjectStore.getState().project
     const around = project.setups.find((setup) => setup.kind === 'around')
     const finish = project.operations.find((operation) => operation.kind === 'rotary_finish')
@@ -1233,7 +1233,7 @@ async function staticSquareSimulation(page: Page, detailCells: number): Promise<
     const grid = result.grid
     const baseline = grid.initialTopZ
     if (!baseline) throw new Error('e2e: the square simulation has no per-cell baseline')
-    const { getStockBounds } = await import('/src/types/project.ts') as typeof import('../src/types/project')
+    const { getStockBounds } = await window.__pcImport('/src/types/project.ts') as typeof import('../src/types/project')
     const stockBounds = getStockBounds(project.stock)
     const xAxis = project.stock.axis === 'x'
     const minAlong = xAxis ? stockBounds.minX : stockBounds.minY
@@ -1301,12 +1301,12 @@ async function squareCutCoverage(
   request: SquareCutCoverageRequest,
 ): Promise<SquareCutCoverage> {
   return page.evaluate(async ({ detailCells, targetRadius, bandStart, bandEnd }) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
-    const { buildSimulationSetupInput } = await import('/src/app/simulationSetup.ts') as typeof import('../src/app/simulationSetup')
-    const { computeSimulationResult } = await import('/src/app/simulationCompute.ts') as typeof import('../src/app/simulationCompute')
-    const { normalizeToolForProject } = await import('/src/engine/toolpaths/geometry.ts') as typeof import('../src/engine/toolpaths/geometry')
-    const { barPivotZ } = await import('/src/types/barStock.ts') as typeof import('../src/types/barStock')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
+    const { buildSimulationSetupInput } = await window.__pcImport('/src/app/simulationSetup.ts') as typeof import('../src/app/simulationSetup')
+    const { computeSimulationResult } = await window.__pcImport('/src/app/simulationCompute.ts') as typeof import('../src/app/simulationCompute')
+    const { normalizeToolForProject } = await window.__pcImport('/src/engine/toolpaths/geometry.ts') as typeof import('../src/engine/toolpaths/geometry')
+    const { barPivotZ } = await window.__pcImport('/src/types/barStock.ts') as typeof import('../src/types/barStock')
     const project = useProjectStore.getState().project
     const around = project.setups.find((setup) => setup.kind === 'around')
     const finish = project.operations.find((operation) => operation.kind === 'rotary_finish')
@@ -1430,7 +1430,7 @@ test('square playback starts from the prior rough, follows the finish and resets
   // rough and the finished states are genuinely different — which is what the
   // playback base and the "more removed by the end" assertions need.
   await page.evaluate(async (roughId) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
     useProjectStore.getState().updateOperation(roughId, { stockToLeaveRadial: 0.4 })
   }, rough.id)
   await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
@@ -1565,8 +1565,8 @@ test('square playback starts from the prior rough, follows the finish and resets
 
   // ── A blank length edit rebuilds the simulation for the new stock ──
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { originAfterStockEdit, resizeSquareStock } = await import('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { originAfterStockEdit, resizeSquareStock } = await window.__pcImport('/src/store/helpers/stockShape.ts') as typeof import('../src/store/helpers/stockShape')
     const state = useProjectStore.getState()
     const stock = state.project.stock
     if (stock.shape !== 'square') throw new Error('e2e: the stock is not a square blank')

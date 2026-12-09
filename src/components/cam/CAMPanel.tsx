@@ -2203,10 +2203,11 @@ export function CAMPanel({
         </div>
         {/* Dev-only. The source-tag markers this draws are a debugging aid for
             the toolpath generators, not a setting on the operation, so it sits
-            outside the groups and ships in dev builds only. `import.meta.env`
-            is Vite-only: the optional fallback keeps the operation panel
-            renderable in a plain Node render (unit tests), as in Icon.tsx. */}
-        {import.meta.env?.DEV ? (
+            outside the groups and ships only where the test seam is on: the
+            dev server and the e2e bundle. `__PC_TEST_SEAM__` is a Vite define:
+            the `typeof` check keeps the operation panel renderable in a plain
+            Node render (unit tests), as in Icon.tsx. */}
+        {typeof __PC_TEST_SEAM__ !== 'undefined' && __PC_TEST_SEAM__ ? (
           <label className="properties-check cam-operation-dev-toggle">
             <input
               type="checkbox"

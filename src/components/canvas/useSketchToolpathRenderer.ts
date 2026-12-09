@@ -33,7 +33,7 @@ export interface SketchToolpathSurface {
 /** Application-local renderer choice and one cancellable GPU resource owner. */
 export function useSketchToolpathRenderer(canvasRef: RefObject<HTMLCanvasElement | null>,
   invalidate: () => void, toolpaths: readonly ToolpathResult[]) {
-  const override = toolpathRendererOverride(typeof location === 'undefined' ? '' : location.search, import.meta.env.DEV)
+  const override = toolpathRendererOverride(typeof location === 'undefined' ? '' : location.search, __PC_TEST_SEAM__)
   const [choice, setChoice] = useLocalStorageState<ToolpathRendererChoice>(
     TOOLPATH_RENDERER_STORAGE_KEY, override ?? DEFAULT_TOOLPATH_RENDERER,
     { codec: TOOLPATH_RENDERER_CODEC, enabled: override === null },

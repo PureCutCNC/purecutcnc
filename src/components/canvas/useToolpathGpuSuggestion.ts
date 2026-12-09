@@ -39,7 +39,7 @@ export function useToolpathGpuSuggestion(enabled: boolean, toolpaths: readonly T
     if (!detector.observe(sample)) return
     // Claiming a GPU that the renderer would refuse on a software-only context
     // would send the user to a slower renderer that immediately falls back.
-    if (hardwareToolpathWebglAvailable(allowSoftwareWebgl(import.meta.env.DEV))) setSuggestedFor(detector)
+    if (hardwareToolpathWebglAvailable(allowSoftwareWebgl(__PC_TEST_SEAM__))) setSuggestedFor(detector)
   }, [detector])
   const dismiss = useCallback(() => { setHandled(true); setSuggestedFor(null) }, [setHandled])
 

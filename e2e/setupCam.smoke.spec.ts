@@ -161,9 +161,9 @@ interface GeneratedOperationReadout {
 /** Compute one operation in the page: "up to date" is not proof of motion. */
 async function generatedOperation(page: Page, operationId: string): Promise<GeneratedOperationReadout> {
   return page.evaluate(async (id) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    const { computeOperationToolpath } = await import('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
-    const { warningSeverity } = await import('/src/engine/toolpaths/warningCodes.ts') as typeof import('../src/engine/toolpaths/warningCodes')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { computeOperationToolpath } = await window.__pcImport('/src/engine/toolpaths/generateOperation.ts') as typeof import('../src/engine/toolpaths/generateOperation')
+    const { warningSeverity } = await window.__pcImport('/src/engine/toolpaths/warningCodes.ts') as typeof import('../src/engine/toolpaths/warningCodes')
     const project = useProjectStore.getState().project
     const operation = project.operations.find((candidate) => candidate.id === id)
     if (!operation) throw new Error(`e2e: the project has no operation ${id}`)

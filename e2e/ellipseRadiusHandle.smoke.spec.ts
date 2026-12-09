@@ -91,8 +91,8 @@ type EllipseRadiusAxis = 'rx' | 'ry'
 /** The placed, rotated ellipse fixture: mm project, one ellipse. */
 async function seedRotatedEllipse(page: Page): Promise<StoredEllipse> {
   return page.evaluate(async ({ e, f, rx, ry }) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
-    const { newProject } = await import('/src/types/project.ts') as typeof import('/src/types/project')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
+    const { newProject } = await window.__pcImport('/src/types/project.ts') as typeof import('/src/types/project')
     const store = useProjectStore.getState()
     store.loadProject(newProject('Ellipse radius handles', 'mm'))
     store.addEllipseFeature('Ellipse', e, f, rx, ry, 5)
@@ -131,8 +131,8 @@ async function seedRotatedEllipse(page: Page): Promise<StoredEllipse> {
  */
 async function openEditEllipse(page: Page, featureId: string): Promise<void> {
   await page.evaluate(async (id) => {
-    const { getCannedShapeEditor } = await import('/src/cannedShapes/registry.ts') as typeof import('/src/cannedShapes/registry')
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
+    const { getCannedShapeEditor } = await window.__pcImport('/src/cannedShapes/registry.ts') as typeof import('/src/cannedShapes/registry')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
     const opener = getCannedShapeEditor('ellipse')
     if (!opener) throw new Error('e2e: no Edit-ellipse opener is registered')
     opener(id)
@@ -203,7 +203,7 @@ async function drawnEllipseDraftText(page: Page): Promise<string | null> {
 /** How many committed undo steps the project has. */
 async function undoDepth(page: Page): Promise<number> {
   return page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
     return useProjectStore.getState().history.past.length
   })
 }
@@ -245,9 +245,9 @@ function axisDirection(axis: EllipseRadiusAxis): ScreenPoint {
 /** A world point in page pixels, through the view the canvas is actually showing. */
 async function screenPoint(page: Page, world: ScreenPoint): Promise<ScreenPoint> {
   return canvas.sketch(page).evaluate(async (element, point) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
     const viewUrl = '/src/components/canvas/viewTransform.ts'
-    const { computeSketchViewTransform, worldToCanvas } = await import(viewUrl) as typeof import('/src/components/canvas/viewTransform')
+    const { computeSketchViewTransform, worldToCanvas } = await window.__pcImport(viewUrl) as typeof import('/src/components/canvas/viewTransform')
     const sketch = element as HTMLCanvasElement
     const viewState = {
       zoom: Number(sketch.dataset.viewZoom),
@@ -271,9 +271,9 @@ async function screenPoint(page: Page, world: ScreenPoint): Promise<ScreenPoint>
 /** A page point in the world: the inverse of `screenPoint`, for the same view. */
 async function worldPoint(page: Page, screen: ScreenPoint): Promise<ScreenPoint> {
   return canvas.sketch(page).evaluate(async (element, point) => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
     const viewUrl = '/src/components/canvas/viewTransform.ts'
-    const { computeSketchViewTransform, canvasToWorld } = await import(viewUrl) as typeof import('/src/components/canvas/viewTransform')
+    const { computeSketchViewTransform, canvasToWorld } = await window.__pcImport(viewUrl) as typeof import('/src/components/canvas/viewTransform')
     const sketch = element as HTMLCanvasElement
     const project = useProjectStore.getState().project
     const vt = computeSketchViewTransform(project, sketch.width, sketch.height, {
@@ -383,7 +383,7 @@ async function cancelEditPanel(page: Page): Promise<void> {
 
 async function undo(page: Page): Promise<void> {
   await page.evaluate(async () => {
-    const { useProjectStore } = await import('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('/src/store/projectStore')
     useProjectStore.getState().undo()
   })
 }

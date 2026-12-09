@@ -103,7 +103,7 @@ for (const action of ['enable', 'dismiss'] as const) {
       await installSlowCanvasClock(page)
       const snapshot = () => page.evaluate(async () => {
         const url = '/src/store/projectStore.ts'
-        const { useProjectStore } = await import(url) as typeof import('../src/store/projectStore')
+        const { useProjectStore } = await window.__pcImport(url) as typeof import('../src/store/projectStore')
         const state = useProjectStore.getState()
         return { project: JSON.stringify(state.project), history: JSON.stringify(state.history), dirty: state.dirty }
       })
@@ -168,9 +168,9 @@ test('GPU renderer coverage union, shared styles, transform and retained buffers
     const gpuUrl = '/src/components/canvas/gpuToolpathRenderer.ts'
     const canvasUrl = '/src/components/canvas/previewPrimitives.ts'
     const paletteUrl = '/src/components/canvas/canvasPalette.ts'
-    const { GpuToolpathRenderer } = await import(gpuUrl) as typeof import('../src/components/canvas/gpuToolpathRenderer')
-    const { drawToolpath } = await import(canvasUrl) as typeof import('../src/components/canvas/previewPrimitives')
-    const { canvasColors } = await import(paletteUrl) as typeof import('../src/components/canvas/canvasPalette')
+    const { GpuToolpathRenderer } = await window.__pcImport(gpuUrl) as typeof import('../src/components/canvas/gpuToolpathRenderer')
+    const { drawToolpath } = await window.__pcImport(canvasUrl) as typeof import('../src/components/canvas/previewPrimitives')
+    const { canvasColors } = await window.__pcImport(paletteUrl) as typeof import('../src/components/canvas/canvasPalette')
     const gpuCanvas = document.createElement('canvas')
     const reference = document.createElement('canvas')
     const readback = document.createElement('canvas')
@@ -399,8 +399,8 @@ test('renderer preference persists without changing project, history or booklet 
   const snapshot = () => page.evaluate(async () => {
     const storeUrl = '/src/store/projectStore.ts'
     const snapshotUrl = '/src/components/canvas/operationSnapshot.ts'
-    const { useProjectStore } = await import(storeUrl) as typeof import('../src/store/projectStore')
-    const { renderOperationSnapshotPng } = await import(snapshotUrl) as typeof import('../src/components/canvas/operationSnapshot')
+    const { useProjectStore } = await window.__pcImport(storeUrl) as typeof import('../src/store/projectStore')
+    const { renderOperationSnapshotPng } = await window.__pcImport(snapshotUrl) as typeof import('../src/components/canvas/operationSnapshot')
     const state = useProjectStore.getState()
     const toolpath: ToolpathResult = {
       operationId: state.project.operations[0].id, warnings: [], bounds: null,
@@ -412,7 +412,7 @@ test('renderer preference persists without changing project, history or booklet 
   const before = await snapshot()
   await page.evaluate(async () => {
     const url = '/src/components/canvas/gpuToolpathRenderer.ts'
-    const { GpuToolpathRenderer } = await import(url) as typeof import('../src/components/canvas/gpuToolpathRenderer')
+    const { GpuToolpathRenderer } = await window.__pcImport(url) as typeof import('../src/components/canvas/gpuToolpathRenderer')
     const render = GpuToolpathRenderer.prototype.render
     const seen = new Set<ToolpathResult>()
     GpuToolpathRenderer.prototype.render = function (...args) {
@@ -491,14 +491,21 @@ test('GPU startup failure has a persistent preference, visible fallback and work
   await expect(rendererGear(page)).not.toHaveClass(/cam-generation-gear--flagged/)
 })
 
+/**
+ * The lazily loaded GPU renderer module: `gpuToolpathRenderer.ts` from the dev
+ * server, a hashed `gpuToolpathRenderer-<hash>.js` chunk from the e2e bundle
+ * (#1357). Holding this request keeps the GPU in its "Starting" state.
+ */
+const GPU_RENDERER_MODULE = /\/gpuToolpathRenderer(?:\.ts|-[\w-]+\.js)(?:\?.*)?$/
+
 test('switching away cancels a pending lazy GPU load', async ({ app }) => {
   const page = app.page
   await allowSoftwareToolpathWebgl(page)
   await seedToolpathVisProject(page)
   let release: () => void = () => {}
   const pending = new Promise<void>(resolve => { release = resolve })
-  await page.route('**/gpuToolpathRenderer.ts', async route => { await pending; await route.continue() })
-  const request = page.waitForRequest('**/gpuToolpathRenderer.ts')
+  await page.route(GPU_RENDERER_MODULE, async route => { await pending; await route.continue() })
+  const request = page.waitForRequest(GPU_RENDERER_MODULE)
   await openRendererMenu(page)
   await rendererButton(page, 'GPU').click()
   await request
@@ -522,7 +529,7 @@ for (const hasTouch of [false, true]) {
       await seedToolpathVisProject(page)
       let release: () => void = () => {}
       const pending = new Promise<void>(resolve => { release = resolve })
-      await page.route('**/gpuToolpathRenderer.ts', async route => { await pending; await route.continue() })
+      await page.route(GPU_RENDERER_MODULE, async route => { await pending; await route.continue() })
       const panel = page.locator('#workspace-panel-sketch .viewport-toolpath-vis')
       const layout = () => panel.evaluate(element => [element, ...element.querySelectorAll('button')].map(node => {
         const { x, y, width, height } = node.getBoundingClientRect()
@@ -562,9 +569,9 @@ test('GPU annotation painter order matches Canvas across selection, resize and n
     const gpuUrl = '/src/components/canvas/gpuToolpathRenderer.ts'
     const previewUrl = '/src/components/canvas/previewPrimitives.ts'
     const paletteUrl = '/src/components/canvas/canvasPalette.ts'
-    const { GpuToolpathRenderer } = await import(gpuUrl) as typeof import('../src/components/canvas/gpuToolpathRenderer')
-    const { drawToolpath, drawToolpathAnnotations } = await import(previewUrl) as typeof import('../src/components/canvas/previewPrimitives')
-    const { canvasColors } = await import(paletteUrl) as typeof import('../src/components/canvas/canvasPalette')
+    const { GpuToolpathRenderer } = await window.__pcImport(gpuUrl) as typeof import('../src/components/canvas/gpuToolpathRenderer')
+    const { drawToolpath, drawToolpathAnnotations } = await window.__pcImport(previewUrl) as typeof import('../src/components/canvas/previewPrimitives')
+    const { canvasColors } = await window.__pcImport(paletteUrl) as typeof import('../src/components/canvas/canvasPalette')
     const canvases = Array.from({ length: 4 }, () => document.createElement('canvas'))
     const [gpuCanvas, reference, incorrect, readback] = canvases
     const gpu = new GpuToolpathRenderer(gpuCanvas, () => {})
@@ -676,7 +683,7 @@ test('render failure falls back until explicit retry, without leaving stale over
   await seedToolpathVisProject(page)
   await page.evaluate(async () => {
     const url = '/src/components/canvas/gpuToolpathRenderer.ts'
-    const { GpuToolpathRenderer } = await import(url) as typeof import('../src/components/canvas/gpuToolpathRenderer')
+    const { GpuToolpathRenderer } = await window.__pcImport(url) as typeof import('../src/components/canvas/gpuToolpathRenderer')
     const render = GpuToolpathRenderer.prototype.render
     GpuToolpathRenderer.prototype.render = () => { throw new Error('injected render failure') }
     Object.assign(window, { repairGpu: () => { GpuToolpathRenderer.prototype.render = render } })
@@ -704,7 +711,7 @@ test('hidden sketch submits no GPU work and releases hidden/replaced results', a
   await seedToolpathVisProject(page)
   await page.evaluate(async () => {
     const url = '/src/components/canvas/gpuToolpathRenderer.ts'
-    const { GpuToolpathRenderer } = await import(url) as typeof import('../src/components/canvas/gpuToolpathRenderer')
+    const { GpuToolpathRenderer } = await window.__pcImport(url) as typeof import('../src/components/canvas/gpuToolpathRenderer')
     const render = GpuToolpathRenderer.prototype.render
     const retain = GpuToolpathRenderer.prototype.retain
     const observation = { submissions: 0, retained: -1 }
@@ -814,8 +821,8 @@ test.describe('Toolpath visibility panel smoke', () => {
     const rendered = await app.page.evaluate(async () => {
       const previewUrl = '/src/components/canvas/previewPrimitives.ts'
       const snapshotUrl = '/src/components/canvas/operationSnapshot.ts'
-      const { drawToolpath } = await import(previewUrl) as typeof import('../src/components/canvas/previewPrimitives')
-      const { renderOperationSnapshotPng } = await import(snapshotUrl) as typeof import('../src/components/canvas/operationSnapshot')
+      const { drawToolpath } = await window.__pcImport(previewUrl) as typeof import('../src/components/canvas/previewPrimitives')
+      const { renderOperationSnapshotPng } = await window.__pcImport(snapshotUrl) as typeof import('../src/components/canvas/operationSnapshot')
       const project = await (window as unknown as { __pcTest: { getProject: () => Promise<Project> } }).__pcTest.getProject()
       // Synthetic display swatch: spaced horizontal moves make gaps observable.
       // The sloped plunge/retract deliberately has an XY projection for inspection.
@@ -955,7 +962,7 @@ test.describe('Toolpath visibility panel smoke', () => {
 
       const snapshot = () => page.evaluate(async () => {
         const url = '/src/store/projectStore.ts'
-        const { useProjectStore } = await import(url) as typeof import('../src/store/projectStore')
+        const { useProjectStore } = await window.__pcImport(url) as typeof import('../src/store/projectStore')
         const state = useProjectStore.getState()
         return { project: JSON.stringify(state.project), history: JSON.stringify(state.history), dirty: state.dirty }
       })

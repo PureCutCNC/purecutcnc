@@ -1,9 +1,20 @@
+import { existsSync } from 'node:fs'
 import { defineConfig } from '@playwright/test'
 
 const isCI = Boolean(process.env.CI)
 const requestedPort = Number(process.env.PURECUT_E2E_PORT)
 const e2ePort = Number.isInteger(requestedPort) && requestedPort > 0 ? requestedPort : 1420
 const useIsolatedServer = process.env.PURECUT_E2E_ISOLATED === '1'
+// PURECUT_E2E_BUNDLE=1 serves the `npm run build:e2e` bundle with `vite preview`
+// instead of starting the dev server (#1357). The bundle keeps the test seam
+// (`__PC_TEST_SEAM__`) and loads a page from a few files rather than ~850
+// on-demand modules, so pages load fast enough to run tests within a file in
+// parallel on CI as well.
+const useBundle = process.env.PURECUT_E2E_BUNDLE === '1'
+const bundleDir = 'dist-e2e'
+if (useBundle && !existsSync(`${bundleDir}/index.html`)) {
+  throw new Error(`PURECUT_E2E_BUNDLE=1 needs ${bundleDir}/; run npm run build:e2e first`)
+}
 
 export default defineConfig({
   testDir: './e2e',
@@ -20,7 +31,7 @@ export default defineConfig({
   // but on CI's 2-vCPU runners the Vite dev server gets overwhelmed when
   // multiple pages load/reload simultaneously. Tests across files still
   // run in parallel via workers.
-  fullyParallel: !isCI,
+  fullyParallel: useBundle || !isCI,
   timeout: 60000,
   // CI keeps the per-test log lines (list), the annotations (github) and a JSON
   // record of every attempt, flaky passes included, that the workflow uploads
@@ -30,8 +41,8 @@ export default defineConfig({
     : 'list',
   expect: { timeout: 10000 },
   use: {
-    // Dev server is used (not preview) because the __pcTest seam is guarded
-    // by import.meta.env.DEV and is tree-shaken from production builds.
+    // The dev server, or the e2e bundle under PURECUT_E2E_BUNDLE=1. A release
+    // build would not do: it has no test seam.
     baseURL: `http://localhost:${e2ePort}`,
     headless: true,
     trace: isCI ? 'retain-on-failure' : 'off',
@@ -41,7 +52,9 @@ export default defineConfig({
     launchOptions: { args: ['--use-mock-keychain', '--password-store=basic'] },
   },
   webServer: {
-    command: `npm run dev -- --port ${e2ePort} --strictPort`,
+    command: useBundle
+      ? `npx vite preview --outDir ${bundleDir} --port ${e2ePort} --strictPort`
+      : `npm run dev -- --port ${e2ePort} --strictPort`,
     url: `http://localhost:${e2ePort}`,
     reuseExistingServer: useIsolatedServer ? false : !isCI,
     timeout: 30000,
