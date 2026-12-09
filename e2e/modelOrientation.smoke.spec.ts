@@ -193,6 +193,8 @@ test.describe('imported model 3D orientation', () => {
   })
 
   test('Lift previews the signed value, slider and stock Z drag before one undoable Apply', async ({ app, ui }) => {
+    // Camera changes, undo and project reopen can exceed the default CI test budget.
+    test.setTimeout(90_000)
     const { page } = app
     await importBox(page)
     const project = await getProject(page)
