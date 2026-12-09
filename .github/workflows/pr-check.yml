@@ -247,6 +247,10 @@ jobs:
     needs: e2e-bundle
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Shadow period: a failure here is recorded (JSON results, flake digest)
+    # but does not mark the run failed. Removed when the shards become the
+    # required e2e check.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
