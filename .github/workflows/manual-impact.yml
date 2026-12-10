@@ -11,12 +11,15 @@ name: Manual Impact
 #                        with it. Runs on `pull_request` rather than
 #                        `pull_request_target` so its result attaches to the PR
 #                        head commit and can be a required check.
-#   manual-impact-issue  on merge. Opens an issue in the docs repo from the
-#                        section *as merged*, with the merge commit, so the
-#                        issue records what landed rather than what the PR said
-#                        when it was opened. `pull_request_target` because it
-#                        needs DOCS_ISSUES_TOKEN; it never checks out PR code,
-#                        only reads the PR through the API.
+#   manual-impact-issue  on push to main. Finds the PR the pushed commit merged
+#                        and opens an issue in the docs repo from its section
+#                        *as merged*, with the merge commit, so the issue
+#                        records what landed rather than what the PR said when
+#                        it was opened. It needs DOCS_ISSUES_TOKEN and runs only
+#                        main's own code, reading the PR through the API. Not
+#                        `pull_request_target`: GitHub restricts that trigger on
+#                        public repositories by default, and from 2026-12-02 it
+#                        stopped starting at all (#1383).
 #
 # Only PRs into main (#856). An integration branch collects slice PRs until it
 # is ready; a docs issue per slice would carry a merge commit that is not on
@@ -30,8 +33,7 @@ on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
     branches: [main]
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -95,8 +97,7 @@ jobs:
   manual-impact-issue:
     name: manual-impact-issue
     if: >-
-      (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true)
-      || github.event_name == 'workflow_dispatch'
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -106,26 +107,51 @@ jobs:
     env:
       REPOSITORY: ${{ github.repository }}
       DOCS_REPO: PureCutCNC/purecutcnc.github.io
-      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+      INPUT_PR: ${{ inputs.pr_number }}
 
     steps:
-      # The base branch, never the PR head: this job holds a cross-repo token.
+      - name: Find the merged PR
+        # A dispatch names the PR. A push to main does not: take the PR into
+        # main whose merge commit is the pushed commit. A direct push has
+        # none, and the remaining steps are skipped.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ -n "$INPUT_PR" ]; then
+            echo "PR_NUMBER=$INPUT_PR" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          number=$(gh api "repos/$REPOSITORY/commits/$SHA/pulls" \
+            --jq "map(select(.merge_commit_sha == \"$SHA\" and .base.ref == \"main\")) | first | .number // empty")
+          if [ -z "$number" ]; then
+            echo "No PR into main merged as $SHA; nothing to tell the manual."
+          else
+            echo "Merged PR: #$number"
+            echo "PR_NUMBER=$number" >> "$GITHUB_ENV"
+          fi
+
+      # main's own code, never a PR head: this job holds a cross-repo token.
       - name: Checkout
+        if: env.PR_NUMBER != ''
         uses: actions/checkout@v4
         with:
           sparse-checkout: tools/manual-impact
 
       - name: Set up Node.js
+        if: env.PR_NUMBER != ''
         uses: actions/setup-node@v4
         with:
           node-version: '24'
 
       - name: Fetch the merged PR
+        if: env.PR_NUMBER != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" > "$RUNNER_TEMP/pr.json"
 
       - name: Render the docs issue
+        if: env.PR_NUMBER != ''
         id: render
         env:
           PR_JSON: ${{ runner.temp }}/pr.json

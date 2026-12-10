@@ -119,7 +119,8 @@ Editing the description re-runs the check and moves the `manual-impact` label.
 
 ## After merge
 
-The workflow opens `App change: <PR title> (purecutcnc#NN)` in the docs repo,
+On the push to `main` that merges the PR, the workflow finds the PR from the
+merge commit, opens `App change: <PR title> (purecutcnc#NN)` in the docs repo,
 labelled `app-change`, and comments its link on the PR. If that job failed, for
 example because the token expired, re-run it from Actions → Manual Impact →
 Run workflow with the PR number; it never opens a second issue for the same PR.
