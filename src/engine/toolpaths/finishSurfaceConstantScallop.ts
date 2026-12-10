@@ -36,6 +36,7 @@ import {
   type SurfaceDomainCheck,
 } from './finishSurfaceSlope'
 import {
+  buildStraightSurfaceLinkCheck,
   chooseHeightMapCellSize,
   computeXYBounds,
   getCachedHeightMap,
@@ -51,7 +52,7 @@ import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
 import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
-import { buildLiftedLink, buildStraightSurfaceLinkCheck, liftedLinkMoves } from './liftedLink'
+import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 import {
   buildGeodesicDistanceField,
   extractConstantDistanceContours,
