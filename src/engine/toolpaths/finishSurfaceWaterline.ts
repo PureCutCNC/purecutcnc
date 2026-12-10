@@ -34,6 +34,7 @@ import {
   normalizeWinding,
   toClipperPath,
 } from './geometry'
+import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
 import { getMeshSliceIndex, sliceMeshAtZ } from './meshSlicing'
 import { simplifyClosedRing } from './arcReconstruction'
 import {
@@ -68,6 +69,40 @@ import type { FinishModelSurface } from './finishModelSurface'
 import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
 
 const WATERLINE_LENGTH_EPSILON_MM = 0.01
+
+/**
+ * The exact cutter support a zero-stock waterline ring is dropped on (#1347),
+ * or null when nothing would read it.
+ *
+ * The height map is the model sampled at cell centres, so a wall's top edge
+ * between two centres is seen up to a cell late, and a flat cutter that
+ * overhangs it by less than that reads the floor beside the wall: the ring is
+ * emitted at the floor with the cutter standing inside the wall, by more the
+ * coarser the map. Dropping the cutter on the mesh's own triangles there, as
+ * parallel and constant scallop do, finds the wall.
+ *
+ * A waterline ring is tangent to its wall by construction, and an exact drop at
+ * the full radius would lift a ring that rounding left a few microns inside the
+ * wall onto the wall's top, leaving the wall unfinished. The drop is therefore
+ * made with the radius short by `lengthEpsilon`, the generator's length
+ * tolerance: the cutter never stands further inside the model than that,
+ * whatever the cell size.
+ *
+ * Flat end mills only; a ball's contact at a wall is not a step and its rings
+ * are not changed here. Only rings projected onto the target contact read the
+ * support, so with stock to leave it is not built.
+ */
+export function buildWaterlineCutterSupport(
+  mesh: Parameters<typeof buildExactCutterSupport>[0],
+  heightMap: HeightMap,
+  tool: NormalizedTool,
+  lengthEpsilon: number,
+  projectsToTargetContact: boolean,
+): ExactCutterSupport | null {
+  if (!projectsToTargetContact) return null
+  if (tool.type !== 'flat_endmill' || tool.radius <= lengthEpsilon) return null
+  return buildExactCutterSupport(mesh, heightMap, { ...tool, radius: tool.radius - lengthEpsilon })
+}
 
 /**
  * How many times over the adaptive refinement may cover the model footprint
@@ -1828,12 +1863,20 @@ export function generateFinishSurfaceWaterline(
   }
   const shouldProjectToTargetContact = radialLeave <= 1e-9
     && operation.stockToLeaveAxial <= 1e-9
+  const exactSupport = buildWaterlineCutterSupport(
+    stlData,
+    baseHeightMap,
+    tool,
+    waterlineLengthEpsilon,
+    shouldProjectToTargetContact,
+  )
   const targetToolTipZCache = new Map<string, number>()
   const targetToolTipZAtPoint = (point: XYPoint): number => {
     const key = `${point.x.toFixed(6)},${point.y.toFixed(6)}`
     const cached = targetToolTipZCache.get(key)
     if (cached !== undefined) return cached
-    const z = safeToolTipZAt(point.x, point.y, baseHeightMap, tool)
+    const mapped = safeToolTipZAt(point.x, point.y, baseHeightMap, tool)
+    const z = exactSupport && Number.isFinite(mapped) ? exactSupport.tipZAt(point.x, point.y, mapped) : mapped
     targetToolTipZCache.set(key, z)
     return z
   }
