@@ -27,7 +27,7 @@ import {
   wallInstanceCount,
 } from './instancedBoundary'
 import { createHeightfieldTexture } from './gpuMesh'
-import { createHeightfieldMaterial, STEP_GLSL, SURFACE_NORMAL_GLSL } from './heightfieldShader'
+import { createHeightfieldMaterial, RISER_CELL_GLSL, STEP_GLSL, SURFACE_NORMAL_GLSL } from './heightfieldShader'
 import type { SimulationGrid } from './types'
 
 function assert(condition: boolean, message: string): void {
@@ -130,12 +130,18 @@ function testSurfaceAndWallsShareStepPredicate(): void {
   )
 
   assert(STEP_GLSL.includes('bool edgeIsStep('), 'the shared predicate must be exported for both shaders')
+  assert(RISER_CELL_GLSL.includes('bool riserUsesNearCell('), 'the riser cell selector must be exported for wall shaders')
   assert(surface.fragmentShader.includes('edgeIsStep('), 'the top surface must classify its edges with edgeIsStep')
   assert(walls.length === 2, 'boundary group must expose both wall strips')
   for (const wall of walls) {
+    const wallVertex = (wall.material as THREE.ShaderMaterial).vertexShader
     assert(
-      (wall.material as THREE.ShaderMaterial).vertexShader.includes('edgeIsStep('),
+      wallVertex.includes('edgeIsStep('),
       'both wall strips must classify their edges with the same predicate as the surface',
+    )
+    assert(
+      wallVertex.includes('riserUsesNearCell('),
+      'both wall strips must select the slope-continuing cell on non-step risers (#1393)',
     )
   }
 

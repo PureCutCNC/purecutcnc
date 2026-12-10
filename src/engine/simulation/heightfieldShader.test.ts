@@ -32,6 +32,7 @@ import {
   OUTLINE_NORMAL_NONE,
   OUTLINE_OFFSET_SCALE,
   OUTLINE_WALL_GLSL,
+  RISER_CELL_GLSL,
   SHALLOW_SLOPE_CELLS,
   SLOPE_GRADIENT_GLSL,
   STEP_GLSL,
@@ -47,7 +48,7 @@ function assertClose(actual: number, expected: number, tolerance: number, messag
   assert(Math.abs(actual - expected) <= tolerance, `${message} (got ${actual}, expected ${expected})`)
 }
 
-const shader = compileScalarGlsl(`${STEP_GLSL}\n${SLOPE_GRADIENT_GLSL}`)
+const shader = compileScalarGlsl(`${STEP_GLSL}\n${SLOPE_GRADIENT_GLSL}\n${RISER_CELL_GLSL}`)
 
 /** Height of a cell, with everything outside the profile cut through like the shader's `cellHeight`. */
 function heightAt(profile: readonly number[], index: number, stockBottomZ: number): number {
@@ -85,23 +86,27 @@ function surfaceGradient(
 ): { x: number; z: number } {
   const at = (dx: number, dz: number): number => height(col + dx, row + dz)
   const center = at(0, 0)
-  const stepWest = shader.edgeIsStep(at(-1, 0), center, at(-2, 0), at(1, 0), stockBottomZ, cellSize)
-  const stepEast = shader.edgeIsStep(center, at(1, 0), at(-1, 0), at(2, 0), stockBottomZ, cellSize)
-  const stepNorth = shader.edgeIsStep(at(0, -1), center, at(0, -2), at(0, 1), stockBottomZ, cellSize)
-  const stepSouth = shader.edgeIsStep(center, at(0, 1), at(0, -1), at(0, 2), stockBottomZ, cellSize)
+  const stepWest = shader.edgeIsStep(at(-1, 0), center, at(-2, 0), at(1, 0), stockBottomZ, cellSize) as boolean
+  const stepEast = shader.edgeIsStep(center, at(1, 0), at(-1, 0), at(2, 0), stockBottomZ, cellSize) as boolean
+  const stepNorth = shader.edgeIsStep(at(0, -1), center, at(0, -2), at(0, 1), stockBottomZ, cellSize) as boolean
+  const stepSouth = shader.edgeIsStep(center, at(0, 1), at(0, -1), at(0, 2), stockBottomZ, cellSize) as boolean
+  const blockWest = stepWest || (shader.edgeIsCrease(center - at(-1, 0), at(1, 0) - center, stepWest, cellSize) as boolean)
+  const blockEast = stepEast || (shader.edgeIsCrease(at(1, 0) - center, center - at(-1, 0), stepEast, cellSize) as boolean)
+  const blockNorth = stepNorth || (shader.edgeIsCrease(center - at(0, -1), at(0, 1) - center, stepNorth, cellSize) as boolean)
+  const blockSouth = stepSouth || (shader.edgeIsCrease(at(0, 1) - center, center - at(0, -1), stepSouth, cellSize) as boolean)
   return {
     x: shader.axisGradient(
       at(-2, 0), at(-1, 0), center, at(1, 0), at(2, 0),
       at(-1, -1), at(0, -1), at(1, -1),
       at(-1, 1), at(0, 1), at(1, 1),
-      stepWest, stepEast, stepNorth, stepSouth,
+      stepWest, stepEast, blockNorth, blockSouth,
       localX, localY, wide, stockBottomZ, cellSize,
     ) as number,
     z: shader.axisGradient(
       at(0, -2), at(0, -1), center, at(0, 1), at(0, 2),
       at(-1, -1), at(-1, 0), at(-1, 1),
       at(1, -1), at(1, 0), at(1, 1),
-      stepNorth, stepSouth, stepWest, stepEast,
+      stepNorth, stepSouth, blockWest, blockEast,
       localY, localX, wide, stockBottomZ, cellSize,
     ) as number,
   }
@@ -770,12 +775,82 @@ function testWithoutCrossingsNothingMoves(): void {
 }
 
 
+function testFlatRimCreaseAndRiserCellSelection(): void {
+  console.log('Testing flat rims stay flat beside steep multi-cell ramps and risers pick the flank cell (issue #1393)...')
+  const cell = 0.0143
+  // Steep multi-cell ramp from a 0.50 flat top down to a 0.25 flat floor (and reversed).
+  const rampDown = [0.50, 0.50, 0.50, 0.44, 0.32, 0.25, 0.25, 0.25]
+  const rampUp = [...rampDown].reverse()
+  for (const profile of [rampDown, rampUp]) {
+    const xField = alongX(profile)
+    for (const field of [xField, turned(xField)]) {
+      const flatRimIdx = profile === rampDown ? 2 : 5
+      const flatFloorIdx = profile === rampDown ? 5 : 2
+      const flankIdx = profile === rampDown ? 3 : 4
+      for (const local of [0, 0.5, 1]) {
+        for (const wide of [0, 0.5, 1]) {
+          const rim = field === xField
+            ? surfaceGradient(field, flatRimIdx, 4, local, 0.5, wide, cell)
+            : surfaceGradient(field, 4, flatRimIdx, 0.5, local, wide, cell)
+          assert(rim.x === 0 && rim.z === 0, `flat top rim must stay flat (idx=${flatRimIdx}, local=${local}, wide=${wide})`)
+          const floor = field === xField
+            ? surfaceGradient(field, flatFloorIdx, 4, local, 0.5, wide, cell)
+            : surfaceGradient(field, 4, flatFloorIdx, 0.5, local, wide, cell)
+          assert(floor.x === 0 && floor.z === 0, `flat floor rim must stay flat (idx=${flatFloorIdx}, local=${local}, wide=${wide})`)
+        }
+      }
+      const flank = surfaceGradient(xField, flankIdx, 4, 0.5, 0.5, 0, cell)
+      assert(Math.abs(flank.x) > 0.05, `steep flank cell must keep its slope gradient (got ${flank.x})`)
+    }
+  }
+
+  // One-cell intermediate steep wall (boss wall: 0.70 -> 0.60 -> 0.50).
+  const oneCellRamp = [0.70, 0.70, 0.70, 0.60, 0.50, 0.50, 0.50]
+  assert(surfaceGradient(alongX(oneCellRamp), 2, 0, 1, 0.5, 0, cell).x === 0, 'boss flat top stays flat at rim')
+  assert(surfaceGradient(alongX(oneCellRamp), 4, 0, 0, 0.5, 0, cell).x === 0, 'pocket flat floor stays flat at rim')
+  assertClose(surfaceGradient(alongX(oneCellRamp), 3, 0, 0.5, 0.5, 0, cell).x, -0.10, 1e-9, 'middle ramp cell keeps -0.10 gradient')
+
+  // 2D flat top meeting a steep south-dropping ramp whose X height varies gently:
+  // across-axis crease blocking keeps the flat top strictly flat right to the rim.
+  const flatBesideSteepSlope: HeightField = (col, row) =>
+    row < 10 ? 0.50 : Math.max(0.25, 0.50 - 0.10 * (row - 9) + 0.002 * col)
+  for (const wide of [0, 0.5]) {
+    const g = surfaceGradient(flatBesideSteepSlope, 5, 9, 0.5, 1, wide, cell)
+    assert(g.x === 0 && g.z === 0, `flat top beside steep south slope must stay flat (wide=${wide}, got ${g.x}, ${g.z})`)
+  }
+
+  // Smooth curves must never trip edgeIsCrease: ball roundover and V-ridge peak.
+  const roundover = Array.from({ length: 28 }, (_, i) => 10 + Math.sqrt(9 - (i * 0.1) ** 2))
+  for (let i = 1; i < roundover.length - 1; i += 1) {
+    const before = roundover[i] - roundover[i - 1]
+    const after = roundover[i + 1] - roundover[i]
+    assert(!(shader.edgeIsCrease(before, after, false, 0.1) as boolean), `ball roundover before[${i}] must not be a crease`)
+    assert(!(shader.edgeIsCrease(after, before, false, 0.1) as boolean), `ball roundover after[${i}] must not be a crease`)
+  }
+  const ridge = Array.from({ length: 11 }, (_, i) => 20 - 3 * Math.abs(i - 5))
+  assert(!(shader.edgeIsCrease(ridge[5] - ridge[4], ridge[6] - ridge[5], false, 1) as boolean), 'V-ridge peak is not a crease')
+
+  // Riser cell selection: pick nearCell when rising into a flat rim or peak,
+  // farCell when descending from a flat rim or inside a continuous slope.
+  const usesNear = (p: readonly number[], i: number): boolean =>
+    shader.riserUsesNearCell(heightAt(p, i, 0), heightAt(p, i + 1, 0), heightAt(p, i - 1, 0), heightAt(p, i + 2, 0), 0) as boolean
+  assert(usesNear(rampUp, 4), 'riser entering flat top (0.44 -> 0.50) uses sloped nearCell')
+  assert(!usesNear(rampDown, 2), 'riser leaving flat top (0.50 -> 0.44) uses sloped farCell')
+  assert(!usesNear(rampUp, 3), 'interior slope riser (0.32 -> 0.44) keeps farCell')
+  assert(usesNear(oneCellRamp, 3), 'one-cell ramp lower riser (0.60 -> 0.50) uses sloped nearCell')
+  assert(!usesNear(oneCellRamp, 2), 'one-cell ramp upper riser (0.70 -> 0.60) uses sloped farCell')
+  assert(usesNear(ridge, 4) && !usesNear(ridge, 5), 'V-ridge risers pick their respective flank cells')
+  assert(!usesNear([0.50, 0.50, 0.498, 0.498], 1), 'isolated shallow step keeps farCell')
+  console.log('flat-rim crease and riser cell selection: PASSED')
+}
+
 try {
   testShallowScallopIsSlope()
   testTabBridgeAndCutThroughStaySteps()
   testWallsAndSlopesKeepTheirClass()
   testGradientIsContinuousAndExact()
   testGradientLeavesStepsOut()
+  testFlatRimCreaseAndRiserCellSelection()
   testWideningAveragesNarrowScallopsOnly()
   for (const mode of ['playback', 'static'] as const) {
     stampMode = mode

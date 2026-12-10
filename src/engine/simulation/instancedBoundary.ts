@@ -47,6 +47,7 @@ import {
   OUTLINE_CELL_GLSL,
   OUTLINE_CORNER_GLSL,
   OUTLINE_NORMAL_GLSL,
+  RISER_CELL_GLSL,
   ROUND_BAR_SILHOUETTE_GLSL,
   SLOPE_GRADIENT_GLSL,
   SQUARE_BLANK_SILHOUETTE_GLSL,
@@ -150,6 +151,7 @@ ${flatRoundBar ? `  // Flat round-bar join (issue #1049): the lower half the wal
   out vec3 vPositionInCells;
 
   ${STEP_GLSL}
+  ${RISER_CELL_GLSL}
 ${flatRoundBar ? ROUND_BAR_WALL_JOIN_GLSL : ''}
   ${CELL_HEIGHT_GLSL}
 
@@ -269,9 +271,13 @@ ${outline ? `    // Lit by the outline's smoothed direction at this end of the w
     vWallHeight = top - bottom;
     vHeight = pos.y;
     vSlope = collapsed || isStep ? 0.0 : 1.0;
-    vCell = farCell;
-    vLocal = uVertical > 0.5 ? vec2(0.0, position.y) : vec2(position.y, 0.0);
-    vPositionInCells = pos / uCellSize;
+    // Issue #1393: shade a slope riser from whichever side actually continues
+    // the slope, and measure widening horizontally like the top surface.
+    bool useNearCell = riserUsesNearCell(hNear, hFar, hNearBeyond, hFarBeyond, uStockBottomZ);
+    vCell = useNearCell ? nearCell : farCell;
+    float alongLocal = useNearCell ? 1.0 : 0.0;
+    vLocal = uVertical > 0.5 ? vec2(alongLocal, position.y) : vec2(position.y, alongLocal);
+    vPositionInCells = vec3(pos.x, 0.0, pos.z) / uCellSize;
 
 #ifdef AROUND_WRAP
     int aroundCount = int(ceil(uAroundPeriod / uCellSize));
