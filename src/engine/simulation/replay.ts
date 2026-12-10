@@ -105,6 +105,20 @@ function applyMoveKernel(
   const isPlasma = toolType === 'plasma'
   const toolRadiusSq = toolRadius * toolRadius
   const vBitInvSlope = isVBit ? vBitInverseSlope(vBitAngle) : 0
+  // Sloped 3D flat milling moves (flat/drill, ball, V-bit) evaluate the exact
+  // closed-form lower envelope over the cutter's chord [tLo, tHi] so ramps and
+  // 3D surface passes do not leave phantom stock or depend on subdivision.
+  // Horizontal, stationary, plasma, bowl/tray, and point-roundover moves keep
+  // their single-pose fast path byte-for-byte.
+  const isSloped = !xyStationary && !isPlasma && !isPointRoundover && bowlTray === undefined && Math.abs(segDz) > 1e-12
+  const segLength = isSloped ? Math.sqrt(segLengthSq) : 0
+  const invSegLength = isSloped ? 1 / segLength : 0
+  const slopeM = isSloped ? segDz * invSegLength : 0
+  const ballSlopeFactor = isSloped && isBall ? slopeM / Math.sqrt(1 + slopeM * slopeM) : 0
+  const vBitSteep = isSloped && isVBit && Math.abs(slopeM) >= vBitInvSlope
+  const vBitSlopeFactor = isSloped && isVBit && !vBitSteep
+    ? slopeM / Math.sqrt(vBitInvSlope * vBitInvSlope - slopeM * slopeM)
+    : 0
 
   const topZ = grid.topZ
   const stockBottomZ = grid.stockBottomZ
@@ -166,24 +180,76 @@ function applyMoveKernel(
         continue
       }
 
-      const toolCenterZ = isPlasma
-        ? stockBottomZ
-        : xyStationary ? stationaryZ : z0 + segDz * t
-
+      let toolCenterZ: number
       let cutZ: number
-      if (isBall) {
-        const clampedSq = Math.min(toolRadiusSq, distanceSq)
-        cutZ = toolCenterZ + toolRadius - Math.sqrt(toolRadiusSq - clampedSq)
-      } else if (isVBit) {
-        cutZ = toolCenterZ + Math.sqrt(distanceSq) * vBitInvSlope
-      } else if (bowlTray) {
-        cutZ = toolCenterZ + bowlTraySurfaceOffset(bowlTray, Math.sqrt(distanceSq))
-      } else if (isPointRoundover) {
-        cutZ = toolCenterZ + pointRoundoverSurfaceOffset(toolRadius, Math.sqrt(distanceSq))
+      let outX = ddx
+      let outY = ddy
+      let rimCheckDistSq = distanceSq
+      if (isSloped) {
+        const relX = x - x0
+        const relY = y - y0
+        const u = (relX * segDx + relY * segDy) * invSegLength
+        const crossPerp = (relX * segDy - relY * segDx) * invSegLength
+        const dPerp = Math.abs(crossPerp)
+        const rSec = Math.sqrt(Math.max(0, toolRadiusSq - crossPerp * crossPerp))
+        let tLo = (u - rSec) * invSegLength
+        if (tLo < 0) tLo = 0
+        else if (tLo > 1) tLo = 1
+        let tHi = (u + rSec) * invSegLength
+        if (tHi < tLo) tHi = tLo
+        else if (tHi > 1) tHi = 1
+
+        let tStar: number
+        if (isBall) {
+          const rawT = (u - ballSlopeFactor * rSec) * invSegLength
+          tStar = rawT < tLo ? tLo : rawT > tHi ? tHi : rawT
+        } else if (isVBit) {
+          if (vBitSteep) {
+            tStar = segDz > 0 ? tLo : tHi
+          } else {
+            let sStar = vBitSlopeFactor * dPerp
+            if (sStar < -rSec) sStar = -rSec
+            else if (sStar > rSec) sStar = rSec
+            const rawT = (u - sStar) * invSegLength
+            tStar = rawT < tLo ? tLo : rawT > tHi ? tHi : rawT
+          }
+        } else {
+          tStar = segDz > 0 ? tLo : tHi
+        }
+
+        const ex = relX - segDx * tStar
+        const ey = relY - segDy * tStar
+        const sweptDistSq = Math.min(toolRadiusSq, ex * ex + ey * ey)
+        toolCenterZ = z0 + segDz * tStar
+        if (isBall) {
+          cutZ = toolCenterZ + toolRadius - Math.sqrt(Math.max(0, toolRadiusSq - sweptDistSq))
+        } else if (isVBit) {
+          cutZ = toolCenterZ + Math.sqrt(sweptDistSq) * vBitInvSlope
+        } else {
+          cutZ = toolCenterZ
+        }
+        outX = ex
+        outY = ey
+        rimCheckDistSq = sweptDistSq
       } else {
-        // flat_endmill, drill and the plasma torch cut a flat bottom at the
-        // tool center Z (the torch's is forced to the stock bottom above).
-        cutZ = toolCenterZ
+        toolCenterZ = isPlasma
+          ? stockBottomZ
+          : xyStationary ? stationaryZ : z0 + segDz * t
+
+        if (isBall) {
+          const clampedSq = Math.min(toolRadiusSq, distanceSq)
+          cutZ = toolCenterZ + toolRadius - Math.sqrt(toolRadiusSq - clampedSq)
+        } else if (isVBit) {
+          cutZ = toolCenterZ + Math.sqrt(distanceSq) * vBitInvSlope
+        } else if (bowlTray) {
+          cutZ = toolCenterZ + bowlTraySurfaceOffset(bowlTray, Math.sqrt(distanceSq))
+        } else if (isPointRoundover) {
+          cutZ = toolCenterZ + pointRoundoverSurfaceOffset(toolRadius, Math.sqrt(distanceSq))
+        } else {
+          // flat_endmill, drill and the plasma torch cut a flat bottom at the
+          // tool center Z (the torch's is forced to the stock bottom above).
+          cutZ = toolCenterZ
+        }
       }
 
       const idx = rowBase + col
@@ -225,14 +291,22 @@ function applyMoveKernel(
       }
       if (
         crossingCutter !== null
-        && (distanceSq > rimDistanceSq || (shapedTip && cutZ <= stockBottomZ))
+        && (rimCheckDistSq > rimDistanceSq || distanceSq > rimDistanceSq || ((shapedTip || isSloped) && cutZ <= stockBottomZ))
         // topZ is float32: a depth that rounds down in it still matches.
         && Math.fround(nextZ) <= topZ[idx] + 1e-9
       ) {
-        const written = stampEdgeCrossings(
+        let written = stampEdgeCrossings(
           crossings!, topZ, grid.cols, grid.rows, originX, originY, cellSize, stockBottomZ,
           crossingCutter, col, row, topZ[idx], lowered, ddx, ddy,
         )
+        if (isSloped && (outX * ddx <= 0 || outY * ddy <= 0)) {
+          written |= stampEdgeCrossings(
+            crossings!, topZ, grid.cols, grid.rows, originX, originY, cellSize, stockBottomZ,
+            crossingCutter, col, row, topZ[idx], lowered,
+            outX * ddx <= 0 ? outX : 0,
+            outY * ddy <= 0 ? outY : 0,
+          )
+        }
         if (written !== 0) {
           // The edge is stored on its low-index cell, which may be the
           // neighbour on the low side; widen by one so an upload covers it.

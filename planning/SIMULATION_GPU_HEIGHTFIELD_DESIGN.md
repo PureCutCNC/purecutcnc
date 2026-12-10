@@ -1,7 +1,7 @@
 ---
 status: current
 authoritative-for: GPU heightfield simulation rendering and playback update design
-last-verified: 2026-11-13
+last-verified: 2026-12-09
 ---
 
 # Simulation GPU Heightfield Design
@@ -128,10 +128,10 @@ The shipped implementation plan and playback experiments are preserved in
   table, so base winners keep their meaning, records each piece's own index,
   and passes how far through the table the cut has got: entries past it are
   ignored and the current one is clamped to its elapsed fraction, so nothing
-  shows ahead of the tool. A ramp played in part already leaves heights a
-  little below a whole-move replay (the kernel takes Z at the closest point of
-  the piece it is given); there the analytic surface follows the piece, not
-  the cell sample, by the same small amount.
+  shows ahead of the tool. Both the CPU kernel and `WINNER_CUT_GLSL` evaluate
+  the exact closed-form 3D swept cutter lower envelope over the covered chord
+  `[tLo, tHi] ⊆ [0, maxT]` on sloped flat milling moves (issue #1374), so
+  subdivided ramp pieces reproduce the same swept surface as the unsplit move.
 - Only a flat block records winners. Around, square blanks and flat round bars
   keep `winners` undefined and compile exactly the shader they had; a cell a
   non-rectangular stock profile leaves empty, or one lowered without a table

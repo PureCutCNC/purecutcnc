@@ -677,6 +677,89 @@ function testNearbyRegionsGroup(): void {
   assert(split.length === 3, `a fragment another operation left stays its own (got ${split.length})`)
 }
 
+function testSlopedSurfacePassLeavesNoPhantomLeftover(): void {
+  console.log('Testing Verify on a 45° sloped surface pass leaves no phantom leftover (issue #1374)...')
+  // A 45° sloped target plane z(x) = 2 + 1.0 * (x - 8) across x ∈ [10, 26],
+  // sampled on a 40×20 grid at 0.5 mm cells.
+  const cols = 80
+  const rows = 40
+  const cellSize = 0.5
+  const target = new Float32Array(cols * rows)
+  const planeZ = (x: number): number => Math.max(0, Math.min(25, 2 + (x - 8)))
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      target[row * cols + col] = planeZ((col + 0.5) * cellSize)
+    }
+  }
+
+  // 1) Ball-nose finish passes tangent to the 45° plane: the sphere centre sits
+  //    normal to the plane at distance R, so tipZ(x) = planeZ(x) + R*(sqrt(2) - 1).
+  //    With single-pose t_xy replay this left 0.414*R (~1.24 mm) of phantom stock.
+  const ballR = 3
+  const ballTipOffset = ballR * (Math.SQRT2 - 1)
+  const ballMoves: ToolpathMove[] = []
+  for (let y = 1; y <= 19; y += 0.5) {
+    ballMoves.push({
+      kind: 'cut',
+      from: { x: 4, y, z: 2 + (4 - 8) + ballTipOffset },
+      to: { x: 34, y, z: 2 + (34 - 8) + ballTipOffset },
+    })
+  }
+  const ballGrid: SimulationGrid = {
+    originX: 0, originY: 0, cellSize, cols, rows, stockBottomZ: 0, stockTopZ: 25,
+    topZ: new Float32Array(cols * rows).fill(25),
+  }
+  const ballItem: SimulationReplayItem = {
+    operationId: 'ball-slope', operationName: 'ball-slope', toolRef: null, toolType: 'ball_endmill',
+    toolRadius: ballR, vBitAngle: null,
+    toolpath: { operationId: 'ball-slope', moves: ballMoves, warnings: [], bounds: null },
+  }
+  replayItemsWithRemovalAttribution(ballGrid, [ballItem])
+  const ballClass = classifyModelDeviation(ballGrid, target, zeroAllowances(cols * rows), { lateral: cellSize, vertical: 0.05 })
+  for (let row = 10; row < 30; row += 1) {
+    for (let col = 26; col < 52; col += 1) {
+      const idx = row * cols + col
+      assert(
+        ballClass.cellClasses[idx] === MODEL_DEVIATION_OK,
+        `ball 45° slope cell (${col},${row}) expected ok, got ${MODEL_DEVIATION_CLASSES[ballClass.cellClasses[idx]]} (dev=${ballClass.deviation[idx].toFixed(4)})`,
+      )
+    }
+  }
+
+  // 2) Flat endmill ramping down at 45° whose leading edge grazes the 45° plane:
+  //    tipZ(x) = planeZ(x) + R (since the leading rim at x + R sits at tipZ(x)).
+  //    With single-pose t_xy replay this left 1.0*R (2.0 mm) of phantom stock.
+  const flatR = 2
+  const flatMoves: ToolpathMove[] = []
+  for (let y = 1; y <= 19; y += 0.25) {
+    flatMoves.push({
+      kind: 'cut',
+      from: { x: 34, y, z: 2 + (34 - 8) + flatR },
+      to: { x: 4, y, z: 2 + (4 - 8) + flatR },
+    })
+  }
+  const flatGrid: SimulationGrid = {
+    originX: 0, originY: 0, cellSize, cols, rows, stockBottomZ: 0, stockTopZ: 25,
+    topZ: new Float32Array(cols * rows).fill(25),
+  }
+  const flatItem: SimulationReplayItem = {
+    operationId: 'flat-slope', operationName: 'flat-slope', toolRef: null, toolType: 'flat_endmill',
+    toolRadius: flatR, vBitAngle: null,
+    toolpath: { operationId: 'flat-slope', moves: flatMoves, warnings: [], bounds: null },
+  }
+  replayItemsWithRemovalAttribution(flatGrid, [flatItem])
+  const flatClass = classifyModelDeviation(flatGrid, target, zeroAllowances(cols * rows), { lateral: cellSize, vertical: 0.05 })
+  for (let row = 12; row < 28; row += 1) {
+    for (let col = 26; col < 52; col += 1) {
+      const idx = row * cols + col
+      assert(
+        flatClass.cellClasses[idx] === MODEL_DEVIATION_OK,
+        `flat 45° ramp cell (${col},${row}) expected ok, got ${MODEL_DEVIATION_CLASSES[flatClass.cellClasses[idx]]} (dev=${flatClass.deviation[idx].toFixed(4)})`,
+      )
+    }
+  }
+}
+
 async function main(): Promise<void> {
   testSyntheticClasses()
   testSyntheticWalls()
@@ -686,6 +769,7 @@ async function main(): Promise<void> {
   testTerraceGrazesSlope()
   testWallGougeDepth()
   testNearbyRegionsGroup()
+  testSlopedSurfacePassLeavesNoPhantomLeftover()
   testUncutSkinAllowance()
   testChordError()
   testTabsAreIntended()

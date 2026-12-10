@@ -105,6 +105,12 @@ export class SweptCutter {
   private perpX = 0
   private perpY = 0
   private perpCode = 0
+  /** Sloped 3D swept-envelope invariants (flat/drill, ball, V-bit with dz != 0). */
+  private sloped = false
+  private invSegLength = 0
+  private ballSlopeFactor = 0
+  private vBitSteep = false
+  private vBitSlopeFactor = 0
   /** The boundary normal's angle byte where `exitFraction` last left the tool. */
   exitAngleCode = 0
 
@@ -130,11 +136,28 @@ export class SweptCutter {
     this.bowlTray = bowlTray
     this.vBitInvSlope = vBitInvSlope
     this.stockBottomZ = stockBottomZ
+    this.sloped = !stationary && profile <= 2 && bowlTray === undefined && Math.abs(segDz) > 1e-12
+    this.invSegLength = 0
+    this.ballSlopeFactor = 0
+    this.vBitSteep = false
+    this.vBitSlopeFactor = 0
     if (!stationary) {
       const length = Math.sqrt(segDx * segDx + segDy * segDy)
       this.perpX = -segDy / length
       this.perpY = segDx / length
       this.perpCode = encodeCrossingAngle(this.perpX, this.perpY)
+      if (this.sloped) {
+        this.invSegLength = 1 / length
+        const slopeM = segDz * this.invSegLength
+        if (profile === 1) {
+          this.ballSlopeFactor = slopeM / Math.sqrt(1 + slopeM * slopeM)
+        } else if (profile === 2) {
+          this.vBitSteep = Math.abs(slopeM) >= vBitInvSlope
+          if (!this.vBitSteep) {
+            this.vBitSlopeFactor = slopeM / Math.sqrt(vBitInvSlope * vBitInvSlope - slopeM * slopeM)
+          }
+        }
+      }
     }
   }
 
@@ -145,6 +168,39 @@ export class SweptCutter {
     return t < 0 ? 0 : t > 1 ? 1 : t
   }
 
+  /**
+   * Exact 3D swept-envelope minimizer `tStar ∈ [0, 1]` on sloped moves, or
+   * `along(x, y)` on horizontal/stationary/plasma/profiled moves.
+   */
+  private sweptAlong(x: number, y: number): number {
+    if (!this.sloped) return this.along(x, y)
+    const relX = x - this.x0
+    const relY = y - this.y0
+    const u = (relX * this.segDx + relY * this.segDy) * this.invSegLength
+    const crossPerp = (relX * this.segDy - relY * this.segDx) * this.invSegLength
+    const dPerp = Math.abs(crossPerp)
+    const rSec = Math.sqrt(Math.max(0, this.radiusSq - crossPerp * crossPerp))
+    let tLo = (u - rSec) * this.invSegLength
+    if (tLo < 0) tLo = 0
+    else if (tLo > 1) tLo = 1
+    let tHi = (u + rSec) * this.invSegLength
+    if (tHi < tLo) tHi = tLo
+    else if (tHi > 1) tHi = 1
+    if (this.profile === 1) {
+      const tStar = (u - this.ballSlopeFactor * rSec) * this.invSegLength
+      return tStar < tLo ? tLo : tStar > tHi ? tHi : tStar
+    }
+    if (this.profile === 2) {
+      if (this.vBitSteep) return this.segDz > 0 ? tLo : tHi
+      let sStar = this.vBitSlopeFactor * dPerp
+      if (sStar < -rSec) sStar = -rSec
+      else if (sStar > rSec) sStar = rSec
+      const tStar = (u - sStar) * this.invSegLength
+      return tStar < tLo ? tLo : tStar > tHi ? tHi : tStar
+    }
+    return this.segDz > 0 ? tLo : tHi
+  }
+
   /** The tool's unclamped cut height at a point, or +Infinity outside its reach. */
   cutAt(x: number, y: number): number {
     const t = this.along(x, y)
@@ -152,6 +208,16 @@ export class SweptCutter {
     const dy = y - (this.y0 + this.segDy * t)
     const distanceSq = dx * dx + dy * dy
     if (distanceSq > this.reachSq) return Infinity
+    if (this.sloped) {
+      const tStar = this.sweptAlong(x, y)
+      const ex = x - (this.x0 + this.segDx * tStar)
+      const ey = y - (this.y0 + this.segDy * tStar)
+      const sweptDistSq = Math.min(this.radiusSq, ex * ex + ey * ey)
+      const centerZ = this.z0 + this.segDz * tStar
+      if (this.profile === 1) return centerZ + this.radius - Math.sqrt(Math.max(0, this.radiusSq - sweptDistSq))
+      if (this.profile === 2) return centerZ + Math.sqrt(sweptDistSq) * this.vBitInvSlope
+      return centerZ
+    }
     const centerZ = this.profile === 3 ? this.stockBottomZ : this.stationary ? this.stationaryZ : this.z0 + this.segDz * t
     if (this.bowlTray) return centerZ + bowlTraySurfaceOffset(this.bowlTray, Math.sqrt(distanceSq))
     if (this.profile === 1) return centerZ + this.radius - Math.sqrt(this.radiusSq - Math.min(this.radiusSq, distanceSq))
@@ -163,12 +229,50 @@ export class SweptCutter {
   /**
    * How far along the line from (ax, ay) to (nx, ny) the tool's surface first
    * rises above `level`, as a fraction 0..1. The start must be at or below it.
-   * The surface is a function of distance from the path, so this is where the
-   * line leaves the swept region within distance `reach` of the path — a
-   * capsule — solved in closed form: a slab along the path and a disc at each
-   * end. The height along the path is taken where the start is nearest it.
+   * Horizontal, stationary, plasma, and profiled moves solve the 2D capsule in
+   * closed form; sloped 3D moves bisect the convex swept sublevel set and
+   * derive the outward normal analytically via disk-envelope tangency.
    */
   exitFraction(ax: number, ay: number, nx: number, ny: number, level: number): number {
+    if (this.sloped) {
+      const dx = nx - ax
+      const dy = ny - ay
+      let lo = 0
+      let hi = 1
+      let fraction: number
+      if (this.cutAt(ax, ay) > level) {
+        lo = 0
+        hi = 0
+        fraction = 0
+      } else if (this.cutAt(nx, ny) <= level) {
+        lo = 1
+        hi = 1
+        fraction = 1
+      } else {
+        for (let iter = 0; iter < 14; iter += 1) {
+          const mid = 0.5 * (lo + hi)
+          if (this.cutAt(ax + dx * mid, ay + dy * mid) <= level) lo = mid
+          else hi = mid
+        }
+        fraction = 0.5 * (lo + hi)
+      }
+      const cx = ax + dx * fraction
+      const cy = ay + dy * fraction
+      const exitedCapsule = hi > lo && this.cutAt(ax + dx * hi, ay + dy * hi) === Infinity
+      const tRef = exitedCapsule ? this.along(cx, cy) : this.sweptAlong(cx, cy)
+      let normalX = cx - (this.x0 + this.segDx * tRef)
+      let normalY = cy - (this.y0 + this.segDy * tRef)
+      if (Math.abs(normalX) <= 1e-12 && Math.abs(normalY) <= 1e-12) {
+        normalX = this.segDz * this.segDx
+        normalY = this.segDz * this.segDy
+        if (Math.abs(normalX) <= 1e-12 && Math.abs(normalY) <= 1e-12) {
+          normalX = dx
+          normalY = dy
+        }
+      }
+      this.exitAngleCode = encodeCrossingAngle(normalX, normalY)
+      return fraction
+    }
     const t = this.along(ax, ay)
     const centerZ = this.profile === 3 ? this.stockBottomZ : this.stationary ? this.stationaryZ : this.z0 + this.segDz * t
     const rise = level - centerZ
