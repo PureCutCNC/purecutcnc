@@ -91,6 +91,18 @@ import type { Project } from '../../types/project'
 // move counts unchanged at 28,615, and the apex overlap measured as above goes
 // from 0.0023" at 121 sampled points to 0.0003" at none over 0.0005". Every
 // other row is byte-identical.
+//
+// Two rows have moved since, deliberately, from #1375: `refineSurfacePathAtCliffs`
+// now probes equal-Z chords longer than one height-map cell instead of skipping
+// them whenever `|dz| <= tolerance`. `issue-401-cone-finish.camj` waterline
+// (both ops): 5,481 -> 6,081 moves, lifting long nearly-level `projectedBand`
+// chords across the convex cone flank. Measured against a fine (`radius / 40`)
+// height map sampled every `radius / 10` along every cut move: sampled points
+// with 3D ball overlap > 0.003" drop 236 -> 10, > 0.002" drop 1,138 -> 108,
+// > 0.001" drop 3,472 -> 1,094, and > 0.0005" drop 5,311 -> 3,573; worst
+// overlap on level chords (`|dz| <= 0.01"`) drops 0.0043" -> 0.0034" (worst
+// overall 0.0066" is unchanged on a single short vertical stepdown move).
+// Every other row is byte-identical.
 const baseline: Record<string, {moves: number; motion: string; gcode: string}> = {
   "3d-imported-block-test3.camj/op6792424/parallel": {
     "moves": 3984,
@@ -118,9 +130,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "302210ad61af8a79a426946a5756243bd1a21c48e33389634806df6a3a56977e"
   },
   "issue-401-cone-finish.camj/op0925/waterline": {
-    "moves": 5481,
-    "motion": "dd0cbac54abc863f4207409e1ed3332d6ee75b308d255e5008c385b04d1ff802",
-    "gcode": "fa8f344e63ceb01036bc1263ec50cf52bc22c1a13d3e46ec5a0289be08b6e86a"
+    "moves": 6081,
+    "motion": "2b713016a183ba279fd5327b34b478225ff4bb000677d4938003f91480317cc5",
+    "gcode": "a1dd721a05322e491a6aa0342cc1b3d1429521accf15ae1c6c51491f888ab27d"
   },
   "issue-401-cone-finish.camj/op0927/parallel": {
     "moves": 28615,
@@ -128,9 +140,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "3e7a4e07c27803633e021fcdbc755c548585bbb676f74762ab90e493f4751310"
   },
   "issue-401-cone-finish.camj/op0927/waterline": {
-    "moves": 5481,
-    "motion": "4a7e468fa7ef48412313d79cd46fdc2d424aa8760e4774b0d6c42925a1ff55ab",
-    "gcode": "aa5559d91531f8cccc95f0c26eb7a15c0d3b53ee58cf22e0d8326569b695bd7e"
+    "moves": 6081,
+    "motion": "648b1040fa2603f40a025d8c593a2cd694280121bc1082144ec87f1efcb548cb",
+    "gcode": "291a75d8d4cc6dc02aa5e6d4e8d53ff03d1ba1627354b57b21ce99e93a6dfd32"
   },
   "model-in-pocket.camj/op6792442/parallel": {
     "moves": 802,

@@ -45,6 +45,8 @@
 
 import { serializeImportedMesh } from '../importedMesh'
 import { generateFinishSurfaceToolpath } from './finishSurface'
+import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
+import { buildExpandedTabFootprints, tabTopZAtPoint } from './modelProtection'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
 import { projectWithFeatures } from '../../test/projectFixtures'
 import { slopeTestMesh, surfaceTestProject } from '../../test/surfaceSlopeFixtures'
@@ -56,9 +58,10 @@ import {
   type PersistedImportedMesh,
   type Project,
   type SketchFeature,
+  type Tab,
   type Tool,
 } from '../../types/project'
-import type { ToolpathMove } from './types'
+import type { ToolpathMove, ToolpathPoint } from './types'
 
 function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error('Assertion failed: ' + message)
@@ -201,4 +204,224 @@ check('parallel on a cone with a cavity in its side', finishHeightfield(coneWith
 
 for (const strategy of ['parallel', 'waterline'] as const) {
   check(`${strategy} on two touching models`, finishPair(strategy), pairSurface)
+}
+
+// ── Equal-Z level chords longer than a cell (issue #1375) ────────────
+
+function maxDipBelowRequired(
+  points: ToolpathPoint[],
+  requiredZ: (x: number, y: number) => number,
+  closed: boolean,
+  probeSpacing = 0.02,
+): { dip: number; where: string } {
+  let worst = { dip: 0, where: 'nowhere' }
+  const count = closed ? points.length : points.length - 1
+  for (let i = 0; i < count; i += 1) {
+    const a = points[i]
+    const b = points[(i + 1) % points.length]
+    const len = Math.hypot(b.x - a.x, b.y - a.y)
+    const steps = Math.max(1, Math.ceil(len / probeSpacing))
+    for (let s = 0; s <= steps; s += 1) {
+      const t = s / steps
+      const x = a.x + (b.x - a.x) * t
+      const y = a.y + (b.y - a.y) * t
+      const z = a.z + (b.z - a.z) * t
+      const req = requiredZ(x, y)
+      if (Number.isFinite(req) && req - z > worst.dip) {
+        worst = { dip: req - z, where: `(${x.toFixed(3)}, ${y.toFixed(3)}, z ${z.toFixed(3)}, req ${req.toFixed(3)})` }
+      }
+    }
+  }
+  return worst
+}
+
+// 1. Direct open level-chord obstacle
+{
+  const cellSize = 0.25
+  const input: ToolpathPoint[] = [{ x: 0, y: 0, z: 3 }, { x: 20, y: 0, z: 3 }]
+  const requiredZ = (x: number): number => (x >= 8 && x <= 12 ? 8 : 3)
+  const refined = refineSurfacePathAtCliffs(input, requiredZ, cellSize, false)
+  assert(refined.length > 2, 'open level chord over obstacle was not subdivided')
+  assert(
+    refined.some((p) => p.x >= 8 && p.x <= 12 && Math.abs(p.z - 8) <= 1e-9),
+    'open level chord did not lift onto z = 8 plateau',
+  )
+  const { dip, where } = maxDipBelowRequired(refined, requiredZ, false, 0.02)
+  assert(dip <= cellSize / 4, `open level chord dipped ${dip.toFixed(4)} mm below requiredZ at ${where}`)
+  console.log(`  ✓ direct open level-chord obstacle: lifted to z = 8 (worst dip ${dip.toFixed(4)} mm, ${refined.length} pts)`)
+}
+
+// 2. Direct closed-ring seam-edge obstacle
+{
+  const cellSize = 0.25
+  const ring: ToolpathPoint[] = [
+    { x: 0, y: 0, z: 3 },
+    { x: 10, y: 10, z: 3 },
+    { x: 20, y: 0, z: 3 },
+  ]
+  const requiredZ = (x: number, y: number): number => (Math.abs(y) < 1 && x >= 8 && x <= 12 ? 8 : 3)
+  const refined = refineSurfacePathAtCliffs(ring, requiredZ, cellSize, true)
+  assert(refined.length > ring.length, 'closed-ring seam edge over obstacle was not subdivided')
+  const first = refined[0]
+  const last = refined[refined.length - 1]
+  assert(
+    Math.hypot(last.x - first.x, last.y - first.y) > 1e-6,
+    'closed-ring refinement left a duplicate closing vertex (out.pop() broken)',
+  )
+  assert(
+    refined.some((p) => Math.abs(p.y) < 1e-6 && p.x >= 8 && p.x <= 12 && Math.abs(p.z - 8) <= 1e-9),
+    'closed-ring closing edge did not lift onto z = 8 plateau',
+  )
+  const { dip, where } = maxDipBelowRequired(refined, requiredZ, true, 0.02)
+  assert(dip <= cellSize / 4, `closed-ring seam edge dipped ${dip.toFixed(4)} mm below requiredZ at ${where}`)
+  console.log(`  ✓ direct closed-ring seam-edge obstacle: lifted cleanly, no duplicate close (worst dip ${dip.toFixed(4)} mm, ${refined.length} pts)`)
+}
+
+// 3. Flat-floor zero-bloat & 1-cell ULP fast-skip
+{
+  const flatChord: ToolpathPoint[] = [{ x: 0, y: 0, z: 3 }, { x: 20, y: 0, z: 3 }]
+  const flatResult = refineSurfacePathAtCliffs(flatChord, () => 3, 0.25, false)
+  assert(flatResult === flatChord && flatResult.length === 2, 'flat floor mutated or bloated an unchanged level chord')
+
+  const ulpCell = 1 / 3
+  const oneCellUlp: ToolpathPoint[] = [
+    { x: 0, y: 0, z: 3 },
+    { x: ulpCell + 1e-13, y: 0, z: 3 },
+  ]
+  let probes = 0
+  const ulpResult = refineSurfacePathAtCliffs(oneCellUlp, () => {
+    probes += 1
+    return 8
+  }, ulpCell, false)
+  assert(probes === 0, `1-cell ULP-overshot level segment invoked requiredZ ${probes} times (expected 0)`)
+  assert(ulpResult === oneCellUlp, '1-cell ULP-overshot level segment did not return the input array')
+  console.log('  ✓ flat-floor zero-bloat & 1-cell ULP fast-skip: exact reference preserved, 0 probes')
+}
+
+// 4. End-to-end Waterline split-cavity ridge
+{
+  const coneWithSplitCavity = within((x, y) => {
+    if (x > 22 && x < 30 && ((y > 13 && y < 18.5) || (y > 21.5 && y < 27))) return 2
+    if (x > 22 && x < 30 && y >= 18.5 && y <= 21.5) return Math.min(6, cone(x, y))
+    return cone(x, y)
+  })
+  check('waterline on a cone with a split cavity and central ridge', finishHeightfield(coneWithSplitCavity, 'waterline'), coneWithSplitCavity)
+
+  // Flat-sided pyramid: its projected cap rings simplify into a single 11.46 mm
+  // equal-Z chord at z = 2 spanning both cavities across the z = 6 central ridge
+  // (4.000 mm gouge without the #1375 fix).
+  const pyramid: Surface = (x, y) => 8 - 0.15 * Math.max(Math.abs(x - 20), Math.abs(y - 20))
+  const pyramidWithSplitCavity = within((x, y) => {
+    if (x > 22 && x < 30 && ((y > 13 && y < 18.5) || (y > 21.5 && y < 27))) return 2
+    if (x > 22 && x < 30 && y >= 18.5 && y <= 21.5) return Math.min(6, pyramid(x, y))
+    return pyramid(x, y)
+  })
+  check('waterline on a pyramid with a split cavity and central ridge', finishHeightfield(pyramidWithSplitCavity, 'waterline'), pyramidWithSplitCavity)
+}
+
+// 5a. End-to-end Parallel 60° V-bit equal-Z straddle over a symmetric sharp ridge
+{
+  const vDiam = 4
+  const vRadius = vDiam / 2
+  const vStepover = 0.25
+  const vCell = Math.min(vRadius / 3, vStepover * vDiam / 2) // 0.5 mm; topSurfaceSampleDistance = 1.0 mm = 2 * vCell
+  // Scan samples land on integer x (..., 19, 20, ...); peak at x = 19.5 sits
+  // symmetrically halfway between them so adjacent scan points share the exact same Z.
+  const sharpRidge = within((x) => Math.max(3, 8 - Math.abs(x - 19.5) * 20))
+  const { project } = surfaceTestProject(slopeTestMesh(sharpRidge, 40, 40, 0.25), vDiam)
+  project.tools[0] = { ...project.tools[0], type: 'v_bit', vBitAngle: 60 }
+  const operation: Operation = {
+    ...defaultOperationForTarget(project, 'finish_surface', 'finish', { source: 'features', featureIds: [project.features[0].id] }, 0),
+    stepdown: 1,
+    stepover: vStepover,
+    stockToLeaveRadial: 0,
+    stockToLeaveAxial: 0,
+    pocketPattern: 'parallel',
+    pocketAngle: 0,
+  }
+  const moves = generateFinishSurfaceToolpath({ ...project, operations: [operation] }, operation).moves
+  assert(moves.some((m) => m.kind === 'cut'), '60° V-bit parallel over symmetric ridge: no cut emitted')
+  const cotHalfAngle = 1 / Math.tan(30 * Math.PI / 180)
+  let worst = { depth: 0, where: 'nowhere' }
+  for (const move of moves) {
+    if (move.kind !== 'cut') continue
+    const len = Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y)
+    const steps = Math.max(1, Math.ceil(len / 0.05))
+    for (let s = 0; s <= steps; s += 1) {
+      const t = s / steps
+      const x = move.from.x + (move.to.x - move.from.x) * t
+      const y = move.from.y + (move.to.y - move.from.y) * t
+      const z = move.from.z + (move.to.z - move.from.z) * t
+      const ground = sharpRidge(x, y)
+      if (Number.isFinite(ground) && ground - z > worst.depth) {
+        worst = { depth: ground - z, where: `(${x.toFixed(2)}, ${y.toFixed(2)}, z ${z.toFixed(2)})` }
+      }
+      const dx = Math.abs(x - 19.5)
+      if (dx <= vRadius - vCell) {
+        const dip = 8 - (z + dx * cotHalfAngle)
+        if (dip > worst.depth) {
+          worst = { depth: dip, where: `cone@19.5 from (${x.toFixed(2)}, ${y.toFixed(2)}, z ${z.toFixed(2)})` }
+        }
+      }
+    }
+  }
+  assert(
+    worst.depth <= DEPTH_TOLERANCE,
+    `parallel 60° V-bit over symmetric ridge gouged ${worst.depth.toFixed(3)} mm at ${worst.where}`,
+  )
+  console.log(`  ✓ parallel 60° V-bit over symmetric sharp ridge: never under the surface (deepest ${worst.depth.toFixed(4)} mm)`)
+}
+
+// 5b. End-to-end angled Parallel clipping an expanded holding-tab corner over a ~1.49 * cellSize equal-Z chord
+{
+  const flatFloor = within(() => 3)
+  const { project } = surfaceTestProject(slopeTestMesh(flatFloor, 40, 40, 1), TOOL_DIAMETER)
+  project.tools[0] = { ...project.tools[0], type: 'flat_endmill' }
+  const tab: Tab = {
+    id: 'tab-corner',
+    name: 'Tab',
+    x: 18,
+    y: 18,
+    w: 4,
+    h: 4,
+    z_top: 7,
+    z_bottom: 0,
+    visible: true,
+  }
+  const withTab: Project = { ...project, tabs: [tab] }
+  // stepover = 0.35 gives cellSize = R / 3 = 1/3 and topSurfaceSampleDistance = 0.5 = 1.5 * cellSize
+  // (actual angled scanline chords ~1.49 * cellSize).
+  const operation: Operation = {
+    ...defaultOperationForTarget(withTab, 'finish_surface', 'finish', { source: 'features', featureIds: [withTab.features[0].id] }, 0),
+    stepdown: 1,
+    stepover: 0.35,
+    stockToLeaveRadial: 0,
+    stockToLeaveAxial: 0,
+    pocketPattern: 'parallel',
+    pocketAngle: 45,
+  }
+  const moves = generateFinishSurfaceToolpath({ ...withTab, operations: [operation] }, operation).moves
+  check('angled parallel over flat floor with holding tab', moves, flatFloor)
+
+  const footprints = buildExpandedTabFootprints(withTab, R)
+  let checkedInsideTab = 0
+  for (const move of moves) {
+    if (move.kind !== 'cut' || move.source === 'lifted-link') continue
+    const mid = {
+      x: (move.from.x + move.to.x) / 2,
+      y: (move.from.y + move.to.y) / 2,
+      z: (move.from.z + move.to.z) / 2,
+    }
+    for (const sample of [move.from, mid, move.to]) {
+      if (tabTopZAtPoint(footprints, sample) !== null) {
+        checkedInsideTab += 1
+        assert(
+          sample.z >= tab.z_top - 1e-6,
+          `angled parallel cut inside expanded tab footprint at (${sample.x.toFixed(3)}, ${sample.y.toFixed(3)}, z ${sample.z.toFixed(3)}) below ${tab.z_top}`,
+        )
+      }
+    }
+  }
+  assert(checkedInsideTab > 0, 'angled parallel tab-corner test had no cut samples inside the expanded tab footprint')
+  console.log(`  ✓ angled parallel holding-tab corner: 0 cuts below z = ${tab.z_top} across ${checkedInsideTab} tab-footprint samples`)
 }

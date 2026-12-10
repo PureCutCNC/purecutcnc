@@ -27,10 +27,14 @@ import type { ToolpathPoint } from './types'
  * was a 0.6" drop into a cavity over one 0.062" sample, cutting 0.2" into the
  * cavity's edge.
  *
- * A segment is examined only when its ends differ in height by more than a
- * quarter cell. The cutter-location surface spreads every feature over the
- * cutter's width, wider than any pass samples, so a feature between two
- * vertices raises at least one of them; a level segment cannot hide one.
+ * A level segment (endpoints within a quarter cell in height) is skipped only
+ * when its length is at most one `cellSize` (plus a tiny relative slack for
+ * IEEE-754 rounding on 1-cell densified segments, keeping Constant Scallop's
+ * 1-cell moves O(1)). Longer equal-Z chords — simplified Waterline chords
+ * spanning a ridge between equal-depth cavities, or Parallel scanline chords
+ * up to `2 * cellSize` straddling a sharp V-bit crest or a holding-tab corner
+ * — can hide a taller obstacle between their endpoints and are therefore
+ * probed like any sloped segment (issue #1375).
  *
  * An examined segment is checked against `requiredZ` every half cell. Where
  * the straight line runs more than a quarter cell below it, the worst point
@@ -54,6 +58,9 @@ export function refineSurfacePathAtCliffs(
   const tolerance = Math.max(1e-6, cellSize / 4)
   const sampleSpacing = cellSize / 2
   const minimumLength = cellSize / 4
+  // Absorb 1-2 ULP IEEE-754 overshoot on `densify(..., cellSize)` 1-cell
+  // segments so Constant Scallop's ~1-cell moves stay O(1) without probing.
+  const maxLevelSkipLength = cellSize * (1 + 1e-6)
   const out: ToolpathPoint[] = [points[0]]
   let changed = false
 
@@ -78,14 +85,19 @@ export function refineSurfacePathAtCliffs(
 
   const refine = (a: ToolpathPoint, b: ToolpathPoint, depth: number): void => {
     const length = Math.hypot(b.x - a.x, b.y - a.y)
-    if (Math.abs(b.z - a.z) <= tolerance) {
+    // Shorter than a quarter cell, what is left is within the height map's
+    // own resolution, which places a wall to within a cell. Up to one cell,
+    // a level segment cannot straddle a resolved obstacle between its ends.
+    if (
+      length <= minimumLength
+      || depth >= 32
+      || (length <= maxLevelSkipLength && Math.abs(b.z - a.z) <= tolerance)
+    ) {
       out.push(b)
       return
     }
     const violation = worstViolation(a, b)
-    // Shorter than a quarter cell, what is left is within the height map's
-    // own resolution, which places a wall to within a cell.
-    if (violation === null || length <= minimumLength || depth >= 32) {
+    if (violation === null) {
       out.push(b)
       return
     }
