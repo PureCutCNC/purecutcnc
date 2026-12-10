@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { defineConfig } from '@playwright/test'
+import { activeEntries, quarantineGrep, readQuarantine, todayUtc } from './scripts/e2e-quarantine'
 
 const isCI = Boolean(process.env.CI)
 const requestedPort = Number(process.env.PURECUT_E2E_PORT)
@@ -15,9 +16,22 @@ const bundleDir = 'dist-e2e'
 if (useBundle && !existsSync(`${bundleDir}/index.html`)) {
   throw new Error(`PURECUT_E2E_BUNDLE=1 needs ${bundleDir}/; run npm run build:e2e first`)
 }
+// Quarantined tests (#1357): `skip` leaves the active entries of
+// e2e/quarantine.json out (the PR check), `only` runs just them (the nightly
+// run), unset runs everything. scripts/e2e-quarantine.ts has the policy.
+const quarantineMode = process.env.PURECUT_E2E_QUARANTINE
+if (quarantineMode && quarantineMode !== 'skip' && quarantineMode !== 'only') {
+  throw new Error(`PURECUT_E2E_QUARANTINE must be skip or only, not ${quarantineMode}`)
+}
+const quarantined = quarantineMode
+  ? quarantineGrep(activeEntries(readQuarantine(), process.env.PURECUT_E2E_QUARANTINE_DATE || todayUtc()))
+  : null
+if (quarantineMode === 'only' && !quarantined) throw new Error('PURECUT_E2E_QUARANTINE=only: no active quarantine entries')
 
 export default defineConfig({
   testDir: './e2e',
+  ...(quarantined && quarantineMode === 'skip' ? { grepInvert: quarantined } : {}),
+  ...(quarantined && quarantineMode === 'only' ? { grep: quarantined } : {}),
   forbidOnly: isCI,
   // One retry on CI only. The dev server serves the app as ~450+ on-demand ESM
   // module requests, and on a 2-vCPU runner with two workers loading pages at
