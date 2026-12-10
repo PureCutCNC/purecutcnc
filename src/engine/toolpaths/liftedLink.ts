@@ -26,8 +26,10 @@
  */
 
 import type { Point } from '../../types/project'
-import type { ToolpathMove, ToolpathPoint } from './types'
+import type { NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
 import type { RetainedMaterialCheck } from './retainedMaterial'
+import type { ExactCutterSupport } from './exactCutterSupport'
+import { smoothToolTipZAt, type HeightMap } from './finishSurfaceParallel'
 
 /** `source` of the pieces of a keep-down link raised over the surface. */
 export const LIFTED_LINK_SOURCE = 'lifted-link'
@@ -92,4 +94,61 @@ export function liftedLinkMoves(points: ToolpathPoint[]): ToolpathMove[] {
   const moves: ToolpathMove[] = []
   for (let i = 1; i < points.length; i += 1) moves.push({ kind: 'cut', from: points[i - 1], to: points[i], source: LIFTED_LINK_SOURCE })
   return moves
+}
+
+export interface StraightSurfaceLinkCheckOptions {
+  heightMap: HeightMap
+  tool: NormalizedTool
+  axialLeave: number
+  linkInside: (from: Point, to: Point) => boolean
+  retainedCheck: RetainedMaterialCheck | null
+  support: ExactCutterSupport | null
+  minCutZAtPoint?: (point: Point) => number
+}
+
+/**
+ * Whether a straight 3D keep-down link between two finishing passes may stay
+ * down (issues #773, #1295, #1301, #1354, #1377).
+ *
+ * Shared by the parallel and constant-scallop strategies so both enforce:
+ * - machinable domain (`linkInside`) and retained-material clearance,
+ * - at least one interior sample (`steps >= 2`) so sub-half-cell links left by
+ *   {@link buildLiftedLink} are still checked at their midpoint,
+ * - `minCutZAtPoint` before mesh finiteness so sloped 3D links bridging an
+ *   off-mesh gap over a holding tab cannot sever the tab, and
+ * - `smoothToolTipZAt` + exact cliff `support` + `axialLeave` with exact `<`
+ *   (no cushion).
+ */
+export function buildStraightSurfaceLinkCheck(
+  options: StraightSurfaceLinkCheckOptions,
+): (from: ToolpathPoint, to: ToolpathPoint) => boolean {
+  const { heightMap, tool, axialLeave, linkInside, retainedCheck, support, minCutZAtPoint } = options
+  const spacing = heightMap.cellSize / 2
+  return (from: ToolpathPoint, to: ToolpathPoint): boolean => {
+    if (!linkInside(from, to)) return false
+    // Exact: a link that dips half a height-map cell into a pocket wall or a
+    // plate is a gouge, not sampling noise (issue #773).
+    if (retainedCheck !== null && !retainedCheck.segmentIsClear(from, to)) return false
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    const dz = to.z - from.z
+    const length = Math.hypot(dx, dy)
+    if (length === 0) return true
+    const steps = Math.max(2, Math.ceil(length / spacing))
+    for (let i = 1; i < steps; i += 1) {
+      const t = i / steps
+      const x = from.x + dx * t
+      const y = from.y + dy * t
+      const chordZ = from.z + dz * t
+      if (minCutZAtPoint !== undefined) {
+        const floorZ = minCutZAtPoint({ x, y })
+        if (Number.isFinite(floorZ) && chordZ < floorZ) return false
+      }
+      const mapped = smoothToolTipZAt(x, y, heightMap, tool)
+      if (!Number.isFinite(mapped)) continue
+      const required = support ? support.tipZAt(x, y, mapped) : mapped
+      if (Number.isFinite(required) && chordZ < required + axialLeave) return false
+    }
+    return true
+  }
 }

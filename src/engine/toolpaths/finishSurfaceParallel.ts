@@ -30,7 +30,7 @@ import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
 import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
-import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
+import { buildLiftedLink, buildStraightSurfaceLinkCheck, liftedLinkMoves } from './liftedLink'
 
 function computeContourBounds(
   contours: Iterable<Array<Array<[number, number]>>>,
@@ -1085,11 +1085,10 @@ function constrainedTipZ(sampleZ: number, dSq: number, tool: NormalizedTool, cot
 }
 
 /**
- * Whether a link between two scanlines may stay down (issues #773, #1301): its
- * straight 3D segment, sampled every half cell, never below the cutter's drop —
- * the exact one near a cliff — with no cushion, inside the machinable domain
- * and clear of retained material. The half-cell cushion it had, sampled every
- * half radius, let a link sag into a crest.
+ * Whether a link between two scanlines may stay down (issues #773, #1301,
+ * #1354, #1377): delegates to {@link buildStraightSurfaceLinkCheck} so
+ * parallel and constant scallop enforce the same smooth-surface, exact-cliff,
+ * axial-leave, floor/tab, and sub-half-cell checks with no cushion.
  */
 export function buildScanlineLinkCheck(
   heightMap: HeightMap,
@@ -1097,29 +1096,18 @@ export function buildScanlineLinkCheck(
   support: ExactCutterSupport | null,
   linkInside: (from: Point, to: Point) => boolean,
   retainedCheck: RetainedMaterialCheck | null,
+  axialLeave = 0,
+  minCutZAtPoint?: (point: Point) => number,
 ): (from: ToolpathPoint, to: ToolpathPoint) => boolean {
-  const spacing = heightMap.cellSize / 2
-  return (from, to) => {
-    if (!linkInside(from, to)) return false
-    // Exact: a link that dips half a height-map cell into a pocket wall or a
-    // plate is a gouge, not sampling noise (issue #773).
-    if (retainedCheck !== null && !retainedCheck.segmentIsClear(from, to)) return false
-    const dx = to.x - from.x
-    const dy = to.y - from.y
-    const dz = to.z - from.z
-    const length = Math.hypot(dx, dy)
-    if (length === 0) return true
-    const steps = Math.max(1, Math.ceil(length / spacing))
-    for (let i = 1; i < steps; i += 1) {
-      const t = i / steps
-      const x = from.x + dx * t
-      const y = from.y + dy * t
-      const mapped = safeToolTipZAt(x, y, heightMap, tool)
-      const required = support && Number.isFinite(mapped) ? support.tipZAt(x, y, mapped) : mapped
-      if (from.z + dz * t < required) return false
-    }
-    return true
-  }
+  return buildStraightSurfaceLinkCheck({
+    heightMap,
+    tool,
+    axialLeave,
+    linkInside,
+    retainedCheck,
+    support,
+    minCutZAtPoint,
+  })
 }
 
 /**
@@ -1494,6 +1482,8 @@ export function generateFinishSurfaceParallel(
     support,
     (from, to) => slopeDomain === null || (linkInSlopeDomain?.(from, to) ?? false),
     retainedCheck,
+    axialLeave,
+    minCutZAtPoint,
   )
   // Allow the link to extend up to a couple of stepovers — slightly more than
   // the natural Y jump between adjacent scanlines so segments with small X
