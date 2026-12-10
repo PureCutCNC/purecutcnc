@@ -116,7 +116,7 @@ const OUTER_WALL_MARGIN = 1e-3
 
 /**
  * Mesh-slice decimation tolerance, as a fraction of tool radius, clamped into
- * an absolute band. Project units are mm (issue #674).
+ * an absolute band converted into the project's units (issues #674, #1378).
  *
  * `sliceMeshAtZDetailed` emits one contour vertex per triangle-edge crossing
  * and nothing downstream thinned it: `cleanClipperPath(path, 1.0)` in
@@ -299,6 +299,7 @@ function neighbourModelKeepOutPlan(
       geometry: loadSTLTransformedGeometry(feature, project),
       silhouettePaths,
       decimationTolerance,
+      units: project.meta.units,
     }))
   return sections.length > 0 ? buildCumulativeModelKeepOutPlan(sections, protectionLevels, warnings) : null
 }
@@ -441,7 +442,7 @@ export function resolve3DSurfaceStepdown(
   const maxLinkDistance = stepoverDistance * 1.5
   const direction: CutDirection = operation.cutDirection ?? 'conventional'
   const initialInset = tool.radius + radialLeave
-  const decimationTolerance = sliceDecimationTolerance(tool.radius)
+  const decimationTolerance = sliceDecimationTolerance(tool.radius, project.meta.units)
   const minStepover = 1 / DEFAULT_CLIPPER_SCALE
   const effectiveStepover = Math.max(stepoverDistance, minStepover)
 
@@ -627,6 +628,7 @@ export function resolve3DSurfaceStepdown(
       geometry,
       silhouettePaths: modelSilhouetteClipperPaths(feature),
       decimationTolerance,
+      units: project.meta.units,
     })), envelopeProtectionLevels, warnings)
     : null
   const modelKeepOutsByLevel = modelSectionPlan?.keepOutsByLevel

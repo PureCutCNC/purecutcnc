@@ -254,7 +254,7 @@ function resolvePocketModelSections(
   const targetIds = operation.target.source === 'features'
     ? new Set(operation.target.featureIds)
     : new Set<string>()
-  const decimationTolerance = sliceDecimationTolerance(toolRadius)
+  const decimationTolerance = sliceDecimationTolerance(toolRadius, project.meta.units)
 
   return resolvedProjectFeatures(project)
     .filter((feature) => (
@@ -267,6 +267,7 @@ function resolvePocketModelSections(
       geometry: loadSTLTransformedGeometry(feature, project),
       silhouettePaths: modelSilhouetteClipperPaths(feature),
       decimationTolerance,
+      units: project.meta.units,
     }))
 }
 

@@ -26,7 +26,8 @@
  * Run with: npx tsx src/engine/toolpaths/surfaceStepdown3dDecimation.test.ts
  */
 
-import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature, type Tool } from '../../types/project'
+import { defaultTool, newProject, rectProfile, type Operation, type Point, type Project, type SketchFeature, type Tool } from '../../types/project'
+import { MM_PER_INCH, type Units } from '../../utils/units'
 import { serializeImportedMesh } from '../importedMesh'
 import { loadSTLTransformedGeometry } from '../csg'
 import { buildMeshSliceIndex, sliceMeshAtZDetailed } from './meshSlicing'
@@ -611,6 +612,165 @@ function test_decimation_cost_ratio(): void {
     + 'check that mesh slice contours are still decimated before they reach Clipper')
 }
 
+function polygonArea(points: readonly Point[]): number {
+  let twice = 0
+  for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1) {
+    twice += points[j].x * points[i].y - points[i].x * points[j].y
+  }
+  return Math.abs(twice) / 2
+}
+
+function makeScaledReliefProject(
+  name: string,
+  pointCount: number,
+  sawtooth: boolean,
+  units: Units,
+  toolDiameterMm: number,
+): { project: Project; operation: Operation } {
+  const unitScale = units === 'inch' ? 1 / MM_PER_INCH : 1
+  const rawMesh = buildReliefMesh(pointCount, sawtooth)
+  const positions = new Float32Array(rawMesh.positions.length)
+  for (let i = 0; i < rawMesh.positions.length; i += 1) {
+    positions[i] = rawMesh.positions[i] * unitScale
+  }
+  const mesh = {
+    positions,
+    index: new Uint32Array(rawMesh.index),
+    bounds: {
+      minX: rawMesh.bounds.minX * unitScale,
+      maxX: rawMesh.bounds.maxX * unitScale,
+      minY: rawMesh.bounds.minY * unitScale,
+      maxY: rawMesh.bounds.maxY * unitScale,
+      minZ: rawMesh.bounds.minZ * unitScale,
+      maxZ: rawMesh.bounds.maxZ * unitScale,
+    },
+  }
+  const silhouetteHalfWidth = SILHOUETTE_HALF_WIDTH * unitScale
+  const modelTopZ = MODEL_TOP_Z * unitScale
+  const assetId = `relief-${name}-${units}`
+  const model: SketchFeature = {
+    id: 'model1',
+    name: 'Relief STL',
+    kind: 'stl',
+    folderId: null,
+    stl: {
+      format: 'stl',
+      meshAssetId: assetId,
+      scale: 1,
+      axisSwap: 'none',
+      silhouettePaths: [[
+        { x: -silhouetteHalfWidth, y: -silhouetteHalfWidth },
+        { x: silhouetteHalfWidth, y: -silhouetteHalfWidth },
+        { x: silhouetteHalfWidth, y: silhouetteHalfWidth },
+        { x: -silhouetteHalfWidth, y: silhouetteHalfWidth },
+      ]],
+    },
+    sketch: {
+      profile: rectProfile(
+        -silhouetteHalfWidth, -silhouetteHalfWidth,
+        silhouetteHalfWidth * 2, silhouetteHalfWidth * 2,
+      ),
+      origin: { x: 0, y: 0 },
+      orientationAngle: 0,
+      dimensions: [],
+      constraints: [],
+    },
+    operation: 'model',
+    z_top: modelTopZ,
+    z_bottom: 0,
+    visible: true,
+    locked: false,
+  }
+
+  const tool: Tool = {
+    ...defaultTool(units, 1),
+    id: 'tool1',
+    name: units === 'inch' ? '0.25 in flat endmill' : `${toolDiameterMm} mm flat endmill`,
+    type: 'flat_endmill',
+    diameter: toolDiameterMm * unitScale,
+    defaultStepdown: 1 * unitScale,
+    defaultStepover: 0.4,
+    maxCutDepth: 20 * unitScale,
+  }
+  const project = projectWithFeatures({
+    ...newProject(`surface3d-decimation-${name}-${units}`, units),
+    tools: [tool],
+    modelAssets: { [assetId]: serializeImportedMesh(mesh, 'stl') },
+  }, [model])
+  project.stock.thickness = modelTopZ
+  const operation: Operation = {
+    ...makeRoughOperation(),
+    stepdown: 1 * unitScale,
+  }
+  return { project, operation }
+}
+
+function test_inch_relief_matches_mm_decimation_and_containment(): void {
+  const mmFixture = makeScaledReliefProject('parity', PERF_POINT_COUNT, false, 'mm', 6.35)
+  const inchFixture = makeScaledReliefProject('parity', PERF_POINT_COUNT, false, 'inch', 6.35)
+
+  const mmResult = resolve3DSurfaceStepdown(mmFixture.project, mmFixture.operation)
+  const inchResult = resolve3DSurfaceStepdown(inchFixture.project, inchFixture.operation)
+  assert(mmResult.ok, `mm relief must resolve: ${JSON.stringify(mmResult.ok ? [] : mmResult.result.warnings)}`)
+  assert(inchResult.ok, `inch relief must resolve: ${JSON.stringify(inchResult.ok ? [] : inchResult.result.warnings)}`)
+  if (!mmResult.ok || !inchResult.ok) throw new Error('unreachable')
+
+  assert(mmResult.resolved.levels.length >= 2, `expected several mm levels, got ${mmResult.resolved.levels.length}`)
+  assert(
+    inchResult.resolved.levels.length === mmResult.resolved.levels.length,
+    `level count mismatch: inch=${inchResult.resolved.levels.length}, mm=${mmResult.resolved.levels.length}`,
+  )
+
+  const mmTol = mmResult.resolved.decimationTolerance
+  const inchTolMm = inchResult.resolved.decimationTolerance * MM_PER_INCH
+  assert(mmTol > 0.005, `expected real decimation on smooth mm relief, got ${mmTol} mm`)
+  // Accounts for Float32Array vertex rounding while rejecting pre-fix 0.0308 mm drift by > 300x.
+  assert(
+    Math.abs(inchTolMm - mmTol) < 1e-4,
+    `decimation tolerance drift between inch and mm: inch*25.4=${inchTolMm.toFixed(6)} mm vs mm=${mmTol.toFixed(6)} mm`,
+  )
+
+  let checkedContainment = 0
+  for (let i = 0; i < mmResult.resolved.levels.length; i += 1) {
+    const mmLevel = mmResult.resolved.levels[i]
+    const inchLevel = inchResult.resolved.levels[i]
+    assert(
+      Math.abs(inchLevel.z * MM_PER_INCH - mmLevel.z) < 1e-6,
+      `level ${i} Z mismatch: inch*25.4=${inchLevel.z * MM_PER_INCH} vs mm=${mmLevel.z}`,
+    )
+
+    const mmIslandArea = mmLevel.baseRegions.reduce(
+      (sum, region) => sum + region.islands.reduce((acc, island) => acc + polygonArea(island), 0),
+      0,
+    )
+    const inchIslandAreaMm2 = inchLevel.baseRegions.reduce(
+      (sum, region) => sum + region.islands.reduce((acc, island) => acc + polygonArea(island), 0),
+      0,
+    ) * MM_PER_INCH * MM_PER_INCH
+    assert(mmIslandArea > 1000, `level ${i}: expected real inner model-island keep-out, got ${mmIslandArea.toFixed(2)} mm^2`)
+    const areaDriftMm2 = Math.abs(inchIslandAreaMm2 - mmIslandArea)
+    // Pre-fix 0.0308 mm extra expansion over the ~270 mm island perimeter adds ~8.3 mm^2.
+    assert(
+      areaDriftMm2 < 0.5,
+      `level ${i}: inner model-island keep-out area drifted by ${areaDriftMm2.toFixed(4)} mm^2 `
+      + `(inch*25.4^2=${inchIslandAreaMm2.toFixed(4)} vs mm=${mmIslandArea.toFixed(4)})`,
+    )
+
+    const truePaths = trueSliceAtLevel(inchFixture.project, inchLevel.z)
+    if (truePaths.length === 0) continue
+    checkedContainment += 1
+    const trueAreaMm2 = calculateClipperArea(truePaths) * MM_PER_INCH * MM_PER_INCH
+    assert(trueAreaMm2 > 1000, `inch Z=${inchLevel.z}: expected real cross-section, got ${trueAreaMm2.toFixed(1)} mm^2`)
+    const leakMm2 = calculateClipperArea(intersectClipperPaths(truePaths, inchLevel.clearablePaths)) * MM_PER_INCH * MM_PER_INCH
+    assert(
+      leakMm2 <= CONTAINMENT_LEAK_LIMIT,
+      `inch Z=${inchLevel.z}: ${leakMm2.toFixed(6)} mm^2 of true cross-section falls inside clearablePaths `
+      + `(limit ${CONTAINMENT_LEAK_LIMIT} mm^2)`,
+    )
+  }
+  assert(checkedContainment >= 2, `expected containment checks on >= 2 inch levels, checked ${checkedContainment}`)
+}
+
 const DECIMATION_RATIO_LIMIT = 0.042
 
 // ── run ─────────────────────────────────────────────────────────────────────
@@ -629,6 +789,7 @@ const tests: Array<{ name: string; fn: () => void }> = [
   { name: 'a coarse mesh is charged no decimation margin', fn: test_coarse_mesh_pays_no_margin },
   { name: 'decimation thins mesh slice contours', fn: test_decimation_thins_slice_contours },
   { name: 'decimated keep-out contains the true slice', fn: test_decimated_keep_out_contains_the_true_slice },
+  { name: 'inch relief matches mm decimation and keeps true-slice containment', fn: test_inch_relief_matches_mm_decimation_and_containment },
   { name: 'slice vertex budget refuses a mesh it cannot bound', fn: test_slice_vertex_budget_refuses_a_mesh_it_cannot_bound },
 ]
 
