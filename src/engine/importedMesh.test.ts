@@ -36,6 +36,7 @@ import {
   normalizeImportedMeshForStorage,
   serializeImportedMesh,
   splitMeshByConnectedComponents,
+  triangleMeshToBufferGeometry,
   triangleMeshToBufferGeometryChunks,
   type ImportedTriangleMesh,
   type ModelAxisOrientation,
@@ -269,6 +270,12 @@ function assertWebGLSafe(label: string, chunks: THREE.BufferGeometry[]): void {
       position.count <= MAX_UINT16_INDEX,
       `${label}: chunk ${i} has ${position.count} vertices, exceeds ${MAX_UINT16_INDEX}`,
     )
+    const normal = chunk.getAttribute('normal')
+    assert(normal !== undefined, `${label}: chunk ${i} is missing normal attribute`)
+    assert(
+      normal.count === position.count,
+      `${label}: chunk ${i} normal count ${normal.count} !== position count ${position.count}`,
+    )
   }
 }
 
@@ -466,6 +473,187 @@ function testLoadPersistedBufferGeometryChunksInvariant(): void {
   assert(chunks.length >= 2, `expected chunked output for ${vertexCount}-vert mesh, got ${chunks.length}`)
   assertWebGLSafe('persisted-chunks', chunks)
   for (const chunk of chunks) chunk.dispose()
+}
+
+function makeWaveGridMesh(size: number): ImportedTriangleMesh {
+  const vertexCount = size * size
+  const positions = new Float32Array(vertexCount * 3)
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const v = y * size + x
+      positions[v * 3] = x
+      positions[v * 3 + 1] = y
+      positions[v * 3 + 2] = 15 * Math.sin(x * 0.1) * Math.cos(y * 0.1)
+    }
+  }
+  const quads = (size - 1) * (size - 1)
+  const index = new Uint32Array(quads * 6)
+  let ptr = 0
+  for (let y = 0; y < size - 1; y += 1) {
+    for (let x = 0; x < size - 1; x += 1) {
+      const v00 = y * size + x
+      const v10 = v00 + 1
+      const v01 = v00 + size
+      const v11 = v01 + 1
+      index[ptr++] = v00
+      index[ptr++] = v10
+      index[ptr++] = v11
+      index[ptr++] = v00
+      index[ptr++] = v11
+      index[ptr++] = v01
+    }
+  }
+  return makeTriangleMesh(positions, index)
+}
+
+function expandToUnweldedSoup(mesh: ImportedTriangleMesh): ImportedTriangleMesh {
+  const rawVerts = mesh.index.length
+  const positions = new Float32Array(rawVerts * 3)
+  const index = new Uint32Array(rawVerts)
+  for (let i = 0; i < rawVerts; i += 1) {
+    const src = mesh.index[i] * 3
+    positions[i * 3] = mesh.positions[src]
+    positions[i * 3 + 1] = mesh.positions[src + 1]
+    positions[i * 3 + 2] = mesh.positions[src + 2]
+    index[i] = i
+  }
+  return { positions, index, bounds: { ...mesh.bounds } }
+}
+
+function assertChunksMatchFullNormals(
+  label: string,
+  ref: THREE.BufferGeometry,
+  chunks: THREE.BufferGeometry[],
+  minSharedBoundaryVerts: number,
+): void {
+  const refPos = ref.getAttribute('position').array as Float32Array
+  const refNorm = ref.getAttribute('normal').array as Float32Array
+  const refNormalsByPos = new Map<string, [number, number, number]>()
+  for (let i = 0; i < refPos.length; i += 3) {
+    const key = `${refPos[i]},${refPos[i + 1]},${refPos[i + 2]}`
+    refNormalsByPos.set(key, [refNorm[i], refNorm[i + 1], refNorm[i + 2]])
+  }
+
+  const seenByPos = new Map<string, { chunkIndex: number; normal: [number, number, number] }>()
+  const sharedBoundaryPositions = new Set<string>()
+  let maxDelta = 0
+  let maxSeamDelta = 0
+
+  for (let c = 0; c < chunks.length; c += 1) {
+    const pos = chunks[c].getAttribute('position').array as Float32Array
+    const norm = chunks[c].getAttribute('normal').array as Float32Array
+    for (let i = 0; i < pos.length; i += 3) {
+      const key = `${pos[i]},${pos[i + 1]},${pos[i + 2]}`
+      const expected = refNormalsByPos.get(key)
+      assert(expected !== undefined, `${label}: chunk ${c} vertex ${key} missing from reference`)
+      const nx = norm[i]
+      const ny = norm[i + 1]
+      const nz = norm[i + 2]
+      const delta = Math.max(
+        Math.abs(nx - expected![0]),
+        Math.abs(ny - expected![1]),
+        Math.abs(nz - expected![2]),
+      )
+      if (delta > maxDelta) maxDelta = delta
+
+      const prev = seenByPos.get(key)
+      if (prev) {
+        if (prev.chunkIndex !== c) {
+          sharedBoundaryPositions.add(key)
+          const seamDelta = Math.max(
+            Math.abs(nx - prev.normal[0]),
+            Math.abs(ny - prev.normal[1]),
+            Math.abs(nz - prev.normal[2]),
+          )
+          if (seamDelta > maxSeamDelta) maxSeamDelta = seamDelta
+        }
+      } else {
+        seenByPos.set(key, { chunkIndex: c, normal: [nx, ny, nz] })
+      }
+    }
+  }
+
+  assert(
+    sharedBoundaryPositions.size >= minSharedBoundaryVerts,
+    `${label}: expected >= ${minSharedBoundaryVerts} boundary vertices across chunks, got ${sharedBoundaryPositions.size}`,
+  )
+  assert(
+    maxDelta < 1e-6,
+    `${label}: chunk normals diverged from full-mesh reference (max delta=${maxDelta})`,
+  )
+  assert(
+    maxSeamDelta < 1e-6,
+    `${label}: duplicated seam vertex normals diverged across chunks (max delta=${maxSeamDelta})`,
+  )
+}
+
+function testChunkerPreservesSmoothNormalsAcrossBoundaries(): void {
+  console.log('Testing chunker: welded >65k curved mesh preserves smooth normals across chunk boundaries...')
+  const mesh = makeWaveGridMesh(260)
+  const ref = triangleMeshToBufferGeometry(mesh, false)
+  const chunks = triangleMeshToBufferGeometryChunks(mesh, false)
+  try {
+    assert(chunks.length >= 2, `expected >= 2 chunks for 67,600-vert mesh, got ${chunks.length}`)
+    assertWebGLSafe('smooth-wave-chunks', chunks)
+    assertChunksMatchFullNormals('smooth-wave-chunks', ref, chunks, 200)
+  } finally {
+    ref.dispose()
+    for (const chunk of chunks) chunk.dispose()
+  }
+}
+
+function testChunkerWeldsUnweldedSoupAcrossBoundaries(): void {
+  console.log('Testing chunker: unwelded >65k triangle soup welds and preserves normals across chunks...')
+  const soup = expandToUnweldedSoup(makeWaveGridMesh(260))
+  const ref = triangleMeshToBufferGeometry(soup, true)
+  const chunks = triangleMeshToBufferGeometryChunks(soup, true)
+  try {
+    assert(chunks.length >= 2, `expected >= 2 chunks for post-weld 67,600-vert soup, got ${chunks.length}`)
+    assertWebGLSafe('smooth-wave-soup-chunks', chunks)
+    assertChunksMatchFullNormals('smooth-wave-soup-chunks', ref, chunks, 200)
+  } finally {
+    ref.dispose()
+    for (const chunk of chunks) chunk.dispose()
+  }
+}
+
+function testChunkerCollapsesLargeSoupBelowUint16Limit(): void {
+  console.log('Testing chunker: >65k unwelded soup collapsing below 65,535 post-weld stays single Uint16 chunk...')
+  const soup = expandToUnweldedSoup(makeWaveGridMesh(160))
+  assert(soup.positions.length / 3 > MAX_UINT16_INDEX, 'input soup must exceed MAX_UINT16_INDEX raw vertices')
+  const ref = triangleMeshToBufferGeometry(soup, true)
+  const chunks = triangleMeshToBufferGeometryChunks(soup, true)
+  try {
+    assert(chunks.length === 1, `expected 1 chunk after welding to 25,600 verts, got ${chunks.length}`)
+    assertWebGLSafe('collapsed-soup-chunk', chunks)
+    assert(
+      chunks[0].getAttribute('position').count === 25600,
+      `expected 25600 welded vertices, got ${chunks[0].getAttribute('position').count}`,
+    )
+    assertChunksMatchFullNormals('collapsed-soup-chunk', ref, chunks, 0)
+  } finally {
+    ref.dispose()
+    for (const chunk of chunks) chunk.dispose()
+  }
+}
+
+function testChunkerEmptyMeshWebGLSafe(): void {
+  console.log('Testing chunker: empty mesh remains WebGL-safe for both mergeVertices settings...')
+  const empty: ImportedTriangleMesh = {
+    positions: new Float32Array(0),
+    index: new Uint32Array(0),
+    bounds: { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 },
+  }
+  for (const mergeVertices of [false, true]) {
+    const chunks = triangleMeshToBufferGeometryChunks(empty, mergeVertices)
+    try {
+      assert(chunks.length === 1, `expected 1 empty chunk (mergeVertices=${mergeVertices}), got ${chunks.length}`)
+      assertWebGLSafe(`empty-mesh-${mergeVertices}`, chunks)
+      assert(chunks[0].getAttribute('position').count === 0, 'empty mesh chunk should have 0 vertices')
+    } finally {
+      for (const chunk of chunks) chunk.dispose()
+    }
+  }
 }
 
 /**
@@ -704,6 +892,10 @@ testChunkerLargeMeshSplits()
 testChunkerVertexShared()
 testChunkerMergeVertices()
 testLoadPersistedBufferGeometryChunksInvariant()
+testChunkerPreservesSmoothNormalsAcrossBoundaries()
+testChunkerWeldsUnweldedSoupAcrossBoundaries()
+testChunkerCollapsesLargeSoupBelowUint16Limit()
+testChunkerEmptyMeshWebGLSafe()
 testSplitSingleBody()
 testSplitTwoDisjointCubes()
 testSplitThreeDisjointCubes()
