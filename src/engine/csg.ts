@@ -509,10 +509,10 @@ export function buildFeatureMesh(
     const orientation = stl?.orientation
     const oriented = !isIdentityModelOrientation(orientation)
 
-    // Resolve z dimensions (DimensionRef → number).
-    // STL features always store numeric z values, but the type allows DimensionRef.
-    const zTop = Number(feature.z_top) || 0
-    const zBottom = Number(feature.z_bottom) || 0
+    // Resolve z dimensions (DimensionRef → number) via the same helper as
+    // loadSTLTransformedGeometry and buildFeatureSolid so 3D previews match CAM.
+    const zTop = resolveDimension(feature.z_top, project)
+    const zBottom = resolveDimension(feature.z_bottom, project)
 
     // Use the persisted mesh bounds directly — they're already in mesh-local
     // space, untransformed. Apply userScale to derive the post-uniform-scale
@@ -627,11 +627,11 @@ export function buildFeatureMesh(
   const shape = profileToShape(feature.sketch.profile)
   const isRegion = feature.operation === 'region'
   const zTop = isRegion
-    ? stockThickness ?? (typeof feature.z_top === 'number' ? feature.z_top : 0)
-    : typeof feature.z_top === 'number' ? feature.z_top : 0
+    ? stockThickness ?? resolveDimension(feature.z_top, project)
+    : resolveDimension(feature.z_top, project)
   const zBottom = isRegion
     ? 0
-    : typeof feature.z_bottom === 'number' ? feature.z_bottom : 5
+    : resolveDimension(feature.z_bottom, project)
   const yStart = Math.min(zTop, zBottom)
   const depth = Math.abs(zBottom - zTop)
 
