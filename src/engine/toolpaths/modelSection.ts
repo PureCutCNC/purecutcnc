@@ -18,6 +18,7 @@ import type { SketchFeature } from '../../types/project'
 import type { STLTransformedData } from '../csg'
 import type { ClipperPath } from './types'
 import type { ToolpathWarning } from './warningCodes'
+import { appendAll } from './appendAll'
 import { appendUniqueWarning } from './warningDedup'
 import {
   DEFAULT_CLIPPER_SCALE,
@@ -28,6 +29,7 @@ import {
 import { simplifyClosedRing } from './arcReconstruction'
 import { getMeshSliceIndex, sliceMeshAtZDetailed } from './meshSlicing'
 import { differenceClipperPaths, offsetClipperPaths, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
+import { rasterOutlinePaths } from './rasterOutline'
 import { significantSilhouettePaths } from './silhouette'
 
 type Vec3 = { x: number; y: number; z: number }
@@ -56,6 +58,13 @@ export interface ImportedModelSection {
 export interface CumulativeModelKeepOutPlan {
   keepOutsByLevel: ReadonlyMap<number, ClipperPath[]>
   sectionsByLevel: ReadonlyMap<number, ReadonlyMap<string, ModelSection>>
+  /**
+   * Every slab undercut the keep-outs took in, as added: grown past the true
+   * shadow. Empty for a model without one. A consumer that measures a band
+   * from an outline of its own widens that outline by these, or the growth
+   * comes out of the band.
+   */
+  undercutPaths: ClipperPath[]
 }
 
 const EMPTY_MODEL_SECTION: ModelSection = {
@@ -176,6 +185,30 @@ const MIN_UNDERCUT_MARGIN = 0.001
 /** Most raster cells one slab may use; past it the cells grow to fit. */
 const MAX_UNDERCUT_RASTER_CELLS = 16_000_000
 
+/**
+ * The two rasters a slab marks, reused by the slabs of one keep-out plan: a
+ * slab of a large model rasterises up to {@link MAX_UNDERCUT_RASTER_CELLS}
+ * cells, and allocating two of them per slab per model is mostly garbage
+ * collection. The plan owns it, so it is released with the plan rather than
+ * held for the life of the worker.
+ */
+export interface UndercutRasterScratch {
+  buffers: { marked: Uint8Array; covered: Uint8Array } | null
+}
+
+/** Two zeroed rasters of `cells` cells from `scratch`, grown when too small. */
+function rasterBuffers(scratch: UndercutRasterScratch, cells: number): { marked: Uint8Array; covered: Uint8Array } {
+  const held = scratch.buffers
+  if (!held || held.marked.length < cells) {
+    const buffers = { marked: new Uint8Array(cells), covered: new Uint8Array(cells) }
+    scratch.buffers = buffers
+    return buffers
+  }
+  held.marked.fill(0, 0, cells)
+  held.covered.fill(0, 0, cells)
+  return held
+}
+
 const modelPlanBounds = new WeakMap<STLTransformedData, { minX: number; minY: number; maxX: number; maxY: number }>()
 
 function planBounds(model: STLTransformedData): { minX: number; minY: number; maxX: number; maxY: number } {
@@ -220,6 +253,7 @@ export function modelSlabUndercutPaths(
   zHigh: number,
   keepOut: ClipperPath[],
   decimationTolerance: number,
+  scratch: UndercutRasterScratch = { buffers: null },
 ): ClipperPath[] {
   const index = getMeshSliceIndex(model)
   const epsilon = Math.max(Math.abs(index.maxZ - index.minZ) * 1e-6, 1e-6)
@@ -242,8 +276,14 @@ export function modelSlabUndercutPaths(
 
   // The keep-out's cells (centre inside, non-zero), skipped only while a cell
   // is small enough to lie within `margin` of it.
-  const covered = cell * Math.SQRT1_2 < margin ? rasterCellCentres(keepOut, originX, originY, cell, cols, rows) : null
-  const marked = new Uint8Array(cols * rows)
+  const { marked, covered: coveredBuffer } = rasterBuffers(scratch, cols * rows)
+  const covered = cell * Math.SQRT1_2 < margin
+    ? rasterCellCentres(keepOut, originX, originY, cell, cols, rows, coveredBuffer)
+    : null
+  // The first and last marked column of each row, so the scan below reads only
+  // the span a row uses rather than every cell of a raster that may hold 16 million.
+  const rowFirst = new Int32Array(rows).fill(cols)
+  const rowLast = new Int32Array(rows).fill(-1)
   let any = false
   for (const triangle of index.triangles) {
     if (triangle.maxZ <= low || triangle.minZ >= high) continue
@@ -251,28 +291,16 @@ export function modelSlabUndercutPaths(
     if (triangle.minZ < low) polygon = clipPolygonAtZ(polygon, low, true)
     if (triangle.maxZ > high) polygon = clipPolygonAtZ(polygon, high, false)
     if (polygon.length < 3) continue
-    if (markConvexPolygon(polygon, originX, originY, cell, cols, rows, marked, covered)) any = true
+    if (markConvexPolygon(polygon, originX, originY, cell, cols, rows, marked, covered, rowFirst, rowLast)) any = true
   }
   if (!any) return []
 
-  // Each row's runs as rectangles, then the shadow beyond the keep-out.
-  const rects: ClipperPath[] = []
-  for (let row = 0; row < rows; row += 1) {
-    let col = 0
-    while (col < cols) {
-      if (!marked[row * cols + col]) { col += 1; continue }
-      const first = col
-      while (col < cols && marked[row * cols + col]) col += 1
-      const x0 = Math.floor((originX + first * cell) * scale)
-      const x1 = Math.ceil((originX + col * cell) * scale)
-      const y0 = Math.floor((originY + row * cell) * scale)
-      const y1 = Math.ceil((originY + (row + 1) * cell) * scale)
-      rects.push([{ X: x0, Y: y0 }, { X: x1, Y: y0 }, { X: x1, Y: y1 }, { X: x0, Y: y1 }])
-    }
-  }
-  // The staircase of cell edges, straightened within half the margin:
-  // the growth below keeps the result outside the true shadow all the same.
-  const shadow = smoothRings(unionClipperPaths(rects), margin / 2)
+  // The outline of the marked cells, traced along their edges (the same
+  // region as a union of one rectangle per cell, without the polygon sweep),
+  // then the staircase of cell edges straightened within half the margin: the
+  // growth below keeps the result outside the true shadow all the same.
+  const outline = rasterOutlinePaths({ marked, cols, rows, rowFirst, rowLast }, { originX, originY, cell, scale })
+  const shadow = smoothRings(outline, margin / 2)
   const outside = keepOut.length > 0 ? differenceClipperPaths(shadow, offsetClipperPaths(keepOut, margin)) : shadow
   if (outside.length === 0) return []
   const opened = offsetClipperPaths(outside, -margin / 2)
@@ -291,8 +319,8 @@ function smoothRings(paths: ClipperPath[], tolerance: number): ClipperPath[] {
 /** Per cell, 1 when its centre is inside `paths` (Clipper units, non-zero). */
 function rasterCellCentres(
   paths: ClipperPath[], originX: number, originY: number, cell: number, cols: number, rows: number,
+  inside: Uint8Array,
 ): Uint8Array {
-  const inside = new Uint8Array(cols * rows)
   const scale = DEFAULT_CLIPPER_SCALE
   const crossings: Array<Array<[number, number]>> = Array.from({ length: rows }, () => [])
   for (const path of paths) {
@@ -329,7 +357,7 @@ function rasterCellCentres(
  */
 function markConvexPolygon(
   polygon: Vec3[], originX: number, originY: number, cell: number, cols: number, rows: number,
-  marked: Uint8Array, covered: Uint8Array | null,
+  marked: Uint8Array, covered: Uint8Array | null, rowFirst: Int32Array, rowLast: Int32Array,
 ): boolean {
   let minY = Infinity, maxY = -Infinity
   for (const point of polygon) {
@@ -350,12 +378,15 @@ function markConvexPolygon(
         if (a.x < minX) minX = a.x
         if (a.x > maxX) maxX = a.x
       }
-      for (const y of [y0, y1]) {
-        if ((a.y - y) * (b.y - y) < 0) {
-          const x = a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)
-          if (x < minX) minX = x
-          if (x > maxX) maxX = x
-        }
+      if ((a.y - y0) * (b.y - y0) < 0) {
+        const x = a.x + (b.x - a.x) * (y0 - a.y) / (b.y - a.y)
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+      }
+      if ((a.y - y1) * (b.y - y1) < 0) {
+        const x = a.x + (b.x - a.x) * (y1 - a.y) / (b.y - a.y)
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
       }
     }
     if (!(maxX >= minX)) continue
@@ -365,10 +396,68 @@ function markConvexPolygon(
       const at = row * cols + col
       if (covered && covered[at]) continue
       marked[at] = 1
+      if (col < rowFirst[row]) rowFirst[row] = col
+      if (col > rowLast[row]) rowLast[row] = col
       any = true
     }
   }
   return any
+}
+
+const modelUndercutChecks = new WeakMap<STLTransformedData, boolean>()
+
+/**
+ * Whether `model` can have an undercut above `floorZ`: material with air under
+ * it, which the sections at a set of levels can miss and only
+ * {@link modelSlabUndercutPaths} finds. That raster is not free, so a consumer
+ * that otherwise protects with sections alone asks this first.
+ *
+ * Every vertical line through a closed mesh that passes through material leaves
+ * it through at least one face that is not on the model's bottom plane, so the
+ * plan area of those faces, taken without sign, is at least the area of the
+ * model's shadow, and equals the area of the section resting on the bottom
+ * exactly when every column of material is one run standing on it. A lip, a
+ * slot cut in from below or a chamfered bottom edge each put two more faces
+ * over their own shadow. Neither figure depends on the winding. The slack is
+ * one Clipper unit along the section's outline, which is what rounding that
+ * section can cost; an undercut whose shadow is smaller than half of that is
+ * below what the keep-outs resolve anyway.
+ *
+ * A model that floats above `floorZ` has air under all of it. A mesh that is
+ * not closed is only caught when its undercuts outweigh its missing faces: a
+ * tube with no caps reads as having none, which is the protection it had
+ * before.
+ */
+export function modelMayHaveUndercut(model: STLTransformedData, floorZ: number): boolean {
+  const index = getMeshSliceIndex(model)
+  const epsilon = Math.max(Math.abs(index.maxZ - index.minZ) * 1e-6, 1e-6)
+  if (index.minZ > floorZ + epsilon) return true
+  const cached = modelUndercutChecks.get(model)
+  if (cached !== undefined) return cached
+
+  let raisedFaceArea = 0
+  for (const { p0, p1, p2, maxZ } of index.triangles) {
+    if (maxZ <= index.minZ + epsilon) continue
+    raisedFaceArea += Math.abs((p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y)) / 2
+  }
+  const slice = sliceMeshAtZDetailed(index, Math.min(index.maxZ - epsilon, index.minZ + epsilon))
+  const base = unionClipperPathsEvenOdd(slice.polygons
+    .filter((polygon) => polygon.length >= 3)
+    .map((polygon) => toClipperPath(polygon.map(([x, y]) => ({ x, y })), DEFAULT_CLIPPER_SCALE)))
+  let twiceBaseArea = 0
+  let baseOutline = 0
+  for (const path of base) {
+    for (let i = 0, j = path.length - 1; i < path.length; j = i, i += 1) {
+      twiceBaseArea += path[j].X * path[i].Y - path[i].X * path[j].Y
+      baseOutline += Math.hypot(path[i].X - path[j].X, path[i].Y - path[j].Y)
+    }
+  }
+  const scale = DEFAULT_CLIPPER_SCALE
+  const baseArea = Math.abs(twiceBaseArea) / 2 / (scale * scale)
+  const slack = baseOutline / (scale * scale)
+  const mayHaveUndercut = slice.openChainCount > 0 || raisedFaceArea > baseArea + slack
+  modelUndercutChecks.set(model, mayHaveUndercut)
+  return mayHaveUndercut
 }
 
 /** `polygon` cut by the plane `z = level`, keeping the part above it (`above`) or below it. */
@@ -410,8 +499,10 @@ export function buildCumulativeModelKeepOutPlan(
 ): CumulativeModelKeepOutPlan {
   const keepOutsByLevel = new Map<number, ClipperPath[]>()
   const sectionsByLevel = new Map<number, ReadonlyMap<string, ModelSection>>()
+  const undercutPaths: ClipperPath[] = []
   let protectedAbovePaths: ClipperPath[] = []
   let previousZ = Number.POSITIVE_INFINITY
+  const rasterScratch: UndercutRasterScratch = { buffers: null }
 
   for (const z of levels) {
     const sectionsAtLevel = new Map<string, ModelSection>()
@@ -427,17 +518,18 @@ export function buildCumulativeModelKeepOutPlan(
       // A model that fell back to its whole silhouette is already fully covered.
       if (!geometry || !section || (section.paths.length === 0 && section.openChainCount > 0)) return []
       const zHigh = previousZ > z ? previousZ : Number.POSITIVE_INFINITY
-      return modelSlabUndercutPaths(geometry, z, zHigh, protectedAbovePaths, decimationTolerance)
+      return modelSlabUndercutPaths(geometry, z, zHigh, protectedAbovePaths, decimationTolerance, rasterScratch)
     })
     previousZ = z
     if (undercuts.length > 0) {
       protectedAbovePaths = unionClipperPaths([...protectedAbovePaths, ...undercuts])
+      appendAll(undercutPaths, undercuts)
     }
     keepOutsByLevel.set(z, protectedAbovePaths)
     sectionsByLevel.set(z, sectionsAtLevel)
   }
 
-  return { keepOutsByLevel, sectionsByLevel }
+  return { keepOutsByLevel, sectionsByLevel, undercutPaths }
 }
 
 /**

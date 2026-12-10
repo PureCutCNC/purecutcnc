@@ -24,6 +24,7 @@ import type { STLTransformedData } from '../csg'
 import {
   buildCumulativeModelKeepOutPlan,
   buildCumulativeModelKeepOuts,
+  modelMayHaveUndercut,
   modelSlabUndercutPaths,
   resolveClosedModelSection,
   type ImportedModelSection,
@@ -166,7 +167,36 @@ function testStraightSidesUnchanged(): void {
   }
 }
 
+function testUndercutCheck(): void {
+  console.log('Testing the cheap undercut check separates models that can have one...')
+  const frustum = (bottomHalf: number, topHalf: number): STLTransformedData => mesh([
+    [[1 - bottomHalf, 1 - bottomHalf, 0], [1 + bottomHalf, 1 - bottomHalf, 0], [1 + bottomHalf, 1 + bottomHalf, 0], [1 - bottomHalf, 1 + bottomHalf, 0]],
+    [[1 - topHalf, 1 - topHalf, 1], [1 + topHalf, 1 - topHalf, 1], [1 + topHalf, 1 + topHalf, 1], [1 - topHalf, 1 + topHalf, 1]],
+  ])
+  // Standing on their bottoms with nothing overhanging: the faces above the
+  // bottom plane cover the base section exactly once. The 400-facet post is
+  // there for the rounding, its base outline is 400 chords on the Clipper grid.
+  assert(!modelMayHaveUndercut(mesh(box(0, 0, 0, 2, 2, 1)), 0), 'a box has no undercut')
+  assert(!modelMayHaveUndercut(frustum(1, 0.5), 0), 'a frustum wider at the bottom has no undercut')
+  assert(!modelMayHaveUndercut(cylinder(2, 2, 1, 1, 400), 0), 'a faceted post has no undercut')
+  // Side by side on shared vertical faces, as an assembled mesh often is.
+  assert(!modelMayHaveUndercut(mesh(box(0, 0, 0, 1, 2, 1), box(1, 0, 0, 2, 2, 1)), 0), 'two abutting boxes have no undercut')
+
+  assert(modelMayHaveUndercut(frustum(0.5, 1), 0), 'a frustum wider at the top overhangs')
+  assert(modelMayHaveUndercut(mesh(box(0.8, 0.8, 0, 1.2, 1.2, 0.47), box(0, 0, 0.47, 2, 2, 0.49)), 0), 'a lip on a stem overhangs')
+  // A slot cut in from below: two bars and the bridge left over it.
+  assert(
+    modelMayHaveUndercut(mesh(box(0, 0, 0, 0.9, 2, 1), box(1.1, 0, 0, 2, 2, 1), box(0.9, 0, 0.8, 1.1, 2, 1)), 0),
+    'a slot cut in from below leaves an overhang',
+  )
+  // A lip 0.02 wide along one wall, about the least the keep-outs resolve.
+  assert(modelMayHaveUndercut(mesh(box(0, 0, 0, 2, 2, 1), box(2, 0, 0.9, 2.02, 2, 1)), 0), 'a 0.02 lip is seen')
+  assert(modelMayHaveUndercut(mesh(box(0, 0, 0.5, 2, 2, 1)), 0), 'a model floating above the floor has air under it')
+  assert(!modelMayHaveUndercut(mesh(box(0, 0, 0.5, 2, 2, 1)), 0.5), 'the same model standing on the floor does not')
+}
+
 testLipBetweenLevels()
+testUndercutCheck()
 testNoUndercutAddsNothing()
 testSimplifiedSectionContainsExact()
 testStraightSidesUnchanged()

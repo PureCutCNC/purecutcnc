@@ -38,6 +38,7 @@ import { buildRegionMask, splitFeatureTargets } from './regions'
 import { resolveRegionDomainArea } from './regionDomain'
 import {
   buildCumulativeModelKeepOutPlan,
+  modelMayHaveUndercut,
   modelSilhouetteClipperPaths,
   resolveClosedModelSection,
   sliceDecimationTolerance,
@@ -606,8 +607,21 @@ export function resolve3DSurfaceStepdown(
   // A model with no related subtract keeps its established outer-wall band: that
   // band is the whole domain, and it carries the pass along the outside wall.
   const useModelFloorEnvelope = operation.kind === 'rough_surface' && Number.isFinite(modelFloorZ)
-  const envelopeProtectionLevels = useModelFloorEnvelope ? roughLevels.map((z) => z - axialLeave) : []
-  const modelSectionPlan = useModelFloorEnvelope
+  // A free-standing model takes the cumulative keep-out too when it can have an
+  // undercut. The level loop below protects with the sections sampled at the
+  // rough levels alone, and a lip those samples miss, lying wholly between two
+  // of them or above the first one, is in none: a free-standing model was
+  // roughed straight under its own undercuts, at every level below them. The
+  // plan adds each slab's shadow, the first slab reaching up to the model's
+  // top. A model that cannot have one skips the plan and its slab raster, and
+  // resolves exactly as before.
+  const lowestProtectionZ = roughLevels[roughLevels.length - 1] - axialLeave
+  const protectsTargetUndercuts = operation.kind === 'rough_surface' && (
+    useModelFloorEnvelope
+    || targetModels.some(({ geometry }) => modelMayHaveUndercut(geometry, lowestProtectionZ))
+  )
+  const envelopeProtectionLevels = protectsTargetUndercuts ? roughLevels.map((z) => z - axialLeave) : []
+  const modelSectionPlan = protectsTargetUndercuts
     ? buildCumulativeModelKeepOutPlan(targetModels.map(({ feature, geometry }) => ({
       featureId: feature.id,
       geometry,
@@ -618,9 +632,19 @@ export function resolve3DSurfaceStepdown(
   const modelKeepOutsByLevel = modelSectionPlan?.keepOutsByLevel
   // The deepest level is the pocket floor (or the model's own bottom when that
   // is lower), so this is the model standing above the floor.
-  const floorFootprintPaths = envelopeProtectionLevels.length > 0
+  //
+  // A free-standing model keeps its stored outline, joined with its undercuts
+  // when it has any: those are grown past the true shadow, and where a lip is
+  // the outline itself that growth would otherwise come out of the outer-wall
+  // band, which is `OUTER_WALL_MARGIN` wide, and the pass along the lip would
+  // collapse. Without an undercut there is no footprint here and the stored
+  // outline's own envelope is used as before.
+  const undercutPaths = modelSectionPlan?.undercutPaths ?? []
+  const floorFootprintPaths = useModelFloorEnvelope
     ? modelKeepOutsByLevel?.get(envelopeProtectionLevels[envelopeProtectionLevels.length - 1]) ?? []
-    : []
+    : undercutPaths.length > 0
+      ? unionClipperPaths([...silhouetteUnion, ...undercutPaths])
+      : []
   const pocketEnvelopeCache = new Map<number, ClipperPath[]>()
   const pocketEnvelopeForShift = (shift: number): ClipperPath[] => {
     const key = Math.round(shift * DEFAULT_CLIPPER_SCALE)
@@ -742,7 +766,7 @@ export function resolve3DSurfaceStepdown(
     // lies outside the model's own outline. A missing envelope — a slice sampler
     // top boundary, or no usable section at all — keeps the conservative stored
     // silhouette.
-    const outlinePaths = useModelFloorEnvelope && floorFootprintPaths.length > 0
+    const outlinePaths = floorFootprintPaths.length > 0
       ? pocketEnvelopeForShift(2 * appliedDecimation)
       : outlineForShift(2 * appliedDecimation)
     const levelOutlinePaths = relatedSubtracts.length > 0
@@ -895,7 +919,7 @@ export function resolve3DSurfaceStepdown(
       // mesh's own cumulative keep-out stands in for it whenever there is one.
       // An open slice with nothing closed is the one case with no mesh section
       // to read a boundary from, and keeps the conservative fallback.
-      const solidFloorPaths = slicePaths.length > 0 && modelKeepOutPaths.length > 0
+      const solidFloorPaths = useModelFloorEnvelope && slicePaths.length > 0 && modelKeepOutPaths.length > 0
         ? modelKeepOutPaths
         : modelFootprintPaths
       protectedAbovePaths = unionClipperPaths([
