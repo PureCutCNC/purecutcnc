@@ -25,23 +25,16 @@ PURECUT_E2E_ISOLATED=1 PURECUT_E2E_PORT=1431 npm run test:e2e
 
 ## CI gate
 
-Pull requests run four E2E lanes on separate runners. Each runner uses two
-workers with per-file parallelism disabled. The aggregate required `e2e` check
-passes only when every lane succeeds. The JSON report and retry traces are
-uploaded on every run; the HTML report is uploaded on failures.
+Pull requests build the `npm run build:e2e` bundle once and run the suite
+against it as six shards on separate runners (`--shard=i/6`, #1357). Tests
+within a file run in parallel, so a shard is a slice of tests rather than of
+files, and a new spec needs no registration. Each shard uses two workers and
+one retry. The required `e2e` check passes only when every shard passed and
+`scripts/check-e2e-shard-coverage.ts` confirms that the shards together ran
+every test in `playwright test --list` exactly once. The JSON report and retry
+traces are uploaded on every run; the HTML report is uploaded on failures.
 
-| Lane | Command | Coverage |
-|------|---------|----------|
-| Settings and import | `npm run test:e2e:settings` | Appearance, localization, themes, units, machines, tool library, geometry import |
-| Project editing | `npm run test:e2e:project-input` | Feature references, bulk edits, canned-ellipse radius handles, model orientation, distribution, nesting, text and sketch sessions |
-| CAM and interaction | `npm run test:e2e:workflow-ui` | CAM operations and surface finish, export, selection, panels, simulation and WebGL recovery |
-| Generation and rendering | `npm run test:e2e:generation` | Default worker/GPU on a fresh profile, stored inline/Canvas choices, worker↔inline parity, Stop/Resume, worker-startup fallback, GPU/Canvas display |
-
-The CAM surface-finish tests live in `camSurfaceFinish.smoke.spec.ts` so they can
-run beside other CAM interactions. Lane assignments were balanced from PR #930's per-file timings; future moves should use fresh CI reports.
-
-`npm run check:e2e-lanes` enforces exactly one lane per spec. `npm run test:e2e`
-remains the full local-suite command.
+`npm run test:e2e` remains the full local-suite command, on the dev server.
 
 ## Scaffolding (read before writing a test)
 
@@ -150,4 +143,4 @@ future change adds Tauri IPC calls at boot time that are not guarded by
 - No Tauri native file-dialog flows — project state is seeded via the
   guarded `window.__pcTest` test seam.
 
-- #994 coverage stays in the existing `test:e2e:project-input` lane: `setupFaces.smoke.spec.ts` checks both directions/flip axes, desktop preview/capture, landscape touch, visibility/overlay, edit refusal and measurement-only annotations; `featureDistribution.smoke.spec.ts` checks canvas/tree guide capture, cancellation and Apply/undo; `textLayout.smoke.spec.ts` checks read-only path guides and Apply/undo; `sketchEditSession.smoke.spec.ts` checks foreign reference trim capture and subject refusal. The fixtures preserve authoring faces and guide definitions.
+- #994 coverage: `setupFaces.smoke.spec.ts` checks both directions/flip axes, desktop preview/capture, landscape touch, visibility/overlay, edit refusal and measurement-only annotations; `featureDistribution.smoke.spec.ts` checks canvas/tree guide capture, cancellation and Apply/undo; `textLayout.smoke.spec.ts` checks read-only path guides and Apply/undo; `sketchEditSession.smoke.spec.ts` checks foreign reference trim capture and subject refusal. The fixtures preserve authoring faces and guide definitions.

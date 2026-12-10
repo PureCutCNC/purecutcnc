@@ -33,8 +33,6 @@
  * - the generation gear reads "up to date" only once every operation generated;
  * - a left-drag of about −60 px on the canvas orbits the camera (the angle is
  *   not asserted, only that the live scene survives it).
- *
- * Run in the `test:e2e:workflow-ui` lane.
  */
 
 import { readFileSync } from 'node:fs'

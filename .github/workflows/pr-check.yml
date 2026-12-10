@@ -134,87 +134,10 @@ jobs:
   # The macOS and Windows unit tests, and their required "Unit tests - <os>"
   # checks, run in native-unit-tests-pr.yml (#1239, #1305, #1329).
 
-  e2e-lanes:
-    name: E2E - ${{ matrix.lane }}
-    runs-on: ubuntu-latest
-    # Project editing took 19-21 min on the 2-core runner (issue #1148).
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - lane: Settings and import
-            command: test:e2e:settings
-          - lane: Project editing
-            command: test:e2e:project-input
-          - lane: CAM and interaction
-            command: test:e2e:workflow-ui
-          # The GPU visibility and 3D bar specs run beside real worker startup,
-          # using the measured spare capacity of this lane rather than competing
-          # with CAM, whose 20-minute job limit the 3D pair helped exhaust.
-          - lane: Generation and rendering
-            command: test:e2e:generation
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Playwright Chromium
-        # No --with-deps (issue #564): the apt half re-downloads system/font
-        # packages on every run and has repeatedly blown the lane's 10-minute
-        # timeout on degraded mirrors. The runner image already carries the
-        # shared libraries Chromium needs; the browser binary comes from
-        # Playwright's CDN, which is fast and unaffected.
-        run: npx playwright install chromium
-
-      - name: Run Playwright e2e lane
-        # No --reporter here: it would replace playwright.config.ts's CI
-        # reporters, and with them the JSON results uploaded below (#1357).
-        run: npm run ${{ matrix.command }}
-
-      - name: Upload Playwright JSON results
-        # Small on its own so the flake digest (flake-digest.yml, #1357) fetches
-        # only this, not the traces beside it.
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-json-${{ matrix.lane }}
-          path: test-results/playwright-results.json
-          if-no-files-found: ignore
-          retention-days: 30
-
-      - name: Upload Playwright results and retry traces
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-results-${{ matrix.lane }}
-          path: test-results/
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Upload Playwright failure report
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-${{ matrix.lane }}
-          path: playwright-report/
-          if-no-files-found: ignore
-          retention-days: 14
-
-  e2e-bundle:
-    # Shadow run (#1357, phase 2): the e2e suite against a `--mode e2e` bundle,
-    # beside the lanes below and not yet required. It builds once, without
-    # waiting for lint or tsc, and the shards serve that build.
-    name: E2E bundle - build
+  e2e-build:
+    # The e2e suite runs against a `--mode e2e` bundle (#1357): built once,
+    # without waiting for lint or tsc, and served by every shard.
+    name: E2E - build
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -234,6 +157,20 @@ jobs:
       - name: Build the e2e bundle
         run: npm run build:e2e
 
+      - name: List the e2e tests
+        # The required e2e check compares the shards' results with this list.
+        env:
+          PURECUT_E2E_BUNDLE: '1'
+        run: npx playwright test --list --reporter=json > e2e-test-list.json
+
+      - name: Upload the e2e test list
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-list
+          path: e2e-test-list.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload the e2e bundle
         uses: actions/upload-artifact@v4
         with:
@@ -242,15 +179,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  e2e-bundle-shards:
-    name: E2E bundle (${{ matrix.shard }}/6)
-    needs: e2e-bundle
+  e2e-shards:
+    name: E2E (${{ matrix.shard }}/6)
+    needs: e2e-build
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Shadow period: a failure here is recorded (JSON results, flake digest)
-    # but does not mark the run failed. Removed when the shards become the
-    # required e2e check.
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -276,7 +209,10 @@ jobs:
           path: dist-e2e
 
       - name: Install Playwright Chromium
-        # No --with-deps, as in the lanes below (#564).
+        # No --with-deps (issue #564): the apt half re-downloads system/font
+        # packages on every run and has repeatedly blown the job's timeout on
+        # degraded mirrors. The runner image already carries the shared
+        # libraries Chromium needs; the browser comes from Playwright's CDN.
         run: npx playwright install chromium
 
       - name: Run Playwright e2e shard
@@ -290,7 +226,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-json-bundle-${{ matrix.shard }}
+          name: playwright-json-${{ matrix.shard }}
           path: test-results/playwright-results.json
           if-no-files-found: ignore
           retention-days: 30
@@ -299,7 +235,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-results-bundle-${{ matrix.shard }}
+          name: playwright-results-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: ignore
           retention-days: 14
@@ -308,23 +244,52 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-bundle-${{ matrix.shard }}
+          name: playwright-report-${{ matrix.shard }}
           path: playwright-report/
           if-no-files-found: ignore
           retention-days: 14
 
   e2e:
-    if: ${{ always() }}
-    needs: e2e-lanes
+    name: e2e
+    # The required check (#1357). Reports a verdict whenever its inputs ran,
+    # as build does, and fails unless every shard passed and the shards
+    # together ran every listed test exactly once.
+    if: ${{ !cancelled() }}
+    needs: [e2e-build, e2e-shards]
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 5
 
     steps:
-      - name: Verify all E2E lanes passed
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Download the test list
+        if: ${{ needs.e2e-build.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: e2e-test-list
+
+      - name: Download the shard results
+        if: ${{ needs.e2e-build.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: playwright-json-*
+          path: shard-results
+
+      - name: Verify the shards passed and ran every test once
         env:
-          E2E_LANES_RESULT: ${{ needs.e2e-lanes.result }}
+          BUILD_RESULT: ${{ needs.e2e-build.result }}
+          SHARDS_RESULT: ${{ needs.e2e-shards.result }}
         run: |
-          if [ "$E2E_LANES_RESULT" != "success" ]; then
-            echo "::error::One or more E2E lanes failed: $E2E_LANES_RESULT"
-            exit 1
-          fi
+          if [ "$BUILD_RESULT" != "success" ]; then echo "::error::E2E build: $BUILD_RESULT"; exit 1; fi
+          status=0
+          if [ "$SHARDS_RESULT" != "success" ]; then echo "::error::E2E shards: $SHARDS_RESULT"; status=1; fi
+          # tsx alone, at the lockfile's version, as in the build check.
+          tsx_version=$(node -p "require('./package-lock.json').packages['node_modules/tsx'].version")
+          npx --yes "tsx@$tsx_version" scripts/check-e2e-shard-coverage.ts 6 e2e-test-list.json shard-results || status=1
+          exit $status

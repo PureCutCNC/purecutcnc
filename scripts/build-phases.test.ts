@@ -21,7 +21,6 @@ function testFullBuildIsUnchanged(): void {
   assert.deepEqual(selectBuildPhases([]).map((phase) => phase.name), [
     'docs:check',
     'lint',
-    'check:e2e-lanes',
     'check:colors',
     'check:portable-paths',
     'check:i18n',

@@ -54,8 +54,6 @@
  * question for a device that will be turned. The overlay is hidden for those
  * screenshots only — a portrait tablet would show the prompt — and each such
  * shot is named `-portrait.png` exactly as the handoff asked.
- *
- * Run in the `test:e2e:workflow-ui` lane (see `package.json`).
  */
 
 import assert from 'node:assert/strict'
