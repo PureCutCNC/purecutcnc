@@ -63,7 +63,7 @@ protected_bucket() {
       echo '.camj format & migrations' ;;
     src/store/types.ts)
       echo 'frozen ProjectStore contract' ;;
-    AGENTS.md|PROJECT.md|ARCHITECTURE.md|.github/*|.claude/*|package.json|tsconfig*.json|eslint.config.js)
+    AGENTS.md|PROJECT.md|ARCHITECTURE.md|CONTRIBUTING.md|.github/*|.claude/*|package.json|tsconfig*.json|eslint.config.js)
       echo 'process & gate machinery' ;;
     # Every normalized agent entrypoint (AGENT_ENTRYPOINTS in
     # scripts/docs-check-core.ts) carries the same load-bearing rules, so it is
