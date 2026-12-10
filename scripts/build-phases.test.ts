@@ -24,6 +24,7 @@ function testFullBuildIsUnchanged(): void {
     'check:colors',
     'check:portable-paths',
     'check:i18n',
+    'check:e2e-quarantine',
     'sync-icons',
     'typecheck',
     'test',

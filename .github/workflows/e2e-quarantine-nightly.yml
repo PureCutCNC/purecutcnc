@@ -1,0 +1,84 @@
+name: E2E quarantine nightly
+
+# Runs the tests in e2e/quarantine.json that the required e2e check currently
+# leaves out (#1357), on the latest main, three times each against the e2e
+# bundle. The job summary counts each test's passes, flaky passes and failures,
+# which is the evidence for lifting an entry early or renewing it. A failing
+# quarantined test does not fail the job: it is already known and tracked by
+# its entry's issue. The job fails only when the run itself breaks.
+
+on:
+  schedule:
+    # 06:30 UTC: before the perf gates and the flake digest.
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-quarantine-nightly
+  cancel-in-progress: false
+
+jobs:
+  quarantine:
+    name: Quarantined e2e tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Find the active entries
+        id: active
+        run: |
+          date=$(date -u +%F)
+          echo "date=$date" >> "$GITHUB_OUTPUT"
+          npx tsx scripts/e2e-quarantine.ts check "$date"
+          count=$(npx tsx scripts/e2e-quarantine.ts active "$date" | wc -l)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - name: Build the e2e bundle
+        if: ${{ steps.active.outputs.count != '0' }}
+        run: npm run build:e2e
+
+      - name: Install Playwright Chromium
+        if: ${{ steps.active.outputs.count != '0' }}
+        run: npx playwright install chromium
+
+      - name: Run the quarantined tests
+        if: ${{ steps.active.outputs.count != '0' }}
+        id: run
+        continue-on-error: true
+        env:
+          PURECUT_E2E_BUNDLE: '1'
+          PURECUT_E2E_QUARANTINE: only
+          PURECUT_E2E_QUARANTINE_DATE: ${{ steps.active.outputs.date }}
+        run: npx playwright test --repeat-each=3
+
+      - name: Write the job summary
+        run: |
+          npx tsx scripts/e2e-quarantine.ts summary "${{ steps.active.outputs.date }}" test-results/playwright-results.json >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.active.outputs.count }}" != "0" ] && [ ! -f test-results/playwright-results.json ]; then
+            echo "::error::The quarantine run wrote no Playwright report"
+            exit 1
+          fi
+
+      - name: Upload Playwright results and traces
+        if: ${{ steps.active.outputs.count != '0' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-quarantine-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14

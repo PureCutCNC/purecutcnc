@@ -140,6 +140,8 @@ jobs:
     name: E2E - build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      quarantine-date: ${{ steps.quarantine-date.outputs.date }}
 
     steps:
       - name: Checkout
@@ -157,10 +159,19 @@ jobs:
       - name: Build the e2e bundle
         run: npm run build:e2e
 
+      - name: Pin the quarantine date
+        # The list and every shard judge e2e/quarantine.json expiries on this
+        # one date, so a run that straddles midnight UTC stays consistent.
+        id: quarantine-date
+        run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
       - name: List the e2e tests
         # The required e2e check compares the shards' results with this list.
+        # Quarantined tests are left out of both (#1357, e2e/README.md).
         env:
           PURECUT_E2E_BUNDLE: '1'
+          PURECUT_E2E_QUARANTINE: skip
+          PURECUT_E2E_QUARANTINE_DATE: ${{ steps.quarantine-date.outputs.date }}
         run: npx playwright test --list --reporter=json > e2e-test-list.json
 
       - name: Upload the e2e test list
@@ -220,6 +231,8 @@ jobs:
         # the suite by test rather than by file. No --reporter (#1357).
         env:
           PURECUT_E2E_BUNDLE: '1'
+          PURECUT_E2E_QUARANTINE: skip
+          PURECUT_E2E_QUARANTINE_DATE: ${{ needs.e2e-build.outputs.quarantine-date }}
         run: npx playwright test --shard=${{ matrix.shard }}/6
 
       - name: Upload Playwright JSON results

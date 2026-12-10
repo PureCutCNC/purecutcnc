@@ -34,6 +34,37 @@ one retry. The required `e2e` check passes only when every shard passed and
 every test in `playwright test --list` exactly once. The JSON report and retry
 traces are uploaded on every run; the HTML report is uploaded on failures.
 
+### Quarantine
+
+A flaky test can be taken out of the required check for a limited time by an
+entry in `e2e/quarantine.json`. Nothing quarantines a test automatically: a
+flake can be a real intermittent bug, so adding an entry is the maintainer's
+call, usually from the CI flake digest. Each entry names the test as the digest
+does, an owner, the issue tracking the fix and an expiry at most 30 days away:
+
+```json
+[
+  {
+    "test": "e2e/setupPreview.smoke.spec.ts › switches the preview face",
+    "owner": "zabooma",
+    "issue": 1024,
+    "expires": "2027-01-05",
+    "reason": "fails the first attempt about once a week"
+  }
+]
+```
+
+The PR check lists and runs the suite with `PURECUT_E2E_QUARANTINE=skip`, so
+active entries are neither run nor expected. On its expiry date an entry stops
+applying and the test gates PRs again with no edit; renewing it means moving
+the date. `e2e-quarantine-nightly.yml` runs the active entries three times each
+against the latest `main` and counts passes, flaky passes and failures in its
+job summary, the evidence for lifting an entry early. A row of zeros there means
+the entry no longer matches a test. `npm run build` validates the file
+(`npm run check:e2e-quarantine`); `scripts/e2e-quarantine.ts` holds the policy.
+Run the quarantined tests locally with `PURECUT_E2E_QUARANTINE=only npx
+playwright test`.
+
 `npm run test:e2e` remains the full local-suite command, on the dev server.
 
 ## Scaffolding (read before writing a test)

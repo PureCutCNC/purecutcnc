@@ -27,6 +27,7 @@ export const BUILD_PHASES: readonly BuildPhase[] = [
   { name: 'check:colors', command: 'npm', args: ['run', 'check:colors'] },
   { name: 'check:portable-paths', command: 'npm', args: ['run', 'check:portable-paths'] },
   { name: 'check:i18n', command: 'npm', args: ['run', 'check:i18n'] },
+  { name: 'check:e2e-quarantine', command: 'npm', args: ['run', 'check:e2e-quarantine'] },
   { name: 'sync-icons', command: 'npx', args: ['tsx', 'scripts/build-icon-sprite.ts'] },
   { name: 'typecheck', command: 'npx', args: ['tsc', '-b'] },
   { name: 'test', command: 'npm', args: ['test'] },
