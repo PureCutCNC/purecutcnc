@@ -137,6 +137,9 @@ const LENGTH_EPSILON = 0.01
 const flatTool = (radius: number): NormalizedTool =>
   ({ type: 'flat_endmill', diameter: 2 * radius, radius, vBitAngle: null }) as NormalizedTool
 
+const vBitTool = (radius: number, vBitAngle: number | null): NormalizedTool =>
+  ({ type: 'v_bit', diameter: 2 * radius, radius, vBitAngle }) as NormalizedTool
+
 /**
  * A plateau at Z 3 for x < `edge`, a floor at Z 0 beyond it, and a vertical
  * wall between, over 0 <= y <= 4.
@@ -189,12 +192,73 @@ function testRingJustInsideItsWallStaysAtItsLevel(): void {
     `expected a cutter 0.03 mm inside the wall to stand on the plateau, got tip Z ${insideZ.toFixed(3)}`)
 }
 
+function testVBitWallAndOverhangSupport(): void {
+  console.log('Testing 90-degree V-bit waterline support beside a vertical wall and on -Infinity overhangs...')
+  const edge = 5.09
+  const mesh = verticalWall(edge)
+  const map = buildHeightMap(mesh.positions, mesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
+  const tool = vBitTool(1.5, 90)
+  const support = buildWaterlineCutterSupport(mesh, map, tool, LENGTH_EPSILON, true)
+  assert(support !== null, 'a 90-degree V-bit at zero stock has an exact support')
+  const y = 2
+
+  // 0.005 mm inside the wall (within lengthEpsilon = 0.01): stays on the floor (Z = 0).
+  const tangentX = edge + tool.radius - 0.005
+  const tangentMapped = safeToolTipZAt(tangentX, y, map, tool)
+  assert(tangentMapped <= 1e-9 && tangentMapped > -0.2,
+    `the map must read the floor here without seeing the wall (read ${tangentMapped})`)
+  const tangentZ = support.tipZAt(tangentX, y, tangentMapped)
+  console.log(`  90-deg V-bit 0.005 mm inside the wall: tip Z ${tangentZ.toFixed(3)}`)
+  assert(Math.abs(tangentZ) < 1e-9,
+    `expected a 90-deg V-bit 0.005 mm inside the wall to stay on the floor, got tip Z ${tangentZ.toFixed(3)}`)
+
+  // 0.03 mm inside the wall: lifts onto the wall top edge (3 - 1 * 1.47 = 1.53).
+  const insideX = edge + tool.radius - 0.03
+  const insideMapped = safeToolTipZAt(insideX, y, map, tool)
+  assert(insideMapped <= 1e-9 && insideMapped > -0.2,
+    `the map must read the floor here without seeing the wall (read ${insideMapped})`)
+  const insideZ = support.tipZAt(insideX, y, insideMapped)
+  console.log(`  90-deg V-bit 0.030 mm inside the wall: tip Z ${insideZ.toFixed(3)}`)
+  assert(Math.abs(insideZ - 1.53) < 1e-6,
+    `expected a 90-deg V-bit 0.03 mm inside the wall to lift to 1.53, got tip Z ${insideZ.toFixed(3)}`)
+
+  // -Infinity overhang query (no floor beyond the wall at x = 5.09): map reads -Infinity,
+  // exact support still drops onto the wall triangles.
+  const wallOnlyQuads = [
+    [[0, 0, 3], [edge, 0, 3], [edge, 4, 3], [0, 4, 3]],
+    [[edge, 0, 0], [edge, 4, 0], [edge, 4, 3], [edge, 0, 3]],
+  ]
+  const wallPositions: number[] = []
+  const wallIndex: number[] = []
+  for (const quad of wallOnlyQuads) {
+    const offset = wallPositions.length / 3
+    for (const [qx, qy, qz] of quad) {
+      wallPositions.push(qx, qy, qz)
+    }
+    wallIndex.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3)
+  }
+  const wallOnlyMesh = { positions: new Float32Array(wallPositions), index: new Uint32Array(wallIndex) }
+  const wallOnlyMap = buildHeightMap(wallOnlyMesh.positions, wallOnlyMesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
+  const overhangVBitSupport = buildWaterlineCutterSupport(wallOnlyMesh, wallOnlyMap, tool, LENGTH_EPSILON, true)
+  assert(overhangVBitSupport !== null, 'wall-only V-bit support must be built')
+  const overhangMapped = safeToolTipZAt(insideX, y, wallOnlyMap, tool)
+  assert(overhangMapped === Number.NEGATIVE_INFINITY, `expected -Infinity from height map on overhang, got ${overhangMapped}`)
+  const overhangZ = overhangVBitSupport.tipZAt(insideX, y, overhangMapped)
+  console.log(`  90-deg V-bit -Infinity overhang: tip Z ${overhangZ.toFixed(3)}`)
+  assert(Math.abs(overhangZ - 1.53) < 1e-6,
+    `expected -Infinity overhang query to drop onto wall at 1.53, got ${overhangZ.toFixed(3)}`)
+}
+
 function testSupportIsBuiltOnlyWhenRead(): void {
-  console.log('Testing the exact support is built only for a flat end mill at zero stock...')
+  console.log('Testing the exact support is built only for a flat end mill or V-bit at zero stock...')
   const mesh = verticalWall(5.09)
   const map = buildHeightMap(mesh.positions, mesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
   assert(buildWaterlineCutterSupport(mesh, map, flatTool(1.5), LENGTH_EPSILON, false) === null,
     'with stock to leave no ring reads the support, so it is not built')
+  assert(buildWaterlineCutterSupport(mesh, map, vBitTool(1.5, 90), LENGTH_EPSILON, false) === null,
+    'with stock to leave no V-bit ring reads the support, so it is not built')
+  assert(buildWaterlineCutterSupport(mesh, map, vBitTool(1.5, 0), LENGTH_EPSILON, true) === null,
+    'an invalid V-bit angle gets no support')
   const ball = { ...flatTool(1.5), type: 'ball_endmill' } as NormalizedTool
   assert(buildWaterlineCutterSupport(mesh, map, ball, LENGTH_EPSILON, true) === null,
     'a ball\'s rings are not dropped on the exact support')
@@ -202,6 +266,7 @@ function testSupportIsBuiltOnlyWhenRead(): void {
 
 testFlatCutterStaysOutOfSteepWall()
 testRingJustInsideItsWallStaysAtItsLevel()
+testVBitWallAndOverhangSupport()
 testSupportIsBuiltOnlyWhenRead()
 
 console.log('finishSurfaceWaterlineFlatWall tests passed')

@@ -281,7 +281,7 @@ function liftFragment(
   // The map's drop, raised to the exact one where a cliff is in reach (issue #1295).
   const tipZAt = (x: number, y: number): number => {
     const mapped = smoothToolTipZAt(x, y, heightMap, tool)
-    return support && Number.isFinite(mapped) ? support.tipZAt(x, y, mapped) : mapped
+    return support ? support.tipZAt(x, y, mapped) : mapped
   }
   let current: ToolpathPoint[] = []
   let previousFloor: number | null = null
@@ -518,8 +518,8 @@ function emitContours(
   const liftedLink = buildLiftedLink({
     surfaceTipZ: (x, y) => {
       const mapped = smoothToolTipZAt(x, y, heightMap, tool)
-      if (!Number.isFinite(mapped)) return mapped
       const surfaceZ = support ? support.tipZAt(x, y, mapped) : mapped
+      if (!Number.isFinite(surfaceZ)) return surfaceZ
       return Math.max(surfaceZ + axialLeave, minCutZAtPoint({ x, y }))
     },
     spacing: heightMap.cellSize / 2,
