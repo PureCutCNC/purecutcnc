@@ -114,7 +114,10 @@ function applyMoveKernel(
   const segLength = isSloped ? Math.sqrt(segLengthSq) : 0
   const invSegLength = isSloped ? 1 / segLength : 0
   const slopeM = isSloped ? segDz * invSegLength : 0
-  const ballSlopeFactor = isSloped && isBall ? slopeM / Math.sqrt(1 + slopeM * slopeM) : 0
+  const ballOnePlusM2 = isSloped && isBall ? 1 + slopeM * slopeM : 0
+  const ballSqrt1PlusM2 = isSloped && isBall ? Math.sqrt(ballOnePlusM2) : 0
+  const ballSlopeFactor = isSloped && isBall ? slopeM / ballSqrt1PlusM2 : 0
+  const ballSlopeFactorSq = ballSlopeFactor * ballSlopeFactor
   const vBitSteep = isSloped && isVBit && Math.abs(slopeM) >= vBitInvSlope
   const vBitSlopeFactor = isSloped && isVBit && !vBitSteep
     ? slopeM / Math.sqrt(vBitInvSlope * vBitInvSlope - slopeM * slopeM)
@@ -125,6 +128,12 @@ function applyMoveKernel(
   const cellSize = grid.cellSize
   const originX = grid.originX
   const originY = grid.originY
+  // Every cutter profile has surface offset >= 0 above its tip plane (plasma
+  // forces stockBottomZ). Because Math.fround is monotone and topZ is float32,
+  // a cell below minMoveZRounded can neither be lowered nor tie for winners or
+  // edge crossings, so it can be skipped before any distance or envelope math.
+  const minMoveZ = isPlasma ? stockBottomZ : Math.max(stockBottomZ, stationaryZ)
+  const minMoveZRounded = Math.fround(minMoveZ)
 
   // Issue #973: where this move's boundary falls between cell centres. Only
   // cells near the rim of its reach, or (for a ball or V-bit) where it reaches
@@ -159,83 +168,233 @@ function applyMoveKernel(
   let winnerRowMin = grid.rows
   let winnerRowMax = -1
 
-  for (let row = rowStart; row <= rowEnd; row += 1) {
-    const y = originY + (row + 0.5) * cellSize
-    const rowBase = row * grid.cols
-    for (let col = colStart; col <= colEnd; col += 1) {
-      const x = originX + (col + 0.5) * cellSize
+  if (isSloped) {
+    // Dedicated sloped hot loop in orthonormal move coordinates (u, c):
+    // avoids redundant 2D (t, ddx, ddy) projections and steps linearly in col.
+    const stepU = cellSize * segDx * invSegLength
+    const stepC = cellSize * segDy * invSegLength
+    const firstRelX = originX + (colStart + 0.5) * cellSize - x0
+    for (let row = rowStart; row <= rowEnd; row += 1) {
+      const y = originY + (row + 0.5) * cellSize
+      const relY = y - y0
+      const uRow0 = (firstRelX * segDx + relY * segDy) * invSegLength
+      const cRow0 = (firstRelX * segDy - relY * segDx) * invSegLength
+      const rowBase = row * grid.cols
+      for (let col = colStart; col <= colEnd; col += 1) {
+        const idx = rowBase + col
+        const curTopZ = topZ[idx]
+        if (minMoveZRounded > curTopZ + 1e-9) {
+          continue
+        }
+        const k = col - colStart
+        const c = cRow0 + k * stepC
+        const cSq = c * c
+        if (cSq > radiusSqWithTolerance) {
+          continue
+        }
+        const u = uRow0 + k * stepU
+        let distanceSq: number
+        if (u < 0) {
+          distanceSq = u * u + cSq
+        } else if (u > segLength) {
+          const uEnd = u - segLength
+          distanceSq = uEnd * uEnd + cSq
+        } else {
+          distanceSq = cSq
+        }
+        if (distanceSq > radiusSqWithTolerance) {
+          continue
+        }
 
-      let t: number
-      if (xyStationary) {
-        t = 0
-      } else {
-        t = ((x - x0) * segDx + (y - y0) * segDy) * invSegLengthSq
-        if (t < 0) t = 0
-        else if (t > 1) t = 1
-      }
-      const ddx = x - (x0 + segDx * t)
-      const ddy = y - (y0 + segDy * t)
-      const distanceSq = ddx * ddx + ddy * ddy
-      if (distanceSq > radiusSqWithTolerance) {
-        continue
-      }
-
-      let toolCenterZ: number
-      let cutZ: number
-      let outX = ddx
-      let outY = ddy
-      let rimCheckDistSq = distanceSq
-      if (isSloped) {
-        const relX = x - x0
-        const relY = y - y0
-        const u = (relX * segDx + relY * segDy) * invSegLength
-        const crossPerp = (relX * segDy - relY * segDx) * invSegLength
-        const dPerp = Math.abs(crossPerp)
-        const rSec = Math.sqrt(Math.max(0, toolRadiusSq - crossPerp * crossPerp))
-        let tLo = (u - rSec) * invSegLength
-        if (tLo < 0) tLo = 0
-        else if (tLo > 1) tLo = 1
-        let tHi = (u + rSec) * invSegLength
-        if (tHi < tLo) tHi = tLo
-        else if (tHi > 1) tHi = 1
-
-        let tStar: number
+        const rSecSq = toolRadiusSq - cSq
+        let cutZ: number
+        let tStar = 0
+        let rimCheckDistSq = distanceSq
         if (isBall) {
-          const rawT = (u - ballSlopeFactor * rSec) * invSegLength
-          tStar = rawT < tLo ? tLo : rawT > tHi ? tHi : rawT
+          const zMargin = Math.abs(curTopZ) * 1e-6 + 1e-6
+          const atStart = segDz > 0
+            ? (u <= 0 || u * u <= ballSlopeFactorSq * rSecSq)
+            : (u <= 0 && (rSecSq <= 0 || u * u >= ballSlopeFactorSq * rSecSq))
+          if (atStart) {
+            tStar = 0
+            const sweptDistSq = u <= 0 ? Math.min(toolRadiusSq, distanceSq) : Math.min(toolRadiusSq, u * u + cSq)
+            const remSq = toolRadiusSq - sweptDistSq
+            const req = z0 + toolRadius - curTopZ - zMargin
+            if (req > 0 && remSq < req * req) {
+              continue
+            }
+            cutZ = z0 + toolRadius - Math.sqrt(remSq)
+            rimCheckDistSq = sweptDistSq
+          } else {
+            const uEnd = u - segLength
+            const atEnd = segDz > 0
+              ? (uEnd >= 0 && (rSecSq <= 0 || uEnd * uEnd >= ballSlopeFactorSq * rSecSq))
+              : (uEnd >= 0 || uEnd * uEnd <= ballSlopeFactorSq * rSecSq)
+            if (atEnd) {
+              tStar = 1
+              const sweptDistSq = uEnd >= 0 ? Math.min(toolRadiusSq, distanceSq) : Math.min(toolRadiusSq, uEnd * uEnd + cSq)
+              const remSq = toolRadiusSq - sweptDistSq
+              const req = z0 + segDz + toolRadius - curTopZ - zMargin
+              if (req > 0 && remSq < req * req) {
+                continue
+              }
+              cutZ = z0 + segDz + toolRadius - Math.sqrt(remSq)
+              rimCheckDistSq = sweptDistSq
+            } else {
+              const req = z0 + slopeM * u + toolRadius - curTopZ - zMargin
+              if (req > 0 && rSecSq * ballOnePlusM2 < req * req) {
+                continue
+              }
+              const rSec = rSecSq > 0 ? Math.sqrt(rSecSq) : 0
+              cutZ = z0 + slopeM * u + toolRadius - rSec * ballSqrt1PlusM2
+              if (crossingCutter !== null) {
+                tStar = (u - ballSlopeFactor * rSec) * invSegLength
+                const du = u - segLength * tStar
+                rimCheckDistSq = Math.min(toolRadiusSq, du * du + cSq)
+              }
+            }
+          }
         } else if (isVBit) {
+          const rSec = rSecSq > 0 ? Math.sqrt(rSecSq) : 0
+          let tLo = (u - rSec) * invSegLength
+          if (tLo < 0) tLo = 0
+          else if (tLo > 1) tLo = 1
+          let tHi = (u + rSec) * invSegLength
+          if (tHi < tLo) tHi = tLo
+          else if (tHi > 1) tHi = 1
           if (vBitSteep) {
             tStar = segDz > 0 ? tLo : tHi
           } else {
-            let sStar = vBitSlopeFactor * dPerp
+            let sStar = vBitSlopeFactor * Math.abs(c)
             if (sStar < -rSec) sStar = -rSec
             else if (sStar > rSec) sStar = rSec
             const rawT = (u - sStar) * invSegLength
             tStar = rawT < tLo ? tLo : rawT > tHi ? tHi : rawT
           }
+          const du = u - segLength * tStar
+          const sweptDistSq = Math.min(toolRadiusSq, du * du + cSq)
+          cutZ = z0 + segDz * tStar + Math.sqrt(sweptDistSq) * vBitInvSlope
+          rimCheckDistSq = sweptDistSq
         } else {
-          tStar = segDz > 0 ? tLo : tHi
+          const rSec = rSecSq > 0 ? Math.sqrt(rSecSq) : 0
+          tStar = (segDz > 0 ? u - rSec : u + rSec) * invSegLength
+          if (tStar < 0) tStar = 0
+          else if (tStar > 1) tStar = 1
+          cutZ = z0 + segDz * tStar
+          if (crossingCutter !== null) {
+            const du = u - segLength * tStar
+            rimCheckDistSq = Math.min(toolRadiusSq, du * du + cSq)
+          }
         }
 
-        const ex = relX - segDx * tStar
-        const ey = relY - segDy * tStar
-        const sweptDistSq = Math.min(toolRadiusSq, ex * ex + ey * ey)
-        toolCenterZ = z0 + segDz * tStar
-        if (isBall) {
-          cutZ = toolCenterZ + toolRadius - Math.sqrt(Math.max(0, toolRadiusSq - sweptDistSq))
-        } else if (isVBit) {
-          cutZ = toolCenterZ + Math.sqrt(sweptDistSq) * vBitInvSlope
-        } else {
-          cutZ = toolCenterZ
+        const nextZ = cutZ > stockBottomZ ? cutZ : stockBottomZ
+        const lowered = nextZ < curTopZ - 1e-9
+        if (lowered) {
+          topZ[idx] = nextZ
+          changed += 1
+          if (col < dirtyColMin) dirtyColMin = col
+          if (col > dirtyColMax) dirtyColMax = col
+          if (row < dirtyRowMin) dirtyRowMin = row
+          if (row > dirtyRowMax) dirtyRowMax = row
+          if (winners !== undefined) winners[idx] = winner
+        } else if (winnerTable !== undefined && Math.fround(nextZ) <= curTopZ + 1e-9) {
+          const current = winners![idx]
+          if (current !== winner && current < WINNER_UNKNOWN) {
+            const x = originX + (col + 0.5) * cellSize
+            let tieT = ((x - x0) * segDx + relY * segDy) * invSegLengthSq
+            if (tieT < 0) tieT = 0
+            else if (tieT > 1) tieT = 1
+            const tieDx = x - (x0 + segDx * tieT)
+            const tieDy = y - (y0 + segDy * tieT)
+            const tieDistSq = tieDx * tieDx + tieDy * tieDy
+            let deeper: boolean
+            let level: boolean
+            if (moveTableRadius(winnerTable, current) === toolRadius) {
+              const currentSq = moveTableDistanceSq(winnerTable, current, x, y)
+              deeper = tieDistSq < currentSq - 1e-18
+              level = !deeper && tieDistSq <= currentSq + 1e-18
+            } else {
+              const reach = toolRadius - Math.sqrt(tieDistSq)
+              const currentReach = moveTableReach(winnerTable, current, x, y)
+              deeper = reach > currentReach + 1e-12
+              level = !deeper && reach >= currentReach - 1e-12
+            }
+            if (deeper || (level && winner < current)) {
+              winners![idx] = winner
+              if (col < winnerColMin) winnerColMin = col
+              if (col > winnerColMax) winnerColMax = col
+              if (row < winnerRowMin) winnerRowMin = row
+              if (row > winnerRowMax) winnerRowMax = row
+            }
+          }
         }
-        outX = ex
-        outY = ey
-        rimCheckDistSq = sweptDistSq
-      } else {
-        toolCenterZ = isPlasma
+        if (
+          crossingCutter !== null
+          && (rimCheckDistSq > rimDistanceSq || distanceSq > rimDistanceSq || cutZ <= stockBottomZ)
+          && (lowered || Math.fround(nextZ) <= curTopZ + 1e-9)
+        ) {
+          const relX = firstRelX + k * cellSize
+          const t = u <= 0 ? 0 : u >= segLength ? 1 : u * invSegLength
+          const ddx = relX - segDx * t
+          const ddy = relY - segDy * t
+          const outX = relX - segDx * tStar
+          const outY = relY - segDy * tStar
+          const cellZ = lowered ? topZ[idx] : curTopZ
+          let written = stampEdgeCrossings(
+            crossings!, topZ, grid.cols, grid.rows, originX, originY, cellSize, stockBottomZ,
+            crossingCutter, col, row, cellZ, lowered, ddx, ddy,
+          )
+          if ((outX !== 0 && outX * ddx <= 0) || (outY !== 0 && outY * ddy <= 0)) {
+            written |= stampEdgeCrossings(
+              crossings!, topZ, grid.cols, grid.rows, originX, originY, cellSize, stockBottomZ,
+              crossingCutter, col, row, cellZ, lowered,
+              outX !== 0 && outX * ddx <= 0 ? outX : 0,
+              outY !== 0 && outY * ddy <= 0 ? outY : 0,
+            )
+          }
+          if (written !== 0) {
+            if (col - 1 < crossColMin) crossColMin = col - 1
+            if (col > crossColMax) crossColMax = col
+            if (row - 1 < crossRowMin) crossRowMin = row - 1
+            if (row > crossRowMax) crossRowMax = row
+          }
+        }
+      }
+    }
+  } else {
+    for (let row = rowStart; row <= rowEnd; row += 1) {
+      const y = originY + (row + 0.5) * cellSize
+      const relY = y - y0
+      const relYSegDy = relY * segDy
+      const rowBase = row * grid.cols
+      for (let col = colStart; col <= colEnd; col += 1) {
+        const idx = rowBase + col
+        const curTopZ = topZ[idx]
+        if (minMoveZRounded > curTopZ + 1e-9) {
+          continue
+        }
+
+        const x = originX + (col + 0.5) * cellSize
+        const relX = x - x0
+
+        let t = 0
+        if (!xyStationary) {
+          t = (relX * segDx + relYSegDy) * invSegLengthSq
+          if (t < 0) t = 0
+          else if (t > 1) t = 1
+        }
+        const ddx = relX - segDx * t
+        const ddy = relY - segDy * t
+        const distanceSq = ddx * ddx + ddy * ddy
+        if (distanceSq > radiusSqWithTolerance) {
+          continue
+        }
+
+        const toolCenterZ = isPlasma
           ? stockBottomZ
           : xyStationary ? stationaryZ : z0 + segDz * t
 
+        let cutZ: number
         if (isBall) {
           const clampedSq = Math.min(toolRadiusSq, distanceSq)
           cutZ = toolCenterZ + toolRadius - Math.sqrt(toolRadiusSq - clampedSq)
@@ -250,70 +409,61 @@ function applyMoveKernel(
           // tool center Z (the torch's is forced to the stock bottom above).
           cutZ = toolCenterZ
         }
-      }
 
-      const idx = rowBase + col
-      const nextZ = cutZ > stockBottomZ ? cutZ : stockBottomZ
-      const lowered = nextZ < topZ[idx] - 1e-9
-      if (lowered) {
-        topZ[idx] = nextZ
-        changed += 1
-        if (col < dirtyColMin) dirtyColMin = col
-        if (col > dirtyColMax) dirtyColMax = col
-        if (row < dirtyRowMin) dirtyRowMin = row
-        if (row > dirtyRowMax) dirtyRowMax = row
-        if (winners !== undefined) winners[idx] = winner
-      } else if (winnerTable !== undefined && Math.fround(nextZ) <= topZ[idx] + 1e-9) {
-        const current = winners![idx]
-        if (current !== winner && current < WINNER_UNKNOWN) {
-          // Same cutter (the usual tie, passes of one operation): compare
-          // squared distances and skip both roots.
-          let deeper: boolean
-          let level: boolean
-          if (moveTableRadius(winnerTable, current) === toolRadius) {
-            const currentSq = moveTableDistanceSq(winnerTable, current, x, y)
-            deeper = distanceSq < currentSq - 1e-18
-            level = !deeper && distanceSq <= currentSq + 1e-18
-          } else {
-            const reach = toolRadius - Math.sqrt(distanceSq)
-            const currentReach = moveTableReach(winnerTable, current, x, y)
-            deeper = reach > currentReach + 1e-12
-            level = !deeper && reach >= currentReach - 1e-12
-          }
-          if (deeper || (level && winner < current)) {
-            winners![idx] = winner
-            if (col < winnerColMin) winnerColMin = col
-            if (col > winnerColMax) winnerColMax = col
-            if (row < winnerRowMin) winnerRowMin = row
-            if (row > winnerRowMax) winnerRowMax = row
+        const nextZ = cutZ > stockBottomZ ? cutZ : stockBottomZ
+        const lowered = nextZ < curTopZ - 1e-9
+        if (lowered) {
+          topZ[idx] = nextZ
+          changed += 1
+          if (col < dirtyColMin) dirtyColMin = col
+          if (col > dirtyColMax) dirtyColMax = col
+          if (row < dirtyRowMin) dirtyRowMin = row
+          if (row > dirtyRowMax) dirtyRowMax = row
+          if (winners !== undefined) winners[idx] = winner
+        } else if (winnerTable !== undefined && Math.fround(nextZ) <= curTopZ + 1e-9) {
+          const current = winners![idx]
+          if (current !== winner && current < WINNER_UNKNOWN) {
+            // Same cutter (the usual tie, passes of one operation): compare
+            // squared distances and skip both roots.
+            let deeper: boolean
+            let level: boolean
+            if (moveTableRadius(winnerTable, current) === toolRadius) {
+              const currentSq = moveTableDistanceSq(winnerTable, current, x, y)
+              deeper = distanceSq < currentSq - 1e-18
+              level = !deeper && distanceSq <= currentSq + 1e-18
+            } else {
+              const reach = toolRadius - Math.sqrt(distanceSq)
+              const currentReach = moveTableReach(winnerTable, current, x, y)
+              deeper = reach > currentReach + 1e-12
+              level = !deeper && reach >= currentReach - 1e-12
+            }
+            if (deeper || (level && winner < current)) {
+              winners![idx] = winner
+              if (col < winnerColMin) winnerColMin = col
+              if (col > winnerColMax) winnerColMax = col
+              if (row < winnerRowMin) winnerRowMin = row
+              if (row > winnerRowMax) winnerRowMax = row
+            }
           }
         }
-      }
-      if (
-        crossingCutter !== null
-        && (rimCheckDistSq > rimDistanceSq || distanceSq > rimDistanceSq || ((shapedTip || isSloped) && cutZ <= stockBottomZ))
-        // topZ is float32: a depth that rounds down in it still matches.
-        && Math.fround(nextZ) <= topZ[idx] + 1e-9
-      ) {
-        let written = stampEdgeCrossings(
-          crossings!, topZ, grid.cols, grid.rows, originX, originY, cellSize, stockBottomZ,
-          crossingCutter, col, row, topZ[idx], lowered, ddx, ddy,
-        )
-        if (isSloped && (outX * ddx <= 0 || outY * ddy <= 0)) {
-          written |= stampEdgeCrossings(
+        if (
+          crossingCutter !== null
+          && (distanceSq > rimDistanceSq || (shapedTip && cutZ <= stockBottomZ))
+          // topZ is float32: a depth that rounds down in it still matches.
+          && (lowered || Math.fround(nextZ) <= curTopZ + 1e-9)
+        ) {
+          const written = stampEdgeCrossings(
             crossings!, topZ, grid.cols, grid.rows, originX, originY, cellSize, stockBottomZ,
-            crossingCutter, col, row, topZ[idx], lowered,
-            outX * ddx <= 0 ? outX : 0,
-            outY * ddy <= 0 ? outY : 0,
+            crossingCutter, col, row, lowered ? topZ[idx] : curTopZ, lowered, ddx, ddy,
           )
-        }
-        if (written !== 0) {
-          // The edge is stored on its low-index cell, which may be the
-          // neighbour on the low side; widen by one so an upload covers it.
-          if (col - 1 < crossColMin) crossColMin = col - 1
-          if (col > crossColMax) crossColMax = col
-          if (row - 1 < crossRowMin) crossRowMin = row - 1
-          if (row > crossRowMax) crossRowMax = row
+          if (written !== 0) {
+            // The edge is stored on its low-index cell, which may be the
+            // neighbour on the low side; widen by one so an upload covers it.
+            if (col - 1 < crossColMin) crossColMin = col - 1
+            if (col > crossColMax) crossColMax = col
+            if (row - 1 < crossRowMin) crossRowMin = row - 1
+            if (row > crossRowMax) crossRowMax = row
+          }
         }
       }
     }

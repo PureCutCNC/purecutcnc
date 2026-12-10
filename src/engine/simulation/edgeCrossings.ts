@@ -107,8 +107,12 @@ export class SweptCutter {
   private perpCode = 0
   /** Sloped 3D swept-envelope invariants (flat/drill, ball, V-bit with dz != 0). */
   private sloped = false
+  private segLength = 0
   private invSegLength = 0
+  private slopeM = 0
+  private ballSqrt1PlusM2 = 0
   private ballSlopeFactor = 0
+  private ballSlopeFactorSq = 0
   private vBitSteep = false
   private vBitSlopeFactor = 0
   /** The boundary normal's angle byte where `exitFraction` last left the tool. */
@@ -137,20 +141,28 @@ export class SweptCutter {
     this.vBitInvSlope = vBitInvSlope
     this.stockBottomZ = stockBottomZ
     this.sloped = !stationary && profile <= 2 && bowlTray === undefined && Math.abs(segDz) > 1e-12
+    this.segLength = 0
     this.invSegLength = 0
+    this.slopeM = 0
+    this.ballSqrt1PlusM2 = 0
     this.ballSlopeFactor = 0
+    this.ballSlopeFactorSq = 0
     this.vBitSteep = false
     this.vBitSlopeFactor = 0
     if (!stationary) {
       const length = Math.sqrt(segDx * segDx + segDy * segDy)
+      this.segLength = length
       this.perpX = -segDy / length
       this.perpY = segDx / length
       this.perpCode = encodeCrossingAngle(this.perpX, this.perpY)
       if (this.sloped) {
         this.invSegLength = 1 / length
         const slopeM = segDz * this.invSegLength
+        this.slopeM = slopeM
         if (profile === 1) {
-          this.ballSlopeFactor = slopeM / Math.sqrt(1 + slopeM * slopeM)
+          this.ballSqrt1PlusM2 = Math.sqrt(1 + slopeM * slopeM)
+          this.ballSlopeFactor = slopeM / this.ballSqrt1PlusM2
+          this.ballSlopeFactorSq = this.ballSlopeFactor * this.ballSlopeFactor
         } else if (profile === 2) {
           this.vBitSteep = Math.abs(slopeM) >= vBitInvSlope
           if (!this.vBitSteep) {
@@ -201,23 +213,80 @@ export class SweptCutter {
     return this.segDz > 0 ? tLo : tHi
   }
 
+  /** Sloped 3D swept-envelope cut height in orthonormal move coordinates (u, c). */
+  private slopedCutAtUC(u: number, c: number): number {
+    const cSq = c * c
+    let distSq: number
+    if (u < 0) distSq = u * u + cSq
+    else if (u > this.segLength) {
+      const du = u - this.segLength
+      distSq = du * du + cSq
+    } else {
+      distSq = cSq
+    }
+    if (distSq > this.reachSq) return Infinity
+    const rSecSq = this.radiusSq - cSq
+    if (this.profile === 1) {
+      const uEnd = u - this.segLength
+      const atStart = this.segDz > 0
+        ? (u <= 0 || u * u <= this.ballSlopeFactorSq * rSecSq)
+        : (u <= 0 && (rSecSq <= 0 || u * u >= this.ballSlopeFactorSq * rSecSq))
+      if (atStart) {
+        const dSq = Math.min(this.radiusSq, u * u + cSq)
+        return this.z0 + this.radius - Math.sqrt(this.radiusSq - dSq)
+      }
+      const atEnd = this.segDz > 0
+        ? (uEnd >= 0 && (rSecSq <= 0 || uEnd * uEnd >= this.ballSlopeFactorSq * rSecSq))
+        : (uEnd >= 0 || uEnd * uEnd <= this.ballSlopeFactorSq * rSecSq)
+      if (atEnd) {
+        const dSq = Math.min(this.radiusSq, uEnd * uEnd + cSq)
+        return this.z0 + this.segDz + this.radius - Math.sqrt(this.radiusSq - dSq)
+      }
+      const rSec = rSecSq > 0 ? Math.sqrt(rSecSq) : 0
+      return this.z0 + this.slopeM * u + this.radius - rSec * this.ballSqrt1PlusM2
+    }
+    const rSec = rSecSq > 0 ? Math.sqrt(rSecSq) : 0
+    if (this.profile === 2) {
+      let tLo = (u - rSec) * this.invSegLength
+      if (tLo < 0) tLo = 0
+      else if (tLo > 1) tLo = 1
+      let tHi = (u + rSec) * this.invSegLength
+      if (tHi < tLo) tHi = tLo
+      else if (tHi > 1) tHi = 1
+      let tStar: number
+      if (this.vBitSteep) {
+        tStar = this.segDz > 0 ? tLo : tHi
+      } else {
+        let sStar = this.vBitSlopeFactor * Math.abs(c)
+        if (sStar < -rSec) sStar = -rSec
+        else if (sStar > rSec) sStar = rSec
+        const rawT = (u - sStar) * this.invSegLength
+        tStar = rawT < tLo ? tLo : rawT > tHi ? tHi : rawT
+      }
+      const du = u - this.segLength * tStar
+      const sweptDistSq = Math.min(this.radiusSq, du * du + cSq)
+      return this.z0 + this.segDz * tStar + Math.sqrt(sweptDistSq) * this.vBitInvSlope
+    }
+    let tStar = (this.segDz > 0 ? u - rSec : u + rSec) * this.invSegLength
+    if (tStar < 0) tStar = 0
+    else if (tStar > 1) tStar = 1
+    return this.z0 + this.segDz * tStar
+  }
+
   /** The tool's unclamped cut height at a point, or +Infinity outside its reach. */
   cutAt(x: number, y: number): number {
+    if (this.sloped) {
+      const relX = x - this.x0
+      const relY = y - this.y0
+      const u = (relX * this.segDx + relY * this.segDy) * this.invSegLength
+      const c = (relX * this.segDy - relY * this.segDx) * this.invSegLength
+      return this.slopedCutAtUC(u, c)
+    }
     const t = this.along(x, y)
     const dx = x - (this.x0 + this.segDx * t)
     const dy = y - (this.y0 + this.segDy * t)
     const distanceSq = dx * dx + dy * dy
     if (distanceSq > this.reachSq) return Infinity
-    if (this.sloped) {
-      const tStar = this.sweptAlong(x, y)
-      const ex = x - (this.x0 + this.segDx * tStar)
-      const ey = y - (this.y0 + this.segDy * tStar)
-      const sweptDistSq = Math.min(this.radiusSq, ex * ex + ey * ey)
-      const centerZ = this.z0 + this.segDz * tStar
-      if (this.profile === 1) return centerZ + this.radius - Math.sqrt(Math.max(0, this.radiusSq - sweptDistSq))
-      if (this.profile === 2) return centerZ + Math.sqrt(sweptDistSq) * this.vBitInvSlope
-      return centerZ
-    }
     const centerZ = this.profile === 3 ? this.stockBottomZ : this.stationary ? this.stationaryZ : this.z0 + this.segDz * t
     if (this.bowlTray) return centerZ + bowlTraySurfaceOffset(this.bowlTray, Math.sqrt(distanceSq))
     if (this.profile === 1) return centerZ + this.radius - Math.sqrt(this.radiusSq - Math.min(this.radiusSq, distanceSq))
@@ -230,48 +299,72 @@ export class SweptCutter {
    * How far along the line from (ax, ay) to (nx, ny) the tool's surface first
    * rises above `level`, as a fraction 0..1. The start must be at or below it.
    * Horizontal, stationary, plasma, and profiled moves solve the 2D capsule in
-   * closed form; sloped 3D moves bisect the convex swept sublevel set and
-   * derive the outward normal analytically via disk-envelope tangency.
+   * closed form; sloped 3D moves bisect the convex swept sublevel set in
+   * linearized move coordinates and derive the outward normal analytically via
+   * disk-envelope tangency.
    */
   exitFraction(ax: number, ay: number, nx: number, ny: number, level: number): number {
     if (this.sloped) {
-      const dx = nx - ax
-      const dy = ny - ay
-      let lo = 0
-      let hi = 1
-      let fraction: number
-      if (this.cutAt(ax, ay) > level) {
-        lo = 0
-        hi = 0
-        fraction = 0
-      } else if (this.cutAt(nx, ny) <= level) {
-        lo = 1
-        hi = 1
-        fraction = 1
-      } else {
-        for (let iter = 0; iter < 14; iter += 1) {
-          const mid = 0.5 * (lo + hi)
-          if (this.cutAt(ax + dx * mid, ay + dy * mid) <= level) lo = mid
-          else hi = mid
+      // When `level` sits above the entire swept cutter surface, the sublevel
+      // set is the full 2D capsule, so the closed-form capsule solver is exact.
+      const maxTipZ = this.segDz > 0 ? this.z0 + this.segDz : this.z0
+      const maxSurfaceZ = this.profile === 1
+        ? maxTipZ + this.radius
+        : this.profile === 2
+          ? maxTipZ + this.radius * this.vBitInvSlope
+          : maxTipZ
+      if (level < maxSurfaceZ + 1e-6) {
+        const dx = nx - ax
+        const dy = ny - ay
+        const relAx = ax - this.x0
+        const relAy = ay - this.y0
+        const u0 = (relAx * this.segDx + relAy * this.segDy) * this.invSegLength
+        const du = (dx * this.segDx + dy * this.segDy) * this.invSegLength
+        const c0 = (relAx * this.segDy - relAy * this.segDx) * this.invSegLength
+        const dc = (dx * this.segDy - dy * this.segDx) * this.invSegLength
+        let lo = 0
+        let hi = 1
+        let fraction: number
+        let hiOutside = false
+        const endCut = this.slopedCutAtUC(u0 + du, c0 + dc)
+        if (this.slopedCutAtUC(u0, c0) > level) {
+          lo = 0
+          hi = 0
+          fraction = 0
+        } else if (endCut <= level) {
+          lo = 1
+          hi = 1
+          fraction = 1
+        } else {
+          hiOutside = endCut === Infinity
+          // 10 iterations place the crossing within 0.5/1024 (< 1/8 of one byte step).
+          for (let iter = 0; iter < 10; iter += 1) {
+            const mid = 0.5 * (lo + hi)
+            const cutMid = this.slopedCutAtUC(u0 + du * mid, c0 + dc * mid)
+            if (cutMid <= level) lo = mid
+            else {
+              hi = mid
+              hiOutside = cutMid === Infinity
+            }
+          }
+          fraction = 0.5 * (lo + hi)
         }
-        fraction = 0.5 * (lo + hi)
-      }
-      const cx = ax + dx * fraction
-      const cy = ay + dy * fraction
-      const exitedCapsule = hi > lo && this.cutAt(ax + dx * hi, ay + dy * hi) === Infinity
-      const tRef = exitedCapsule ? this.along(cx, cy) : this.sweptAlong(cx, cy)
-      let normalX = cx - (this.x0 + this.segDx * tRef)
-      let normalY = cy - (this.y0 + this.segDy * tRef)
-      if (Math.abs(normalX) <= 1e-12 && Math.abs(normalY) <= 1e-12) {
-        normalX = this.segDz * this.segDx
-        normalY = this.segDz * this.segDy
+        const cx = ax + dx * fraction
+        const cy = ay + dy * fraction
+        const tRef = hi > lo && hiOutside ? this.along(cx, cy) : this.sweptAlong(cx, cy)
+        let normalX = cx - (this.x0 + this.segDx * tRef)
+        let normalY = cy - (this.y0 + this.segDy * tRef)
         if (Math.abs(normalX) <= 1e-12 && Math.abs(normalY) <= 1e-12) {
-          normalX = dx
-          normalY = dy
+          normalX = this.segDz * this.segDx
+          normalY = this.segDz * this.segDy
+          if (Math.abs(normalX) <= 1e-12 && Math.abs(normalY) <= 1e-12) {
+            normalX = dx
+            normalY = dy
+          }
         }
+        this.exitAngleCode = encodeCrossingAngle(normalX, normalY)
+        return fraction
       }
-      this.exitAngleCode = encodeCrossingAngle(normalX, normalY)
-      return fraction
     }
     const t = this.along(ax, ay)
     const centerZ = this.profile === 3 ? this.stockBottomZ : this.stationary ? this.stationaryZ : this.z0 + this.segDz * t
