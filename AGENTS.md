@@ -160,7 +160,8 @@ Keeping something alive costs one sentence. That is the design: the sentence
 *is* the act of valuing it.
 
 Never decays — external reports (R3), `Urgent`/`High`, anything with an
-assignee, anything past `Backlog` on the board, and `pinned`.
+assignee, anything past `Backlog` on the board, `pinned`, and the
+contributor-ready labels `help wanted` and `good first issue`.
 
 The bet this rule makes is that **closing a speculative item costs nothing,
 because the ones that matter come back with better evidence than the original

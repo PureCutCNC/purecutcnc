@@ -69,6 +69,16 @@ Contributions written with AI agents are welcome. You can produce code and
 plans much faster than they can be reviewed, so review time decides the pace,
 not your budget. To keep things moving:
 
+- **Start with an issue we've marked for contributors.** Issues labelled
+  [`help wanted`](https://github.com/PureCutCNC/purecutcnc/labels/help%20wanted)
+  have an approved plan or written acceptance criteria and are open for anyone
+  to take. [`good first issue`](https://github.com/PureCutCNC/purecutcnc/labels/good%20first%20issue)
+  marks the small ones. Your first PR comes from one of these. Propose your own
+  work after your first PR is merged, using the tiers above. Work that was
+  already planned and approved before this rule is unaffected.
+- **Claim an issue before starting.** Comment on the issue and the maintainer
+  assigns it to you. If there's no PR within 14 days, the issue is unassigned
+  and goes back on the list.
 - **At most two PRs per contributor in review at once.** Draft PRs used only as a
   reference don't count, but they are not reviewed until their plan is
   approved.
