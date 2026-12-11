@@ -280,13 +280,17 @@ export function modelSlabUndercutPaths(
     convertLength(MIN_UNDERCUT_MARGIN_MM, 'mm', units),
     MIN_UNDERCUT_CLIPPER_UNITS / DEFAULT_CLIPPER_SCALE,
   )
-  const margin = Math.max(minMargin, decimationTolerance)
+  let margin = Math.max(minMargin, decimationTolerance)
   const bounds = planBounds(model)
   const spanX = bounds.maxX - bounds.minX
   const spanY = bounds.maxY - bounds.minY
   let cell = margin / 2
   if (((spanX / cell) + 2) * ((spanY / cell) + 2) > MAX_UNDERCUT_RASTER_CELLS) {
     cell = Math.sqrt(((spanX + 2 * cell) * (spanY + 2 * cell)) / MAX_UNDERCUT_RASTER_CELLS)
+    // Keep the half-margin cell invariant when the cell cap coarsens the grid;
+    // otherwise boundary cells exceed `margin` and survive subtraction and
+    // opening as phantom staircase rings (issue #1378).
+    margin = Math.max(margin, cell * 2)
   }
   const originX = bounds.minX - cell
   const originY = bounds.minY - cell
@@ -535,8 +539,11 @@ export function buildCumulativeModelKeepOutPlan(
     }
     const undercuts = modelSections.flatMap(({ featureId, geometry, decimationTolerance, units }) => {
       const section = sectionsAtLevel.get(featureId)
-      // A model that fell back to its whole silhouette is already fully covered.
+      // A model that fell back to its whole silhouette is already fully covered,
+      // and a model with no undercut above `z` cannot add anything outside its
+      // own section at `z`.
       if (!geometry || !section || (section.paths.length === 0 && section.openChainCount > 0)) return []
+      if (!modelMayHaveUndercut(geometry, z)) return []
       const zHigh = previousZ > z ? previousZ : Number.POSITIVE_INFINITY
       return modelSlabUndercutPaths(geometry, z, zHigh, protectedAbovePaths, decimationTolerance, rasterScratch, units ?? 'mm')
     })

@@ -293,6 +293,38 @@ function testInchOverhangKeepOutAreaParity(): void {
   )
 }
 
+function testLargeInchRasterCapNoPhantomRingsAndCoversOverhang(): void {
+  console.log('Testing raster cell cap keeps margin >= 2*cell so large inch slabs emit no phantom rings and still cover overhangs (issue #1378)...')
+  // A 4" x 3" cylinder with a 1/8" tool (tol = 0.000625 in): desired cell
+  // 0.0003125 in would take ~123M cells and clamps to ~0.000866 in (> tol).
+  // Without scaling margin to 2*cell, boundary cells exceed margin and survive
+  // opening as hundreds of phantom undercut rings.
+  const largeCylinder = cylinder(2, 1.5, 1.5, 0.6, 200)
+  const eighthInchTol = sliceDecimationTolerance(0.0625, 'inch')
+  const lower = resolveClosedModelSection(largeCylinder, 0.2, eighthInchTol).paths
+  assert(lower.length > 0, 'large inch cylinder lower section exists')
+  const phantom = modelSlabUndercutPaths(largeCylinder, 0.2, 0.4, lower, eighthInchTol, { buffers: null }, 'inch')
+  assert(
+    phantom.length === 0,
+    `large inch cylinder under raster cap must emit no phantom rings, got ${phantom.length}`,
+  )
+
+  // A 4" x 3" base with a genuine 0.1" lip lying wholly between Z=0.45 and Z=0.5
+  // must still be detected and covered when the raster cap clamps `cell`.
+  const overhanging = mesh(
+    box(0, 0, 0, 3.8, 2.8, 0.46),
+    box(0, 0, 0.46, 4.0, 3.0, 0.49),
+  )
+  const keepOut = buildCumulativeModelKeepOuts(
+    [section(overhanging, eighthInchTol, 'inch')],
+    [0.5, 0.45],
+    [],
+  ).get(0.45) ?? []
+  assert(pointInClipperPaths(keepOut, { x: 3.95, y: 1.5 }), 'overhanging lip X edge is kept out under raster cap')
+  assert(pointInClipperPaths(keepOut, { x: 2.0, y: 2.95 }), 'overhanging lip Y edge is kept out under raster cap')
+  assert(!pointInClipperPaths(keepOut, { x: 4.05, y: 1.5 }), 'keep-out stays tight outside the lip under raster cap')
+}
+
 testLipBetweenLevels()
 testUndercutCheck()
 testNoUndercutAddsNothing()
@@ -301,4 +333,5 @@ testStraightSidesUnchanged()
 testSliceDecimationToleranceUnits()
 testInchNoUndercutAddsNothing()
 testInchOverhangKeepOutAreaParity()
+testLargeInchRasterCapNoPhantomRingsAndCoversOverhang()
 console.log('modelSection tests passed')
