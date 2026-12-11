@@ -27,7 +27,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** Strings only the seam puts in a bundle: the window hooks, a seam method name, and the registry's error text. */
@@ -47,7 +47,7 @@ export function seamFindings(dir: string): string[] {
   for (const file of builtFiles(dir)) {
     const text = readFileSync(file, 'utf8')
     for (const marker of SEAM_MARKERS) {
-      if (text.includes(marker)) findings.push(`${relative(dir, file)} contains ${marker}`)
+      if (text.includes(marker)) findings.push(`${relative(dir, file).split(sep).join('/')} contains ${marker}`)
     }
   }
   return findings

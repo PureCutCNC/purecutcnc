@@ -159,6 +159,26 @@ function gh(args: string[]): string {
   return result.stdout
 }
 
+/**
+ * A job's raw log. Newer `gh` refuses output with terminal escape sequences
+ * unless `--allow-escape-sequences` is passed, and older `gh` has no such flag,
+ * so retry with it only when `gh` asks for it.
+ */
+function jobLog(repo: string, jobId: number): string {
+  const args = ['api', `repos/${repo}/actions/jobs/${jobId}/logs`]
+  try {
+    return gh(args)
+  } catch (error) {
+    if (!retryWithEscapeSequences(error instanceof Error ? error.message : String(error))) throw error
+    return gh([...args, '--allow-escape-sequences'])
+  }
+}
+
+/** Whether a failed `gh` call asked for `--allow-escape-sequences`. */
+export function retryWithEscapeSequences(message: string): boolean {
+  return message.includes('--allow-escape-sequences')
+}
+
 interface ApiRun {
   id: number
   html_url: string
@@ -230,7 +250,7 @@ function collect(repo: string, now: Date): { outcomes: Outcome[], runCount: numb
           for (let attempt = 1; attempt < run.run_attempt; attempt += 1) {
             const jobs = JSON.parse(gh(['api', `repos/${repo}/actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`])) as { jobs: ApiJob[] }
             for (const job of jobs.jobs.filter((j) => isUnitJob(j.name) && j.conclusion === 'failure')) {
-              const log = gh(['api', `repos/${repo}/actions/jobs/${job.id}/logs`])
+              const log = jobLog(repo, job.id)
               for (const file of failedUnitFiles(log)) outcomes.push({ kind: 'unit-rerun', id: file, ...context, attempts: attempt + 1 })
             }
           }
