@@ -563,13 +563,6 @@ export function inspectClip3dBuffer(buffer: ArrayBuffer | Uint8Array): Clip3dIns
     pos += chunkLen + trailerBytes
   }
 
-  if (pos < bytes.byteLength) {
-    throw new VectricImportError({
-      code: 'corrupt-archive',
-      detail: `Truncated .3dClip chunk header at offset ${pos} (${bytes.byteLength - pos} trailing bytes)`,
-    })
-  }
-
   if (poolComponents.length === 0) {
     throw new VectricImportError({
       code: 'no-geometry',

@@ -103,6 +103,12 @@ test('Real .3dClip fixture decodes TLV metadata, EOS-less LZMA1 heightfields, an
   assert.ok(compGrid.yMax > 5.2 && compGrid.yMax < 5.3, `expected placed yMax ≈ 5.24, got ${compGrid.yMax}`)
   assert.ok(Math.abs(compGrid.zMax - 1.25) < 0.01, `expected composited zMax ≈ 1.25, got ${compGrid.zMax}`)
 
+  // Trailing bytes shorter than a 10-byte chunk header are ignored rather than rejected.
+  const paddedClip = new Uint8Array(clipBytes.byteLength + 4)
+  paddedClip.set(clipBytes, 0)
+  const paddedInspection = inspectClip3dBuffer(paddedClip)
+  assert.equal(paddedInspection.components.length, 2)
+
   // Tessellate composited relief via client
   const copyBuf = new Uint8Array(clipBytes).buffer
   const compositedRes = await tessellateClip3dFile(copyBuf, {
@@ -152,9 +158,9 @@ test('Negative inputs: truncated streams, oversized headers, and corrupt LZMA th
   const desc0 = inspection.components[0].stream
   const compSlice = clipBytes.subarray(desc0.compressedOffset, desc0.compressedOffset + desc0.compressedLength)
 
-  // 1. Truncated container and truncated LZMA stream
+  // 1. Truncated container (mid-chunk payload) and truncated LZMA stream
   assert.throws(
-    () => inspectClip3dBuffer(clipBytes.subarray(0, 64)),
+    () => inspectClip3dBuffer(clipBytes.subarray(0, 75)),
     (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
   )
   assert.throws(
