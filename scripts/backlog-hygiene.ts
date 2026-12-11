@@ -50,8 +50,11 @@ const PRIORITY_FIELD = 'Priority'
 /** Ordering for the digest; matches the org's native Priority options. */
 const PRIORITY_ORDER = ['Urgent', 'High', 'Medium', 'Low']
 
-/** Never decays. An outside report is the scarcest signal the tracker holds. */
-const EXEMPT_LABELS = ['external-report', 'pinned', 'backlog-digest']
+/**
+ * Never decays. An outside report is the scarcest signal the tracker holds, and
+ * a contributor-ready issue is only waiting for someone to pick it up.
+ */
+const EXEMPT_LABELS = ['external-report', 'pinned', 'backlog-digest', 'help wanted', 'good first issue']
 /** Priorities that mean "committed" — decay would contradict the commitment. */
 const EXEMPT_PRIORITIES = ['Urgent', 'High']
 /** Board statuses that mean somebody is already on it. Optional enrichment. */

@@ -566,22 +566,21 @@ export function triangleMeshToBufferGeometryChunks(
   mesh: ImportedTriangleMesh,
   mergeVertices: boolean,
 ): THREE.BufferGeometry[] {
-  const positions = mesh.positions
-  const index = mesh.index
+  const full = triangleMeshToBufferGeometry(mesh, mergeVertices)
+  const positions = full.getAttribute('position').array as Float32Array
+  const normals = full.getAttribute('normal').array as Float32Array
+  const index = full.getIndex()?.array ?? mesh.index
   const triangleCount = index.length / 3
   const vertexCount = positions.length / 3
 
   if (vertexCount <= MAX_UINT16_INDEX) {
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3))
-    geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(index), 1))
-    const finalized = mergeVertices ? BufferGeometryUtils.mergeVertices(geometry, 1e-5) : geometry
-    finalized.computeVertexNormals()
-    return [finalized]
+    full.setIndex(new THREE.BufferAttribute(new Uint16Array(index), 1))
+    return [full]
   }
 
   const chunks: THREE.BufferGeometry[] = []
   let chunkPositions: number[] = []
+  let chunkNormals: number[] = []
   let chunkIndices: number[] = []
   let oldToNew = new Map<number, number>()
 
@@ -589,11 +588,11 @@ export function triangleMeshToBufferGeometryChunks(
     if (chunkIndices.length === 0) return
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(chunkPositions), 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(chunkNormals), 3))
     geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(chunkIndices), 1))
-    const finalized = mergeVertices ? BufferGeometryUtils.mergeVertices(geometry, 1e-5) : geometry
-    finalized.computeVertexNormals()
-    chunks.push(finalized)
+    chunks.push(geometry)
     chunkPositions = []
+    chunkNormals = []
     chunkIndices = []
     oldToNew = new Map<number, number>()
   }
@@ -623,6 +622,7 @@ export function triangleMeshToBufferGeometryChunks(
         oldToNew.set(orig, mapped)
         const base = orig * 3
         chunkPositions.push(positions[base], positions[base + 1], positions[base + 2])
+        chunkNormals.push(normals[base], normals[base + 1], normals[base + 2])
       }
       return mapped
     }
@@ -631,6 +631,7 @@ export function triangleMeshToBufferGeometryChunks(
   }
 
   finalizeChunk()
+  full.dispose()
   return chunks
 }
 
