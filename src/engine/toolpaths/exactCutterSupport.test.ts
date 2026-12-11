@@ -24,11 +24,87 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildExactCutterSupport } from './exactCutterSupport'
-import { buildHeightMap, smoothToolTipZAt } from './finishSurfaceParallel'
+import { buildHeightMap, buildScanlineLinkCheck, safeToolTipZAt, smoothToolTipZAt } from './finishSurfaceParallel'
 import type { NormalizedTool } from './types'
 
 const ball = (radius: number) => ({ type: 'ball_endmill', diameter: 2 * radius, radius, vBitAngle: null }) as NormalizedTool
 const flat = (radius: number) => ({ type: 'flat_endmill', diameter: 2 * radius, radius, vBitAngle: null }) as NormalizedTool
+const vBit = (radius: number, vBitAngle: number | null) =>
+  ({ type: 'v_bit', diameter: 2 * radius, radius, vBitAngle }) as NormalizedTool
+
+/**
+ * Independent brute-force V-bit drop-cutter oracle over a triangle mesh:
+ * samples every vertex, densely samples every edge, and samples a polar disk
+ * around (x, y) against each triangle's plane (barycentric point-in-triangle).
+ */
+function vBitOracle(
+  mesh: { positions: Float32Array; index: Uint32Array },
+  x: number,
+  y: number,
+  radius: number,
+  vBitAngle: number,
+): number {
+  const invSlope = 1 / Math.tan((vBitAngle * 0.5 * Math.PI) / 180)
+  const radiusSq = radius * radius
+  const { positions, index } = mesh
+  const triCount = Math.floor(index.length / 3)
+  let best = Number.NEGATIVE_INFINITY
+  const edgeSteps = 4000
+  const radialSteps = 60
+  const angularSteps = 720
+
+  for (let t = 0; t < triCount; t += 1) {
+    const a = index[t * 3] * 3
+    const b = index[t * 3 + 1] * 3
+    const c = index[t * 3 + 2] * 3
+    const ax = positions[a], ay = positions[a + 1], az = positions[a + 2]
+    const bx = positions[b], by = positions[b + 1], bz = positions[b + 2]
+    const cx = positions[c], cy = positions[c + 1], cz = positions[c + 2]
+
+    // Dense edge + vertex samples.
+    const sampleEdge = (px: number, py: number, pz: number, qx: number, qy: number, qz: number): void => {
+      for (let i = 0; i <= edgeSteps; i += 1) {
+        const s = i / edgeSteps
+        const ex = px + (qx - px) * s
+        const ey = py + (qy - py) * s
+        const ez = pz + (qz - pz) * s
+        const dSq = (ex - x) * (ex - x) + (ey - y) * (ey - y)
+        if (dSq <= radiusSq) {
+          const z = ez - invSlope * Math.sqrt(dSq)
+          if (z > best) best = z
+        }
+      }
+    }
+    sampleEdge(ax, ay, az, bx, by, bz)
+    sampleEdge(bx, by, bz, cx, cy, cz)
+    sampleEdge(cx, cy, cz, ax, ay, az)
+
+    // Polar disk samples inside the triangle's XY projection.
+    const v0x = bx - ax, v0y = by - ay
+    const v1x = cx - ax, v1y = cy - ay
+    const det = v0x * v1y - v1x * v0y
+    if (Math.abs(det) <= 1e-12) continue
+    const samplePoint = (px: number, py: number, r: number): void => {
+      const dx = px - ax, dy = py - ay
+      const u = (dx * v1y - v1x * dy) / det
+      const v = (v0x * dy - dx * v0y) / det
+      if (u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9) {
+        const pz = az + u * (bz - az) + v * (cz - az)
+        const z = pz - invSlope * r
+        if (z > best) best = z
+      }
+    }
+    samplePoint(x, y, 0)
+    for (let ri = 1; ri <= radialSteps; ri += 1) {
+      const r = (radius * ri) / radialSteps
+      for (let ai = 0; ai < angularSteps; ai += 1) {
+        const theta = (2 * Math.PI * ai) / angularSteps
+        samplePoint(x + r * Math.cos(theta), y + r * Math.sin(theta), r)
+      }
+    }
+  }
+  return best
+}
 
 type Corner = [number, number, number]
 
@@ -109,7 +185,121 @@ test('away from a cliff the map\'s answer stands unchanged', () => {
 test('a cutter it cannot drop exactly gets no support', () => {
   const mesh = plateau(5)
   const map = buildHeightMap(mesh.positions, mesh.index, BOUNDS, CELL)
-  assert.equal(buildExactCutterSupport(mesh, map, { type: 'v_bit', diameter: 2, radius: 1, vBitAngle: 90 } as NormalizedTool), null)
+  assert.equal(buildExactCutterSupport(mesh, map, { type: 'drill', diameter: 2, radius: 1, vBitAngle: null } as NormalizedTool), null)
+  assert.equal(buildExactCutterSupport(mesh, map, vBit(1, 0)), null)
+  assert.equal(buildExactCutterSupport(mesh, map, vBit(1, 180)), null)
+  assert.equal(buildExactCutterSupport(mesh, map, vBit(1, null)), null)
+  assert.equal(buildExactCutterSupport(mesh, map, vBit(1, Number.NaN)), null)
+})
+
+test('60-degree and 90-degree V-bits match an independent drop-cutter oracle across cliffs, tilted edges, steep faces, and gentle faces (issue #1379)', () => {
+  for (const angle of [60, 90]) {
+    const invSlope = 1 / Math.tan((angle * 0.5 * Math.PI) / 180)
+    const tool = vBit(1, angle)
+
+    // 1. Vertical cliff edge between cell centres: map under-reads, exact drop finds the plateau edge.
+    const cliffMesh = plateau(5.09)
+    const cliffMap = buildHeightMap(cliffMesh.positions, cliffMesh.index, BOUNDS, CELL)
+    const cliffSupport = buildExactCutterSupport(cliffMesh, cliffMap, tool)
+    assert(cliffSupport, `${angle}-deg V-bit has an exact support`)
+    const cliffX = 5.09 + 0.9
+    const cliffMapped = smoothToolTipZAt(cliffX, 2, cliffMap, tool)
+    assert(cliffMapped < 0.5, `map must under-read ${angle}-deg V-bit beside wall (read ${cliffMapped})`)
+    const cliffGot = cliffSupport.tipZAt(cliffX, 2, cliffMapped)
+    const cliffExpected = 3 - invSlope * 0.9
+    const cliffOracle = vBitOracle(cliffMesh, cliffX, 2, tool.radius, angle)
+    assert(Math.abs(cliffGot - cliffExpected) < 1e-6, `${angle}-deg cliff: got ${cliffGot}, expected ${cliffExpected}`)
+    assert(Math.abs(cliffGot - cliffOracle) < 1e-4, `${angle}-deg cliff oracle: got ${cliffGot}, oracle ${cliffOracle}`)
+
+    // 2. Tilted edge with |slope| < invSlope: stationary point u* strictly interior to the edge.
+    // Edge from (0, 0, 1) to (4, 0, 3) has slope = 0.5 (< 1 < sqrt(3)); query at (2, -0.5) has across = 0.5.
+    const tiltedMesh = {
+      positions: new Float32Array([0, 0, 1, 4, 0, 3, 2, 4, 1]),
+      index: new Uint32Array([0, 1, 2]),
+    }
+    const tiltedMap = buildHeightMap(tiltedMesh.positions, tiltedMesh.index, { minX: -2, maxX: 6, minY: -2, maxY: 6 }, CELL)
+    const tiltedSupport = buildExactCutterSupport(tiltedMesh, tiltedMap, tool)
+    assert(tiltedSupport)
+    const tiltedGot = tiltedSupport.tipZAt(2, -0.5, Number.NEGATIVE_INFINITY)
+    const tiltedOracle = vBitOracle(tiltedMesh, 2, -0.5, tool.radius, angle)
+    const uStar = (0.5 / Math.sqrt(invSlope * invSlope - 0.25)) * 0.5
+    const tiltedClosed = 1 + 0.5 * (2 + uStar) - invSlope * Math.sqrt(0.25 + uStar * uStar)
+    assert(Math.abs(tiltedGot - tiltedClosed) < 1e-6, `${angle}-deg tilted edge: got ${tiltedGot}, closed ${tiltedClosed}`)
+    assert(Math.abs(tiltedGot - tiltedOracle) < 1e-4, `${angle}-deg tilted edge oracle: got ${tiltedGot}, oracle ${tiltedOracle}`)
+    assert(tiltedGot >= tiltedOracle - 1e-9, `${angle}-deg tilted edge must never sit below oracle`)
+
+    // 3. Steep face (g = 2.5 > invSlope for both 60-deg and 90-deg): steepest-uphill rim contact.
+    const steepTool = vBit(0.5, angle)
+    const steepMesh = {
+      positions: new Float32Array([-2, -2, -4, 6, -2, -4, 2, 6, 16]),
+      index: new Uint32Array([0, 1, 2]),
+    }
+    const steepMap = buildHeightMap(steepMesh.positions, steepMesh.index, { minX: -3, maxX: 7, minY: -3, maxY: 7 }, CELL)
+    const steepSupport = buildExactCutterSupport(steepMesh, steepMap, steepTool)
+    assert(steepSupport)
+    const steepGot = steepSupport.tipZAt(2, 1, Number.NEGATIVE_INFINITY)
+    const steepClosed = 1 + 2.5 * (1 + 0.5) - invSlope * 0.5
+    const steepOracle = vBitOracle(steepMesh, 2, 1, steepTool.radius, angle)
+    assert(Math.abs(steepGot - steepClosed) < 1e-6, `${angle}-deg steep face: got ${steepGot}, closed ${steepClosed}`)
+    assert(Math.abs(steepGot - steepOracle) < 1e-4, `${angle}-deg steep face oracle: got ${steepGot}, oracle ${steepOracle}`)
+    assert(steepGot >= steepOracle - 1e-9, `${angle}-deg steep face must never sit below oracle`)
+
+    // 4. Gentle face (g = 0.25 < invSlope): contact at cone apex (r = 0).
+    const gentleMesh = {
+      positions: new Float32Array([-2, -2, 0.5, 6, -2, 0.5, 2, 6, 2.5]),
+      index: new Uint32Array([0, 1, 2]),
+    }
+    const gentleMap = buildHeightMap(gentleMesh.positions, gentleMesh.index, { minX: -3, maxX: 7, minY: -3, maxY: 7 }, CELL)
+    const gentleSupport = buildExactCutterSupport(gentleMesh, gentleMap, steepTool)
+    assert(gentleSupport)
+    const gentleGot = gentleSupport.tipZAt(2, 1, Number.NEGATIVE_INFINITY)
+    const gentleClosed = 1 + 0.25 * 1
+    const gentleOracle = vBitOracle(gentleMesh, 2, 1, steepTool.radius, angle)
+    assert(Math.abs(gentleGot - gentleClosed) < 1e-6, `${angle}-deg gentle face: got ${gentleGot}, closed ${gentleClosed}`)
+    assert(Math.abs(gentleGot - gentleOracle) < 1e-4, `${angle}-deg gentle face oracle: got ${gentleGot}, oracle ${gentleOracle}`)
+  }
+})
+
+test('outer map borders build support and -Infinity overhangs drop onto the wall for ball, flat, and V-bit (issue #1379)', async () => {
+  const { buildLinkCheck } = await import('./finishSurfaceConstantScallop')
+  // Full-bbox plateau [0, 10] x [0, 4] at Z = 3: every cell centre is finite (100% finite map),
+  // with the wall at x = 10.0 past the last cell centre at x = 9.9.
+  const mesh = quadMesh([
+    [[0, 0, 3], [10, 0, 3], [10, 4, 3], [0, 4, 3]],
+    [[10, 0, 0], [10, 4, 0], [10, 4, 3], [10, 0, 3]],
+  ])
+  const map = buildHeightMap(mesh.positions, mesh.index, BOUNDS, CELL)
+  for (let i = 0; i < map.data.length; i += 1) {
+    assert(Number.isFinite(map.data[i]), `every cell must be finite on the full-bbox plateau (cell ${i})`)
+  }
+
+  const cases: Array<{ label: string; tool: NormalizedTool; expected: number }> = [
+    { label: 'ball', tool: ball(1), expected: 3 - 1 + Math.sqrt(1 - 0.95 * 0.95) },
+    { label: 'flat', tool: flat(1), expected: 3 },
+    { label: '90-deg V-bit', tool: vBit(1, 90), expected: 3 - 0.95 },
+  ]
+  for (const { label, tool, expected } of cases) {
+    const support = buildExactCutterSupport(mesh, map, tool)
+    assert(support, `${label}: outer map borders must produce a non-null exact support`)
+    assert.equal(support.tipZAt(5, 2, 1.234), 1.234, `${label}: interior away from outer borders leaves atLeast unchanged`)
+    const mapped = safeToolTipZAt(10.95, 2, map, tool)
+    assert.equal(mapped, Number.NEGATIVE_INFINITY, `${label}: map misses the wall at (10.95, 2) past the last centre 9.9`)
+    const overhang = support.tipZAt(10.95, 2, mapped)
+    assert(Math.abs(overhang - expected) < 1e-6, `${label}: overhang at (10.95, 2) got ${overhang}, expected ${expected}`)
+
+    // Straight keep-down link checks must forward -Infinity mapped overhangs through exact support.
+    const inside = () => true
+    const scanlineCheck = buildScanlineLinkCheck(map, tool, support, inside, null)
+    const scallopCheck = buildLinkCheck(map, tool, 0, inside, null, support)
+    const lowFrom = { x: 10.95, y: 1.8, z: 1.0 }
+    const lowTo = { x: 10.95, y: 2.2, z: 1.0 }
+    assert.equal(scanlineCheck(lowFrom, lowTo), false, `${label}: buildScanlineLinkCheck must refuse overhang link at (10.95, 2)`)
+    assert.equal(scallopCheck(lowFrom, lowTo), false, `${label}: buildLinkCheck must refuse overhang link at (10.95, 2)`)
+    const highFrom = { x: 10.95, y: 1.8, z: expected + 0.1 }
+    const highTo = { x: 10.95, y: 2.2, z: expected + 0.1 }
+    assert.equal(scanlineCheck(highFrom, highTo), true, `${label}: buildScanlineLinkCheck allows link clear of overhang`)
+    assert.equal(scallopCheck(highFrom, highTo), true, `${label}: buildLinkCheck allows link clear of overhang`)
+  }
 })
 
 test('a keep-down link over a crest is refused straight and follows the surface lifted (issue #1295)', async () => {

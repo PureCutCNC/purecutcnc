@@ -30,8 +30,8 @@
  * dropped exactly on every triangle that can touch it and that reaches above
  * the map's answer; everywhere else the map's answer stands unchanged.
  *
- * Exact for a ball and a flat end mill (faces, edges and vertices). Other
- * cutters get no support and keep the map's answer.
+ * Exact for a ball, a flat end mill, and a V-bit (faces, edges and vertices).
+ * Other cutters get no support and keep the map's answer.
  */
 
 import type { HeightMap } from './finishSurfaceParallel'
@@ -77,7 +77,14 @@ export function buildExactCutterSupport(
   tool: NormalizedTool,
 ): ExactCutterSupport | null {
   const isBall = tool.type === 'ball_endmill'
-  if (!isBall && tool.type !== 'flat_endmill') return null
+  const isVBit = tool.type === 'v_bit'
+  if (!isBall && !isVBit && tool.type !== 'flat_endmill') return null
+  let vBitInvSlope = 0
+  if (isVBit) {
+    const angle = tool.vBitAngle
+    if (typeof angle !== 'number' || !Number.isFinite(angle) || angle <= 0 || angle >= 180) return null
+    vBitInvSlope = 1 / Math.tan((angle * 0.5 * Math.PI) / 180)
+  }
   const radius = tool.radius
   if (!(radius > 0)) return null
   const near = cliffReach(heightMap, radius)
@@ -140,11 +147,10 @@ export function buildExactCutterSupport(
   const seen = new Int32Array(triangleCount).fill(-1)
   const radiusSq = radius * radius
   let query = 0
-  const contact = isBall ? ballContact : flatContact
 
   return {
     tipZAt(x: number, y: number, atLeast: number): number {
-      if (!near(x, y)) return atLeast
+      if (Number.isFinite(atLeast) && !near(x, y)) return atLeast
       query += 1
       let best = atLeast
       const c0 = Math.max(0, Math.floor((x - radius - minX) / bucket))
@@ -166,9 +172,17 @@ export function buildExactCutterSupport(
             const dy = Math.max(box[t * 4 + 1] - y, 0, y - box[t * 4 + 3])
             const dSq = dx * dx + dy * dy
             if (dSq > radiusSq) continue
-            const bound = isBall ? triangleMaxZ[t] - radius + Math.sqrt(radiusSq - dSq) : triangleMaxZ[t]
+            const bound = isBall
+              ? triangleMaxZ[t] - radius + Math.sqrt(radiusSq - dSq)
+              : isVBit
+                ? triangleMaxZ[t] - vBitInvSlope * Math.sqrt(dSq)
+                : triangleMaxZ[t]
             if (bound <= best) continue
-            const z = contact(positions, index, t, x, y, radius)
+            const z = isBall
+              ? ballContact(positions, index, t, x, y, radius)
+              : isVBit
+                ? vBitContact(positions, index, t, x, y, radius, vBitInvSlope)
+                : flatContact(positions, index, t, x, y, radius)
             if (z > best) best = z
           }
         }
@@ -239,8 +253,18 @@ function cliffReach(heightMap: HeightMap, radius: number): ((x: number, y: numbe
   for (let row = 0; row < height; row += 1) {
     const base = row * width
     const lastRow = row + 1 >= height
+    const borderRow = row === 0 || lastRow
     for (let col = 0; col < width; col += 1) {
       const cell = base + col
+      // A finite cell on the outer border of the height map may abut a wall
+      // whose true edge sits up to half a cell outside the last sample centre.
+      if (borderRow || col === 0 || col + 1 === width) {
+        const z = data[cell]
+        if (z === z && z !== Infinity && z !== -Infinity) {
+          cliff[cell] = 1
+          any = true
+        }
+      }
       if (col + 1 < width) mark(cell, cell + 1)
       if (!lastRow) mark(cell, cell + width)
     }
@@ -416,6 +440,134 @@ function edgeCrossingTop(positions: Float32Array, p: number, q: number, x: numbe
   const far = (-qb + root) / (2 * qa)
   if (far >= 0 && far <= 1) top = Math.max(top, positions[p + 2] + ez * far)
   return top
+}
+
+/**
+ * Lowest V-bit tip at (x, y) clear of triangle `t`, or -Infinity if it cannot
+ * touch it. The cone rises at `invSlope = cot(vBitAngle / 2)` out to `radius`,
+ * so any contact point at lateral distance `r <= radius` constrains the tip to
+ * at least `z - invSlope * r`.
+ */
+function vBitContact(
+  positions: Float32Array,
+  index: Uint32Array,
+  t: number,
+  x: number,
+  y: number,
+  radius: number,
+  invSlope: number,
+): number {
+  const a = index[t * 3] * 3
+  const b = index[t * 3 + 1] * 3
+  const c = index[t * 3 + 2] * 3
+  const radiusSq = radius * radius
+  let best = Number.NEGATIVE_INFINITY
+  // Vertices and edges (allocation-free).
+  for (let corner = 0; corner < 3; corner += 1) {
+    const v = corner === 0 ? a : corner === 1 ? b : c
+    const dx = positions[v] - x
+    const dy = positions[v + 1] - y
+    const dSq = dx * dx + dy * dy
+    if (dSq <= radiusSq) {
+      const z = positions[v + 2] - invSlope * Math.sqrt(dSq)
+      if (z > best) best = z
+    }
+    const w = corner === 0 ? b : corner === 1 ? c : a
+    const ez = vBitEdgeContact(positions, v, w, x, y, radiusSq, invSlope)
+    if (ez > best) best = ez
+  }
+  // Non-vertical face: concave over the disc, so an interior maximum is at the
+  // cone apex (x, y) (r = 0) or on the steepest-uphill rim (r = radius) when
+  // the face slope exceeds the cone wall slope (g > invSlope).
+  const ux = positions[b] - positions[a]
+  const uy = positions[b + 1] - positions[a + 1]
+  const uz = positions[b + 2] - positions[a + 2]
+  const vx = positions[c] - positions[a]
+  const vy = positions[c + 1] - positions[a + 1]
+  const vz = positions[c + 2] - positions[a + 2]
+  let nx = uy * vz - uz * vy
+  let ny = uz * vx - ux * vz
+  let nz = ux * vy - uy * vx
+  const length = Math.hypot(nx, ny, nz)
+  if (length > 1e-18) {
+    nx /= length
+    ny /= length
+    nz /= length
+    if (nz < 0) {
+      nx = -nx
+      ny = -ny
+      nz = -nz
+    }
+    if (nz > 1e-12) {
+      const gx = -nx / nz
+      const gy = -ny / nz
+      if (insideTriangle(positions, a, b, c, x, y)) {
+        const apexZ = positions[a + 2] + gx * (x - positions[a]) + gy * (y - positions[a + 1])
+        if (apexZ > best) best = apexZ
+      }
+      const g = Math.hypot(gx, gy)
+      if (g > invSlope) {
+        const px = x + radius * (gx / g)
+        const py = y + radius * (gy / g)
+        if (insideTriangle(positions, a, b, c, px, py)) {
+          const planeZ = positions[a + 2] + gx * (px - positions[a]) + gy * (py - positions[a + 1])
+          const rimZ = planeZ - invSlope * radius
+          if (rimZ > best) best = rimZ
+        }
+      }
+    }
+  }
+  return best
+}
+
+/**
+ * Highest V-bit tip Z constrained by edge p-q within squared lateral radius
+ * `radiusSq` of (x, y), or -Infinity if the edge does not enter the disc.
+ */
+function vBitEdgeContact(
+  positions: Float32Array,
+  p: number,
+  q: number,
+  x: number,
+  y: number,
+  radiusSq: number,
+  invSlope: number,
+): number {
+  const ex = positions[q] - positions[p]
+  const ey = positions[q + 1] - positions[p + 1]
+  const ez = positions[q + 2] - positions[p + 2]
+  const length = Math.hypot(ex, ey)
+  if (length < 1e-12) return Number.NEGATIVE_INFINITY
+  const tx = ex / length
+  const ty = ey / length
+  const fx = x - positions[p]
+  const fy = y - positions[p + 1]
+  const along = fx * tx + fy * ty
+  const acrossSq = Math.max(0, fx * fx + fy * fy - along * along)
+  const sectionSq = radiusSq - acrossSq
+  if (sectionSq < 0) return Number.NEGATIVE_INFINITY
+  const section = Math.sqrt(sectionSq)
+  const low = Math.max(-along, -section)
+  const high = Math.min(length - along, section)
+  if (low > high) return Number.NEGATIVE_INFINITY
+  const slope = ez / length
+  const z0 = positions[p + 2]
+  let best = z0 + slope * (along + low) - invSlope * Math.sqrt(acrossSq + low * low)
+  if (high > low) {
+    const zHigh = z0 + slope * (along + high) - invSlope * Math.sqrt(acrossSq + high * high)
+    if (zHigh > best) best = zHigh
+  }
+  if (Math.abs(slope) < invSlope) {
+    const denom = invSlope * invSlope - slope * slope
+    if (denom > 0) {
+      const uStar = (slope / Math.sqrt(denom)) * Math.sqrt(acrossSq)
+      if (uStar > low && uStar < high) {
+        const zStar = z0 + slope * (along + uStar) - invSlope * Math.sqrt(acrossSq + uStar * uStar)
+        if (zStar > best) best = zStar
+      }
+    }
+  }
+  return best
 }
 
 function insideTriangle(positions: Float32Array, a: number, b: number, c: number, px: number, py: number): boolean {

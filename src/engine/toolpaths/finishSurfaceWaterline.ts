@@ -88,9 +88,9 @@ const WATERLINE_LENGTH_EPSILON_MM = 0.01
  * tolerance: the cutter never stands further inside the model than that,
  * whatever the cell size.
  *
- * Flat end mills only; a ball's contact at a wall is not a step and its rings
- * are not changed here. Only rings projected onto the target contact read the
- * support, so with stock to leave it is not built.
+ * Flat end mills and V-bits only; a ball's contact at a wall is not a step and
+ * its rings are not changed here. Only rings projected onto the target contact
+ * read the support, so with stock to leave it is not built.
  */
 export function buildWaterlineCutterSupport(
   mesh: Parameters<typeof buildExactCutterSupport>[0],
@@ -100,7 +100,7 @@ export function buildWaterlineCutterSupport(
   projectsToTargetContact: boolean,
 ): ExactCutterSupport | null {
   if (!projectsToTargetContact) return null
-  if (tool.type !== 'flat_endmill' || tool.radius <= lengthEpsilon) return null
+  if ((tool.type !== 'flat_endmill' && tool.type !== 'v_bit') || tool.radius <= lengthEpsilon) return null
   return buildExactCutterSupport(mesh, heightMap, { ...tool, radius: tool.radius - lengthEpsilon })
 }
 
@@ -1876,7 +1876,7 @@ export function generateFinishSurfaceWaterline(
     const cached = targetToolTipZCache.get(key)
     if (cached !== undefined) return cached
     const mapped = safeToolTipZAt(point.x, point.y, baseHeightMap, tool)
-    const z = exactSupport && Number.isFinite(mapped) ? exactSupport.tipZAt(point.x, point.y, mapped) : mapped
+    const z = exactSupport ? exactSupport.tipZAt(point.x, point.y, mapped) : mapped
     targetToolTipZCache.set(key, z)
     return z
   }
