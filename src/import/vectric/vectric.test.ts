@@ -20,18 +20,24 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  MAX_RELIEF_GRID_CELLS,
   TRANSPARENT_RELIEF_SENTINEL,
   combineModeFromCode,
   decodeClip3dComponentGrid,
   inspectClip3dBuffer,
+  parseDecompressedReliefBytes,
+  validateReliefGridDimensions,
   type DecodedReliefGrid,
 } from './clip3d'
 import {
+  chooseOutputGridDimensions,
   combineHeights,
   materializeClip3dReliefs,
   sampleReliefBilinear,
 } from './compositor'
-import { decodeLzmaRaw, parseLzmaProperties } from './lzma'
+import { VectricImportError } from './errors'
+import { triangulateReliefGrid } from './heightfieldMesh'
+import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
 import { tessellateClip3dFile } from './vectricImportClient'
 
 const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__')
@@ -82,12 +88,15 @@ test('Real .3dClip fixture decodes TLV metadata, EOS-less LZMA1 heightfields, an
   assert.ok(grid2.zMin >= 0 && Math.abs(grid2.zMax - 1.25) < 1e-4)
 
   // Verify scene-instance affine placement overlaps the two components in composited mode
+  // without silently downsampling below the native component resolution.
   const compositedMats = materializeClip3dReliefs({
     fileBytes: clipBytes,
     inspection,
   })
   assert.equal(compositedMats.length, 1)
   const compGrid = compositedMats[0].grid
+  assert.ok(compGrid.nx >= 503, `expected native composite width >= 503, got ${compGrid.nx}`)
+  assert.ok(compGrid.nx * compGrid.ny > 240_000, `expected >240k native cells without downsampling, got ${compGrid.nx * compGrid.ny}`)
   assert.ok(compGrid.xMin > 4.2 && compGrid.xMin < 4.3, `expected placed xMin ≈ 4.26, got ${compGrid.xMin}`)
   assert.ok(compGrid.xMax > 7.8 && compGrid.xMax < 7.9, `expected placed xMax ≈ 7.81, got ${compGrid.xMax}`)
   assert.ok(compGrid.yMin > 2.2 && compGrid.yMin < 2.3, `expected placed yMin ≈ 2.23, got ${compGrid.yMin}`)
@@ -102,6 +111,134 @@ test('Real .3dClip fixture decodes TLV metadata, EOS-less LZMA1 heightfields, an
   assert.equal(compositedRes.sourceUnits, 'inch')
   assert.equal(compositedRes.bodies.length, 1)
   assert.ok(compositedRes.bodies[0].mesh.index.length >= 6)
+})
+
+test('Limits report VectricImportError rather than silently downsampling', () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+
+  assert.throws(
+    () =>
+      materializeClip3dReliefs({
+        fileBytes: clipBytes,
+        inspection,
+        maxCompositeCells: 50_000,
+      }),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'out-of-memory',
+  )
+
+  assert.throws(
+    () => chooseOutputGridDimensions(100, 100, 0.01),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'out-of-memory',
+  )
+
+  const grid = decodeClip3dComponentGrid(clipBytes, inspection.components[0].stream)
+  assert.throws(
+    () =>
+      triangulateReliefGrid(grid, {
+        surfaceTolerance: 0.001,
+        maxTriangles: 100,
+      }),
+    (err: unknown) =>
+      err instanceof VectricImportError &&
+      err.code === 'too-many-triangles' &&
+      err.limit === 100,
+  )
+})
+
+test('Negative inputs: truncated streams, oversized headers, and corrupt LZMA throw VectricImportError', async () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const desc0 = inspection.components[0].stream
+  const compSlice = clipBytes.subarray(desc0.compressedOffset, desc0.compressedOffset + desc0.compressedLength)
+
+  // 1. Truncated container and truncated LZMA stream
+  assert.throws(
+    () => inspectClip3dBuffer(clipBytes.subarray(0, 64)),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+  assert.throws(
+    () => inspectClip3dBuffer(clipBytes.subarray(0, desc0.compressedOffset + 16)),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+  assert.throws(
+    () => decodeLzmaRaw(desc0.lzmaProps, compSlice.subarray(0, 3), desc0.uncompressedLength),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'lzma-failed',
+  )
+  assert.throws(
+    () => decodeLzmaRaw(desc0.lzmaProps, compSlice.subarray(0, Math.floor(compSlice.byteLength / 4)), desc0.uncompressedLength),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'lzma-failed',
+  )
+
+  // 2. Oversized uncompressed length (up to 4 GB) rejected before allocating
+  assert.throws(
+    () => decodeLzmaRaw(desc0.lzmaProps, compSlice, 0xffffffff),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+  assert.throws(
+    () => decodeLzmaRaw(desc0.lzmaProps, compSlice, MAX_LZMA_UNCOMPRESSED_BYTES + 1),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+  const oversizedUncompClip = new Uint8Array(clipBytes)
+  // In `(8, 0)` chunk, `uncompLen` lives at `compressedOffset - 9` (`chunkStart + 17`).
+  new DataView(oversizedUncompClip.buffer).setUint32(desc0.compressedOffset - 9, 0xffffffff, true)
+  assert.throws(
+    () => inspectClip3dBuffer(oversizedUncompClip),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+  await assert.rejects(
+    () => tessellateClip3dFile(oversizedUncompClip.buffer.slice(0), { surfaceToleranceInSourceUnits: 0.005 }),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+
+  // 3. Oversized grid dimensions (`nx * ny`) rejected before allocating/viewing heights
+  assert.throws(
+    () => validateReliefGridDimensions(50_000, 50_000),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+  assert.throws(
+    () => validateReliefGridDimensions(4001, 4001),
+    (err: unknown) =>
+      err instanceof VectricImportError &&
+      err.code === 'corrupt-archive' &&
+      (err.detail?.includes(MAX_RELIEF_GRID_CELLS.toLocaleString()) ?? false),
+  )
+  const bogusHeader = new Uint8Array(64)
+  const bogusView = new DataView(bogusHeader.buffer)
+  bogusView.setUint32(0, 2, true)
+  bogusView.setUint32(4, 1, true)
+  bogusView.setUint32(8, 50_000, true)
+  bogusView.setUint32(12, 50_000, true)
+  assert.throws(
+    () => parseDecompressedReliefBytes(bogusHeader),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+
+  // 4. Corrupt LZMA properties, range-coder header byte, and compressed bitstream
+  assert.throws(
+    () => decodeLzmaRaw(new Uint8Array([0xff, 0, 0, 0x10, 0]), compSlice, 64),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'lzma-failed',
+  )
+  const badHeaderByte = new Uint8Array(compSlice)
+  badHeaderByte[0] = 0x01
+  assert.throws(
+    () => decodeLzmaRaw(desc0.lzmaProps, badHeaderByte, 64),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'lzma-failed',
+  )
+  const corruptClip = new Uint8Array(clipBytes)
+  corruptClip[desc0.compressedOffset] = 0x7f
+  assert.throws(
+    () => inspectClip3dBuffer(corruptClip),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'lzma-failed',
+  )
+  const flippedPayload = new Uint8Array(compSlice)
+  for (let i = 5; i < Math.min(flippedPayload.byteLength, 256); i += 1) {
+    flippedPayload[i] ^= 0xa5
+  }
+  assert.throws(
+    () => decodeLzmaRaw(desc0.lzmaProps, flippedPayload, desc0.uncompressedLength),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'lzma-failed',
+  )
 })
 
 test('Sentinel exclusion in bilinear relief sampling and combine modes', () => {

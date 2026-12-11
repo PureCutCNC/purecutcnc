@@ -24,15 +24,23 @@
  */
 
 import {
+  MAX_RELIEF_GRID_CELLS,
+  MAX_RELIEF_GRID_DIMENSION,
   TRANSPARENT_RELIEF_SENTINEL,
   decodeClip3dComponentGrid,
   type Clip3dInspection,
   type DecodedReliefGrid,
   type VectricCombineMode,
 } from './clip3d'
+import { VectricImportError } from './errors'
 
-/** Default upper bound on composited grid cells (240k cells -> <= 1M watertight triangles). */
-export const DEFAULT_MAX_COMPOSITE_CELLS = 240_000
+/**
+ * Safety ceiling on composited grid cells (`16,000,000` ≈ 4000 × 4000, ~61 MiB).
+ * Preserves full native component resolution for real clips instead of silently
+ * downsampling; exceeding this cap reports an explicit error rather than
+ * degrading precision silently.
+ */
+export const MAX_COMPOSITE_GRID_CELLS = MAX_RELIEF_GRID_CELLS
 
 export type Mat3RowMajor = readonly [
   number,
@@ -213,15 +221,26 @@ export function chooseOutputGridDimensions(
   spanX: number,
   spanY: number,
   nativeStep: number,
-  maxCells: number,
+  maxCells = MAX_COMPOSITE_GRID_CELLS,
 ): { nx: number; ny: number; dx: number; dy: number } {
+  if (!Number.isFinite(spanX) || !Number.isFinite(spanY) || spanX <= 0 || spanY <= 0) {
+    throw new VectricImportError({
+      code: 'corrupt-archive',
+      detail: `Invalid composited relief span (${spanX} × ${spanY})`,
+    })
+  }
   const safeStep = Math.max(1e-4, nativeStep)
-  let nx = Math.max(2, Math.round(spanX / safeStep))
-  let ny = Math.max(2, Math.round(spanY / safeStep))
-  if (nx * ny > maxCells) {
-    const ratio = Math.sqrt(maxCells / (nx * ny))
-    nx = Math.max(2, Math.floor(nx * ratio))
-    ny = Math.max(2, Math.floor(ny * ratio))
+  const nx = Math.max(2, Math.round(spanX / safeStep))
+  const ny = Math.max(2, Math.round(spanY / safeStep))
+  if (
+    nx > MAX_RELIEF_GRID_DIMENSION ||
+    ny > MAX_RELIEF_GRID_DIMENSION ||
+    nx * ny > maxCells
+  ) {
+    throw new VectricImportError({
+      code: 'out-of-memory',
+      detail: `Composited relief grid ${nx}×${ny} (${(nx * ny).toLocaleString()} cells) exceeds the ${maxCells.toLocaleString()}-cell limit`,
+    })
   }
   return {
     nx,
@@ -241,7 +260,7 @@ export function materializeClip3dReliefs(params: {
   inspection: Clip3dInspection
   maxCompositeCells?: number
 }): Array<{ name: string; grid: DecodedReliefGrid }> {
-  const { fileBytes, inspection, maxCompositeCells = DEFAULT_MAX_COMPOSITE_CELLS } = params
+  const { fileBytes, inspection, maxCompositeCells = MAX_COMPOSITE_GRID_CELLS } = params
   const decoded = inspection.components.map((comp) => ({
     comp,
     grid: decodeClip3dComponentGrid(fileBytes, comp.stream),

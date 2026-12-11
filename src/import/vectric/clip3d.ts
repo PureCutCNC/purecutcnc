@@ -29,10 +29,55 @@
 
 import type { Units } from '../../utils/units'
 import { VectricImportError } from './errors'
-import { decodeLzmaRaw } from './lzma'
+import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw } from './lzma'
 
 /** Transparent sentinel matching `.crv3d`'s `0x4B18967F` (`9999999.0f`). */
 export const TRANSPARENT_RELIEF_SENTINEL = 9999999.0
+
+/** Maximum width or height (in samples) accepted for a decoded Vectric relief grid. */
+export const MAX_RELIEF_GRID_DIMENSION = 16_384
+
+/**
+ * Maximum total cell count (`nx * ny`) accepted for a Vectric relief grid.
+ * At 4 bytes per `float32` sample plus the 64-byte header, 16,000,000 cells
+ * occupies ~61 MiB, staying strictly inside `MAX_LZMA_UNCOMPRESSED_BYTES`.
+ */
+export const MAX_RELIEF_GRID_CELLS = 16_000_000
+
+/**
+ * Validate relief grid dimensions before allocating buffers or views.
+ */
+export function validateReliefGridDimensions(
+  nx: number,
+  ny: number,
+  availableBytes?: number,
+): void {
+  if (!Number.isInteger(nx) || !Number.isInteger(ny) || nx <= 0 || ny <= 0) {
+    throw new VectricImportError({
+      code: 'corrupt-archive',
+      detail: `Invalid relief grid dimensions ${nx}x${ny}`,
+    })
+  }
+  if (
+    nx > MAX_RELIEF_GRID_DIMENSION ||
+    ny > MAX_RELIEF_GRID_DIMENSION ||
+    nx * ny > MAX_RELIEF_GRID_CELLS
+  ) {
+    throw new VectricImportError({
+      code: 'corrupt-archive',
+      detail: `Relief grid ${nx}x${ny} exceeds the ${MAX_RELIEF_GRID_CELLS.toLocaleString()}-cell limit`,
+    })
+  }
+  if (availableBytes !== undefined) {
+    const expectedBytes = 64 + nx * ny * 4
+    if (availableBytes < expectedBytes) {
+      throw new VectricImportError({
+        code: 'corrupt-archive',
+        detail: `Relief grid ${nx}x${ny} expects ${expectedBytes} bytes, received ${availableBytes}`,
+      })
+    }
+  }
+}
 
 export type VectricCombineMode = 'add' | 'subtract' | 'merge-low' | 'merge-high' | 'multiply'
 
@@ -307,6 +352,12 @@ function parseStreamChunk80(bytes: Uint8Array, chunkStart: number, chunkLen: num
       detail: `Unsupported .3dClip relief compression method ${compFlag}`,
     })
   }
+  if (uncompLen < 64 || uncompLen > MAX_LZMA_UNCOMPRESSED_BYTES) {
+    throw new VectricImportError({
+      code: 'corrupt-archive',
+      detail: `.3dClip (8, 0) uncompressed length ${uncompLen} is outside valid bounds (64..${MAX_LZMA_UNCOMPRESSED_BYTES})`,
+    })
+  }
   if (26 + compLen > chunkLen || chunkStart + 26 + compLen > bytes.byteLength) {
     throw new VectricImportError({
       code: 'corrupt-archive',
@@ -399,35 +450,37 @@ function peekReliefHeader64(bytes: Uint8Array, desc: Clip3dReliefStreamDescripto
   yMax: number
   zMin: number
   zMax: number
-} | null {
-  if (desc.uncompressedLength < 64) return null
-  try {
-    const compressedSlice = bytes.subarray(desc.compressedOffset, desc.compressedOffset + desc.compressedLength)
-    const headerBytes = decodeLzmaRaw(desc.lzmaProps, compressedSlice, 64)
-    const hv = new DataView(headerBytes.buffer, headerBytes.byteOffset, 64)
-    const unitsFlag = hv.getUint32(4, true)
-    const nx = hv.getUint32(8, true)
-    const ny = hv.getUint32(12, true)
-    const xMin = hv.getFloat32(16, true)
-    const yMin = hv.getFloat32(20, true)
-    const xMax = hv.getFloat32(24, true)
-    const yMax = hv.getFloat32(28, true)
-    const rawZMin = hv.getFloat32(52, true)
-    const rawZMax = hv.getFloat32(56, true)
-    const hasValidZ = Number.isFinite(rawZMin) && Number.isFinite(rawZMax) && rawZMin < 1e6 && rawZMax < 1e6
-    return {
-      units: unitsFlag === 1 ? 'inch' : 'mm',
-      nx,
-      ny,
-      xMin,
-      yMin,
-      xMax,
-      yMax,
-      zMin: hasValidZ ? rawZMin : 0,
-      zMax: hasValidZ ? rawZMax : 0,
-    }
-  } catch {
-    return null
+} {
+  if (desc.uncompressedLength < 64 || desc.uncompressedLength > MAX_LZMA_UNCOMPRESSED_BYTES) {
+    throw new VectricImportError({
+      code: 'corrupt-archive',
+      detail: `Relief stream uncompressed length ${desc.uncompressedLength} is outside valid bounds (64..${MAX_LZMA_UNCOMPRESSED_BYTES})`,
+    })
+  }
+  const compressedSlice = bytes.subarray(desc.compressedOffset, desc.compressedOffset + desc.compressedLength)
+  const headerBytes = decodeLzmaRaw(desc.lzmaProps, compressedSlice, 64)
+  const hv = new DataView(headerBytes.buffer, headerBytes.byteOffset, 64)
+  const unitsFlag = hv.getUint32(4, true)
+  const nx = hv.getUint32(8, true)
+  const ny = hv.getUint32(12, true)
+  validateReliefGridDimensions(nx, ny, desc.uncompressedLength)
+  const xMin = hv.getFloat32(16, true)
+  const yMin = hv.getFloat32(20, true)
+  const xMax = hv.getFloat32(24, true)
+  const yMax = hv.getFloat32(28, true)
+  const rawZMin = hv.getFloat32(52, true)
+  const rawZMax = hv.getFloat32(56, true)
+  const hasValidZ = Number.isFinite(rawZMin) && Number.isFinite(rawZMax) && rawZMin < 1e6 && rawZMax < 1e6
+  return {
+    units: unitsFlag === 1 ? 'inch' : 'mm',
+    nx,
+    ny,
+    xMin,
+    yMin,
+    xMax,
+    yMax,
+    zMin: hasValidZ ? rawZMin : 0,
+    zMax: hasValidZ ? rawZMax : 0,
   }
 }
 
@@ -510,6 +563,13 @@ export function inspectClip3dBuffer(buffer: ArrayBuffer | Uint8Array): Clip3dIns
     pos += chunkLen + trailerBytes
   }
 
+  if (pos < bytes.byteLength) {
+    throw new VectricImportError({
+      code: 'corrupt-archive',
+      detail: `Truncated .3dClip chunk header at offset ${pos} (${bytes.byteLength - pos} trailing bytes)`,
+    })
+  }
+
   if (poolComponents.length === 0) {
     throw new VectricImportError({
       code: 'no-geometry',
@@ -585,13 +645,8 @@ export function parseDecompressedReliefBytes(raw: Uint8Array): DecodedReliefGrid
   const unitsFlag = view.getUint32(4, true)
   const nx = view.getUint32(8, true)
   const ny = view.getUint32(12, true)
+  validateReliefGridDimensions(nx, ny, raw.byteLength)
   const expectedBytes = 64 + nx * ny * 4
-  if (nx === 0 || ny === 0 || raw.byteLength < expectedBytes) {
-    throw new VectricImportError({
-      code: 'corrupt-archive',
-      detail: `Relief grid ${nx}x${ny} expects ${expectedBytes} bytes, received ${raw.byteLength}`,
-    })
-  }
 
   const xMin = view.getFloat32(16, true)
   const yMin = view.getFloat32(20, true)
@@ -657,9 +712,26 @@ export function decodeClip3dComponentGrid(
   fileBytes: Uint8Array,
   descriptor: Clip3dReliefStreamDescriptor,
 ): DecodedReliefGrid {
+  if (
+    descriptor.uncompressedLength < 64 ||
+    descriptor.uncompressedLength > MAX_LZMA_UNCOMPRESSED_BYTES
+  ) {
+    throw new VectricImportError({
+      code: 'corrupt-archive',
+      detail: `Relief stream uncompressed length ${descriptor.uncompressedLength} is outside valid bounds (64..${MAX_LZMA_UNCOMPRESSED_BYTES})`,
+    })
+  }
   const compSlice = fileBytes.subarray(
     descriptor.compressedOffset,
     descriptor.compressedOffset + descriptor.compressedLength,
+  )
+  // Peek and validate the 64-byte relief header before allocating the full buffer.
+  const header64 = decodeLzmaRaw(descriptor.lzmaProps, compSlice, 64)
+  const headerView = new DataView(header64.buffer, header64.byteOffset, 64)
+  validateReliefGridDimensions(
+    headerView.getUint32(8, true),
+    headerView.getUint32(12, true),
+    descriptor.uncompressedLength,
   )
   const raw = decodeLzmaRaw(descriptor.lzmaProps, compSlice, descriptor.uncompressedLength)
   return parseDecompressedReliefBytes(raw)

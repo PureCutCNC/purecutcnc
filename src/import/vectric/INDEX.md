@@ -15,4 +15,4 @@ Vectric 3D clipart (`.3dClip`) binary parser, EOS-less LZMA1 decoder, relief com
 
 ## Tests
 - `__fixtures__/example.3dClip` — self-created real multi-component `.3dClip` fixture
-- `vectric.test.ts` — unit tests against `__fixtures__/example.3dClip` covering LZMA1 EOS-less decompression, `.3dClip` TLV + scene-instance affine placement, sentinel exclusion + combine modes, and adaptive heightfield meshing
+- `vectric.test.ts` — unit tests against `__fixtures__/example.3dClip` covering LZMA1 EOS-less decompression, `.3dClip` TLV + scene-instance affine placement, sentinel exclusion + combine modes, adaptive heightfield meshing, explicit cap enforcement, and negative tests (truncated streams, oversized headers, corrupt LZMA)

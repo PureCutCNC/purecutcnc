@@ -48,6 +48,13 @@ const END_POS_MODEL_INDEX = 14
 const FULL_DISTANCES = 1 << (END_POS_MODEL_INDEX >> 1) // 128
 const MATCH_MIN_LEN = 2
 
+/**
+ * Hard ceiling on uncompressed bytes allocated by `decodeLzmaRaw` (`64 MiB`).
+ * Prevents crafted or corrupt headers (which store a 32-bit length up to 4 GB)
+ * from crashing the worker tab before decompression starts.
+ */
+export const MAX_LZMA_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+
 export interface LzmaProperties {
   lc: number
   lp: number
@@ -126,11 +133,18 @@ export function decodeLzmaRaw(
   propsBytes: Uint8Array,
   compressed: Uint8Array,
   uncompressedLength: number,
+  maxUncompressedLength = MAX_LZMA_UNCOMPRESSED_BYTES,
 ): Uint8Array {
   if (!Number.isInteger(uncompressedLength) || uncompressedLength < 0) {
     throw new VectricImportError({
-      code: 'lzma-failed',
+      code: 'corrupt-archive',
       detail: `Invalid LZMA uncompressed length: ${uncompressedLength}`,
+    })
+  }
+  if (uncompressedLength > maxUncompressedLength) {
+    throw new VectricImportError({
+      code: 'corrupt-archive',
+      detail: `Uncompressed relief stream (${uncompressedLength.toLocaleString()} bytes) exceeds the ${maxUncompressedLength.toLocaleString()}-byte limit`,
     })
   }
   if (uncompressedLength === 0) {

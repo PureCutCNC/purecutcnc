@@ -63,12 +63,15 @@ function selectAdaptiveStride(
   heights: Float32Array,
   nx: number,
   ny: number,
+  dx: number,
+  dy: number,
   surfaceTolerance: number,
 ): { stepX: number; stepY: number } {
   if (nx <= 2 && ny <= 2) return { stepX: 1, stepY: 1 }
 
   const canCoarsenAxis = (axis: 'x' | 'y', candidateStep: number): boolean => {
     const limit = axis === 'x' ? nx : ny
+    const axisSpacing = axis === 'x' ? dx : dy
     if (candidateStep >= limit) return false
 
     // Sample up to ~250k pixels evenly to bound stride analysis to < 5 ms on 16M grids
@@ -87,9 +90,10 @@ function selectAdaptiveStride(
           for (let ix = ix0 + 1; ix < ix1; ix += 1) {
             const zm = heights[row + ix]
             const tm = isTransparentHeight(zm)
-            // Never coarsen across an active <-> transparent silhouette edge if step > 2
+            // Preserve silhouette detail at fine tolerances while letting larger
+            // surface tolerances coarsen across transparent boundaries.
             if (tm !== t0 || tm !== t1) {
-              if (candidateStep > 2) return false
+              if (candidateStep > 2 && candidateStep * axisSpacing > surfaceTolerance * 2) return false
               continue
             }
             if (!tm) {
@@ -114,7 +118,7 @@ function selectAdaptiveStride(
           const zm = heights[iy * nx + ix]
           const tm = isTransparentHeight(zm)
           if (tm !== t0 || tm !== t1) {
-            if (candidateStep > 2) return false
+            if (candidateStep > 2 && candidateStep * axisSpacing > surfaceTolerance * 2) return false
             continue
           }
           if (!tm) {
@@ -196,29 +200,45 @@ export function triangulateReliefGrid(
     floorZ = 0
   }
 
-  let { stepX, stepY } = selectAdaptiveStride(heights, nx, ny, surfaceTolerance)
-  let cellsX = 1
-  let cellsY = 1
-  let cellDx = xMax - xMin
-  let cellDy = yMax - yMin
-  let cellZ = new Float32Array(0)
-  let activeMask = new Uint8Array(0)
+  const { stepX, stepY } = selectAdaptiveStride(heights, nx, ny, grid.dx, grid.dy, surfaceTolerance)
+  const cellsX = Math.max(1, Math.ceil(nx / stepX))
+  const cellsY = Math.max(1, Math.ceil(ny / stepY))
+  const cellDx = (xMax - xMin) / cellsX
+  const cellDy = (yMax - yMin) / cellsY
+
+  const cellZ = new Float32Array(cellsX * cellsY)
+  const activeMask = new Uint8Array(cellsX * cellsY)
   let activeCellCount = 0
-  let boundaryEdgeCount = 0
-  let triangleCount = 0
 
-  // Build sub-grid cell heights; if an ultra-dense relief still exceeds `maxTriangles`,
-  // coarsen `stepX`/`stepY` proportionally until it fits (or until a 1x1 cell remains).
-  for (let pass = 0; pass < 8; pass += 1) {
-    cellsX = Math.max(1, Math.ceil(nx / stepX))
-    cellsY = Math.max(1, Math.ceil(ny / stepY))
-    cellDx = (xMax - xMin) / cellsX
-    cellDy = (yMax - yMin) / cellsY
+  for (let cy = 0; cy < cellsY; cy += 1) {
+    const py0 = cy * stepY
+    const py1 = Math.min(ny, py0 + stepY)
+    for (let cx = 0; cx < cellsX; cx += 1) {
+      const px0 = cx * stepX
+      const px1 = Math.min(nx, px0 + stepX)
+      let sum = 0
+      let count = 0
+      for (let py = py0; py < py1; py += 1) {
+        const row = py * nx
+        for (let px = px0; px < px1; px += 1) {
+          const z = heights[row + px]
+          if (!isTransparentHeight(z)) {
+            sum += z
+            count += 1
+          }
+        }
+      }
+      const cIdx = cy * cellsX + cx
+      if (count * 2 >= (px1 - px0) * (py1 - py0) && count > 0) {
+        activeMask[cIdx] = 1
+        cellZ[cIdx] = sum / count + zOffset
+        activeCellCount += 1
+      }
+    }
+  }
 
-    cellZ = new Float32Array(cellsX * cellsY)
-    activeMask = new Uint8Array(cellsX * cellsY)
-    activeCellCount = 0
-
+  if (activeCellCount === 0) {
+    // If coarse threshold filtered out a thin sliver, keep any cell with >= 1 active pixel
     for (let cy = 0; cy < cellsY; cy += 1) {
       const py0 = cy * stepY
       const py1 = Math.min(ny, py0 + stepY)
@@ -237,112 +257,73 @@ export function triangulateReliefGrid(
             }
           }
         }
-        const cIdx = cy * cellsX + cx
-        if (count * 2 >= (px1 - px0) * (py1 - py0) && count > 0) {
+        if (count > 0) {
+          const cIdx = cy * cellsX + cx
           activeMask[cIdx] = 1
           cellZ[cIdx] = sum / count + zOffset
           activeCellCount += 1
         }
       }
     }
-
-    if (activeCellCount === 0) {
-      // If coarse threshold filtered out a thin sliver, keep any cell with >= 1 active pixel
-      for (let cy = 0; cy < cellsY; cy += 1) {
-        const py0 = cy * stepY
-        const py1 = Math.min(ny, py0 + stepY)
-        for (let cx = 0; cx < cellsX; cx += 1) {
-          const px0 = cx * stepX
-          const px1 = Math.min(nx, px0 + stepX)
-          let sum = 0
-          let count = 0
-          for (let py = py0; py < py1; py += 1) {
-            const row = py * nx
-            for (let px = px0; px < px1; px += 1) {
-              const z = heights[row + px]
-              if (!isTransparentHeight(z)) {
-                sum += z
-                count += 1
-              }
-            }
-          }
-          if (count > 0) {
-            const cIdx = cy * cellsX + cx
-            activeMask[cIdx] = 1
-            cellZ[cIdx] = sum / count + zOffset
-            activeCellCount += 1
-          }
-        }
-      }
-    }
-
-    if (activeCellCount === 0) {
-      throw new VectricImportError({
-        code: 'no-geometry',
-        detail: 'No active relief cells remained after filtering transparent pixels',
-      })
-    }
-
-    // Heal any 2x2 diagonal-only checkerboard saddles so no corner vertex or vertical
-    // edge is shared by two diagonally touching shells (strict 2-manifold guarantee).
-    let healedSaddle = true
-    while (healedSaddle) {
-      healedSaddle = false
-      for (let cy = 0; cy + 1 < cellsY; cy += 1) {
-        const row0 = cy * cellsX
-        const row1 = (cy + 1) * cellsX
-        for (let cx = 0; cx + 1 < cellsX; cx += 1) {
-          const i00 = row0 + cx
-          const i10 = row0 + cx + 1
-          const i01 = row1 + cx
-          const i11 = row1 + cx + 1
-          const a00 = activeMask[i00]
-          const a10 = activeMask[i10]
-          const a01 = activeMask[i01]
-          const a11 = activeMask[i11]
-          if (a00 === 1 && a11 === 1 && a10 === 0 && a01 === 0) {
-            activeMask[i10] = 1
-            cellZ[i10] = 0.5 * (cellZ[i00] + cellZ[i11])
-            activeCellCount += 1
-            healedSaddle = true
-          } else if (a10 === 1 && a01 === 1 && a00 === 0 && a11 === 0) {
-            activeMask[i00] = 1
-            cellZ[i00] = 0.5 * (cellZ[i10] + cellZ[i01])
-            activeCellCount += 1
-            healedSaddle = true
-          }
-        }
-      }
-    }
-
-    // Count exposed boundary edges (each exposed edge adds 2 vertical wall triangles)
-    boundaryEdgeCount = 0
-    for (let cy = 0; cy < cellsY; cy += 1) {
-      const row = cy * cellsX
-      for (let cx = 0; cx < cellsX; cx += 1) {
-        if (activeMask[row + cx] === 0) continue
-        if (cy === 0 || activeMask[(cy - 1) * cellsX + cx] === 0) boundaryEdgeCount += 1
-        if (cy === cellsY - 1 || activeMask[(cy + 1) * cellsX + cx] === 0) boundaryEdgeCount += 1
-        if (cx === 0 || activeMask[row + cx - 1] === 0) boundaryEdgeCount += 1
-        if (cx === cellsX - 1 || activeMask[row + cx + 1] === 0) boundaryEdgeCount += 1
-      }
-    }
-
-    // Top surface (2/cell) + vertical perimeter/hole walls (2/boundary edge) + bottom cap (2/cell)
-    triangleCount = activeCellCount * 4 + boundaryEdgeCount * 2
-    if (triangleCount <= maxTriangles || (cellsX === 1 && cellsY === 1)) {
-      break
-    }
-
-    const ratio = Math.max(1.25, Math.sqrt(triangleCount / Math.max(12, maxTriangles * 0.9)))
-    const nextStepX = Math.min(nx, Math.max(stepX + 1, Math.ceil(stepX * ratio)))
-    const nextStepY = Math.min(ny, Math.max(stepY + 1, Math.ceil(stepY * ratio)))
-    if (nextStepX === stepX && nextStepY === stepY) break
-    stepX = nextStepX
-    stepY = nextStepY
   }
 
-  // Check cap BEFORE allocating vertex/index buffers (matching `stepTessellation.ts`)
+  if (activeCellCount === 0) {
+    throw new VectricImportError({
+      code: 'no-geometry',
+      detail: 'No active relief cells remained after filtering transparent pixels',
+    })
+  }
+
+  // Heal any 2x2 diagonal-only checkerboard saddles so no corner vertex or vertical
+  // edge is shared by two diagonally touching shells (strict 2-manifold guarantee).
+  let healedSaddle = true
+  while (healedSaddle) {
+    healedSaddle = false
+    for (let cy = 0; cy + 1 < cellsY; cy += 1) {
+      const row0 = cy * cellsX
+      const row1 = (cy + 1) * cellsX
+      for (let cx = 0; cx + 1 < cellsX; cx += 1) {
+        const i00 = row0 + cx
+        const i10 = row0 + cx + 1
+        const i01 = row1 + cx
+        const i11 = row1 + cx + 1
+        const a00 = activeMask[i00]
+        const a10 = activeMask[i10]
+        const a01 = activeMask[i01]
+        const a11 = activeMask[i11]
+        if (a00 === 1 && a11 === 1 && a10 === 0 && a01 === 0) {
+          activeMask[i10] = 1
+          cellZ[i10] = 0.5 * (cellZ[i00] + cellZ[i11])
+          activeCellCount += 1
+          healedSaddle = true
+        } else if (a10 === 1 && a01 === 1 && a00 === 0 && a11 === 0) {
+          activeMask[i00] = 1
+          cellZ[i00] = 0.5 * (cellZ[i10] + cellZ[i01])
+          activeCellCount += 1
+          healedSaddle = true
+        }
+      }
+    }
+  }
+
+  // Count exposed boundary edges (each exposed edge adds 2 vertical wall triangles)
+  let boundaryEdgeCount = 0
+  for (let cy = 0; cy < cellsY; cy += 1) {
+    const row = cy * cellsX
+    for (let cx = 0; cx < cellsX; cx += 1) {
+      if (activeMask[row + cx] === 0) continue
+      if (cy === 0 || activeMask[(cy - 1) * cellsX + cx] === 0) boundaryEdgeCount += 1
+      if (cy === cellsY - 1 || activeMask[(cy + 1) * cellsX + cx] === 0) boundaryEdgeCount += 1
+      if (cx === 0 || activeMask[row + cx - 1] === 0) boundaryEdgeCount += 1
+      if (cx === cellsX - 1 || activeMask[row + cx + 1] === 0) boundaryEdgeCount += 1
+    }
+  }
+
+  // Top surface (2/cell) + vertical perimeter/hole walls (2/boundary edge) + bottom cap (2/cell)
+  const triangleCount = activeCellCount * 4 + boundaryEdgeCount * 2
+
+  // Check cap BEFORE allocating vertex/index buffers (matching `stepTessellation.ts`);
+  // never silently coarsen beyond the requested surface tolerance.
   if (triangleCount > maxTriangles) {
     throw new VectricImportError({
       code: 'too-many-triangles',
