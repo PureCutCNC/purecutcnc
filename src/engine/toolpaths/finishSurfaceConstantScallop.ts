@@ -36,6 +36,7 @@ import {
   type SurfaceDomainCheck,
 } from './finishSurfaceSlope'
 import {
+  buildStraightSurfaceLinkCheck,
   chooseHeightMapCellSize,
   computeXYBounds,
   getCachedHeightMap,
@@ -413,32 +414,17 @@ export function buildLinkCheck(
   linkInside: (from: Point, to: Point) => boolean,
   retainedCheck: RetainedMaterialCheck | null,
   support: ExactCutterSupport | null,
+  minCutZAtPoint?: (point: Point) => number,
 ): (from: ToolpathPoint, to: ToolpathPoint) => boolean {
-  // Half a cell apart and with no cushion below the surface (issue #1295): a
-  // link kept down over a crest between two passes cut 0.0025 in into the
-  // crown of `work/busto-w-ops-2.camj` within the old half-cell cushion, sampled
-  // only every half radius.
-  const sampleSpacing = heightMap.cellSize / 2
-  return (from: ToolpathPoint, to: ToolpathPoint): boolean => {
-    if (!linkInside(from, to)) return false
-    // Exact and without the height-map cushion: a link dipping half a cell into
-    // a pocket wall is a gouge, not sampling noise (issue #773).
-    if (retainedCheck !== null && !retainedCheck.segmentIsClear(from, to)) return false
-    const dx = to.x - from.x
-    const dy = to.y - from.y
-    const dz = to.z - from.z
-    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / sampleSpacing))
-    for (let step = 1; step < steps; step += 1) {
-      const t = step / steps
-      const x = from.x + dx * t
-      const y = from.y + dy * t
-      const mapped = safeToolTipZAt(x, y, heightMap, tool)
-      if (!Number.isFinite(mapped)) continue
-      const required = support ? support.tipZAt(x, y, mapped) : mapped
-      if (from.z + dz * t < required + axialLeave) return false
-    }
-    return true
-  }
+  return buildStraightSurfaceLinkCheck({
+    heightMap,
+    tool,
+    axialLeave,
+    linkInside,
+    retainedCheck,
+    support,
+    minCutZAtPoint,
+  })
 }
 
 /**
@@ -519,7 +505,15 @@ function emitContours(
   const stepLevels = new Set<number>()
   const domainCheck = createSurfaceDomainCheck(domain)
   const axialLeave = Math.max(0, operation.stockToLeaveAxial)
-  const safeLinkCheck = buildLinkCheck(heightMap, tool, axialLeave, domainCheck.linkInside, retainedCheck, support)
+  const safeLinkCheck = buildLinkCheck(
+    heightMap,
+    tool,
+    axialLeave,
+    domainCheck.linkInside,
+    retainedCheck,
+    support,
+    minCutZAtPoint,
+  )
   const linkMaxDistance = spacing * LINK_REACH_IN_SPACINGS
   const liftedLink = buildLiftedLink({
     surfaceTipZ: (x, y) => {

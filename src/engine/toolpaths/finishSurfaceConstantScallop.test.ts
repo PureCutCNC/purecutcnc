@@ -65,10 +65,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { generateFinishSurfaceToolpath } from './finishSurface'
+import { computeOperationToolpath } from './generateOperation'
+import { buildLinkCheck } from './finishSurfaceConstantScallop'
+import { buildHeightMap, safeToolTipZAt, smoothToolTipZAt } from './finishSurfaceParallel'
 import { mixedSlopeHeight, slopeTestMesh, surfaceTestProject } from '../../test/surfaceSlopeFixtures'
 import { getOperationSafeZ } from './geometry'
-import type { Operation, Project } from '../../types/project'
-import type { ToolpathMove } from './types'
+import type { Operation, Project, Tab } from '../../types/project'
+import type { NormalizedTool, ToolpathMove } from './types'
 import { spacingToScallopHeight } from './scallopHeight'
 import { LIFTED_LINK_SOURCE } from './liftedLink'
 
@@ -474,5 +477,120 @@ test('a link the budget would allow is still refused when it leaves the machinab
     assert.equal(move.kind, 'rapid', `a ${move.kind} move crosses the excluded band`)
     assert.equal(move.from.z, safeZ)
     assert.equal(move.to.z, safeZ)
+  }
+})
+
+function padBoxQuads(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): Array<Array<[number, number, number]>> {
+  return [
+    [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+    [[x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [x0, y0, z0]],
+    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+    [[x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1]],
+    [[x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1]],
+    [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
+  ]
+}
+
+function padMesh(quads: Array<Array<[number, number, number]>>): { positions: Float32Array; index: Uint32Array } {
+  const positions: number[] = []
+  const index: number[] = []
+  for (const quad of quads) {
+    const offset = positions.length / 3
+    for (const corner of quad) positions.push(...corner)
+    index.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3)
+  }
+  return { positions: new Float32Array(positions), index: new Uint32Array(index) }
+}
+
+test('constant-scallop straight-link check samples sub-half-cell links at midpoint and uses smoothToolTipZAt (#1377)', () => {
+  // Sub-half-cell (0.4 * cellSize) midpoint rejection and length === 0 preservation.
+  const ridgeCell = 0.5
+  const peakX = 9.75
+  const ridgeMesh = slopeTestMesh((x) => 10 - 2 * Math.abs(x - peakX), 20, 20, 0.25)
+  const ridgeMap = buildHeightMap(ridgeMesh.positions, ridgeMesh.index, { minX: 0, maxX: 20, minY: 0, maxY: 20 }, ridgeCell)
+  const tool = { type: 'ball_endmill', diameter: 2, radius: 1, vBitAngle: null } as NormalizedTool
+  const halfLen = 0.2 * ridgeCell
+  const from = { x: peakX - halfLen, y: 9.75, z: smoothToolTipZAt(peakX - halfLen, 9.75, ridgeMap, tool) }
+  const to = { x: peakX + halfLen, y: 9.75, z: smoothToolTipZAt(peakX + halfLen, 9.75, ridgeMap, tool) }
+  const midSmooth = smoothToolTipZAt(peakX, 9.75, ridgeMap, tool)
+  assert((from.z + to.z) / 2 < midSmooth)
+  const ridgeCheck = buildLinkCheck(ridgeMap, tool, 0, () => true, null, null)
+  assert.equal(ridgeCheck(from, to), false, '0.4 * cellSize chord dipping at midpoint must be refused')
+  assert.equal(ridgeCheck(from, from), true, 'zero-length link must remain allowed')
+  assert.equal(ridgeCheck({ ...from, z: midSmooth }, { ...to, z: midSmooth }), true)
+
+  // Cell-edge ripple: safeToolTipZAt < chordZ < smoothToolTipZAt must be refused.
+  const flatCell = 0.4
+  const flatMesh = slopeTestMesh(() => 2, 20, 20, 1)
+  const flatMap = buildHeightMap(flatMesh.positions, flatMesh.index, { minX: 0, maxX: 20, minY: 0, maxY: 20 }, flatCell)
+  const sampleXs = [9.8, 10.0, 10.2]
+  const maxSafe = Math.max(...sampleXs.map((x) => safeToolTipZAt(x, 10.0, flatMap, tool)))
+  const minSmooth = Math.min(...sampleXs.map((x) => smoothToolTipZAt(x, 10.0, flatMap, tool)))
+  assert(maxSafe < minSmooth)
+  const chordZ = (maxSafe + minSmooth) / 2
+  const flatCheck = buildLinkCheck(flatMap, tool, 0, () => true, null, null)
+  assert.equal(flatCheck({ x: 9.6, y: 10.0, z: chordZ }, { x: 10.4, y: 10.0, z: chordZ }), false)
+  assert.equal(flatCheck({ x: 9.6, y: 10.0, z: 2.0 }, { x: 10.4, y: 10.0, z: 2.0 }), true)
+})
+
+test('constant-scallop sloped 3D link across an off-mesh gap honours holding tabs in both direct and full operation pipelines (#1354, #1377)', () => {
+  const padsMesh = padMesh([
+    ...padBoxQuads(0, 12, 0, 2.8, 0, 1.0),
+    ...padBoxQuads(0, 12, 7.7, 10.5, 0, 1.2),
+  ])
+  const { project, operation } = surfaceTestProject(padsMesh, 2)
+  const op: Operation = {
+    ...operation,
+    pocketPattern: 'constant_scallop',
+    stepover: 0.5,
+    stockToLeaveAxial: 0,
+  }
+  const tab: Tab = {
+    id: 'tab-gap',
+    name: 'Gap Tab',
+    x: 0,
+    y: 5.0,
+    w: 12,
+    h: 0.5,
+    z_top: 5,
+    z_bottom: 0,
+    visible: true,
+  }
+  const gapCrossings = (moves: ToolpathMove[]): ToolpathMove[] =>
+    moves.filter((m) => Math.min(m.from.y, m.to.y) < 4.2 && Math.max(m.from.y, m.to.y) > 6.3)
+
+  // Anti-vacuity: without the tab, a sloped 3D cut move crosses the off-mesh gap.
+  const noTabProject: Project = {
+    ...project,
+    stock: { ...project.stock, thickness: 6 },
+    tabs: [],
+    operations: [op],
+  }
+  const noTabMoves = generateFinishSurfaceToolpath(noTabProject, op).moves
+  const noTabCuts = gapCrossings(noTabMoves).filter((m) => m.kind === 'cut')
+  assert(
+    noTabCuts.some((m) => Math.abs(m.to.z - m.from.z) > 0.1),
+    'control without tab must emit a sloped 3D cut link across the off-mesh gap',
+  )
+
+  // Verify the gap midpoint really is off-mesh (mapped === -Infinity).
+  const checkMap = buildHeightMap(padsMesh.positions, padsMesh.index, { minX: 0, maxX: 12, minY: 0, maxY: 10.5 }, 0.2)
+  const checkTool = { type: 'ball_endmill', diameter: 2, radius: 1, vBitAngle: null } as NormalizedTool
+  assert.equal(smoothToolTipZAt(6, 5.25, checkMap, checkTool), Number.NEGATIVE_INFINITY)
+
+  // With the tab: both direct generation and computeOperationToolpath must clear it.
+  const tabProject: Project = { ...noTabProject, tabs: [tab] }
+  const safeZ = getOperationSafeZ(tabProject)
+  for (const [label, moves] of [
+    ['generateFinishSurfaceToolpath', generateFinishSurfaceToolpath(tabProject, op).moves],
+    ['computeOperationToolpath', computeOperationToolpath(tabProject, op)!.result.moves],
+  ] as const) {
+    const crossings = gapCrossings(moves)
+    assert(crossings.length > 0, `${label}: must traverse between the two pads`)
+    for (const move of crossings) {
+      assert.equal(move.kind, 'rapid', `${label}: cut move crossed tab at z=${move.from.z}->${move.to.z}`)
+      assert.equal(move.from.z, safeZ, `${label}: crossing must stay at safeZ`)
+      assert.equal(move.to.z, safeZ, `${label}: crossing must stay at safeZ`)
+    }
   }
 })
