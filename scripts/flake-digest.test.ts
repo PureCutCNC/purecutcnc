@@ -15,7 +15,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { failedUnitFiles, isUnitJob, playwrightOutcomes, renderDigest, type Outcome, type PlaywrightReport, type RunContext } from './flake-digest'
+import { failedUnitFiles, isUnitJob, playwrightOutcomes, renderDigest, retryWithEscapeSequences, type Outcome, type PlaywrightReport, type RunContext } from './flake-digest'
 
 const run = (runId: number, branch: string, createdAt = '2026-12-01T10:00:00Z'): RunContext => ({
   runId, runUrl: `https://github.com/o/r/actions/runs/${runId}`, branch, createdAt,
@@ -92,8 +92,15 @@ function testRenderDigest(): void {
   assert.match(renderDigest([], 0, new Date()), /_None\._/, 'empty sections say so')
 }
 
+function testRetryWithEscapeSequences(): void {
+  // The exact refusal newer gh prints for a raw job log (nightly run 48685378883).
+  assert.equal(retryWithEscapeSequences('gh api repos/o/r/actions/jobs/1/logs failed: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway'), true)
+  assert.equal(retryWithEscapeSequences('gh api repos/o/r/actions/jobs/1/logs failed: HTTP 404: Not Found'), false)
+}
+
 testPlaywrightOutcomes()
 testFailedUnitFiles()
+testRetryWithEscapeSequences()
 testIsUnitJob()
 testRenderDigest()
 console.log('scripts/flake-digest.test.ts: all assertions passed')
