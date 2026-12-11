@@ -94,15 +94,17 @@ import type { Project } from '../../types/project'
 //
 // Two rows have moved since, deliberately, from #1375: `refineSurfacePathAtCliffs`
 // now probes equal-Z chords longer than one height-map cell instead of skipping
-// them whenever `|dz| <= tolerance`. `issue-401-cone-finish.camj` waterline
-// (both ops): 5,481 -> 6,081 moves, lifting long nearly-level `projectedBand`
-// chords across the convex cone flank. Measured against a fine (`radius / 40`)
-// height map sampled every `radius / 10` along every cut move: sampled points
-// with 3D ball overlap > 0.003" drop 236 -> 10, > 0.002" drop 1,138 -> 108,
-// > 0.001" drop 3,472 -> 1,094, and > 0.0005" drop 5,311 -> 3,573; worst
-// overlap on level chords (`|dz| <= 0.01"`) drops 0.0043" -> 0.0034" (worst
-// overall 0.0066" is unchanged on a single short vertical stepdown move).
-// Every other row is byte-identical.
+// them whenever `|dz| <= tolerance`, accelerated via `checkHeightMapSegment`
+// with uncached interior Waterline probes so discarded probes do not collide
+// in `targetToolTipZCache`. `issue-401-cone-finish.camj` waterline (both ops):
+// 5,481 -> 6,081 moves, lifting long nearly-level `projectedBand` chords across
+// the convex cone flank. Measured against a fine (`radius / 40`) height map
+// sampled every `radius / 10` along every cut move: sampled points with 3D ball
+// overlap > 0.003" drop 236 -> 10, > 0.002" drop 1,138 -> 108, > 0.001" drop
+// 3,472 -> 1,094, and > 0.0005" drop 5,311 -> 3,573; worst overlap on level
+// chords (`|dz| <= 0.01"`) drops 0.0043" -> 0.0034" (worst overall 0.0066" is
+// unchanged on a single short vertical stepdown move). Every other row is
+// byte-identical.
 const baseline: Record<string, {moves: number; motion: string; gcode: string}> = {
   "3d-imported-block-test3.camj/op6792424/parallel": {
     "moves": 3984,
@@ -131,7 +133,7 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
   },
   "issue-401-cone-finish.camj/op0925/waterline": {
     "moves": 6081,
-    "motion": "2b713016a183ba279fd5327b34b478225ff4bb000677d4938003f91480317cc5",
+    "motion": "a8618a3f3b222afeeb152eda156ce4ccde075ca33172ee916453b178a6e5ba27",
     "gcode": "a1dd721a05322e491a6aa0342cc1b3d1429521accf15ae1c6c51491f888ab27d"
   },
   "issue-401-cone-finish.camj/op0927/parallel": {
@@ -141,7 +143,7 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
   },
   "issue-401-cone-finish.camj/op0927/waterline": {
     "moves": 6081,
-    "motion": "648b1040fa2603f40a025d8c593a2cd694280121bc1082144ec87f1efcb548cb",
+    "motion": "b4e0cc3177c452b1e4f3259da63efa67a88d5f5f5cad907eae9b622f7647cc1f",
     "gcode": "291a75d8d4cc6dc02aa5e6d4e8d53ff03d1ba1627354b57b21ce99e93a6dfd32"
   },
   "model-in-pocket.camj/op6792442/parallel": {

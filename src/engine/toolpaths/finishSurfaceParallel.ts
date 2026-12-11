@@ -17,7 +17,8 @@
 import { getProfileBounds, type Operation, type Point, type Project, type SketchFeature } from '../../types/project'
 import type { ToolpathWarning } from './warningCodes'
 import type { ClipperPath, NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
-import { DEFAULT_CLIPPER_SCALE, flattenProfile, normalizeWinding, toClipperPath } from './geometry'
+import { DEFAULT_CLIPPER_SCALE, flattenProfile, normalizeWinding, resolveFeatureZSpan, toClipperPath } from './geometry'
+import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { buildSurfaceSlopeDomain, createSurfaceDomainLinkCheck, intersectSurfaceSlopeDomain } from './finishSurfaceSlope'
 import { retractToSafe, transitionToCutEntry } from './pocket'
 import { buildRegionMask } from './regions'
@@ -28,7 +29,11 @@ import { appendAll } from './appendAll'
 import { finishScallopSpacing } from './scallopHeight'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
-import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
+import {
+  checkHeightMapSegment,
+  refineSurfacePathAtCliffs,
+  type SegmentCliffCheckResult,
+} from './surfacePathCliffs'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 
@@ -1558,6 +1563,42 @@ export function generateFinishSurfaceParallel(
     if (!Number.isFinite(lifted)) return lifted
     return Math.max(lifted + axialLeave, minCutZAtPoint({ x, y }))
   }
+  const floorBoxes = [
+    ...project.tabs.filter((tab) => tab.visible).map((tab) => ({
+      minX: tab.x - tool.radius, minY: tab.y - tool.radius,
+      maxX: tab.x + tab.w + tool.radius, maxY: tab.y + tab.h + tool.radius,
+      z: tab.z_top,
+    })),
+    ...resolvedProjectFeatures(project)
+      .filter((feature) => feature.operation === 'subtract')
+      .map((feature) => {
+        const b = feature.kind !== 'stl' ? getProfileBounds(feature.sketch.profile) : null
+        return {
+          minX: b ? b.minX - tool.radius : Number.NEGATIVE_INFINITY,
+          minY: b ? b.minY - tool.radius : Number.NEGATIVE_INFINITY,
+          maxX: b ? b.maxX + tool.radius : Number.POSITIVE_INFINITY,
+          maxY: b ? b.maxY + tool.radius : Number.POSITIVE_INFINITY,
+          z: resolveFeatureZSpan(project, feature).min,
+        }
+      }),
+  ]
+  const parallelCheckSegment = (
+    a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number,
+  ): SegmentCliffCheckResult => {
+    if (floorBoxes.length > 0) {
+      const threshold = (a.z < b.z ? a.z : b.z) + tolerance
+      const minX = a.x < b.x ? a.x : b.x
+      const maxX = a.x > b.x ? a.x : b.x
+      const minY = a.y < b.y ? a.y : b.y
+      const maxY = a.y > b.y ? a.y : b.y
+      for (const box of floorBoxes) {
+        if (box.z > threshold && maxX >= box.minX && minX <= box.maxX && maxY >= box.minY && minY <= box.maxY) {
+          return 'fallback'
+        }
+      }
+    }
+    return checkHeightMapSegment(heightMap, a, b, tool, tolerance, sampleSpacing, axialLeave, true, false, support)
+  }
   const liftedLink = buildLiftedLink({
     surfaceTipZ: scanPointZ,
     spacing: linkSampleSpacing,
@@ -1654,7 +1695,7 @@ export function generateFinishSurfaceParallel(
             x: sp.x,
             y: sp.y,
             z: sp.z,
-          })), scanPointZ, heightMapCellSize)
+          })), scanPointZ, heightMapCellSize, false, parallelCheckSegment)
           // The mesh height map knows nothing of retained 2.5D material, so a
           // scanline runs straight over a plate or into a pocket wall; break it
           // where the cutter body would enter one (issue #773). The whole

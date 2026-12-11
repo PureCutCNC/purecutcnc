@@ -14,7 +14,385 @@
  * limitations under the License.
  */
 
-import type { ToolpathPoint } from './types'
+import type { ExactCutterSupport } from './exactCutterSupport'
+import type { HeightMap } from './finishSurfaceParallel'
+import type { NormalizedTool, ToolpathPoint } from './types'
+
+const TILE_SHIFT = 2
+const TILE_SIZE = 1 << TILE_SHIFT
+const FULL_TILE_CELLS = TILE_SIZE * TILE_SIZE
+
+interface HeightMapTileMax {
+  readonly cols: number
+  readonly maxZ: Float64Array
+  readonly finiteCount: Uint8Array
+}
+
+const tileMaxCache = new WeakMap<HeightMap, HeightMapTileMax>()
+
+function getHeightMapTileMax(heightMap: HeightMap): HeightMapTileMax {
+  const cached = tileMaxCache.get(heightMap)
+  if (cached) return cached
+  const { width, height, data } = heightMap
+  const cols = (width + TILE_SIZE - 1) >> TILE_SHIFT
+  const rows = (height + TILE_SIZE - 1) >> TILE_SHIFT
+  const maxZ = new Float64Array(cols * rows).fill(Number.NEGATIVE_INFINITY)
+  const finiteCount = new Uint8Array(cols * rows)
+  for (let r = 0; r < height; r += 1) {
+    const trBase = (r >> TILE_SHIFT) * cols
+    const rowBase = r * width
+    for (let c = 0; c < width; c += 1) {
+      const z = data[rowBase + c]
+      if (!Number.isFinite(z)) continue
+      const ti = trBase + (c >> TILE_SHIFT)
+      if (z > maxZ[ti]) maxZ[ti] = z
+      finiteCount[ti] += 1
+    }
+  }
+  const built: HeightMapTileMax = { cols, maxZ, finiteCount }
+  tileMaxCache.set(heightMap, built)
+  return built
+}
+
+function topZExceedsSegment(
+  heightMap: HeightMap,
+  a: ToolpathPoint,
+  b: ToolpathPoint,
+  segDx: number,
+  segDy: number,
+  steps: number,
+  axialLeave: number,
+  tolerance: number,
+): boolean {
+  const { width, originX, originY, cellSize, data } = heightMap
+  const invCs = 1 / cellSize
+  const dz = b.z - a.z
+  const baseZ = a.z - axialLeave
+  const tol = tolerance - 1e-9
+  for (let i = 1; i < steps; i += 1) {
+    const t = i / steps
+    const gx = (a.x + segDx * t - originX) * invCs - 0.5
+    const gy = (a.y + segDy * t - originY) * invCs - 0.5
+    const c0 = Math.floor(gx)
+    const r0 = Math.floor(gy)
+    const tx = gx - c0
+    const ty = gy - r0
+    const idx0 = r0 * width + c0
+    const idx1 = idx0 + width
+    const z = (data[idx0] * (1 - tx) + data[idx0 + 1] * tx) * (1 - ty)
+      + (data[idx1] * (1 - tx) + data[idx1 + 1] * tx) * ty
+    if (z - (baseZ + dz * t) > tol) return true
+  }
+  return false
+}
+
+function ballLatticeDipBound(cellSize: number, tool: NormalizedTool): number {
+  if (tool.type !== 'ball_endmill') return 0
+  const h = cellSize * Math.SQRT1_2
+  const radius = tool.radius
+  return h >= radius ? radius : radius - Math.sqrt(radius * radius - h * h)
+}
+
+function hasFiniteCellInRadius(
+  heightMap: HeightMap,
+  tileCols: number,
+  tileMaxZ: Float64Array,
+  x: number,
+  y: number,
+  radius: number,
+  radiusSq: number,
+): boolean {
+  const { width, height, originX, originY, cellSize, data } = heightMap
+  const col = Math.floor((x - originX) / cellSize)
+  const row = Math.floor((y - originY) / cellSize)
+  if (
+    radius >= cellSize * Math.SQRT1_2
+    && col >= 0 && row >= 0 && col < width && row < height
+    && Number.isFinite(data[row * width + col])
+  ) {
+    return true
+  }
+  const reach = Math.ceil(radius / cellSize)
+  const c0 = Math.max(0, col - reach)
+  const c1 = Math.min(width - 1, col + reach)
+  const r0 = Math.max(0, row - reach)
+  const r1 = Math.min(height - 1, row + reach)
+  for (let r = r0; r <= r1; r += 1) {
+    const dy = originY + (r + 0.5) * cellSize - y
+    const dySq = dy * dy
+    if (dySq > radiusSq) continue
+    const rowBase = r * width
+    const trBase = (r >> TILE_SHIFT) * tileCols
+    for (let c = c0; c <= c1; c += 1) {
+      if (!Number.isFinite(tileMaxZ[trBase + (c >> TILE_SHIFT)])) {
+        c = ((c >> TILE_SHIFT) + 1 << TILE_SHIFT) - 1
+        continue
+      }
+      if (!Number.isFinite(data[rowBase + c])) continue
+      const dx = originX + (c + 0.5) * cellSize - x
+      if (dx * dx + dySq <= radiusSq) return true
+    }
+  }
+  return false
+}
+
+export type SegmentCliffCheckResult = 'clear' | 'fallback' | { t: number; z: number }
+
+let probeBestZ = new Float64Array(256)
+
+/**
+ * Two-layer conservative segment check for `refineSurfacePathAtCliffs`:
+ * 1. Layer 1 (`O(tiles)`): rejects segments whose `4x4` tile-max (boosted by
+ *    the ball endpoint-concavity bound `R - uReq`) and optional `exactSupport`
+ *    bucket max cannot reach `min(a.z, b.z) + tol`.
+ * 2. Layer 2 (inverted per-cell segment sweep): visits surviving tiles once
+ *    per segment with a closed-form per-cell bound instead of re-scanning the
+ *    2D tool disc at every half-cell sample. When `resolveDirect` is true, also
+ *    accumulates exact discrete violations (combining `exactSupport.tipZAt`
+ *    when present, falling back to `fallbackZ` only on off-mesh points).
+ */
+export function checkHeightMapSegment(
+  heightMap: HeightMap,
+  a: ToolpathPoint,
+  b: ToolpathPoint,
+  tool: NormalizedTool,
+  tolerance: number,
+  sampleSpacing: number,
+  axialLeave = 0,
+  includeSmooth = false,
+  resolveDirect = false,
+  exactSupport: ExactCutterSupport | null = null,
+  fallbackZ?: (x: number, y: number) => number,
+): SegmentCliffCheckResult {
+  const { width, height, originX, originY, cellSize, data } = heightMap
+  const radius = tool.radius
+  const radiusSq = radius * radius
+  const isBall = tool.type === 'ball_endmill'
+  const isVBit = tool.type === 'v_bit' && Boolean(tool.vBitAngle && tool.vBitAngle > 0)
+  const maxRaise = includeSmooth ? ballLatticeDipBound(cellSize, tool) : 0
+  const effTol = tolerance - maxRaise - 1e-9
+  const minChordZ = (a.z < b.z ? a.z : b.z) - axialLeave
+  const boxLimit = minChordZ + effTol
+  const segDx = b.x - a.x
+  const segDy = b.y - a.y
+  const segLen = Math.hypot(segDx, segDy)
+  if (!(segLen > 0)) return 'fallback'
+  const minX = a.x < b.x ? a.x : b.x
+  const maxX = a.x > b.x ? a.x : b.x
+  const minY = a.y < b.y ? a.y : b.y
+  const maxY = a.y > b.y ? a.y : b.y
+  const invCs = 1 / cellSize
+  const segC0 = Math.floor((minX - originX) * invCs)
+  const segC1 = Math.floor((maxX - originX) * invCs)
+  const segR0 = Math.floor((minY - originY) * invCs)
+  const segR1 = Math.floor((maxY - originY) * invCs)
+  const reach = Math.ceil(radius * invCs)
+  const c0 = Math.max(0, segC0 - reach)
+  const c1 = Math.min(width - 1, segC1 + reach)
+  const r0 = Math.max(0, segR0 - reach)
+  const r1 = Math.min(height - 1, segR1 + reach)
+
+  // Both endpoints already sit at or above `safeToolTipZAt`, so any cell (or
+  // triangle) pushing a ball tip more than `effTol` above the chord must
+  // contact at sphere height `u < uReq`, forcing its Z above `boxLimit + R - uReq`.
+  let ballBoost = 0
+  if (isBall && effTol > 1e-6 && 0.5 * segLen < radius) {
+    const halfL = 0.5 * segLen
+    const absSlope = Math.abs(b.z - a.z) / segLen
+    const sigma = absSlope <= 1e-12 ? 1 : Math.sqrt(1 + absSlope * absSlope)
+    const uReq = (sigma * halfL > effTol
+      ? (halfL * halfL + (absSlope * halfL + effTol) ** 2) / (2 * effTol)
+      : halfL * (sigma + absSlope)) + 1e-6
+    if (radius > uReq) ballBoost = radius - uReq
+  }
+  const tipBoxLimit = boxLimit + ballBoost
+
+  const { cols, maxZ, finiteCount } = getHeightMapTileMax(heightMap)
+  const steps = Math.max(2, Math.ceil(segLen / sampleSpacing))
+
+  // Check finiteness (and raw-topZ ceiling for Parallel) on the 1–2 tiles along the segment.
+  const pad = includeSmooth ? 2 : 0
+  const inBounds = segC0 - pad >= 0 && segR0 - pad >= 0 && segC1 + pad < width && segR1 + pad < height
+  let segTilesFinite = inBounds
+  let segTileAbove = false
+  if (includeSmooth || (inBounds && radius >= cellSize * Math.SQRT1_2)) {
+    const sc0 = Math.max(0, segC0 - pad) >> TILE_SHIFT
+    const sc1 = Math.min(width - 1, segC1 + pad) >> TILE_SHIFT
+    const sr0 = Math.max(0, segR0 - pad) >> TILE_SHIFT
+    const sr1 = Math.min(height - 1, segR1 + pad) >> TILE_SHIFT
+    const topBoxLimit = minChordZ + tolerance - 1e-9
+    for (let tr = sr0; tr <= sr1; tr += 1) {
+      const base = tr * cols
+      for (let tc = sc0; tc <= sc1; tc += 1) {
+        const ti = base + tc
+        if (finiteCount[ti] !== FULL_TILE_CELLS) segTilesFinite = false
+        if (maxZ[ti] > topBoxLimit) segTileAbove = true
+      }
+    }
+  }
+  if (includeSmooth && segTileAbove) {
+    if (!segTilesFinite || topZExceedsSegment(heightMap, a, b, segDx, segDy, steps, axialLeave, tolerance)) {
+      return 'fallback'
+    }
+  }
+  const chordAllFinite = segTilesFinite && radius >= cellSize * Math.SQRT1_2
+
+  const exactBoost = exactSupport !== null && ballBoost > 0
+    && exactSupport.hasNear(a.x, a.y) && exactSupport.hasNear(b.x, b.y)
+    ? ballBoost
+    : 0
+  let exactMayExceed = exactSupport !== null
+    && exactSupport.canExceedOnBox(minX, minY, maxX, maxY, minChordZ + tolerance + exactBoost)
+  let anyTileAbove = false
+  const tc0 = c0 >> TILE_SHIFT
+  const tc1 = c1 >> TILE_SHIFT
+  const tr0 = r0 >> TILE_SHIFT
+  const tr1 = r1 >> TILE_SHIFT
+  if (c0 <= c1 && r0 <= r1) {
+    for (let tr = tr0; tr <= tr1 && !anyTileAbove; tr += 1) {
+      const base = tr * cols
+      for (let tc = tc0; tc <= tc1; tc += 1) {
+        if (maxZ[base + tc] > tipBoxLimit) {
+          anyTileAbove = true
+          break
+        }
+      }
+    }
+  }
+  const direct = resolveDirect && !includeSmooth
+  const needsFallback = fallbackZ !== undefined && !chordAllFinite
+  if (!anyTileAbove && !exactMayExceed && (!direct || !needsFallback)) return 'clear'
+  if (exactMayExceed && exactSupport !== null && !direct) {
+    let anyNear = false
+    for (let i = 1; i < steps; i += 1) {
+      const t = i / steps
+      const x = a.x + segDx * t
+      const y = a.y + segDy * t
+      if (
+        exactSupport.hasNear(x, y)
+        || (!chordAllFinite && !hasFiniteCellInRadius(heightMap, cols, maxZ, x, y, radius, radiusSq))
+      ) {
+        anyNear = true
+        break
+      }
+    }
+    if (!anyNear) exactMayExceed = false
+    else return 'fallback'
+  }
+  if (!anyTileAbove && !exactMayExceed && (!direct || !needsFallback)) return 'clear'
+  if (isVBit || !(effTol > 0)) return 'fallback'
+  const ux = segDx / segLen
+  const uy = segDy / segLen
+  const slope = (b.z - a.z) / segLen
+  const baseZ = a.z - axialLeave
+  const ballShift = isBall ? -slope / Math.sqrt(1 + slope * slope) : 0
+
+  const stepLen = direct ? segLen / steps : 0
+  let anyDirectViolation = false
+  if (direct) {
+    if (probeBestZ.length < steps) probeBestZ = new Float64Array(steps * 2)
+    for (let i = 1; i < steps; i += 1) probeBestZ[i] = Number.NEGATIVE_INFINITY
+  }
+
+  if (anyTileAbove) {
+    for (let tr = tr0; tr <= tr1; tr += 1) {
+      const base = tr * cols
+      const cellR0 = Math.max(r0, tr << TILE_SHIFT)
+      const cellR1 = Math.min(r1, ((tr + 1) << TILE_SHIFT) - 1)
+      const tileY0 = originY + (cellR0 + 0.5) * cellSize
+      const tileY1 = originY + (cellR1 + 0.5) * cellSize
+      const dyBox = tileY0 > maxY ? tileY0 - maxY : minY > tileY1 ? minY - tileY1 : 0
+      const dyBoxSq = dyBox * dyBox
+      if (dyBoxSq > radiusSq) continue
+      for (let tc = tc0; tc <= tc1; tc += 1) {
+        const tileZ = maxZ[base + tc]
+        if (!(tileZ > tipBoxLimit)) continue
+        const cellC0 = Math.max(c0, tc << TILE_SHIFT)
+        const cellC1 = Math.min(c1, ((tc + 1) << TILE_SHIFT) - 1)
+        const tileX0 = originX + (cellC0 + 0.5) * cellSize
+        const tileX1 = originX + (cellC1 + 0.5) * cellSize
+        const dxBox = tileX0 > maxX ? tileX0 - maxX : minX > tileX1 ? minX - tileX1 : 0
+        const dBoxSq = dxBox * dxBox + dyBoxSq
+        if (dBoxSq > radiusSq) continue
+        const tileBound = isBall ? tileZ - radius + Math.sqrt(radiusSq - dBoxSq) : tileZ
+        if (!(tileBound > boxLimit)) continue
+        for (let r = cellR0; r <= cellR1; r += 1) {
+          const cy = originY + (r + 0.5) * cellSize
+          const ry = cy - a.y
+          const rowBase = r * width
+          for (let c = cellC0; c <= cellC1; c += 1) {
+            const cellZ = data[rowBase + c]
+            if (!Number.isFinite(cellZ) || !(cellZ > tipBoxLimit)) continue
+            const cx = originX + (c + 0.5) * cellSize
+            const rx = cx - a.x
+            const perp = rx * uy - ry * ux
+            const perpSq = perp * perp
+            if (perpSq > radiusSq) continue
+            const s = rx * ux + ry * uy
+            const rEffSq = radiusSq - perpSq
+            const rEff = Math.sqrt(rEffSq)
+            const sMin = Math.max(0, s - rEff)
+            const sMax = Math.min(segLen, s + rEff)
+            if (sMin > sMax) continue
+            let cellViolates: boolean
+            if (isBall) {
+              let sp = s + ballShift * rEff
+              if (sp < sMin) sp = sMin
+              else if (sp > sMax) sp = sMax
+              const ds = sp - s
+              const remSq = rEffSq - ds * ds
+              cellViolates = cellZ - radius + (remSq > 0 ? Math.sqrt(remSq) : 0) - (baseZ + slope * sp) > effTol
+            } else {
+              cellViolates = cellZ - (baseZ + slope * (slope >= 0 ? sMin : sMax)) > effTol
+            }
+            if (!cellViolates) continue
+            if (!direct) return 'fallback'
+            const i0 = Math.max(1, Math.floor(sMin / stepLen))
+            const i1 = Math.min(steps - 1, Math.ceil(sMax / stepLen))
+            for (let i = i0; i <= i1; i += 1) {
+              const t = i / steps
+              const dx = cx - (a.x + segDx * t)
+              const dy = cy - (a.y + segDy * t)
+              const dSq = dx * dx + dy * dy
+              if (dSq > radiusSq) continue
+              const z = isBall ? cellZ - radius + Math.sqrt(radiusSq - dSq) : cellZ
+              if (z > probeBestZ[i]) {
+                probeBestZ[i] = z
+                if (z - (a.z + (b.z - a.z) * t) > tolerance) anyDirectViolation = true
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  if (!direct) return 'clear'
+  const needsPointCheck = exactMayExceed || needsFallback
+  if (!needsPointCheck && !anyDirectViolation) return 'clear'
+  let worst: { t: number; z: number; under: number } | null = null
+  for (let i = 1; i < steps; i += 1) {
+    const t = i / steps
+    const chordZ = a.z + (b.z - a.z) * t
+    let z = probeBestZ[i]
+    if (needsPointCheck) {
+      const x = a.x + segDx * t
+      const y = a.y + segDy * t
+      const onMesh = chordAllFinite || Number.isFinite(z) || hasFiniteCellInRadius(heightMap, cols, maxZ, x, y, radius, radiusSq)
+      if (!onMesh && needsFallback) {
+        const fb = fallbackZ!(x, y)
+        if (Number.isFinite(fb) && fb > z) z = fb
+      } else if (exactMayExceed && exactSupport !== null) {
+        const minNeeded = z > chordZ + tolerance ? z : chordZ + tolerance
+        const exactZ = exactSupport.tipZAt(x, y, minNeeded)
+        if (exactZ > minNeeded) z = exactZ
+      }
+    }
+    if (!Number.isFinite(z)) continue
+    const under = z - chordZ
+    if (under > tolerance && (worst === null || under > worst.under)) worst = { t, z, under }
+  }
+  return worst ?? 'clear'
+}
 
 /**
  * Keep a surface-following pass from cutting across a cliff (issue #938).
@@ -53,6 +431,7 @@ export function refineSurfacePathAtCliffs(
   requiredZ: (x: number, y: number) => number,
   cellSize: number,
   closed = false,
+  checkSegment?: (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number) => SegmentCliffCheckResult,
 ): ToolpathPoint[] {
   if (points.length < 2 || !(cellSize > 0)) return points
   const tolerance = Math.max(1e-6, cellSize / 4)
@@ -96,7 +475,17 @@ export function refineSurfacePathAtCliffs(
       out.push(b)
       return
     }
-    const violation = worstViolation(a, b)
+    let violation: { t: number; z: number } | null
+    if (checkSegment !== undefined) {
+      const checked = checkSegment(a, b, tolerance, sampleSpacing)
+      if (checked === 'clear') {
+        out.push(b)
+        return
+      }
+      violation = checked === 'fallback' ? worstViolation(a, b) : checked
+    } else {
+      violation = worstViolation(a, b)
+    }
     if (violation === null) {
       out.push(b)
       return

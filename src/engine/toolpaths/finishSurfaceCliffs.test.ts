@@ -45,7 +45,9 @@
 
 import { serializeImportedMesh } from '../importedMesh'
 import { generateFinishSurfaceToolpath } from './finishSurface'
-import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
+import { checkHeightMapSegment, refineSurfacePathAtCliffs } from './surfacePathCliffs'
+import { safeToolTipZAt, type HeightMap } from './finishSurfaceParallel'
+import { normalizeToolForProject } from './geometry'
 import { buildExpandedTabFootprints, tabTopZAtPoint } from './modelProtection'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
 import { projectWithFeatures } from '../../test/projectFixtures'
@@ -424,4 +426,59 @@ function maxDipBelowRequired(
   }
   assert(checkedInsideTab > 0, 'angled parallel tab-corner test had no cut samples inside the expanded tab footprint')
   console.log(`  ✓ angled parallel holding-tab corner: 0 cuts below z = ${tab.z_top} across ${checkedInsideTab} tab-footprint samples`)
+}
+
+// 6. Direct checkHeightMapSegment parity & flat-floor fast-skip
+{
+  const cellSize = 0.25
+  const width = 80
+  const height = 40
+  const flatData = new Float32Array(width * height).fill(3)
+  const flatMap: HeightMap = { data: flatData, width, height, originX: 0, originY: 0, cellSize }
+  const ridgeData = new Float32Array(flatData)
+  for (let r = 10; r < 30; r += 1) {
+    for (let c = 36; c < 44; c += 1) ridgeData[r * width + c] = 8
+  }
+  const ridgeMap: HeightMap = { data: ridgeData, width, height, originX: 0, originY: 0, cellSize }
+  const chord: ToolpathPoint[] = [{ x: 2, y: 5, z: 3 }, { x: 18, y: 5, z: 3 }]
+
+  const unitProject = newProject('cliff-oracle-parity', 'mm')
+  for (const type of ['ball_endmill', 'flat_endmill'] as const) {
+    const tool = normalizeToolForProject({ ...defaultTool('mm'), type, diameter: 2 }, unitProject)
+    let flatProbes = 0
+    const flatRefined = refineSurfacePathAtCliffs(
+      chord,
+      () => {
+        flatProbes += 1
+        return 3
+      },
+      cellSize,
+      false,
+      (a, b, tol, spacing) => checkHeightMapSegment(flatMap, a, b, tool, tol, spacing, 0, false, true),
+    )
+    assert(flatProbes === 0 && flatRefined === chord, `flat ${type} invoked fallback probe ${flatProbes} times`)
+
+    const req = (x: number, y: number): number => safeToolTipZAt(x, y, ridgeMap, tool)
+    const baselineRefined = refineSurfacePathAtCliffs(chord, req, cellSize, false)
+    const accelRefined = refineSurfacePathAtCliffs(
+      chord,
+      req,
+      cellSize,
+      false,
+      (a, b, tol, spacing) => checkHeightMapSegment(ridgeMap, a, b, tool, tol, spacing, 0, false, true),
+    )
+    assert(
+      accelRefined.length === baselineRefined.length && accelRefined.length > 2,
+      `${type} checkHeightMapSegment point count mismatch: ${accelRefined.length} vs ${baselineRefined.length}`,
+    )
+    for (let i = 0; i < baselineRefined.length; i += 1) {
+      assert(
+        accelRefined[i].x === baselineRefined[i].x
+        && accelRefined[i].y === baselineRefined[i].y
+        && accelRefined[i].z === baselineRefined[i].z,
+        `${type} checkHeightMapSegment vertex ${i} diverged from unaccelerated baseline`,
+      )
+    }
+  }
+  console.log('  ✓ checkHeightMapSegment parity: 0 probes on flat floor, bit-exact lift on ball and flat ridge')
 }
