@@ -2493,10 +2493,13 @@ function testParallelFinishLinksScanlinesOnFlatPocket(): void {
   const { project } = makeProject()
   // Use a region feature to restrict parallel finish to the pocket interior
   // only, so every scanline is entirely on the flat floor (no walls crossing).
-  // This isolates the scanline-to-scanline link case the user reported.
+  // Include regions dilate by tool.radius (0.5 mm) for tool-centre coverage,
+  // so inset more than 2 * tool.radius from the [6, 14] x [3, 7] Z=4 walls
+  // (issue #1379's outer-border exact support now lifts tool centres that
+  // would otherwise overlap those walls).
   replaceProjectFeatures(project, [
     makePocketBlockModelFeature(),
-    makeRegionFeatureRect('region-pocket', 6.5, 3.5, 7, 3),
+    makeRegionFeatureRect('region-pocket', 7.1, 4.1, 5.8, 1.8),
   ])
   const op: Operation = {
     ...makeOperation(),

@@ -1133,9 +1133,9 @@ export function buildStraightSurfaceLinkCheck(
         if (Number.isFinite(floorZ) && chordZ < floorZ) return false
       }
       const mapped = smoothToolTipZAt(x, y, heightMap, tool)
-      if (!Number.isFinite(mapped)) continue
       const required = support ? support.tipZAt(x, y, mapped) : mapped
-      if (Number.isFinite(required) && chordZ < required + axialLeave) return false
+      if (!Number.isFinite(required)) continue
+      if (chordZ < required + axialLeave) return false
     }
     return true
   }
@@ -1326,7 +1326,7 @@ function applyGougeProtection(
   for (let pi = 0; pi < scanPoints.length; pi++) {
     const sp = scanPoints[pi]
     const mapped = smoothToolTipZAt(sp.x, sp.y, heightMap, tool)
-    const constrained = support && Number.isFinite(mapped) ? support.tipZAt(sp.x, sp.y, mapped) : mapped
+    const constrained = support ? support.tipZAt(sp.x, sp.y, mapped) : mapped
     const safeZ = constrained > sp.z ? constrained : sp.z
     // The leave lifts the cutter-location surface as a whole, so every point
     // rises by exactly it — matching `liftFragment`'s `surfaceZ + axialLeave`
@@ -1522,7 +1522,7 @@ export function generateFinishSurfaceParallel(
   const support = buildExactCutterSupport(surface.mesh, heightMap, tool)
   const tipZAt = (x: number, y: number): number => {
     const mapped = smoothToolTipZAt(x, y, heightMap, tool)
-    return support && Number.isFinite(mapped) ? support.tipZAt(x, y, mapped) : mapped
+    return support ? support.tipZAt(x, y, mapped) : mapped
   }
 
   // Safe link check for scanline → scanline transitions. The straight 3D
