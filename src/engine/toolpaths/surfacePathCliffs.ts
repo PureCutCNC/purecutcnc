@@ -179,6 +179,7 @@ export function checkHeightMapSegment(
   resolveDirect = false,
   exactSupport: ExactCutterSupport | null = null,
   fallbackZ?: (x: number, y: number) => number,
+  allowEndpointBoost = true,
 ): SegmentCliffCheckResult {
   const { width, height, originX, originY, cellSize, data } = heightMap
   const radius = tool.radius
@@ -213,7 +214,7 @@ export function checkHeightMapSegment(
   // triangle) pushing a ball tip more than `effTol` above the chord must
   // contact at sphere height `u < uReq`, forcing its Z above `boxLimit + R - uReq`.
   let ballBoost = 0
-  if (isBall && effTol > 1e-6 && 0.5 * segLen < radius) {
+  if (allowEndpointBoost && isBall && effTol > 1e-6 && 0.5 * segLen < radius) {
     const halfL = 0.5 * segLen
     const absSlope = Math.abs(b.z - a.z) / segLen
     const sigma = absSlope <= 1e-12 ? 1 : Math.sqrt(1 + absSlope * absSlope)

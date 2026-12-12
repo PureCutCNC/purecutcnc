@@ -555,3 +555,71 @@ function maxDipBelowRequired(
   }
   console.log('  ✓ V-bit cone-dominance bound: 0 probes on gentle Parallel slope, exact parity across 60°/90° ridge + cliff')
 }
+
+// 8. Waterline mesh-safety pruning with intersecting add + adaptive bands, plus allowEndpointBoost=false
+{
+  // When endpoints are NOT guaranteed >= safeToolTipZAt (e.g. near-mesh-boundary
+  // Waterline vertices), allowEndpointBoost=false must not skip a ball chord that
+  // dips below an elevated cell.
+  const unitProject = newProject('allow-endpoint-boost', 'mm')
+  const ball = normalizeToolForProject({ ...defaultTool('mm'), type: 'ball_endmill', diameter: 4 }, unitProject)
+  const flatStep: HeightMap = {
+    originX: 0, originY: 0, cellSize: 0.25, width: 40, height: 40,
+    data: new Float32Array(40 * 40).fill(5),
+  }
+  const a: ToolpathPoint = { x: 4, y: 5, z: 4.5 }
+  const b: ToolpathPoint = { x: 5, y: 5, z: 4.5 }
+  assert(
+    checkHeightMapSegment(flatStep, a, b, ball, 0.1, 0.125, 0, false, false, null, undefined, false) === 'fallback',
+    'allowEndpointBoost=false must not falsely clear a ball chord sitting below the heightmap',
+  )
+
+  const { project: baseProject } = surfaceTestProject(slopeTestMesh(coneWithCavity, 40, 40, 0.25), TOOL_DIAMETER)
+  const addFeature: SketchFeature = {
+    id: 'intersecting-add',
+    name: 'Intersecting Add',
+    kind: 'rect',
+    folderId: null,
+    sketch: {
+      profile: rectProfile(2, 2, 10, 10),
+      origin: { x: 0, y: 0 },
+      orientationAngle: 0,
+      dimensions: [],
+      constraints: [],
+    },
+    operation: 'add',
+    z_top: 10,
+    z_bottom: 0,
+    visible: true,
+    locked: false,
+  }
+  const project = projectWithFeatures(baseProject, [...baseProject.features, addFeature])
+  project.tools[0] = { ...project.tools[0], type: 'ball_endmill' }
+  const operation: Operation = {
+    ...finishOperation(project, 'waterline', [project.features[0].id], 0),
+    waterlineAdaptiveRefinement: true,
+    waterlineMicroStepover: 0.5,
+  }
+  const moves = generateFinishSurfaceToolpath({ ...project, operations: [operation] }, operation).moves
+  const hasProjectedBand = moves.some((m) => m.kind === 'cut' && m.source === 'projectedBand')
+  assert(hasProjectedBand, 'intersecting-add adaptive Waterline should emit projectedBand moves')
+  // Check ball cutter tip stays above coneWithCavity across both coarse and projectedBand moves.
+  let worstUnder = 0
+  for (const m of moves) {
+    if (m.kind !== 'cut') continue
+    const steps = Math.max(1, Math.ceil(Math.hypot(m.to.x - m.from.x, m.to.y - m.from.y) / 0.1))
+    for (let s = 0; s <= steps; s += 1) {
+      const t = s / steps
+      const x = m.from.x + (m.to.x - m.from.x) * t
+      const y = m.from.y + (m.to.y - m.from.y) * t
+      const z = m.from.z + (m.to.z - m.from.z) * t
+      const ground = coneWithCavity(x, y)
+      if (Number.isFinite(ground) && ground - z > worstUnder) worstUnder = ground - z
+    }
+  }
+  assert(
+    worstUnder <= DEPTH_TOLERANCE,
+    `intersecting-add Waterline ball tip went ${worstUnder.toFixed(4)} mm below surface`,
+  )
+  console.log(`  ✓ Waterline intersecting-add mesh-safety pruning: projectedBand + coarse safe (worst under ${worstUnder.toFixed(4)} mm)`)
+}

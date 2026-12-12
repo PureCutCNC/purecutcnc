@@ -569,6 +569,7 @@ interface WaterlineLevel {
   z: number
   contourPaths: ClipperPath[]
   projectZAtPoint?: (point: { x: number; y: number }) => number
+  projectZMax?: number
   source?: string
 }
 
@@ -944,6 +945,7 @@ function generateProjectedWaterlineLevels(
         z,
         contourPaths: terminalCapPaths,
         projectZAtPoint: () => z,
+        projectZMax: z,
         source: 'projectedCap',
       })) return false
 
@@ -961,6 +963,7 @@ function generateProjectedWaterlineLevels(
           z,
           contourPaths: inward,
           projectZAtPoint: () => z,
+          projectZMax: z,
           source: 'projectedCap',
         })) return false
       }
@@ -990,6 +993,7 @@ function generateProjectedWaterlineLevels(
       z,
       contourPaths: clippedTerminalPaths,
       projectZAtPoint: () => z,
+      projectZMax: z,
       source: 'projectedCap',
     })
   }
@@ -1018,6 +1022,7 @@ function generateProjectedWaterlineLevels(
       return true
     }
 
+    const bandMaxZ = Math.max(upper.z, lower.z)
     let stoppedByCollapse = false
     for (let step = 1; step <= maxRingsPerBand; step += 1) {
       const distance = step * stepoverDistance
@@ -1047,6 +1052,7 @@ function generateProjectedWaterlineLevels(
         z,
         contourPaths: clippedToBand,
         projectZAtPoint,
+        projectZMax: bandMaxZ,
         source,
       })) return false
     }
@@ -2054,6 +2060,7 @@ export function generateFinishSurfaceWaterline(
     path: ClipperPath
     bbox: { minX: number; maxX: number; minY: number; maxY: number }
     projectZAtPoint?: (point: { x: number; y: number }) => number
+    projectZMax?: number
     source?: string
   }
   const allRingEntries: RingEntry[] = []
@@ -2073,6 +2080,7 @@ export function generateFinishSurfaceWaterline(
         path,
         bbox: { minX, maxX, minY, maxY },
         projectZAtPoint: level.projectZAtPoint,
+        projectZMax: level.projectZMax,
         source: level.source,
       })
     }
@@ -2599,7 +2607,16 @@ export function generateFinishSurfaceWaterline(
                   exactSupport, needsOffMeshFallback ? waterlineProbeZ : undefined,
                 )
               }
-            : undefined
+            : shouldLiftForMeshSafety && intersectingAdds.length > 0
+              ? (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number): SegmentCliffCheckResult => {
+                  const baseZMax = Math.max(stockFloor, ringEntry.projectZMax ?? ringEntry.z)
+                  if (baseZMax > (a.z < b.z ? a.z : b.z) + tolerance) return 'fallback'
+                  return checkHeightMapSegment(
+                    safetyHeightMap, a, b, tool, tolerance, sampleSpacing,
+                    stepoverDistance * 0.5, false, false, null, undefined, false,
+                  )
+                }
+              : undefined
           const cutMovesForContour = shouldProjectToTargetContact
             || intersectingAdds.length > 0
             || ringEntry.projectZAtPoint
