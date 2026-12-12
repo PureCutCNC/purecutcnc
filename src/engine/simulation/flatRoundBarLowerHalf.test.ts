@@ -89,10 +89,10 @@ const COLOR = new THREE.Color('#b9a83c')
 /** The reported scene's detail slider: 4 in × 2 in at 240 cells along the long axis. */
 const REPORTED_DETAIL = 240
 /** Block and square boundary scenes with the output colour conversion from #1309. */
-// Re-pinned for the camera-relative light rig (#1331): the materials gained the
-// shared exposure uniform and the walls light world-space normals.
-const BLOCK_SCENE_HASH = 'dfdd8227cc133e766173ba709068ddb56ee4d8c6ce06674a95b55bc31fd2f99c'
-const SQUARE_SCENE_HASH = '53891094ffe9c0c9a21187170ff394baa61f090df78a36caecf930c1bba68e29'
+// Re-pinned for steep-slope crease masking and slope-riser cell selection (#1393):
+// both wall strips include RISER_CELL_GLSL and horizontal screen-space widening.
+const BLOCK_SCENE_HASH = '50b9ce1aca2d960324dd3d48ed68b50d48e2857ed4167f735c29736678183652'
+const SQUARE_SCENE_HASH = '5668b093383a39e0472bff6e949fa0d29f89c9d9c7f9ea6f71d535cb9e6486a0'
 
 
 function approx(actual: number, expected: number, label: string, epsilon = EPSILON): void {

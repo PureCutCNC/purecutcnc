@@ -623,4 +623,22 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.rotarySolid.profile.error.outOfBar': 'Das Profil reicht über die Stangenenden hinaus.',
   'dialogs.rotarySolid.profile.error.missingSource': 'Die Quellform existiert nicht mehr.',
   'dialogs.rotarySolid.profile.error.unsupported': 'Die gewählte Form ist keine gezeichnete Kontur.',
+
+  // ── Vectric .3dClip & .crv3d Import ──
+  'dialogs.importGeometry.formatLabel.3dclip': 'Vectric 3D-Clipart (.3dClip)',
+  'dialogs.importGeometry.tessellatingClip3d': '3D-Relief wird entpackt und trianguliert',
+  'dialogs.importGeometry.clip3dPreviewAlt': 'Eingebettete Vectric-3D-Clipart-Vorschau',
+  'dialogs.importGeometry.clip3dMeta': '{creator} v{version} · {components} Komponente(n)',
+  'dialogs.importGeometry.clip3dGrid': '{nx} × {ny} Zellen · {width} × {height} × {depth} {unit}',
+  'dialogs.importGeometry.error.silhouetteZStepsRange': 'Die Anzahl der Silhouetten-Z-Schritte muss zwischen 8 und 512 liegen.',
+  'dialogs.importGeometry.error.vectricTolerance': 'Geben Sie eine Oberflächentoleranz größer als null ein.',
+  'dialogs.importGeometry.error.vectricInvalidContainer': 'Diese Datei ist kein gültiges Vectric-Projekt oder Clipart-Archiv.',
+  'dialogs.importGeometry.error.vectricUnsupportedVersion': 'Nicht unterstützte Vectric-Dateiversion.',
+  'dialogs.importGeometry.error.vectricCorruptArchive': 'Das Vectric-Archiv scheint abgeschnitten oder beschädigt zu sein.',
+  'dialogs.importGeometry.error.vectricLzmaFailed': 'Das Entpacken des Vectric-3D-Höhenfelds ist fehlgeschlagen.',
+  'dialogs.importGeometry.error.vectricNoGeometry': 'Keine importierbare Geometrie oder 3D-Reliefs gefunden.',
+  'dialogs.importGeometry.error.vectricTooManyTriangles': 'Die Oberflächentoleranz ist zu fein (Limit von {limit} Dreiecken überschritten). Erhöhen Sie die Toleranz und versuchen Sie es erneut.',
+  'dialogs.importGeometry.error.vectricOutOfMemory': 'Nicht genügend Speicher beim Triangulieren des 3D-Reliefs. Erhöhen Sie die Oberflächentoleranz und versuchen Sie es erneut.',
+  'dialogs.importGeometry.error.vectricWorkerFailed': 'Der Vectric-Hintergrundimport wurde unerwartet beendet.',
+  'dialogs.importGeometry.error.vectricDetail': '{message} ({detail})',
 }

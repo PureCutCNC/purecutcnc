@@ -627,4 +627,22 @@ export const dialogsEn = {
   'dialogs.rotarySolid.profile.error.outOfBar': 'The profile reaches past the bar ends.',
   'dialogs.rotarySolid.profile.error.missingSource': 'The source shape no longer exists.',
   'dialogs.rotarySolid.profile.error.unsupported': 'The picked shape is not a drawn outline.',
+
+  // ── Vectric .3dClip import ──
+  'dialogs.importGeometry.formatLabel.3dclip': 'Vectric 3D clipart (.3dClip)',
+  'dialogs.importGeometry.tessellatingClip3d': 'Decompressing and triangulating 3D relief',
+  'dialogs.importGeometry.clip3dPreviewAlt': 'Vectric 3D clipart embedded preview',
+  'dialogs.importGeometry.clip3dMeta': '{creator} v{version} · {components} component(s)',
+  'dialogs.importGeometry.clip3dGrid': '{nx} × {ny} cells · {width} × {height} × {depth} {unit}',
+  'dialogs.importGeometry.error.silhouetteZStepsRange': 'Silhouette Z steps must be between 8 and 512.',
+  'dialogs.importGeometry.error.vectricTolerance': 'Enter a surface tolerance greater than zero.',
+  'dialogs.importGeometry.error.vectricInvalidContainer': 'Vectric archive or clipart header was not recognized in this file.',
+  'dialogs.importGeometry.error.vectricUnsupportedVersion': 'Vectric file version is not supported.',
+  'dialogs.importGeometry.error.vectricCorruptArchive': 'Vectric container appears truncated or damaged.',
+  'dialogs.importGeometry.error.vectricLzmaFailed': 'Vectric 3D heightfield stream could not be decompressed.',
+  'dialogs.importGeometry.error.vectricNoGeometry': 'No importable geometry or 3D reliefs were found.',
+  'dialogs.importGeometry.error.vectricTooManyTriangles': 'Surface tolerance is too fine ({limit} triangle limit exceeded). Increase the surface tolerance and try again.',
+  'dialogs.importGeometry.error.vectricOutOfMemory': 'Ran out of memory while triangulating the 3D relief. Increase the surface tolerance and try again.',
+  'dialogs.importGeometry.error.vectricWorkerFailed': 'Vectric background importer stopped unexpectedly.',
+  'dialogs.importGeometry.error.vectricDetail': '{message} ({detail})',
 } as const satisfies Record<string, string>

@@ -1,9 +1,12 @@
 # INDEX — src/import/
 
-Geometry file importers: SVG, DXF, STL, OBJ, STEP, and .camj.
+Geometry file importers: SVG, DXF, STL, OBJ, STEP, .3dClip, and .camj.
+
+## Subfolders
+- [vectric/](vectric/INDEX.md) — Vectric 3D clipart (`.3dClip`) binary parser, EOS-less LZMA1 decoder, relief compositor, and adaptive heightfield worker mesher
 
 ## Files
-- `types.ts` — import types: `ImportedShape`, `ImportContext`, `ImportGeometryMode`, `ClassificationResult`, `ClassifiedShape`; the accepted extensions (`.stp` detects as `step`)
+- `types.ts` — import types: `ImportedShape`, `ImportContext`, `ImportGeometryMode`, `ClassificationResult`, `ClassifiedShape`; the accepted extensions (`.stp` detects as `step`, `.3dclip` detects as `3dclip`)
 - `stepUnits.ts` — STEP declared length units: only units a `GLOBAL_UNIT_ASSIGNED_CONTEXT` assigns count, mapped to the Open CASCADE output unit and the dialog's source-units default (issue #784)
 - `stepTessellation.ts` — pure STEP tessellation core: Open CASCADE read → one named body per solid, absolute chordal tolerance, triangle cap, OCCT's parse diagnostic; runs in the worker and in Node tests
 - `step.worker.ts` — module worker that loads the `occt-import-js` WASM (a `?url` asset passed as `wasmBinary`) and tessellates one file per worker
@@ -18,7 +21,9 @@ Geometry file importers: SVG, DXF, STL, OBJ, STEP, and .camj.
 - `index.ts` — barrel re-exports
 
 ## Tests
+- `supportedExtensions.test.ts` — accepted import extensions, accept string, and case-insensitive source-type detection
 - `svg.test.ts` — SVG paint-intent: inherited/default fill, stroke-only, fill+stroke, inline style precedence, open geometry intent
 - `classifier.test.ts` — nesting classifier: Paths/Solid regions/Auto modes, SVG paint intent, alternating nesting, smallest container, cross-layer nesting, ambiguity warnings, and manual-operation inference
 - `camj.test.ts` — current-format .camj inspection plus folder, linked-instance, asset, constraint, operation, and stock merge coverage; a mixed folder into a matching square blank keeps the generated model, its asset and the rotary pair while dropping hand-drawn Around sheet work with an accurate warning, a mismatched axis refuses the pair, and `camjImportWarnings` provably shares the merge planner (#1016 C2-U1)
 - `stl.test.ts`, `obj.test.ts` — mesh silhouette extraction
+
