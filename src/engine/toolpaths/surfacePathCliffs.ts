@@ -169,6 +169,7 @@ export function checkHeightMapSegment(
   const radiusSq = radius * radius
   const isBall = tool.type === 'ball_endmill'
   const isVBit = tool.type === 'v_bit' && Boolean(tool.vBitAngle && tool.vBitAngle > 0)
+  const cotHalf = isVBit ? 1 / Math.tan((tool.vBitAngle! * 0.5 * Math.PI) / 180) : 0
   const maxRaise = includeSmooth ? ballLatticeDipBound(cellSize, tool) : 0
   const effTol = tolerance - maxRaise - 1e-9
   const minChordZ = (a.z < b.z ? a.z : b.z) - axialLeave
@@ -280,12 +281,14 @@ export function checkHeightMapSegment(
     else return 'fallback'
   }
   if (!anyTileAbove && !exactMayExceed && (!direct || !needsFallback)) return 'clear'
-  if (isVBit || !(effTol > 0)) return 'fallback'
+  if ((isVBit && includeSmooth) || !(effTol > 0)) return 'fallback'
   const ux = segDx / segLen
   const uy = segDy / segLen
   const slope = (b.z - a.z) / segLen
   const baseZ = a.z - axialLeave
   const ballShift = isBall ? -slope / Math.sqrt(1 + slope * slope) : 0
+  const vBitInterior = isVBit && Math.abs(slope) < cotHalf
+  const vBitShift = vBitInterior ? -slope / Math.sqrt(cotHalf * cotHalf - slope * slope) : 0
 
   const stepLen = direct ? segLen / steps : 0
   let anyDirectViolation = false
@@ -314,7 +317,11 @@ export function checkHeightMapSegment(
         const dxBox = tileX0 > maxX ? tileX0 - maxX : minX > tileX1 ? minX - tileX1 : 0
         const dBoxSq = dxBox * dxBox + dyBoxSq
         if (dBoxSq > radiusSq) continue
-        const tileBound = isBall ? tileZ - radius + Math.sqrt(radiusSq - dBoxSq) : tileZ
+        const tileBound = isBall
+          ? tileZ - radius + Math.sqrt(radiusSq - dBoxSq)
+          : isVBit
+            ? tileZ - cotHalf * Math.sqrt(dBoxSq)
+            : tileZ
         if (!(tileBound > boxLimit)) continue
         for (let r = cellR0; r <= cellR1; r += 1) {
           const cy = originY + (r + 0.5) * cellSize
@@ -342,6 +349,12 @@ export function checkHeightMapSegment(
               const ds = sp - s
               const remSq = rEffSq - ds * ds
               cellViolates = cellZ - radius + (remSq > 0 ? Math.sqrt(remSq) : 0) - (baseZ + slope * sp) > effTol
+            } else if (isVBit) {
+              let sp = vBitInterior ? s + vBitShift * Math.abs(perp) : (slope >= 0 ? sMin : sMax)
+              if (sp < sMin) sp = sMin
+              else if (sp > sMax) sp = sMax
+              const ds = sp - s
+              cellViolates = cellZ - cotHalf * Math.sqrt(perpSq + ds * ds) - (baseZ + slope * sp) > effTol
             } else {
               cellViolates = cellZ - (baseZ + slope * (slope >= 0 ? sMin : sMax)) > effTol
             }
@@ -355,7 +368,11 @@ export function checkHeightMapSegment(
               const dy = cy - (a.y + segDy * t)
               const dSq = dx * dx + dy * dy
               if (dSq > radiusSq) continue
-              const z = isBall ? cellZ - radius + Math.sqrt(radiusSq - dSq) : cellZ
+              const z = isBall
+                ? cellZ - radius + Math.sqrt(radiusSq - dSq)
+                : isVBit
+                  ? cellZ - cotHalf * Math.sqrt(dSq)
+                  : cellZ
               if (z > probeBestZ[i]) {
                 probeBestZ[i] = z
                 if (z - (a.z + (b.z - a.z) * t) > tolerance) anyDirectViolation = true

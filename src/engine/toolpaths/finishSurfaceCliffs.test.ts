@@ -443,8 +443,16 @@ function maxDipBelowRequired(
   const chord: ToolpathPoint[] = [{ x: 2, y: 5, z: 3 }, { x: 18, y: 5, z: 3 }]
 
   const unitProject = newProject('cliff-oracle-parity', 'mm')
-  for (const type of ['ball_endmill', 'flat_endmill'] as const) {
-    const tool = normalizeToolForProject({ ...defaultTool('mm'), type, diameter: 2 }, unitProject)
+  for (const spec of [
+    { label: 'ball_endmill', type: 'ball_endmill' as const, vBitAngle: undefined },
+    { label: 'flat_endmill', type: 'flat_endmill' as const, vBitAngle: undefined },
+    { label: 'v_bit 60°', type: 'v_bit' as const, vBitAngle: 60 },
+    { label: 'v_bit 90°', type: 'v_bit' as const, vBitAngle: 90 },
+  ]) {
+    const tool = normalizeToolForProject(
+      { ...defaultTool('mm'), type: spec.type, diameter: 2, ...(spec.vBitAngle ? { vBitAngle: spec.vBitAngle } : {}) },
+      unitProject,
+    )
     let flatProbes = 0
     const flatRefined = refineSurfacePathAtCliffs(
       chord,
@@ -456,7 +464,7 @@ function maxDipBelowRequired(
       false,
       (a, b, tol, spacing) => checkHeightMapSegment(flatMap, a, b, tool, tol, spacing, 0, false, true),
     )
-    assert(flatProbes === 0 && flatRefined === chord, `flat ${type} invoked fallback probe ${flatProbes} times`)
+    assert(flatProbes === 0 && flatRefined === chord, `flat ${spec.label} invoked fallback probe ${flatProbes} times`)
 
     const req = (x: number, y: number): number => safeToolTipZAt(x, y, ridgeMap, tool)
     const baselineRefined = refineSurfacePathAtCliffs(chord, req, cellSize, false)
@@ -469,16 +477,16 @@ function maxDipBelowRequired(
     )
     assert(
       accelRefined.length === baselineRefined.length && accelRefined.length > 2,
-      `${type} checkHeightMapSegment point count mismatch: ${accelRefined.length} vs ${baselineRefined.length}`,
+      `${spec.label} checkHeightMapSegment point count mismatch: ${accelRefined.length} vs ${baselineRefined.length}`,
     )
     for (let i = 0; i < baselineRefined.length; i += 1) {
       assert(
         accelRefined[i].x === baselineRefined[i].x
         && accelRefined[i].y === baselineRefined[i].y
         && accelRefined[i].z === baselineRefined[i].z,
-        `${type} checkHeightMapSegment vertex ${i} diverged from unaccelerated baseline`,
+        `${spec.label} checkHeightMapSegment vertex ${i} diverged from unaccelerated baseline`,
       )
     }
   }
-  console.log('  ✓ checkHeightMapSegment parity: 0 probes on flat floor, bit-exact lift on ball and flat ridge')
+  console.log('  ✓ checkHeightMapSegment parity: 0 probes on flat floor, bit-exact lift on ball, flat, and V-bit ridge')
 }
