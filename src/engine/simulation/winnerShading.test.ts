@@ -257,36 +257,78 @@ function testShaderMathIsTheKernels(): void {
       if (n % 7 === 0) { m.to.x = m.from.x; m.to.y = m.from.y }
       const px = random() * 10
       const py = random() * 10
-      const cell: SimulationGrid = {
-        originX: px - 0.5, originY: py - 0.5, cellSize: 1, cols: 1, rows: 1, stockBottomZ: 0, stockTopZ: 100,
-        topZ: new Float32Array([100]),
+      for (const maxT of [1, 0.45]) {
+        const truncated: ToolpathMove = {
+          kind: 'cut',
+          from: { ...m.from },
+          to: {
+            x: m.from.x + (m.to.x - m.from.x) * maxT,
+            y: m.from.y + (m.to.y - m.from.y) * maxT,
+            z: m.from.z + (m.to.z - m.from.z) * maxT,
+          },
+        }
+        const cell: SimulationGrid = {
+          originX: px - 0.5, originY: py - 0.5, cellSize: 1, cols: 1, rows: 1, stockBottomZ: 0, stockTopZ: 100,
+          topZ: new Float32Array([100]),
+        }
+        applyMoveToGrid(cell, truncated, radius, toolType, angle)
+        const tool = moveToolUniform({ toolType, toolRadius: radius, vBitAngle: angle })
+        const shader = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px, py, 0, maxT)
+        const kernel = cell.topZ[0] === 100 ? WINNER_NO_CUT : cell.topZ[0]
+        if (shader >= WINNER_NO_CUT) {
+          assert(kernel >= WINNER_NO_CUT || kernel >= 100 - 1e-6, `${toolType} maxT=${maxT}: the shader misses a cut the kernel makes`)
+          continue
+        }
+        assert(Math.abs(shader - Math.min(kernel, 100)) < 1e-4, `${toolType} maxT=${maxT}: shader ${shader} vs kernel ${kernel}`)
+        // The slope is the derivative of the same surface.
+        const e = 1e-5
+        for (const alongX of [true, false]) {
+          const slope = winnerCutSlope(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px, py, 0, maxT, alongX)
+          const ahead = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px + (alongX ? e : 0), py + (alongX ? 0 : e), 0, maxT)
+          const behind = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px - (alongX ? e : 0), py - (alongX ? 0 : e), 0, maxT)
+          if (ahead >= WINNER_NO_CUT || behind >= WINNER_NO_CUT) continue
+          const numeric = (ahead - behind) / (2 * e)
+          // Skip the measure-zero kinks (flat-disk-to-rim crease, segment ends, V-groove, stock bottom).
+          if (Math.abs((ahead - shader) / e - (shader - behind) / e) > 1e-2 * Math.max(1, Math.abs(numeric))) continue
+          assert(Math.abs(slope - numeric) < 1e-3 * Math.max(1, Math.abs(numeric)), `${toolType} maxT=${maxT}: slope ${slope} vs ${numeric}`)
+        }
+        checked += 1
       }
-      applyMoveToGrid(cell, m, radius, toolType, angle)
-      const tool = moveToolUniform({ toolType, toolRadius: radius, vBitAngle: angle })
-      const shader = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px, py, 0, 1)
-      const kernel = cell.topZ[0] === 100 ? WINNER_NO_CUT : cell.topZ[0]
-      if (shader >= WINNER_NO_CUT) {
-        assert(kernel >= WINNER_NO_CUT || kernel >= 100 - 1e-6, `${toolType}: the shader misses a cut the kernel makes`)
-        continue
-      }
-      assert(Math.abs(shader - Math.min(kernel, 100)) < 1e-4, `${toolType}: shader ${shader} vs kernel ${kernel}`)
-      // The slope is the derivative of the same surface.
-      const e = 1e-5
-      for (const alongX of [true, false]) {
-        const slope = winnerCutSlope(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px, py, 0, 1, alongX)
-        const ahead = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px + (alongX ? e : 0), py + (alongX ? 0 : e), 0, 1)
-        const behind = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px - (alongX ? e : 0), py - (alongX ? 0 : e), 0, 1)
-        if (ahead >= WINNER_NO_CUT || behind >= WINNER_NO_CUT) continue
-        const numeric = (ahead - behind) / (2 * e)
-        // Skip the kinks (segment ends, the stock bottom), where one side differs.
-        if (Math.abs((ahead - shader) / e - (shader - behind) / e) > 1e-2 * Math.max(1, Math.abs(numeric))) continue
-        assert(Math.abs(slope - numeric) < 1e-3 * Math.max(1, Math.abs(numeric)), `${toolType}: slope ${slope} vs ${numeric}`)
-      }
-      checked += 1
     }
   }
-  assert(checked > 500, `enough points inside a cutter's reach (${checked})`)
+  assert(checked > 800, `enough points inside a cutter's reach (${checked})`)
   console.log('shader math is the kernel\'s: PASSED')
+}
+
+function testLongMoveFloat32Stability(): void {
+  // 1,000 mm diagonal sloped move with float32-quantized move/point inputs:
+  // cross-product dPerp avoids catastrophic cancellation in relX^2 + relY^2 - u^2.
+  const x0 = Math.fround(0)
+  const y0 = Math.fround(0)
+  const z0 = Math.fround(10)
+  const x1 = Math.fround(800)
+  const y1 = Math.fround(600)
+  const z1 = Math.fround(-40)
+  const ux = 0.8
+  const uy = 0.6
+  const perpX = -uy
+  const perpY = ux
+  const tool = moveToolUniform({ toolType: 'ball_endmill', toolRadius: 3, vBitAngle: null })
+  const m = move(x0, y0, z0, x1, y1, z1)
+  for (const alongDist of [50, 500, 950]) {
+    for (const dPerp of [0.15, 1.5, 2.7]) {
+      const px = Math.fround(x0 + ux * alongDist + perpX * dPerp)
+      const py = Math.fround(y0 + uy * alongDist + perpY * dPerp)
+      const cell: SimulationGrid = {
+        originX: px - 0.5, originY: py - 0.5, cellSize: 1, cols: 1, rows: 1, stockBottomZ: -100, stockTopZ: 100,
+        topZ: new Float32Array([100]),
+      }
+      applyMoveToGrid(cell, m, 3, 'ball_endmill', null)
+      const shader = winnerCutZ(x0, y0, z0, x1, y1, z1, tool.x, tool.y, tool.z, px, py, -100, 1)
+      assert(Math.abs(shader - cell.topZ[0]) < 1e-4, `1000 mm move at s=${alongDist}, d=${dPerp}: shader ${shader} vs kernel ${cell.topZ[0]}`)
+    }
+  }
+  console.log('long move float32 stability: PASSED')
 }
 
 function measureAccuracy(grid: SimulationGrid, neighbours: number): { share: number; unknown: number } {
@@ -367,6 +409,7 @@ testHeightsUnchanged()
 testTieRuleIsOrderIndependent()
 testPlaybackWinnersMatchBatch()
 testShaderMathIsTheKernels()
+testLongMoveFloat32Stability()
 testWinnersRebuildTheExactHeight()
 testPlaybackClampShowsNothingAhead()
 testOtherScenesKeepTheirShader()

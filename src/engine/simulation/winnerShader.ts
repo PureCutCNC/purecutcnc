@@ -25,8 +25,10 @@
  *
  * `WINNER_CUT_GLSL` is the per-move math, kept to the scalar subset so the
  * tests run this text against the kernel (`glslScalar.testSupport.ts`). It is
- * the kernel's own formula: the closest point on the move's XY segment, the
- * tool centre's Z there, and the flat, ball, V-bit or torch profile.
+ * the kernel's own formula: the exact closed-form 3D swept cutter lower
+ * envelope over the covered chord `[tLo, tHi] ⊆ [0, maxT]` on sloped moves
+ * (reducing to the closest point on the XY segment when horizontal, stationary,
+ * or plasma) and the flat, ball, V-bit or torch profile.
  */
 
 /** Texels per row of the move table texture: WebGL2's guaranteed minimum size. */
@@ -51,6 +53,45 @@ export const WINNER_CUT_GLSL = /* glsl */ `
     return clamp(t, 0.0, maxT);
   }
 
+  // The exact 3D swept-envelope minimizer t* in [0, maxT] on sloped milling
+  // moves, falling back to winnerMoveT when horizontal, stationary, or plasma.
+  float winnerSweptT(
+    float x0, float y0, float z0, float x1, float y1, float z1,
+    float toolType, float radius, float invSlope,
+    float px, float py, float maxT
+  ) {
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float lengthSq = dx * dx + dy * dy;
+    float dz = z1 - z0;
+    if (lengthSq <= 1e-12 || abs(dz) <= 1e-12 || toolType > 2.5) {
+      return winnerMoveT(x0, y0, x1, y1, px, py, maxT);
+    }
+    float segLength = sqrt(lengthSq);
+    float invL = 1.0 / segLength;
+    float relX = px - x0;
+    float relY = py - y0;
+    float u = (relX * dx + relY * dy) * invL;
+    float crossPerp = (relX * dy - relY * dx) * invL;
+    float dPerp = abs(crossPerp);
+    float rSec = sqrt(max(radius * radius - crossPerp * crossPerp, 0.0));
+    float tLo = clamp((u - rSec) * invL, 0.0, maxT);
+    float tHi = clamp((u + rSec) * invL, tLo, maxT);
+    float slopeM = dz * invL;
+    if (toolType > 1.5) {
+      if (abs(slopeM) >= invSlope) {
+        return dz > 0.0 ? tLo : tHi;
+      }
+      float sStar = clamp(slopeM / sqrt(invSlope * invSlope - slopeM * slopeM) * dPerp, -rSec, rSec);
+      return clamp((u - sStar) * invL, tLo, tHi);
+    }
+    if (toolType > 0.5) {
+      float sStar = slopeM / sqrt(1.0 + slopeM * slopeM) * rSec;
+      return clamp((u - sStar) * invL, tLo, tHi);
+    }
+    return dz > 0.0 ? tLo : tHi;
+  }
+
   // The move's cutter surface at (px, py), never below the stock bottom, or
   // WINNER_NO_CUT outside its reach. toolType: 0 flat/drill, 1 ball, 2 V-bit,
   // 3 plasma torch (a full-depth kerf).
@@ -59,21 +100,26 @@ export const WINNER_CUT_GLSL = /* glsl */ `
     float toolType, float radius, float invSlope,
     float px, float py, float bottom, float maxT
   ) {
-    float t = winnerMoveT(x0, y0, x1, y1, px, py, maxT);
-    float ex = px - (x0 + (x1 - x0) * t);
-    float ey = py - (y0 + (y1 - y0) * t);
-    float distanceSq = ex * ex + ey * ey;
-    float reach = radius + 1e-9;
-    if (distanceSq > reach * reach) {
-      return ${WINNER_NO_CUT.toExponential()};
-    }
+    float txy = winnerMoveT(x0, y0, x1, y1, px, py, maxT);
     float dx = x1 - x0;
     float dy = y1 - y0;
-    float centerZ = dx * dx + dy * dy <= 1e-12 ? min(z0, z1) : z0 + (z1 - z0) * t;
-    float cut = centerZ;
+    float ddx = px - (x0 + dx * txy);
+    float ddy = py - (y0 + dy * txy);
+    float reach = radius + 1e-9;
+    if (ddx * ddx + ddy * ddy > reach * reach) {
+      return ${WINNER_NO_CUT.toExponential()};
+    }
     if (toolType > 2.5) {
-      cut = bottom;
-    } else if (toolType > 1.5) {
+      return bottom;
+    }
+    float t = winnerSweptT(x0, y0, z0, x1, y1, z1, toolType, radius, invSlope, px, py, maxT);
+    float ex = px - (x0 + dx * t);
+    float ey = py - (y0 + dy * t);
+    float distanceSq = min(radius * radius, ex * ex + ey * ey);
+    float lengthSq = dx * dx + dy * dy;
+    float centerZ = lengthSq <= 1e-12 ? min(z0, z0 + (z1 - z0) * maxT) : z0 + (z1 - z0) * t;
+    float cut = centerZ;
+    if (toolType > 1.5) {
       cut = centerZ + sqrt(distanceSq) * invSlope;
     } else if (toolType > 0.5) {
       cut = centerZ + radius - sqrt(max(radius * radius - distanceSq, 0.0));
@@ -91,29 +137,55 @@ export const WINNER_CUT_GLSL = /* glsl */ `
     if (winnerCutZ(x0, y0, z0, x1, y1, z1, toolType, radius, invSlope, px, py, bottom, maxT) <= bottom) {
       return 0.0;
     }
-    float dx = x1 - x0;
-    float dy = y1 - y0;
-    float lengthSq = dx * dx + dy * dy;
-    float t = winnerMoveT(x0, y0, x1, y1, px, py, maxT);
-    float ex = px - (x0 + dx * t);
-    float ey = py - (y0 + dy * t);
-    float e = alongX ? ex : ey;
-    // The tool centre's Z follows t, which moves with the point only inside
-    // the segment.
-    float slope = 0.0;
-    if (lengthSq > 1e-12 && t > 0.0 && t < maxT) {
-      slope = (z1 - z0) * (alongX ? dx : dy) / lengthSq;
-    }
     if (toolType > 2.5) {
       return 0.0;
     }
-    if (toolType > 1.5) {
-      return slope + invSlope * e / max(sqrt(ex * ex + ey * ey), 1e-9);
+    float dx = x1 - x0;
+    float dy = y1 - y0;
+    float dz = z1 - z0;
+    float lengthSq = dx * dx + dy * dy;
+    if (lengthSq <= 1e-12 || abs(dz) <= 1e-12) {
+      float t = winnerMoveT(x0, y0, x1, y1, px, py, maxT);
+      float ex = px - (x0 + dx * t);
+      float ey = py - (y0 + dy * t);
+      float e = alongX ? ex : ey;
+      if (toolType > 1.5) {
+        return invSlope * e / max(sqrt(ex * ex + ey * ey), 1e-9);
+      }
+      if (toolType > 0.5) {
+        return e / sqrt(max(radius * radius - ex * ex - ey * ey, 1e-12));
+      }
+      return 0.0;
     }
-    if (toolType > 0.5) {
-      return slope + e / sqrt(max(radius * radius - ex * ex - ey * ey, 1e-12));
+    float segLength = sqrt(lengthSq);
+    float invL = 1.0 / segLength;
+    float relX = px - x0;
+    float relY = py - y0;
+    float u = (relX * dx + relY * dy) * invL;
+    float crossPerp = (relX * dy - relY * dx) * invL;
+    float dPerp = abs(crossPerp);
+    float rSec = sqrt(max(radius * radius - crossPerp * crossPerp, 0.0));
+    float t = winnerSweptT(x0, y0, z0, x1, y1, z1, toolType, radius, invSlope, px, py, maxT);
+    float ex = px - (x0 + dx * t);
+    float ey = py - (y0 + dy * t);
+    float e = alongX ? ex : ey;
+    if (toolType <= 0.5) {
+      if ((dz > 0.0 && (u - rSec <= 0.0 || u - rSec >= segLength * maxT)) || (dz < 0.0 && (u + rSec >= segLength * maxT || u + rSec <= 0.0))) {
+        return 0.0;
+      }
+      return (abs(dz) * invL) * (e / max(rSec, 1e-6));
     }
-    return slope;
+    if (toolType <= 1.5) {
+      return e / sqrt(max(radius * radius - ex * ex - ey * ey, 1e-12));
+    }
+    float m = dz * invL;
+    if (t > 0.0 && t < maxT && (abs(m) >= invSlope || abs(m) * dPerp >= sqrt(max(invSlope * invSlope - m * m, 0.0)) * rSec)) {
+      return (abs(dz) * invL) * (e / max(rSec, 1e-6));
+    }
+    if (dPerp <= 1e-6 && t > 0.0 && t < maxT) {
+      return (dz * (alongX ? dx : dy)) / lengthSq;
+    }
+    return invSlope * e / max(sqrt(ex * ex + ey * ey), 1e-9);
   }
 `
 

@@ -516,8 +516,9 @@ const pendingCuts = new WeakMap<SimulationGrid, SimulationReplayItem[]>()
 function cut(
   grid: SimulationGrid, from: { x: number; y: number }, to: { x: number; y: number }, z: number, radius: number,
   toolType: SimulationReplayItem['toolType'] = 'flat_endmill',
+  zTo: number = z,
 ): void {
-  const move = { kind: 'cut' as const, from: { ...from, z }, to: { ...to, z } }
+  const move = { kind: 'cut' as const, from: { ...from, z }, to: { ...to, z: zTo } }
   if (stampMode === 'playback') {
     applyMoveToGrid(grid, move, radius, toolType, null)
     return
@@ -708,6 +709,75 @@ function testPassesAtOneDepthUnite(): void {
   console.log('passes at one depth: PASSED')
 }
 
+function testSlopedSlotWallAndThroughCutCrossings(): void {
+  console.log('Testing a 30° sloped flat slot keeps exact wall corners and lighting normals (non-through and through-cut)...')
+  const angle = (30 * Math.PI) / 180
+  const along = { x: Math.cos(angle), y: Math.sin(angle) }
+  const middle = { x: 32.37, y: 31.79 }
+  const tool = 3.6
+
+  // Non-through sloped flat slot: walls stay on |across| = tool and light along 30°
+  // (finite differences on cutAt would have corrupted outer normals to ±45°).
+  {
+    const grid = stampGrid(64)
+    cut(
+      grid,
+      { x: middle.x - 40 * along.x, y: middle.y - 40 * along.y },
+      { x: middle.x + 40 * along.x, y: middle.y + 40 * along.y },
+      12,
+      tool,
+      'flat_endmill',
+      4,
+    )
+    const corners = stampedOutline(grid).wallCorners(8, 56)
+    assert(corners.length > 40, `sloped non-through slot must have wall corners (${corners.length})`)
+    const errors: number[] = []
+    const lightErrors: number[] = []
+    for (const { drawn, direction } of corners) {
+      const across = (drawn.x - middle.x) * -along.y + (drawn.z - middle.y) * along.x
+      errors.push(Math.abs(Math.abs(across) - tool))
+      assert(direction !== null, `sloped slot corner ${drawn.x},${drawn.z} must carry a wall direction`)
+      lightErrors.push(lineAngleDegrees(direction!, angle))
+    }
+    assert(Math.max(...errors) < 0.05, `sloped slot worst corner error ${Math.max(...errors).toFixed(3)} must be < 0.05 cell`)
+    assert(rmsOf(lightErrors) < 2, `sloped slot wall lighting rms ${rmsOf(lightErrors).toFixed(2)}° must be < 2°`)
+  }
+
+  // Through-cut sloped flat ramp (crossing stockBottomZ = 0 mid-segment, both
+  // descending and ascending): check the semicircular through-cut entry/exit rim
+  // where the swept flat bottom crosses z = 0.
+  const rimTool = 6
+  for (const [zStart, zEnd] of [[6, -6], [-6, 6]] as const) {
+    const grid = stampGrid(64)
+    const p0 = { x: middle.x - 24 * along.x, y: middle.y - 24 * along.y }
+    const p1 = { x: middle.x + 24 * along.x, y: middle.y + 24 * along.y }
+    cut(grid, p0, p1, zStart, rimTool, 'flat_endmill', zEnd)
+    const outline = stampedOutline(grid)
+    // Where the tool tip crosses z = 0: exactly at `middle` (t = 0.5).
+    // The through-cut rim is the semicircle of radius `rimTool` around `middle` on
+    // the shallow side (behind `middle` when descending, ahead when ascending).
+    const rimDir = zStart > zEnd ? -1 : 1
+    const rimCorners = outline.wallCorners(12, 52).filter(({ drawn }) => {
+      const u = (drawn.x - middle.x) * along.x + (drawn.z - middle.y) * along.y
+      const across = Math.abs((drawn.x - middle.x) * -along.y + (drawn.z - middle.y) * along.x)
+      return rimDir * u > 0.3 && rimDir * u < rimTool + 1.5 && across < rimTool - 0.5
+    })
+    assert(rimCorners.length >= 6, `sloped through-cut (${zStart}->${zEnd}) must have semicircular rim corners (${rimCorners.length})`)
+    const errors: number[] = []
+    const lightErrors: number[] = []
+    for (const { drawn, direction } of rimCorners) {
+      const dist = Math.hypot(drawn.x - middle.x, drawn.z - middle.y)
+      errors.push(Math.abs(dist - rimTool))
+      assert(direction !== null, `rim corner ${drawn.x},${drawn.z} must carry a wall direction`)
+      const expectedTangent = Math.atan2(drawn.z - middle.y, drawn.x - middle.x) + Math.PI / 2
+      lightErrors.push(lineAngleDegrees(direction!, expectedTangent))
+    }
+    assert(Math.max(...errors) < 0.05, `sloped through-cut (${zStart}->${zEnd}) rim corner worst ${Math.max(...errors).toFixed(3)} must be < 0.05 cell`)
+    assert(rmsOf(lightErrors) < 2, `sloped through-cut (${zStart}->${zEnd}) rim lighting rms ${rmsOf(lightErrors).toFixed(2)}° must be < 2°`)
+  }
+  console.log('sloped slot & through-cut crossings: PASSED')
+}
+
 function testWithoutCrossingsNothingMoves(): void {
   console.log('Testing that with no crossings recorded, a tab bridge, islands, holes and real corners stay on cell edges...')
   const still = (name: string, field: HeightField): void => {
@@ -861,6 +931,7 @@ try {
     testMaterialCornersStaySharp()
     testTabBridgeKeepsItsWidth()
     testPassesAtOneDepthUnite()
+    testSlopedSlotWallAndThroughCutCrossings()
   }
   testWithoutCrossingsNothingMoves()
   console.log('\nAll heightfield shader tests PASSED.')
