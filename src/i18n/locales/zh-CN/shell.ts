@@ -26,6 +26,7 @@ import type { shellEn } from '../en/shell'
 export const shellZhCN: Record<keyof typeof shellEn, string> = {
   'file.newProject': '新建项目',
   'file.openProject': '打开项目',
+  'file.importProject': '导入项目',
   'file.importGeometry': '导入图形',
   'file.exportModel': '导出模型',
   'file.printDesign': '打印设计',

@@ -20,6 +20,7 @@ import type { shellEn } from '../en/shell'
 export const shellFr: Record<keyof typeof shellEn, string> = {
   'file.newProject': 'Nouveau projet',
   'file.openProject': 'Ouvrir un projet',
+  'file.importProject': 'Importer un projet',
   'file.importGeometry': 'Importer une géométrie',
   'file.exportModel': 'Exporter le modèle',
   'file.printDesign': 'Imprimer le dessin',

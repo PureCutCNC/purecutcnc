@@ -14,11 +14,130 @@
  * limitations under the License.
  */
 
-import { VectricImportError } from '../../import'
+import {
+  VectricImportError,
+  type ProjectConversionCategoryCode,
+  type ProjectConversionFinding,
+  type ProjectConversionStatus,
+  type VectricProgressEvent,
+} from '../../import'
 import type { MessageParams } from '../../i18n/catalog'
 import type { dialogsEn } from '../../i18n/locales/en/dialogs'
 
 export type DialogTranslateFn = (key: keyof typeof dialogsEn, params?: MessageParams) => string
+
+export function formatImportByteSize(bytes: number, td: DialogTranslateFn): string {
+  if (bytes >= 1024 * 1024 * 0.1) {
+    return td('dialogs.importProject.sizeMb', { value: (bytes / (1024 * 1024)).toFixed(1) })
+  }
+  return td('dialogs.importProject.sizeKb', { value: Math.max(0.1, bytes / 1024).toFixed(1) })
+}
+
+export function projectImportProgressMessage(
+  event: VectricProgressEvent,
+  td: DialogTranslateFn,
+): string {
+  switch (event.code) {
+    case 'reading-header':
+      return td('dialogs.importProject.progress.readingHeader')
+    case 'parsing-document':
+      return td('dialogs.importProject.progress.parsingDocument')
+    case 'opening-archive':
+      return td('dialogs.importProject.progress.openingArchive')
+    case 'reading-archive':
+      return td('dialogs.importProject.progress.readingArchive')
+    case 'compositing-reliefs':
+      return td('dialogs.importProject.progress.compositingReliefs', { name: event.params?.name ?? '' })
+    case 'triangulating-relief':
+      return td('dialogs.importProject.progress.triangulatingRelief', { name: event.params?.name ?? '' })
+    case 'projecting-silhouette':
+      return td('dialogs.importProject.progress.projectingSilhouette', { name: event.params?.name ?? '' })
+    case 'complete':
+      return td('dialogs.importProject.progress.complete')
+  }
+}
+
+export function projectConversionStatusLabel(
+  status: ProjectConversionStatus,
+  td: DialogTranslateFn,
+): string {
+  switch (status) {
+    case 'mapped':
+      return td('dialogs.importProject.status.mapped')
+    case 'omitted':
+      return td('dialogs.importProject.status.omitted')
+    case 'unsupported':
+      return td('dialogs.importProject.status.unsupported')
+    case 'conflicting':
+      return td('dialogs.importProject.status.conflicting')
+  }
+}
+
+export function projectConversionCategoryLabel(
+  category: ProjectConversionCategoryCode,
+  td: DialogTranslateFn,
+): string {
+  switch (category) {
+    case 'stock':
+      return td('dialogs.importProject.category.stock')
+    case 'vectors':
+      return td('dialogs.importProject.category.vectors')
+    case 'reliefs':
+      return td('dialogs.importProject.category.reliefs')
+    case 'toolpaths':
+      return td('dialogs.importProject.category.toolpaths')
+    case 'tabs':
+      return td('dialogs.importProject.category.tabs')
+    case 'doubleSided':
+      return td('dialogs.importProject.category.doubleSided')
+    case 'otherSheets':
+      return td('dialogs.importProject.category.otherSheets')
+    case 'geometry':
+      return td('dialogs.importProject.category.geometry')
+  }
+}
+
+export function projectConversionFindingMessage(
+  finding: ProjectConversionFinding,
+  td: DialogTranslateFn,
+): string {
+  const p = finding.params ?? {}
+  switch (finding.code) {
+    case 'stock-imported':
+      return td('dialogs.importProject.finding.stockImported', {
+        sheetName: p.sheetName ?? '',
+        width: p.width ?? '',
+        height: p.height ?? '',
+        thickness: p.thickness ?? '',
+        unit: p.unit ?? '',
+      })
+    case 'vectors-converted':
+      return td('dialogs.importProject.finding.vectorsConverted', { count: p.count ?? 0 })
+    case 'reliefs-tessellated':
+      return td('dialogs.importProject.finding.reliefsTessellated', {
+        count: p.count ?? 0,
+        tolerance: p.tolerance ?? '',
+        unit: p.unit ?? '',
+      })
+    case 'toolpaths-skipped':
+      return td('dialogs.importProject.finding.toolpathsSkipped', {
+        size: formatImportByteSize(Number(p.bytes ?? 0), td),
+      })
+    case 'tabs-converted':
+      return td('dialogs.importProject.finding.tabsConverted', { count: p.count ?? 0 })
+    case 'tabs-rotary-unsupported':
+      return td('dialogs.importProject.finding.tabsRotaryUnsupported')
+    case 'bottom-setup-mapped':
+      return td('dialogs.importProject.finding.bottomSetupMapped')
+    case 'other-sheets-omitted':
+      return td('dialogs.importProject.finding.otherSheetsOmitted', {
+        sheetCount: p.sheetCount ?? 0,
+        sheetName: p.sheetName ?? '',
+      })
+    case 'vector-warning':
+      return td('dialogs.importProject.finding.vectorWarning', { warning: p.warning ?? '' })
+  }
+}
 
 function vectricErrorBaseText(
   error: VectricImportError,

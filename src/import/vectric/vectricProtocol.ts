@@ -21,6 +21,7 @@
 
 import type { FlatFace } from '../../types/project'
 import type { Units } from '../../utils/units'
+import type { Crv3dInspection } from './crv3d'
 import type { VectricImportErrorPayload } from './errors'
 
 export interface VectricMeshBodyTransfer {
@@ -38,9 +39,50 @@ export interface Clip3dWorkerRequest {
   maxTriangles: number
 }
 
-export type VectricWorkerRequest = Clip3dWorkerRequest
+export interface Crv3dInspectWorkerRequest {
+  kind: 'crv3d-inspect'
+  file: Blob
+}
+
+export interface Crv3dSheetReliefWorkerRequest {
+  kind: 'crv3d-sheet-reliefs'
+  file: Blob
+  sheetUuid: string
+  sheetOffsetXIn: number
+  /** Surface tolerance in Vectric native inches (`> 0`). */
+  surfaceToleranceIn: number
+  maxTriangles: number
+}
+
+export type VectricWorkerRequest =
+  | Clip3dWorkerRequest
+  | Crv3dInspectWorkerRequest
+  | Crv3dSheetReliefWorkerRequest
+
+export type VectricProgressCode =
+  | 'reading-header'
+  | 'parsing-document'
+  | 'opening-archive'
+  | 'reading-archive'
+  | 'compositing-reliefs'
+  | 'triangulating-relief'
+  | 'projecting-silhouette'
+  | 'complete'
+
+export interface VectricProgressEvent {
+  code: VectricProgressCode
+  percent: number
+  params?: Record<string, string | number>
+}
 
 export type VectricWorkerResponse =
-  | { kind: 'progress'; stage: string; percent: number }
+  | {
+      kind: 'progress'
+      stage: string
+      percent: number
+      code?: VectricProgressCode
+      params?: Record<string, string | number>
+    }
+  | { kind: 'crv3d-inspected'; inspection: Crv3dInspection }
   | { kind: 'meshes'; bodies: VectricMeshBodyTransfer[]; sourceUnits: Units }
   | { kind: 'error'; error: VectricImportErrorPayload }

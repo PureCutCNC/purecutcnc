@@ -16,24 +16,29 @@
 
 import { createPortal } from 'react-dom'
 import { ImportGeometryDialog } from '../../project/ImportGeometryDialog'
+import { ImportProjectDialog } from '../../project/ImportProjectDialog'
 import { NewProjectDialog } from '../../project/NewProjectDialog'
 import { TextToolDialog } from '../../project/TextToolDialog'
 import type { TextToolConfig } from '../../../text'
 
 function ToolbarDialog({
   showNewProjectDialog,
+  showImportProjectDialog = false,
   showImportDialog,
   showTextDialog,
   onCloseNewProject,
+  onCloseImportProject,
   onCloseImport,
   onCloseText,
   onConfirmText,
   onImportComplete,
 }: {
   showNewProjectDialog: boolean
+  showImportProjectDialog?: boolean
   showImportDialog: boolean
   showTextDialog: boolean
   onCloseNewProject: () => void
+  onCloseImportProject?: () => void
   onCloseImport: () => void
   onCloseText: () => void
   onConfirmText: (config: TextToolConfig) => void
@@ -42,6 +47,7 @@ function ToolbarDialog({
   const dialogs = (
     <>
       {showNewProjectDialog ? <NewProjectDialog onClose={onCloseNewProject} /> : null}
+      {showImportProjectDialog && onCloseImportProject ? <ImportProjectDialog onClose={onCloseImportProject} /> : null}
       {showImportDialog ? <ImportGeometryDialog onClose={onCloseImport} onImportComplete={onImportComplete} /> : null}
       {showTextDialog ? <TextToolDialog onClose={onCloseText} onConfirm={onConfirmText} /> : null}
     </>

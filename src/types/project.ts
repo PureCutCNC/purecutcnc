@@ -446,11 +446,11 @@ export function isCannedShapeData(value: unknown): value is CannedShapeData {
 }
 
 /**
- * The file format an imported model came from. STEP and Vectric 3D clipart
- * (`.3dClip`) models are tessellated once at import (issue #784) and stored as
- * meshes like any other; their source files are never persisted.
+ * The file format an imported model came from. STEP and Vectric 3D reliefs
+ * (`.3dClip` and `.crv3d`) are tessellated once at import (issue #784) and
+ * stored as meshes like any other; their source files are never persisted.
  */
-export type ImportedModelSourceFormat = 'stl' | 'obj' | 'step' | '3dclip'
+export type ImportedModelSourceFormat = 'stl' | 'obj' | 'step' | '3dclip' | 'crv3d'
 
 export interface PersistedImportedMeshBounds {
   minX: number

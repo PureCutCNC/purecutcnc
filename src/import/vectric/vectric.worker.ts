@@ -15,7 +15,7 @@
  */
 
 /**
- * Dedicated Web Worker for Vectric `.3dClip` binary parsing,
+ * Dedicated Web Worker for Vectric `.crv3d` and `.3dClip` binary parsing,
  * EOS-less LZMA1 decompression, 2.5D relief compositing, and watertight
  * heightfield triangulation.
  *
@@ -23,12 +23,15 @@
  * passes `check:worker-production`.
  */
 
+import { CfbArchive, byteSliceSourceFromBlob } from './cfb'
 import { inspectClip3dBuffer } from './clip3d'
-import { materializeClip3dReliefs } from './compositor'
+import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
+import { parseCrv3dArchive, summarizeCrv3dDocument } from './crv3d'
 import { toVectricImportErrorPayload } from './errors'
 import { triangulateReliefGrid } from './heightfieldMesh'
 import type {
   VectricMeshBodyTransfer,
+  VectricProgressCode,
   VectricWorkerRequest,
   VectricWorkerResponse,
 } from './vectricProtocol'
@@ -40,44 +43,119 @@ interface DedicatedWorkerGlobal {
 
 const workerScope = self as unknown as DedicatedWorkerGlobal
 
-function postProgress(stage: string, percent: number): void {
-  workerScope.postMessage({ kind: 'progress', stage, percent })
+function postProgress(
+  stage: string,
+  percent: number,
+  code?: VectricProgressCode,
+  params?: Record<string, string | number>,
+): void {
+  workerScope.postMessage({
+    kind: 'progress',
+    stage,
+    percent,
+    ...(code ? { code } : {}),
+    ...(params ? { params } : {}),
+  })
 }
 
 async function handleRequest(request: VectricWorkerRequest): Promise<void> {
-  postProgress('Inspecting .3dClip relief container', 10)
-  const fileBytes = new Uint8Array(request.buffer)
-  const inspection = inspectClip3dBuffer(fileBytes)
+  if (request.kind === 'crv3d-inspect') {
+    postProgress('reading-header', 15, 'reading-header')
+    const cfb = await CfbArchive.open(byteSliceSourceFromBlob(request.file))
+    postProgress('parsing-document', 55, 'parsing-document')
+    const doc = await parseCrv3dArchive(cfb)
+    const inspection = summarizeCrv3dDocument(doc)
+    workerScope.postMessage({ kind: 'crv3d-inspected', inspection })
+    return
+  }
 
-  postProgress('Decompressing LZMA heightfield', 35)
-  const surfaces = materializeClip3dReliefs({
-    fileBytes,
-    inspection,
+  if (request.kind === 'clip3d-tessellate') {
+    postProgress('Inspecting .3dClip relief container', 10)
+    const fileBytes = new Uint8Array(request.buffer)
+    const inspection = inspectClip3dBuffer(fileBytes)
+
+    postProgress('Decompressing LZMA heightfield', 35)
+    const surfaces = materializeClip3dReliefs({
+      fileBytes,
+      inspection,
+    })
+
+    const bodies: VectricMeshBodyTransfer[] = []
+    const transfer: Transferable[] = []
+
+    for (let i = 0; i < surfaces.length; i += 1) {
+      const { name, grid } = surfaces[i]
+      postProgress(`Triangulating 3D relief (${i + 1}/${surfaces.length})`, 75)
+      const mesh = triangulateReliefGrid(grid, {
+        surfaceTolerance: request.surfaceToleranceInSourceUnits,
+        maxTriangles: request.maxTriangles,
+      })
+      bodies.push({
+        name,
+        face: 'top',
+        positions: mesh.positions,
+        index: mesh.index,
+      })
+      transfer.push(mesh.positions.buffer, mesh.index.buffer)
+    }
+
+    workerScope.postMessage(
+      { kind: 'meshes', bodies, sourceUnits: inspection.sourceUnits },
+      transfer,
+    )
+    return
+  }
+
+  // `crv3d-sheet-reliefs`
+  postProgress('opening-archive', 8, 'opening-archive')
+  const cfb = await CfbArchive.open(byteSliceSourceFromBlob(request.file))
+  const doc = await parseCrv3dArchive(cfb)
+  const sheet = doc.sheets.find((s) => s.sheetUuid === request.sheetUuid)
+  if (!sheet || !cfb.getStreamInfo('ModelObjects/ObjectData')) {
+    workerScope.postMessage({ kind: 'meshes', bodies: [], sourceUnits: 'inch' })
+    return
+  }
+
+  const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
+  const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 4)
+
+  postProgress('compositing-reliefs', 30, 'compositing-reliefs', { name: sheet.name })
+  const surfaces = await materializeCrv3dSheetReliefs({
+    doc,
+    sheet,
+    poolCache,
+    surfaceToleranceIn: request.surfaceToleranceIn,
+    onProgress: (pct) => {
+      postProgress('compositing-reliefs', 30 + Math.round(pct * 0.35), 'compositing-reliefs', { name: sheet.name })
+    },
   })
+  poolCache.clear()
 
   const bodies: VectricMeshBodyTransfer[] = []
   const transfer: Transferable[] = []
 
   for (let i = 0; i < surfaces.length; i += 1) {
-    const { name, grid } = surfaces[i]
-    postProgress(`Triangulating 3D relief (${i + 1}/${surfaces.length})`, 75)
-    const mesh = triangulateReliefGrid(grid, {
-      surfaceTolerance: request.surfaceToleranceInSourceUnits,
+    const surface = surfaces[i]
+    postProgress('triangulating-relief', 68 + Math.round(((i + 1) / surfaces.length) * 27), 'triangulating-relief', {
+      name: surface.name,
+    })
+    const mesh = triangulateReliefGrid(surface.grid, {
+      surfaceTolerance: request.surfaceToleranceIn,
       maxTriangles: request.maxTriangles,
+      worldShiftX: -sheet.x0 + request.sheetOffsetXIn,
+      worldShiftY: -sheet.y1,
+      stockThicknessInGridUnits: sheet.thickness,
     })
     bodies.push({
-      name,
-      face: 'top',
+      name: surface.name,
+      face: surface.face,
       positions: mesh.positions,
       index: mesh.index,
     })
     transfer.push(mesh.positions.buffer, mesh.index.buffer)
   }
 
-  workerScope.postMessage(
-    { kind: 'meshes', bodies, sourceUnits: inspection.sourceUnits },
-    transfer,
-  )
+  workerScope.postMessage({ kind: 'meshes', bodies, sourceUnits: 'inch' }, transfer)
 }
 
 workerScope.onmessage = (event: MessageEvent<VectricWorkerRequest>) => {
