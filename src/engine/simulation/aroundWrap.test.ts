@@ -33,12 +33,13 @@ import { createHeightfieldTexture, createStockPlaneGeometry } from './gpuMesh'
 // Freeze the flat shader sources to guard against Around work on a flat grid.
 // The wall vertex stages include the round-bar equator join from #1049.
 // The fragment stages include the stock output colour conversion from #1309,
-// and every lit stage the camera-relative light rig from #1331 (world-space
-// normals into the walls and underside, the shared exposure uniform).
+// every lit stage the camera-relative light rig from #1331 (world-space
+// normals into the walls and underside, the shared exposure uniform), and the
+// steep-slope crease masking and slope-riser cell selection from #1393.
 const flatShaderHashes = [
-  ['303fe7c8aefe844b80ee688b2d0556e50d1f5e3ca134c87f1d104bb4ba0c2f72', '2e6cbc552f9b6217ea745a71bd5de13b18b2aa072e65588f6f86499c2619da75'],
-  ['4f1f8c977be9ee2486432c2480b8b1feae09c9a6fbbdd4874928bd06a97e1959', '838bf30a90877eda43e85ea0d5848a7a5a63ea1646f1b020b843dddf22309290'],
-  ['4f1f8c977be9ee2486432c2480b8b1feae09c9a6fbbdd4874928bd06a97e1959', '838bf30a90877eda43e85ea0d5848a7a5a63ea1646f1b020b843dddf22309290'],
+  ['303fe7c8aefe844b80ee688b2d0556e50d1f5e3ca134c87f1d104bb4ba0c2f72', '17a011225b5657ce60f7fb27e844b91b26ef8a81c762778947be245d3ee1480c'],
+  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', '31045c6a8edf31ba80a08d471a570e1bf17b6a638dab09885a10977537468368'],
+  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', '31045c6a8edf31ba80a08d471a570e1bf17b6a638dab09885a10977537468368'],
   ['2b3b1773a10eb87249ac639f356a873c8dceba6664e64497a4c214252ab52818', '6cf89a803b136d4ef018652e4f2a34ac2439d4f94734d69e74e088798ea511a7'],
 ]
 const shader = compileScalarGlsl(AROUND_WRAP_GLSL)

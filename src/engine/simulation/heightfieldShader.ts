@@ -160,6 +160,22 @@ export const SLOPE_GRADIENT_GLSL = /* glsl */ `
     );
   }
 
+  // True when ownDelta is a steep slope edge that does not continue a
+  // flat/shallow oppositeDelta on the same cell (for example a flat top or
+  // floor meeting a steep multi-cell ramp or V-flank, issue #1393). The edge
+  // stays a slope for the flank riser, while the flat cell drops it so the
+  // horizontal rim keeps its flat lighting instead of borrowing a dark band.
+  bool edgeIsCrease(float ownDelta, float oppositeDelta, bool ownStep, float cellSize) {
+    if (ownStep) {
+      return false;
+    }
+    float shallowLimit = ${SHALLOW_SLOPE_CELLS.toFixed(4)} * cellSize;
+    if (abs(ownDelta) <= shallowLimit || abs(oppositeDelta) > shallowLimit) {
+      return false;
+    }
+    return !(ownDelta * oppositeDelta > 0.0 && abs(ownDelta) <= ${SLOPE_CONTINUATION_RATIO.toFixed(1)} * abs(oppositeDelta));
+  }
+
   // Height change per cell along one axis, at (localAlong, localAcross) inside
   // a cell, both 0..1.
   //   h0..h4                five cells along the axis, the cell itself in the middle
@@ -175,9 +191,14 @@ export const SLOPE_GRADIENT_GLSL = /* glsl */ `
     bool stepBefore, bool stepAfter, bool lineStepBefore, bool lineStepAfter,
     float localAlong, float localAcross, float wide, float stockBottomZ, float cellSize
   ) {
-    // The surface may shade only the edges the wall mesh does not own.
-    float before = stepBefore ? 0.0 : h2 - h1;
-    float after = stepAfter ? 0.0 : h3 - h2;
+    // The surface may shade only the edges the wall mesh does not own, and a
+    // flat/shallow face drops steep flank edges at a sharp crease (#1393).
+    float rawBefore = h2 - h1;
+    float rawAfter = h3 - h2;
+    bool effStepBefore = stepBefore || edgeIsCrease(rawBefore, rawAfter, stepBefore, cellSize);
+    bool effStepAfter = stepAfter || edgeIsCrease(rawAfter, rawBefore, stepAfter, cellSize);
+    float before = effStepBefore ? 0.0 : rawBefore;
+    float after = effStepAfter ? 0.0 : rawAfter;
     // Each half is skipped where the zoom gives it no weight: that is most of
     // the screen, and this runs for every fragment.
     float near = 0.0;
@@ -192,9 +213,32 @@ export const SLOPE_GRADIENT_GLSL = /* glsl */ `
     }
     float far = 0.0;
     if (wide > 0.0) {
-      far = farGradient(h0, h1, h3, h4, before, after, stepBefore, stepAfter, localAlong, stockBottomZ, cellSize);
+      far = farGradient(h0, h1, h3, h4, before, after, effStepBefore, effStepAfter, localAlong, stockBottomZ, cellSize);
     }
     return mix(near, far, wide);
+  }
+`
+
+/**
+ * Which side of a non-step slope riser should supply its `surfaceNormal`
+ * (issue #1393). When a steep slope rises into a flat face (`nearCell`
+ * continues the riser's slope while `farCell` does not), picking `nearCell` at
+ * `localAlong = 1.0` shades the riser with the flank's normal rather than the
+ * flat face's (where `edgeIsCrease` masks the slope out and the cross-axis
+ * gradient is zero). Written in the scalar subset the tests can run.
+ */
+export const RISER_CELL_GLSL = /* glsl */ `
+  bool riserUsesNearCell(float hNear, float hFar, float hNearBeyond, float hFarBeyond, float stockBottomZ) {
+    float dCenter = hFar - hNear;
+    if (dCenter == 0.0) {
+      return false;
+    }
+    float cutThroughZ = stockBottomZ + 0.000001;
+    float dNear = hNearBeyond > cutThroughZ ? hNear - hNearBeyond : 0.0;
+    float dFar = hFarBeyond > cutThroughZ ? hFarBeyond - hFar : 0.0;
+    bool nearContinues = dNear * dCenter > 0.0 && abs(dCenter) <= ${SLOPE_CONTINUATION_RATIO.toFixed(1)} * abs(dNear);
+    bool farContinues = dFar * dCenter > 0.0 && abs(dCenter) <= ${SLOPE_CONTINUATION_RATIO.toFixed(1)} * abs(dFar);
+    return nearContinues && !farContinues;
   }
 `
 
@@ -592,19 +636,23 @@ export const SURFACE_NORMAL_GLSL = /* glsl */ `
     bool stepEast = edgeIsStep(center, east, west, east2, uStockBottomZ, uCellSize);
     bool stepNorth = edgeIsStep(north, center, north2, south, uStockBottomZ, uCellSize);
     bool stepSouth = edgeIsStep(center, south, north, south2, uStockBottomZ, uCellSize);
+    bool blockWest = stepWest || edgeIsCrease(center - west, east - center, stepWest, uCellSize);
+    bool blockEast = stepEast || edgeIsCrease(east - center, center - west, stepEast, uCellSize);
+    bool blockNorth = stepNorth || edgeIsCrease(center - north, south - center, stepNorth, uCellSize);
+    bool blockSouth = stepSouth || edgeIsCrease(south - center, center - north, stepSouth, uCellSize);
 
     float dhdx = axisGradient(
       west2, west, center, east, east2,
       northWest, north, northEast,
       southWest, south, southEast,
-      stepWest, stepEast, stepNorth, stepSouth,
+      stepWest, stepEast, blockNorth, blockSouth,
       local.x, local.y, wide, uStockBottomZ, uCellSize
     ) / uCellSize;
     float dhdz = axisGradient(
       north2, north, center, south, south2,
       northWest, west, southWest,
       northEast, east, southEast,
-      stepNorth, stepSouth, stepWest, stepEast,
+      stepNorth, stepSouth, blockWest, blockEast,
       local.y, local.x, wide, uStockBottomZ, uCellSize
     ) / uCellSize;
     return normalize(vec3(-dhdx, 1.0, -dhdz));
