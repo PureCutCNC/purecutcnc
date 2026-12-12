@@ -21,12 +21,14 @@
  */
 
 import type { STLTransformedData } from '../csg'
+import { MM_PER_INCH, type Units } from '../../utils/units'
 import {
   buildCumulativeModelKeepOutPlan,
   buildCumulativeModelKeepOuts,
   modelMayHaveUndercut,
   modelSlabUndercutPaths,
   resolveClosedModelSection,
+  sliceDecimationTolerance,
   type ImportedModelSection,
 } from './modelSection'
 import { differenceClipperPaths, pointInClipperPaths } from './modelProtection'
@@ -71,8 +73,21 @@ function mesh(...solids: Array<[Corner[], Corner[]]>): STLTransformedData {
 
 const TOLERANCE = 0.002
 
-function section(geometry: STLTransformedData): ImportedModelSection {
-  return { featureId: 'model', geometry, silhouettePaths: [], decimationTolerance: TOLERANCE }
+function section(geometry: STLTransformedData, decimationTolerance = TOLERANCE, units?: Units): ImportedModelSection {
+  return { featureId: 'model', geometry, silhouettePaths: [], decimationTolerance, units }
+}
+
+function scaleMesh(model: STLTransformedData, factor: number): STLTransformedData {
+  const positions = new Float32Array(model.positions.length)
+  for (let i = 0; i < model.positions.length; i += 1) {
+    positions[i] = model.positions[i] * factor
+  }
+  return {
+    positions,
+    index: new Uint32Array(model.index),
+    rawMinZ: model.rawMinZ * factor,
+    meshHeight: model.meshHeight * factor,
+  }
 }
 
 function testLipBetweenLevels(): void {
@@ -195,9 +210,128 @@ function testUndercutCheck(): void {
   assert(!modelMayHaveUndercut(mesh(box(0, 0, 0.5, 2, 2, 1)), 0.5), 'the same model standing on the floor does not')
 }
 
+function testSliceDecimationToleranceUnits(): void {
+  console.log('Testing sliceDecimationTolerance scales identically across mm and inch (issue #1378)...')
+  const radiiMm = [0.1, 1.2, 3.175, 12.7, 0, -1, Number.NaN]
+  for (const radiusMm of radiiMm) {
+    const mm = sliceDecimationTolerance(radiusMm, 'mm')
+    const defaultMm = sliceDecimationTolerance(radiusMm)
+    const inch = sliceDecimationTolerance(radiusMm / MM_PER_INCH, 'inch')
+    assert(defaultMm === mm, `default units match mm for r=${radiusMm} (${defaultMm} vs ${mm})`)
+    assert(Number.isFinite(mm) && mm > 0, `mm tolerance must be finite positive for r=${radiusMm}, got ${mm}`)
+    assert(Number.isFinite(inch) && inch > 0, `inch tolerance must be finite positive for r=${radiusMm}, got ${inch}`)
+    assert(
+      Math.abs(inch * MM_PER_INCH - mm) < 1e-12,
+      `mm/inch scaling identity failed for r=${radiusMm} mm: inch*25.4=${inch * MM_PER_INCH}, mm=${mm}`,
+    )
+  }
+
+  // Pin a 1/4" endmill (radius 0.125 in = 3.175 mm): 1% is 0.00125 in, which
+  // clamps to the upper bound 0.02 / 25.4 in (not the raw mm lower bound 0.002 in).
+  const quarterInchTol = sliceDecimationTolerance(0.125, 'inch')
+  const expectedQuarterInchTol = 0.02 / MM_PER_INCH
+  assert(
+    Math.abs(quarterInchTol - expectedQuarterInchTol) < 1e-12,
+    `0.125 in radius should clamp to 0.02 / 25.4 in (${expectedQuarterInchTol}), got ${quarterInchTol}`,
+  )
+}
+
+function testInchNoUndercutAddsNothing(): void {
+  console.log('Testing inch box and bottom-wider frustum emit no phantom undercut rings (issue #1378)...')
+  const straight = scaleMesh(mesh(box(0, 0, 0, 2, 2, 1)), 1 / MM_PER_INCH)
+  const frustum = scaleMesh(mesh([
+    [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]],
+    [[0.5, 0.5, 1], [1.5, 0.5, 1], [1.5, 1.5, 1], [0.5, 1.5, 1]],
+  ]), 1 / MM_PER_INCH)
+  const zLow = 0.4 / MM_PER_INCH
+  const zHigh = 0.6 / MM_PER_INCH
+  const smallInchTol = sliceDecimationTolerance(0.1 / MM_PER_INCH, 'inch')
+
+  for (const [name, model] of [['box', straight], ['frustum', frustum]] as const) {
+    for (const [tolName, tol] of [['zero', 0], ['small-inch-tol', smallInchTol]] as const) {
+      const lower = resolveClosedModelSection(model, zLow, tol).paths
+      assert(lower.length > 0, `${name} (${tolName}): lower section exists in inch`)
+      const undercuts = modelSlabUndercutPaths(model, zLow, zHigh, lower, tol, { buffers: null }, 'inch')
+      assert(
+        undercuts.length === 0,
+        `${name} (${tolName}): expected no phantom undercut rings in inch, got ${undercuts.length} ring(s)`,
+      )
+    }
+  }
+}
+
+function testInchOverhangKeepOutAreaParity(): void {
+  console.log('Testing mm vs inch overhang keep-out area parity (issue #1378)...')
+  // A 10 mm stem + lip overhang with a Ø6.35 mm (Ø0.25 in) cutter: both units
+  // clamp decimationTolerance to the same physical 0.02 mm (above the 4-unit
+  // Clipper floor in inch), so the undercut keep-out area scales by 25.4^2.
+  const modelMm = mesh(box(4, 4, 0, 6, 6, 4.7), box(0, 0, 4.7, 10, 10, 4.9))
+  const modelInch = scaleMesh(modelMm, 1 / MM_PER_INCH)
+  const tolMm = sliceDecimationTolerance(3.175, 'mm')
+  const tolInch = sliceDecimationTolerance(3.175 / MM_PER_INCH, 'inch')
+  const keepOutMm = buildCumulativeModelKeepOuts(
+    [section(modelMm, tolMm, 'mm')],
+    [5, 4.5],
+    [],
+  ).get(4.5) ?? []
+  const keepOutInch = buildCumulativeModelKeepOuts(
+    [section(modelInch, tolInch, 'inch')],
+    [5 / MM_PER_INCH, 4.5 / MM_PER_INCH],
+    [],
+  ).get(4.5 / MM_PER_INCH) ?? []
+
+  const areaMm = areaOf(keepOutMm)
+  const areaInchInMm2 = areaOf(keepOutInch) * MM_PER_INCH * MM_PER_INCH
+  assert(areaMm > 95, `expected overhang keep-out area near 100 mm^2, got ${areaMm.toFixed(4)}`)
+  const relDiff = Math.abs(areaInchInMm2 - areaMm) / areaMm
+  // With unit-aware tolerance both grow the 10 x 10 mm lip by ~0.02 mm
+  // (~100.8 mm^2); without it inch grew by 0.0508 mm (~102.0 mm^2, > 1% drift).
+  assert(
+    relDiff < 0.005,
+    `mm vs inch overhang keep-out area drifted by ${(relDiff * 100).toFixed(3)}% `
+    + `(mm=${areaMm.toFixed(4)} mm^2, inch*25.4^2=${areaInchInMm2.toFixed(4)} mm^2)`,
+  )
+}
+
+function testLargeInchRasterCapNoPhantomRingsAndCoversOverhang(): void {
+  console.log('Testing raster cell cap keeps margin >= 2*cell so large inch slabs emit no phantom rings and still cover overhangs (issue #1378)...')
+  // A 4" x 3" cylinder with a 1/8" tool (tol = 0.000625 in): desired cell
+  // 0.0003125 in would take ~123M cells and clamps to ~0.000866 in (> tol).
+  // Without scaling margin to 2*cell, boundary cells exceed margin and survive
+  // opening as hundreds of phantom undercut rings.
+  const largeCylinder = cylinder(2, 1.5, 1.5, 0.6, 200)
+  const eighthInchTol = sliceDecimationTolerance(0.0625, 'inch')
+  const lower = resolveClosedModelSection(largeCylinder, 0.2, eighthInchTol).paths
+  assert(lower.length > 0, 'large inch cylinder lower section exists')
+  const phantom = modelSlabUndercutPaths(largeCylinder, 0.2, 0.4, lower, eighthInchTol, { buffers: null }, 'inch')
+  assert(
+    phantom.length === 0,
+    `large inch cylinder under raster cap must emit no phantom rings, got ${phantom.length}`,
+  )
+
+  // A 4" x 3" base with a genuine 0.1" lip lying wholly between Z=0.45 and Z=0.5
+  // must still be detected and covered when the raster cap clamps `cell`.
+  const overhanging = mesh(
+    box(0, 0, 0, 3.8, 2.8, 0.46),
+    box(0, 0, 0.46, 4.0, 3.0, 0.49),
+  )
+  const keepOut = buildCumulativeModelKeepOuts(
+    [section(overhanging, eighthInchTol, 'inch')],
+    [0.5, 0.45],
+    [],
+  ).get(0.45) ?? []
+  assert(pointInClipperPaths(keepOut, { x: 3.95, y: 1.5 }), 'overhanging lip X edge is kept out under raster cap')
+  assert(pointInClipperPaths(keepOut, { x: 2.0, y: 2.95 }), 'overhanging lip Y edge is kept out under raster cap')
+  assert(!pointInClipperPaths(keepOut, { x: 4.05, y: 1.5 }), 'keep-out stays tight outside the lip under raster cap')
+}
+
 testLipBetweenLevels()
 testUndercutCheck()
 testNoUndercutAddsNothing()
 testSimplifiedSectionContainsExact()
 testStraightSidesUnchanged()
+testSliceDecimationToleranceUnits()
+testInchNoUndercutAddsNothing()
+testInchOverhangKeepOutAreaParity()
+testLargeInchRasterCapNoPhantomRingsAndCoversOverhang()
 console.log('modelSection tests passed')

@@ -520,13 +520,14 @@ function resolveSurfaceCleanRegions(
   )
   const modelSectionTool = findOperationTool(project, operation)
   const modelSectionTolerance = modelSectionTool
-    ? sliceDecimationTolerance(normalizeToolForProject(modelSectionTool, project).radius)
+    ? sliceDecimationTolerance(normalizeToolForProject(modelSectionTool, project).radius, project.meta.units)
     : 0
   const modelSections: ImportedModelSection[] = modelFeatures.map((feature) => ({
     featureId: feature.id,
     geometry: loadSTLTransformedGeometry(feature, project),
     silhouettePaths: modelSilhouetteClipperPaths(feature),
     decimationTolerance: modelSectionTolerance,
+    units: project.meta.units,
   }))
   const solidFeatures: SurfaceSolidFeature[] = resolvedFeatures
     .filter((feature) => feature.operation === 'add' || feature.operation === 'subtract')

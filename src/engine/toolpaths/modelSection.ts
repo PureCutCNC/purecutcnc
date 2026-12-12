@@ -15,6 +15,7 @@
  */
 
 import type { SketchFeature } from '../../types/project'
+import { convertLength, type Units } from '../../utils/units'
 import type { STLTransformedData } from '../csg'
 import type { ClipperPath } from './types'
 import type { ToolpathWarning } from './warningCodes'
@@ -48,6 +49,7 @@ export interface ImportedModelSection {
   geometry: STLTransformedData | null
   silhouettePaths: ClipperPath[]
   decimationTolerance: number
+  units?: Units
 }
 
 /**
@@ -73,15 +75,20 @@ const EMPTY_MODEL_SECTION: ModelSection = {
   openChainCount: 0,
 }
 
-/** Mesh-slice decimation bound shared by model-protection consumers. */
+/** Mesh-slice decimation bound shared by model-protection consumers (issue #1378). */
 const SLICE_DECIMATION_TOLERANCE_FRACTION = 0.01
-const MIN_SLICE_DECIMATION_TOLERANCE = 0.002
-const MAX_SLICE_DECIMATION_TOLERANCE = 0.02
+const MIN_SLICE_DECIMATION_TOLERANCE_MM = 0.002
+const MAX_SLICE_DECIMATION_TOLERANCE_MM = 0.02
 
-export function sliceDecimationTolerance(toolRadius: number): number {
+export function sliceDecimationTolerance(toolRadius: number, units: Units = 'mm'): number {
+  const minTolerance = convertLength(MIN_SLICE_DECIMATION_TOLERANCE_MM, 'mm', units)
+  const maxTolerance = convertLength(MAX_SLICE_DECIMATION_TOLERANCE_MM, 'mm', units)
+  if (!Number.isFinite(toolRadius) || toolRadius <= 0) {
+    return minTolerance
+  }
   return Math.min(
-    MAX_SLICE_DECIMATION_TOLERANCE,
-    Math.max(MIN_SLICE_DECIMATION_TOLERANCE, toolRadius * SLICE_DECIMATION_TOLERANCE_FRACTION),
+    maxTolerance,
+    Math.max(minTolerance, toolRadius * SLICE_DECIMATION_TOLERANCE_FRACTION),
   )
 }
 
@@ -180,8 +187,16 @@ function modelPathsAtLevel(
   })
 }
 
-/** Least margin for {@link modelSlabUndercutPaths}, when the sections are not decimated. */
-const MIN_UNDERCUT_MARGIN = 0.001
+/** Least margin in mm for {@link modelSlabUndercutPaths}, when sections are not decimated. */
+const MIN_UNDERCUT_MARGIN_MM = 0.001
+/**
+ * Floor in integer Clipper units for {@link modelSlabUndercutPaths}. Converting
+ * `MIN_UNDERCUT_MARGIN_MM` to inches falls below a single Clipper grid unit at
+ * `DEFAULT_CLIPPER_SCALE`, where the keep-out grow and `-margin / 2` opening
+ * round to zero and leave phantom 1-unit undercut rings on vertical/tapered walls
+ * (issue #1378).
+ */
+const MIN_UNDERCUT_CLIPPER_UNITS = 4
 /** Most raster cells one slab may use; past it the cells grow to fit. */
 const MAX_UNDERCUT_RASTER_CELLS = 16_000_000
 
@@ -254,19 +269,28 @@ export function modelSlabUndercutPaths(
   keepOut: ClipperPath[],
   decimationTolerance: number,
   scratch: UndercutRasterScratch = { buffers: null },
+  units: Units = 'mm',
 ): ClipperPath[] {
   const index = getMeshSliceIndex(model)
   const epsilon = Math.max(Math.abs(index.maxZ - index.minZ) * 1e-6, 1e-6)
   const low = zLow + epsilon
   const high = Math.min(zHigh, index.maxZ)
   if (!(high > low)) return []
-  const margin = Math.max(MIN_UNDERCUT_MARGIN, decimationTolerance)
+  const minMargin = Math.max(
+    convertLength(MIN_UNDERCUT_MARGIN_MM, 'mm', units),
+    MIN_UNDERCUT_CLIPPER_UNITS / DEFAULT_CLIPPER_SCALE,
+  )
+  let margin = Math.max(minMargin, decimationTolerance)
   const bounds = planBounds(model)
   const spanX = bounds.maxX - bounds.minX
   const spanY = bounds.maxY - bounds.minY
   let cell = margin / 2
   if (((spanX / cell) + 2) * ((spanY / cell) + 2) > MAX_UNDERCUT_RASTER_CELLS) {
     cell = Math.sqrt(((spanX + 2 * cell) * (spanY + 2 * cell)) / MAX_UNDERCUT_RASTER_CELLS)
+    // Keep the half-margin cell invariant when the cell cap coarsens the grid;
+    // otherwise boundary cells exceed `margin` and survive subtraction and
+    // opening as phantom staircase rings (issue #1378).
+    margin = Math.max(margin, cell * 2)
   }
   const originX = bounds.minX - cell
   const originY = bounds.minY - cell
@@ -513,12 +537,15 @@ export function buildCumulativeModelKeepOutPlan(
         ...pathsAtLevel,
       ])
     }
-    const undercuts = modelSections.flatMap(({ featureId, geometry, decimationTolerance }) => {
+    const undercuts = modelSections.flatMap(({ featureId, geometry, decimationTolerance, units }) => {
       const section = sectionsAtLevel.get(featureId)
-      // A model that fell back to its whole silhouette is already fully covered.
+      // A model that fell back to its whole silhouette is already fully covered,
+      // and a model with no undercut above `z` cannot add anything outside its
+      // own section at `z`.
       if (!geometry || !section || (section.paths.length === 0 && section.openChainCount > 0)) return []
+      if (!modelMayHaveUndercut(geometry, z)) return []
       const zHigh = previousZ > z ? previousZ : Number.POSITIVE_INFINITY
-      return modelSlabUndercutPaths(geometry, z, zHigh, protectedAbovePaths, decimationTolerance, rasterScratch)
+      return modelSlabUndercutPaths(geometry, z, zHigh, protectedAbovePaths, decimationTolerance, rasterScratch, units ?? 'mm')
     })
     previousZ = z
     if (undercuts.length > 0) {
