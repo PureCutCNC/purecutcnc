@@ -46,7 +46,8 @@
 import { serializeImportedMesh } from '../importedMesh'
 import { generateFinishSurfaceToolpath } from './finishSurface'
 import { checkHeightMapSegment, refineSurfacePathAtCliffs } from './surfacePathCliffs'
-import { safeToolTipZAt, type HeightMap } from './finishSurfaceParallel'
+import { buildExactCutterSupport } from './exactCutterSupport'
+import { buildHeightMap, queryHeightMapTopZ, safeToolTipZAt, smoothToolTipZAt, type HeightMap } from './finishSurfaceParallel'
 import { normalizeToolForProject } from './geometry'
 import { buildExpandedTabFootprints, tabTopZAtPoint } from './modelProtection'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
@@ -489,4 +490,68 @@ function maxDipBelowRequired(
     }
   }
   console.log('  ✓ checkHeightMapSegment parity: 0 probes on flat floor, bit-exact lift on ball, flat, and V-bit ridge')
+}
+
+// 7. V-bit local-slope cone-dominance bound: 0-probe skip on gentle sloped relief + differential parity over ridge/cliff
+{
+  const unitProject = newProject('vbit-slope-parity', 'mm')
+  const gentleSlope = (x: number, y: number): number => 10 + 6 * Math.exp(-(((x - 20) / 14) ** 2 + ((y - 20) / 14) ** 2))
+  const gentleMesh = slopeTestMesh(gentleSlope, 40, 40, 0.8)
+  const gentleMap = buildHeightMap(gentleMesh.positions, gentleMesh.index, { minX: 0, maxX: 40, minY: 0, maxY: 40 }, 0.4)
+  const v60 = normalizeToolForProject({ ...defaultTool('mm'), type: 'v_bit', diameter: 4, vBitAngle: 60 }, unitProject)
+  const v90 = normalizeToolForProject({ ...defaultTool('mm'), type: 'v_bit', diameter: 4, vBitAngle: 90 }, unitProject)
+  const smoothPts: ToolpathPoint[] = []
+  for (let x = 8; x <= 32; x += 0.8) {
+    const z = Math.max(queryHeightMapTopZ(gentleMap, x, 20) ?? Number.NEGATIVE_INFINITY, smoothToolTipZAt(x, 20, gentleMap, v60))
+    smoothPts.push({ x, y: 20, z })
+  }
+  let smoothProbes = 0
+  const smoothOut = refineSurfacePathAtCliffs(
+    smoothPts,
+    (x, y) => {
+      smoothProbes += 1
+      return Math.max(queryHeightMapTopZ(gentleMap, x, y) ?? Number.NEGATIVE_INFINITY, smoothToolTipZAt(x, y, gentleMap, v60))
+    },
+    gentleMap.cellSize,
+    false,
+    (a, b, tol, sp) => checkHeightMapSegment(gentleMap, a, b, v60, tol, sp, 0, true, false),
+  )
+  assert(smoothProbes === 0 && smoothOut === smoothPts, `60° V-bit gentle slope invoked ${smoothProbes} probes`)
+
+  const mixed = (x: number, y: number): number => {
+    const base = 10 + 10 * Math.exp(-(((x - 24) / 18) ** 2 + ((y - 24) / 18) ** 2))
+    const ridge = Math.abs(x - 24) < 2 && Math.abs(y - 24) < 10 ? 7 * (1 - Math.abs(x - 24) / 2) : 0
+    const step = x > 34 && y > 16 && y < 32 ? 6 : 0
+    return base + ridge + step
+  }
+  const mixedMesh = slopeTestMesh(mixed, 48, 48, 0.8)
+  const mixedMap = buildHeightMap(mixedMesh.positions, mixedMesh.index, { minX: 0, maxX: 48, minY: 0, maxY: 48 }, 0.4)
+  for (const tool of [v60, v90]) {
+    const support = buildExactCutterSupport(mixedMesh, mixedMap, tool)
+    for (const includeSmooth of [false, true]) {
+      const req = (x: number, y: number): number => {
+        if (includeSmooth) {
+          const mapped = smoothToolTipZAt(x, y, mixedMap, tool)
+          const tip = support ? support.tipZAt(x, y, mapped) : mapped
+          return Math.max(queryHeightMapTopZ(mixedMap, x, y) ?? Number.NEGATIVE_INFINITY, tip)
+        }
+        const mapped = safeToolTipZAt(x, y, mixedMap, tool)
+        return support ? support.tipZAt(x, y, mapped) : mapped
+      }
+      for (const row of [12, 24, 36]) {
+        const pts: ToolpathPoint[] = []
+        for (let x = 4; x <= 44; x += 0.8) pts.push({ x, y: row, z: req(x, row) })
+        const base = refineSurfacePathAtCliffs(pts, req, mixedMap.cellSize, false)
+        const accel = refineSurfacePathAtCliffs(
+          pts, req, mixedMap.cellSize, false,
+          (a, b, tol, sp) => checkHeightMapSegment(mixedMap, a, b, tool, tol, sp, 0, includeSmooth, !includeSmooth, support),
+        )
+        assert(
+          accel.length === base.length && base.every((p, i) => p.x === accel[i].x && p.y === accel[i].y && Math.abs(p.z - accel[i].z) <= 1e-12),
+          `V-bit ${tool.vBitAngle}° (smooth=${includeSmooth}, y=${row}) diverged from baseline (${accel.length} vs ${base.length})`,
+        )
+      }
+    }
+  }
+  console.log('  ✓ V-bit cone-dominance bound: 0 probes on gentle Parallel slope, exact parity across 60°/90° ridge + cliff')
 }

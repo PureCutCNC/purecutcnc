@@ -26,6 +26,7 @@ interface HeightMapTileMax {
   readonly cols: number
   readonly maxZ: Float64Array
   readonly finiteCount: Uint8Array
+  readonly maxStep: Float32Array
 }
 
 const tileMaxCache = new WeakMap<HeightMap, HeightMapTileMax>()
@@ -38,6 +39,7 @@ function getHeightMapTileMax(heightMap: HeightMap): HeightMapTileMax {
   const rows = (height + TILE_SIZE - 1) >> TILE_SHIFT
   const maxZ = new Float64Array(cols * rows).fill(Number.NEGATIVE_INFINITY)
   const finiteCount = new Uint8Array(cols * rows)
+  const maxStep = new Float32Array(cols * rows)
   for (let r = 0; r < height; r += 1) {
     const trBase = (r >> TILE_SHIFT) * cols
     const rowBase = r * width
@@ -47,9 +49,23 @@ function getHeightMapTileMax(heightMap: HeightMap): HeightMapTileMax {
       const ti = trBase + (c >> TILE_SHIFT)
       if (z > maxZ[ti]) maxZ[ti] = z
       finiteCount[ti] += 1
+      if (c + 1 < width) {
+        const zr = data[rowBase + c + 1]
+        if (Number.isFinite(zr)) {
+          const d = Math.abs(zr - z)
+          if (d > maxStep[ti]) maxStep[ti] = d
+        }
+      }
+      if (r + 1 < height) {
+        const zd = data[rowBase + width + c]
+        if (Number.isFinite(zd)) {
+          const d = Math.abs(zd - z)
+          if (d > maxStep[ti]) maxStep[ti] = d
+        }
+      }
     }
   }
-  const built: HeightMapTileMax = { cols, maxZ, finiteCount }
+  const built: HeightMapTileMax = { cols, maxZ, finiteCount, maxStep }
   tileMaxCache.set(heightMap, built)
   return built
 }
@@ -187,7 +203,7 @@ export function checkHeightMapSegment(
   const segC1 = Math.floor((maxX - originX) * invCs)
   const segR0 = Math.floor((minY - originY) * invCs)
   const segR1 = Math.floor((maxY - originY) * invCs)
-  const reach = Math.ceil(radius * invCs)
+  const reach = Math.ceil(radius * invCs) + (isVBit && includeSmooth ? 2 : 0)
   const c0 = Math.max(0, segC0 - reach)
   const c1 = Math.min(width - 1, segC1 + reach)
   const r0 = Math.max(0, segR0 - reach)
@@ -208,7 +224,7 @@ export function checkHeightMapSegment(
   }
   const tipBoxLimit = boxLimit + ballBoost
 
-  const { cols, maxZ, finiteCount } = getHeightMapTileMax(heightMap)
+  const { cols, maxZ, finiteCount, maxStep } = getHeightMapTileMax(heightMap)
   const steps = Math.max(2, Math.ceil(segLen / sampleSpacing))
 
   // Check finiteness (and raw-topZ ceiling for Parallel) on the 1–2 tiles along the segment.
@@ -245,25 +261,35 @@ export function checkHeightMapSegment(
   let exactMayExceed = exactSupport !== null
     && exactSupport.canExceedOnBox(minX, minY, maxX, maxY, minChordZ + tolerance + exactBoost)
   let anyTileAbove = false
+  // For a V-bit, if every tile in the full footprint is finite and every
+  // cell-to-cell step stays <= `cotHalf * cellSize / sqrt(2)`, then `||∇z|| <= cotHalf`
+  // everywhere on the bilinear patch, so `smoothToolTipZAt` and `safeToolTipZAt`
+  // are bounded above by `queryHeightMapTopZ` (already checked by `topZExceedsSegment`).
+  const vBitStepLimit = cotHalf * cellSize * Math.SQRT1_2 - 1e-9
+  let vBitConeDominated = isVBit && vBitStepLimit > 0
+    && segC0 - reach >= 0 && segR0 - reach >= 0 && segC1 + reach < width && segR1 + reach < height
   const tc0 = c0 >> TILE_SHIFT
   const tc1 = c1 >> TILE_SHIFT
   const tr0 = r0 >> TILE_SHIFT
   const tr1 = r1 >> TILE_SHIFT
   if (c0 <= c1 && r0 <= r1) {
-    for (let tr = tr0; tr <= tr1 && !anyTileAbove; tr += 1) {
+    for (let tr = tr0; tr <= tr1; tr += 1) {
       const base = tr * cols
       for (let tc = tc0; tc <= tc1; tc += 1) {
-        if (maxZ[base + tc] > tipBoxLimit) {
-          anyTileAbove = true
-          break
+        const ti = base + tc
+        if (maxZ[ti] > tipBoxLimit) anyTileAbove = true
+        if (vBitConeDominated && (finiteCount[ti] !== FULL_TILE_CELLS || maxStep[ti] > vBitStepLimit)) {
+          vBitConeDominated = false
         }
+        if (anyTileAbove && !vBitConeDominated) break
       }
+      if (anyTileAbove && !vBitConeDominated) break
     }
   }
   const direct = resolveDirect && !includeSmooth
   const needsFallback = fallbackZ !== undefined && !chordAllFinite
   if (!anyTileAbove && !exactMayExceed && (!direct || !needsFallback)) return 'clear'
-  if (exactMayExceed && exactSupport !== null && !direct) {
+  if (exactMayExceed && exactSupport !== null && (!direct || vBitConeDominated)) {
     let anyNear = false
     for (let i = 1; i < steps; i += 1) {
       const t = i / steps
@@ -278,9 +304,14 @@ export function checkHeightMapSegment(
       }
     }
     if (!anyNear) exactMayExceed = false
-    else return 'fallback'
+    else if (!direct) return 'fallback'
   }
   if (!anyTileAbove && !exactMayExceed && (!direct || !needsFallback)) return 'clear'
+  if (vBitConeDominated && !exactMayExceed && (!direct || !needsFallback)) {
+    if (includeSmooth || !topZExceedsSegment(heightMap, a, b, segDx, segDy, steps, axialLeave, tolerance)) {
+      return 'clear'
+    }
+  }
   if ((isVBit && includeSmooth) || !(effTol > 0)) return 'fallback'
   const ux = segDx / segLen
   const uy = segDy / segLen
