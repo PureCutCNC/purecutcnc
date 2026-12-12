@@ -579,4 +579,22 @@ export const dialogsEs: Record<keyof typeof dialogsEn, string> = {
   'dialogs.rotarySolid.profile.error.outOfBar': 'El perfil sobresale de los extremos de la barra.',
   'dialogs.rotarySolid.profile.error.missingSource': 'La forma de origen ya no existe.',
   'dialogs.rotarySolid.profile.error.unsupported': 'La forma elegida no es un contorno dibujado.',
+
+  // ── Importación de Vectric .3dClip y .crv3d ──
+  'dialogs.importGeometry.formatLabel.3dclip': 'Clipart 3D de Vectric (.3dClip)',
+  'dialogs.importGeometry.tessellatingClip3d': 'Descomprimiendo y triangulando relieve 3D',
+  'dialogs.importGeometry.clip3dPreviewAlt': 'Vista previa incrustada de clipart 3D de Vectric',
+  'dialogs.importGeometry.clip3dMeta': '{creator} v{version} · {components} componente(s)',
+  'dialogs.importGeometry.clip3dGrid': '{nx} × {ny} celdas · {width} × {height} × {depth} {unit}',
+  'dialogs.importGeometry.error.silhouetteZStepsRange': 'Los pasos Z de silueta deben estar entre 8 y 512.',
+  'dialogs.importGeometry.error.vectricTolerance': 'Introduzca una tolerancia superficial mayor que cero.',
+  'dialogs.importGeometry.error.vectricInvalidContainer': 'Este archivo no es un contenedor válido de Vectric.',
+  'dialogs.importGeometry.error.vectricUnsupportedVersion': 'Versión de archivo Vectric no compatible.',
+  'dialogs.importGeometry.error.vectricCorruptArchive': 'El archivo de Vectric parece truncado o dañado.',
+  'dialogs.importGeometry.error.vectricLzmaFailed': 'Error al descomprimir el flujo de alturas 3D de Vectric.',
+  'dialogs.importGeometry.error.vectricNoGeometry': 'No se encontraron geometrías ni relieves 3D importables.',
+  'dialogs.importGeometry.error.vectricTooManyTriangles': 'La tolerancia superficial es demasiado fina (límite de {limit} triángulos superado). Aumente la tolerancia e inténtelo de nuevo.',
+  'dialogs.importGeometry.error.vectricOutOfMemory': 'Memoria insuficiente al triangular el relieve 3D. Aumente la tolerancia superficial e inténtelo de nuevo.',
+  'dialogs.importGeometry.error.vectricWorkerFailed': 'El proceso de importación de Vectric se detuvo inesperadamente.',
+  'dialogs.importGeometry.error.vectricDetail': '{message} ({detail})',
 }

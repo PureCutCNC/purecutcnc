@@ -29,8 +29,8 @@ function assert(cond: boolean, msg: string): void {
 // ── Constants ──
 
 assert(
-  SUPPORTED_IMPORT_EXTENSIONS.length === 7,
-  'SUPPORTED_IMPORT_EXTENSIONS has 7 entries'
+  SUPPORTED_IMPORT_EXTENSIONS.length === 8,
+  'SUPPORTED_IMPORT_EXTENSIONS has 8 entries'
 )
 assert(
   SUPPORTED_IMPORT_EXTENSIONS[0] === 'svg' &&
@@ -39,14 +39,15 @@ assert(
   SUPPORTED_IMPORT_EXTENSIONS[3] === 'obj' &&
   SUPPORTED_IMPORT_EXTENSIONS[4] === 'step' &&
   SUPPORTED_IMPORT_EXTENSIONS[5] === 'stp' &&
-  SUPPORTED_IMPORT_EXTENSIONS[6] === 'camj',
-  'SUPPORTED_IMPORT_EXTENSIONS contains svg,dxf,stl,obj,step,stp,camj in order'
+  SUPPORTED_IMPORT_EXTENSIONS[6] === '3dclip' &&
+  SUPPORTED_IMPORT_EXTENSIONS[7] === 'camj',
+  'SUPPORTED_IMPORT_EXTENSIONS contains svg,dxf,stl,obj,step,stp,3dclip,camj in order'
 )
 
 // The browser accept list and the desktop picker filter both derive from this.
 assert(
-  SUPPORTED_IMPORT_ACCEPT === '.svg,.dxf,.stl,.obj,.step,.stp,.camj',
-  'SUPPORTED_IMPORT_ACCEPT equals .svg,.dxf,.stl,.obj,.step,.stp,.camj'
+  SUPPORTED_IMPORT_ACCEPT === '.svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj',
+  'SUPPORTED_IMPORT_ACCEPT equals .svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj'
 )
 
 // ── detectImportSourceType ──
@@ -55,6 +56,7 @@ assert(detectImportSourceType('part.svg') === 'svg', 'part.svg → svg')
 assert(detectImportSourceType('part.dxf') === 'dxf', 'part.dxf → dxf')
 assert(detectImportSourceType('model.stl') === 'stl', 'model.stl → stl')
 assert(detectImportSourceType('mesh.obj') === 'obj', 'mesh.obj → obj')
+assert(detectImportSourceType('relief.3dclip') === '3dclip', 'relief.3dclip → 3dclip')
 assert(detectImportSourceType('project.camj') === 'camj', 'project.camj → camj')
 assert(detectImportSourceType('bracket.step') === 'step', 'bracket.step → step')
 assert(detectImportSourceType('bracket.stp') === 'step', 'bracket.stp → step (one source type, two spellings)')
@@ -63,6 +65,7 @@ assert(detectImportSourceType('bracket.stp') === 'step', 'bracket.stp → step (
 assert(detectImportSourceType('PART.SVG') === 'svg', 'PART.SVG → svg')
 assert(detectImportSourceType('Model.StL') === 'stl', 'Model.StL → stl')
 assert(detectImportSourceType('BRACKET.STP') === 'step', 'BRACKET.STP → step')
+assert(detectImportSourceType('Rosette.3dClip') === '3dclip', 'Rosette.3dClip → 3dclip')
 
 // Rejected extensions
 assert(detectImportSourceType('image.png') === null, 'image.png → null')
