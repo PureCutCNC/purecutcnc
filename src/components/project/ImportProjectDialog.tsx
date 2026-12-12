@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import {
   PROJECT_IMPORT_ACCEPT,
   VectricImportError,
@@ -22,13 +22,21 @@ import {
   importCrv3dSheetProject,
   inspectCrv3dFile,
   type Crv3dInspection,
+  type Crv3dSheetSummary,
   type ProjectConversionReport,
 } from '../../import'
 import { useI18n } from '../../i18n/i18nContext'
 import { useFileActions } from '../../platform/useFileActions'
 import { useProjectStore } from '../../store/projectStore'
-import type { Units } from '../../utils/units'
-import { vectricImportErrorMessage } from './vectricImportErrors'
+import { convertLength, type Units } from '../../utils/units'
+import {
+  formatImportByteSize,
+  projectConversionCategoryLabel,
+  projectConversionFindingMessage,
+  projectConversionStatusLabel,
+  projectImportProgressMessage,
+  vectricImportErrorMessage,
+} from './vectricImportErrors'
 
 interface ImportProjectDialogProps {
   onClose: () => void
@@ -36,6 +44,20 @@ interface ImportProjectDialogProps {
 
 function defaultToleranceForUnits(units: Units): string {
   return units === 'inch' ? '0.0005' : '0.01'
+}
+
+function toleranceStepForUnits(units: Units): string {
+  return units === 'inch' ? '0.0005' : '0.01'
+}
+
+function formatSheetOptionLabel(sheet: Crv3dSheetSummary, units: Units): string {
+  const w = convertLength(sheet.widthIn, 'inch', units)
+  const h = convertLength(sheet.heightIn, 'inch', units)
+  const th = convertLength(sheet.thicknessIn, 'inch', units)
+  if (units === 'inch') {
+    return `${sheet.name} (${w.toFixed(2)} × ${h.toFixed(2)} × ${th.toFixed(3)} in)`
+  }
+  return `${sheet.name} (${w.toFixed(1)} × ${h.toFixed(1)} × ${th.toFixed(1)} mm)`
 }
 
 export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
@@ -92,9 +114,9 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
     try {
       const nextInspection = await inspectCrv3dFile(file, {
         signal: controller.signal,
-        onProgress: (stage, pct) => {
-          setProgressStage(stage)
-          setProgressPct(pct)
+        onProgress: (event) => {
+          setProgressStage(projectImportProgressMessage(event, td))
+          setProgressPct(event.percent)
         },
       })
       if (controller.signal.aborted) return
@@ -149,9 +171,9 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
         sheetUuid: selectedSheetUuid,
         surfaceTolerance: tol,
         signal: controller.signal,
-        onProgress: (stage, pct) => {
-          setProgressStage(stage)
-          setProgressPct(pct)
+        onProgress: (event) => {
+          setProgressStage(projectImportProgressMessage(event, td))
+          setProgressPct(event.percent)
         },
       })
       if (controller.signal.aborted) return
@@ -182,182 +204,191 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
     activeSheet && (activeSheet.topComponentCount + activeSheet.bottomComponentCount) > 0,
   )
   const previewUrl = inspection?.previewDataUrl ?? null
+  const clampedPct = Math.min(100, Math.max(0, progressPct))
+  const progressStyle = { '--progress': String(clampedPct / 100) } as CSSProperties
 
   return (
-    <div className="dialog-backdrop" role="presentation">
+    <div className="dialog-backdrop" role="presentation" onClick={handleCancel}>
       <div
-        className="dialog dialog--import-project"
+        className="dialog dialog--import dialog--import-project"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        onClick={(event) => event.stopPropagation()}
       >
-        <div className="dialog__header">
-          <h2 id={titleId} className="dialog__title">
+        <div className="dialog-header">
+          <h2 id={titleId} className="dialog-title">
             {td('dialogs.importProject.title')}
           </h2>
           <button
-            className="dialog__close"
+            className="dialog-close"
             type="button"
-            aria-label={t('dialogs.common.close')}
+            aria-label={td('dialogs.common.close')}
             onClick={handleCancel}
           >
-            ×
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
           </button>
         </div>
 
-        <div className="dialog__body">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept={PROJECT_IMPORT_ACCEPT}
-            style={{ display: 'none' }}
-            onChange={(event) => {
-              const picked = event.target.files?.[0]
-              event.target.value = ''
-              if (picked) {
-                void handleFileSelected(picked)
-              }
-            }}
-          />
+        <div className="dialog-body dialog-body--import">
+          <div className="dialog-section">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={PROJECT_IMPORT_ACCEPT}
+              style={{ display: 'none' }}
+              onChange={(event) => {
+                const picked = event.target.files?.[0]
+                event.target.value = ''
+                if (picked) {
+                  void handleFileSelected(picked)
+                }
+              }}
+            />
 
-          {!report ? (
-            <>
-              <div className="import-dialog__field-note import-dialog__field-note--warn">
-                {td('dialogs.importProject.replacesWorkspaceNote')}
-              </div>
-
-              <div className="import-dialog__info-row">
-                <span>{sourceFile ? sourceFile.name : td('dialogs.importProject.noFileSelected')}</span>
-                <button
-                  className="dialog__btn dialog__btn--secondary"
-                  type="button"
-                  disabled={importing}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  {sourceFile ? td('dialogs.importProject.chooseDifferentFile') : td('dialogs.importProject.chooseFile')}
-                </button>
-              </div>
-
-              {(inspecting || importing) && (
-                <div className="import-dialog__progress">
-                  <div className="import-dialog__progress-label">
-                    {progressStage} ({progressPct}%)
+            {!report ? (
+              <>
+                <div className="dialog-section-group">
+                  <label className="dialog-section-title">{td('dialogs.importGeometry.sourceFile')}</label>
+                  <button
+                    className="btn-secondary import-dialog__file-button"
+                    type="button"
+                    disabled={importing}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    {sourceFile ? td('dialogs.importProject.chooseDifferentFile') : td('dialogs.importProject.chooseFile')}
+                  </button>
+                  <div className="import-dialog__file-name">
+                    {sourceFile ? sourceFile.name : td('dialogs.importProject.noFileSelected')}
                   </div>
-                  <div className="import-dialog__progress-bar">
-                    <div
-                      className="import-dialog__progress-fill"
-                      style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }}
-                    />
+                  <div className="import-dialog__field-note import-dialog__field-note--warn">
+                    {td('dialogs.importProject.replacesWorkspaceNote')}
                   </div>
                 </div>
-              )}
 
-              {errorMessage && (
-                <div className="import-dialog__field-note import-dialog__field-note--error">
-                  {errorMessage}
-                </div>
-              )}
+                {inspection && !importing ? (
+                  <div className="dialog-section-group">
+                    <label className="dialog-section-title">{td('dialogs.importGeometry.settings')}</label>
 
-              {inspection && !importing && (
-                <>
-                  <div className="vectric-preview-strip">
-                    {previewUrl ? (
-                      <img
-                        className="vectric-preview-strip__img"
-                        src={previewUrl}
-                        alt={td('dialogs.importProject.previewAlt')}
-                      />
-                    ) : null}
-                    <div className="vectric-preview-strip__meta">
-                      <div>
-                        {inspection.productName} v{inspection.versionLabel} · {inspection.sheets.length}{' '}
-                        {td('dialogs.importProject.sheetsCount')} · {inspection.totalLayers}{' '}
-                        {td('dialogs.importProject.layersCount')}
-                      </div>
-                      {inspection.skippedToolpathBytes > 0 ? (
-                        <div className="import-dialog__field-note">
-                          {td('dialogs.importProject.skippedToolpathsNote', {
-                            sizeMb: (inspection.skippedToolpathBytes / (1024 * 1024)).toFixed(1),
-                          })}
-                        </div>
+                    <div className="vectric-preview-strip">
+                      {previewUrl ? (
+                        <img
+                          className="vectric-preview-strip__img"
+                          src={previewUrl}
+                          alt={td('dialogs.importProject.previewAlt')}
+                          referrerPolicy="no-referrer"
+                        />
                       ) : null}
+                      <div className="vectric-preview-strip__meta">
+                        <div>
+                          {inspection.productName} v{inspection.versionLabel} · {inspection.sheets.length}{' '}
+                          {td('dialogs.importProject.sheetsCount')} · {inspection.totalLayers}{' '}
+                          {td('dialogs.importProject.layersCount')}
+                        </div>
+                        {inspection.skippedToolpathBytes > 0 ? (
+                          <div className="import-dialog__field-note">
+                            {td('dialogs.importProject.skippedToolpathsNote', {
+                              size: formatImportByteSize(inspection.skippedToolpathBytes, td),
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="import-dialog__info-row">
-                    <label htmlFor="import-project-sheet">{td('dialogs.importProject.sheetLabel')}</label>
-                    <select
-                      id="import-project-sheet"
-                      value={selectedSheetUuid}
-                      onChange={(e) => setSelectedSheetUuid(e.target.value)}
-                    >
-                      {inspection.sheets.map((sheet) => (
-                        <option key={sheet.sheetUuid} value={sheet.sheetUuid}>
-                          {sheet.name} ({sheet.widthIn.toFixed(2)} × {sheet.heightIn.toFixed(2)} ×{' '}
-                          {sheet.thicknessIn.toFixed(3)} in)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="import-dialog__info-row">
-                    <label htmlFor="import-project-units">{td('dialogs.importProject.targetUnits')}</label>
-                    <select
-                      id="import-project-units"
-                      value={targetUnits}
-                      onChange={(e) => handleUnitsChange(e.target.value as Units)}
-                    >
-                      <option value="inch">{td('dialogs.common.inch')}</option>
-                      <option value="mm">{td('dialogs.common.millimeter')}</option>
-                    </select>
-                  </div>
-
-                  {activeSheetHasReliefs ? (
                     <div className="import-dialog__info-row">
-                      <label htmlFor="import-project-tolerance">
-                        {td('dialogs.importProject.surfaceTolerance', { unit: targetUnits })}
-                      </label>
-                      <input
-                        id="import-project-tolerance"
-                        type="text"
-                        value={surfaceTolerance}
-                        onChange={(e) => setSurfaceTolerance(e.target.value)}
-                      />
+                      <label htmlFor="import-project-sheet">{td('dialogs.importProject.sheetLabel')}</label>
+                      <select
+                        id="import-project-sheet"
+                        className="import-project__sheet-select"
+                        value={selectedSheetUuid}
+                        onChange={(e) => setSelectedSheetUuid(e.target.value)}
+                      >
+                        {inspection.sheets.map((sheet) => (
+                          <option key={sheet.sheetUuid} value={sheet.sheetUuid}>
+                            {formatSheetOptionLabel(sheet, targetUnits)}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  ) : null}
-                </>
-              )}
-            </>
-          ) : (
-            <div className="vectric-report">
-              <div className="vectric-report__header">
-                <strong>{td('dialogs.importProject.reportTitle')}</strong> — {report.sheetName}
+
+                    <div className="import-dialog__info-row">
+                      <label htmlFor="import-project-units">{td('dialogs.importProject.targetUnits')}</label>
+                      <select
+                        id="import-project-units"
+                        value={targetUnits}
+                        onChange={(e) => handleUnitsChange(e.target.value as Units)}
+                      >
+                        <option value="inch">{td('dialogs.common.inch')}</option>
+                        <option value="mm">{td('dialogs.common.millimeter')}</option>
+                      </select>
+                    </div>
+
+                    {activeSheetHasReliefs ? (
+                      <div className="import-dialog__info-row">
+                        <label htmlFor="import-project-tolerance">
+                          {td('dialogs.importProject.surfaceTolerance', {
+                            unit: targetUnits === 'inch' ? 'in' : 'mm',
+                          })}
+                        </label>
+                        <input
+                          id="import-project-tolerance"
+                          type="number"
+                          min="0"
+                          step={toleranceStepForUnits(targetUnits)}
+                          value={surfaceTolerance}
+                          onChange={(e) => setSurfaceTolerance(e.target.value)}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {(inspecting || importing) ? (
+                  <div className="import-progress-container">
+                    <div className="import-progress-label">
+                      {progressStage}… {clampedPct}%
+                    </div>
+                    <div className="import-progress-track">
+                      <div className="import-progress-fill" style={progressStyle} />
+                    </div>
+                  </div>
+                ) : null}
+
+                {errorMessage ? <div className="cam-field-message">{errorMessage}</div> : null}
+              </>
+            ) : (
+              <div className="vectric-report">
+                <div className="vectric-report__header">
+                  <strong>{td('dialogs.importProject.reportTitle')}</strong> — {report.sheetName}
+                </div>
+                <ul className="vectric-report__list">
+                  {report.findings.map((finding, idx) => (
+                    <li key={idx} className={`vectric-report__item vectric-report__item--${finding.status}`}>
+                      <span className="vectric-report__badge">
+                        {projectConversionStatusLabel(finding.status, td)}
+                      </span>
+                      <span className="vectric-report__cat">
+                        {projectConversionCategoryLabel(finding.category, td)}:
+                      </span>{' '}
+                      <span>{projectConversionFindingMessage(finding, td)}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <ul className="vectric-report__list">
-                {report.findings.map((finding, idx) => (
-                  <li key={idx} className={`vectric-report__item vectric-report__item--${finding.status}`}>
-                    <span className="vectric-report__badge">{finding.status}</span>
-                    <span className="vectric-report__cat">{finding.category}:</span>{' '}
-                    <span>{finding.message}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
-        <div className="dialog__footer">
+        <div className="dialog-footer">
           {!report ? (
             <>
-              <button
-                className="dialog__btn dialog__btn--secondary"
-                type="button"
-                onClick={handleCancel}
-              >
-                {t('dialogs.common.cancel')}
+              <button className="btn-secondary" type="button" onClick={handleCancel}>
+                {td('dialogs.common.cancel')}
               </button>
               <button
-                className="dialog__btn dialog__btn--primary"
+                className="btn-primary"
                 type="button"
                 disabled={!inspection || !selectedSheetUuid || inspecting || importing}
                 onClick={() => void handleImport()}
@@ -366,12 +397,8 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
               </button>
             </>
           ) : (
-            <button
-              className="dialog__btn dialog__btn--primary"
-              type="button"
-              onClick={onClose}
-            >
-              {t('dialogs.common.close')}
+            <button className="btn-primary" type="button" onClick={onClose}>
+              {td('dialogs.common.close')}
             </button>
           )}
         </div>

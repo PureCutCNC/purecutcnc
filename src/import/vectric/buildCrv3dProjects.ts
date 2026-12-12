@@ -64,6 +64,7 @@ import {
 import { VectricImportError } from './errors'
 import { translateSheetVectorsAndTabs } from './vectorsAndTabs'
 import { tessellateCrv3dSheetReliefs, type VectricMeshBody } from './vectricImportClient'
+import type { VectricProgressEvent } from './vectricProtocol'
 
 export interface Crv3dImportOptions {
   baseProjectName: string
@@ -72,7 +73,7 @@ export interface Crv3dImportOptions {
   /** Surface tolerance in `targetUnits` (`> 0`). */
   surfaceTolerance: number
   signal?: AbortSignal
-  onProgress?: (stage: string, percent: number) => void
+  onProgress?: (event: VectricProgressEvent) => void
   /** Test seam for overriding relief tessellation. */
   tessellateSheet?: (
     file: Blob,
@@ -171,7 +172,7 @@ async function materializeReliefFeaturesForSheet(params: {
   surfaceToleranceIn: number
   idCounters: { featureSeq: number }
   signal?: AbortSignal
-  onProgress?: (stage: string, pct: number) => void
+  onProgress?: (event: VectricProgressEvent) => void
   tessellateSheet: (
     file: Blob,
     opts: Parameters<typeof tessellateCrv3dSheetReliefs>[1],
@@ -212,7 +213,11 @@ async function materializeReliefFeaturesForSheet(params: {
     const modelHeight = Math.max(0.01, normalizedMesh.bounds.maxZ - normalizedMesh.bounds.minZ)
     const zSteps = recommendedSilhouetteZSteps(modelHeight, targetUnits)
 
-    onProgress?.(`Projecting silhouette for ${body.name}`, 75 + Math.round(((i + 1) / bodies.length) * 20))
+    onProgress?.({
+      code: 'projecting-silhouette',
+      percent: 75 + Math.round(((i + 1) / bodies.length) * 20),
+      params: { name: body.name },
+    })
     const artifacts = await deriveImportedModelArtifacts(normalizedMesh, {
       silhouetteZSteps: zSteps,
     })
@@ -306,75 +311,94 @@ function buildConversionReport(params: {
   const sheetSummary = summary.sheets.find((s) => s.sheetUuid === sheet.sheetUuid)
   const findings: ProjectConversionFinding[] = []
 
+  const unitScale = options.targetUnits === 'inch' ? 1 : 25.4
+  const widthVal = (sheet.x1 - sheet.x0) * unitScale
+  const heightVal = (sheet.y1 - sheet.y0) * unitScale
+  const thicknessVal = sheet.thickness * unitScale
+  const unitSuffix = options.targetUnits === 'inch' ? 'in' : 'mm'
+
   findings.push({
     status: 'mapped',
-    category: 'Stock',
-    message: `Imported sheet "${sheet.name}" stock (${sheet.x1 - sheet.x0} × ${sheet.y1 - sheet.y0} × ${sheet.thickness} in → ${options.targetUnits}).`,
+    category: 'stock',
+    code: 'stock-imported',
+    params: {
+      sheetName: sheet.name,
+      width: widthVal.toFixed(options.targetUnits === 'inch' ? 2 : 1),
+      height: heightVal.toFixed(options.targetUnits === 'inch' ? 2 : 1),
+      thickness: thicknessVal.toFixed(options.targetUnits === 'inch' ? 3 : 1),
+      unit: unitSuffix,
+    },
   })
 
   if (vectorCount > 0) {
     findings.push({
       status: 'mapped',
-      category: '2D Vectors',
-      message: `Converted ${vectorCount} 2D vector contour(s) with analytic lines, arcs, and cubic Beziers.`,
+      category: 'vectors',
+      code: 'vectors-converted',
+      params: { count: vectorCount },
     })
   }
 
   if (reliefFeatureCount > 0) {
     findings.push({
       status: 'mapped',
-      category: '3D Reliefs',
-      message: `Tessellated ${reliefFeatureCount} composited 3D relief surface(s) (tolerance ${options.surfaceTolerance} ${options.targetUnits}).`,
+      category: 'reliefs',
+      code: 'reliefs-tessellated',
+      params: {
+        count: reliefFeatureCount,
+        tolerance: options.surfaceTolerance,
+        unit: unitSuffix,
+      },
     })
   }
 
   if (doc.skippedToolpathBytes > 0) {
-    const sizeLabel =
-      doc.skippedToolpathBytes >= 1024 * 1024
-        ? `${(doc.skippedToolpathBytes / (1024 * 1024)).toFixed(1)} MB`
-        : `${Math.max(0.1, doc.skippedToolpathBytes / 1024).toFixed(1)} KB`
     findings.push({
       status: 'unsupported',
-      category: 'Toolpaths',
-      message: `Vectric toolpaths (${sizeLabel}) are not imported; create PureCutCNC operations for your machine.`,
+      category: 'toolpaths',
+      code: 'toolpaths-skipped',
+      params: { bytes: doc.skippedToolpathBytes },
     })
   }
 
   if (tabCount > 0) {
     findings.push({
       status: 'conflicting',
-      category: 'Holding Tabs',
-      message: `Converted ${tabCount} contour holding tab(s) (3D ramp tabs map to PureCutCNC smooth tabs). Verify tab width, height, and placement before cutting.`,
+      category: 'tabs',
+      code: 'tabs-converted',
+      params: { count: tabCount },
     })
   } else if (isRotary && (sheetSummary?.tabCount ?? 0) > 0) {
     findings.push({
       status: 'unsupported',
-      category: 'Holding Tabs',
-      message: 'Contour holding tabs are not supported on rotary sheets and were omitted.',
+      category: 'tabs',
+      code: 'tabs-rotary-unsupported',
     })
   }
 
   if (hasBottomContent) {
     findings.push({
       status: 'conflicting',
-      category: 'Double-Sided Setup',
-      message: 'Sheet includes Bottom-side geometry; mapped to a Bottom setup with manual flip indexing. Verify flip axis and zero reference before machining.',
+      category: 'doubleSided',
+      code: 'bottom-setup-mapped',
     })
   }
 
   if (doc.sheets.length > 1) {
     findings.push({
       status: 'omitted',
-      category: 'Other Sheets',
-      message: `File contains ${doc.sheets.length} sheets; imported "${sheet.name}" only. Run Import Project again for other sheets.`,
+      category: 'otherSheets',
+      code: 'other-sheets-omitted',
+      params: { sheetCount: doc.sheets.length, sheetName: sheet.name },
     })
   }
 
   for (const warning of vectorWarnings) {
     findings.push({
       status: 'conflicting',
-      category: '2D Geometry',
-      message: warning,
+      category: 'geometry',
+      code: 'vector-warning',
+      params: { warning },
     })
   }
 
@@ -404,7 +428,7 @@ export async function importCrv3dSheetProject(
     : options.surfaceTolerance / 25.4
   const tessellateSheet = options.tessellateSheet ?? tessellateCrv3dSheetReliefs
 
-  options.onProgress?.('Reading Vectric project archive', 5)
+  options.onProgress?.({ code: 'reading-archive', percent: 5 })
   const cfb = await CfbArchive.open(byteSliceSourceFromBlob(file))
   const doc = await parseCrv3dArchive(cfb)
 
@@ -501,6 +525,6 @@ export async function importCrv3dSheetProject(
     vectorWarnings: vecResult.warnings,
   })
 
-  options.onProgress?.('Import complete', 100)
+  options.onProgress?.({ code: 'complete', percent: 100 })
   return { project, serializedCamj, report }
 }

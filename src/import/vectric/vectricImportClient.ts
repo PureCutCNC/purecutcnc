@@ -33,7 +33,11 @@ import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs
 import { parseCrv3dArchive, summarizeCrv3dDocument, type Crv3dInspection } from './crv3d'
 import { VectricImportError } from './errors'
 import { triangulateReliefGrid } from './heightfieldMesh'
-import type { VectricWorkerRequest, VectricWorkerResponse } from './vectricProtocol'
+import type {
+  VectricProgressEvent,
+  VectricWorkerRequest,
+  VectricWorkerResponse,
+} from './vectricProtocol'
 
 export interface VectricMeshBody {
   name: string
@@ -63,6 +67,7 @@ function runVectricWorker<T>(
   options?: {
     signal?: AbortSignal
     onProgress?: (stage: string, percent: number) => void
+    onProgressEvent?: (event: VectricProgressEvent) => void
     createWorker?: () => VectricWorkerHandle
   },
 ): Promise<T> {
@@ -94,6 +99,13 @@ function runVectricWorker<T>(
       const data = event.data
       if (data.kind === 'progress') {
         options?.onProgress?.(data.stage, data.percent)
+        if (data.code) {
+          options?.onProgressEvent?.({
+            code: data.code,
+            percent: data.percent,
+            ...(data.params ? { params: data.params } : {}),
+          })
+        }
         return
       }
       if (data.kind === 'error') {
@@ -127,7 +139,7 @@ export async function inspectCrv3dFile(
   file: Blob,
   options?: {
     signal?: AbortSignal
-    onProgress?: (stage: string, percent: number) => void
+    onProgress?: (event: VectricProgressEvent) => void
     createWorker?: () => VectricWorkerHandle
   },
 ): Promise<Crv3dInspection> {
@@ -142,7 +154,11 @@ export async function inspectCrv3dFile(
     { kind: 'crv3d-inspect', file },
     [],
     (res) => (res.kind === 'crv3d-inspected' ? res.inspection : null),
-    options,
+    {
+      signal: options?.signal,
+      onProgressEvent: options?.onProgress,
+      createWorker: options?.createWorker,
+    },
   )
 }
 
@@ -223,7 +239,7 @@ export interface TessellateCrv3dSheetOptions {
   surfaceToleranceIn: number
   maxTriangles?: number
   signal?: AbortSignal
-  onProgress?: (stage: string, percent: number) => void
+  onProgress?: (event: VectricProgressEvent) => void
   createWorker?: () => VectricWorkerHandle
 }
 
@@ -293,6 +309,10 @@ export async function tessellateCrv3dSheetReliefs(
         },
       }))
     },
-    options,
+    {
+      signal: options.signal,
+      onProgressEvent: options.onProgress,
+      createWorker: options.createWorker,
+    },
   )
 }

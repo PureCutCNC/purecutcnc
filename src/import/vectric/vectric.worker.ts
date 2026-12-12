@@ -31,6 +31,7 @@ import { toVectricImportErrorPayload } from './errors'
 import { triangulateReliefGrid } from './heightfieldMesh'
 import type {
   VectricMeshBodyTransfer,
+  VectricProgressCode,
   VectricWorkerRequest,
   VectricWorkerResponse,
 } from './vectricProtocol'
@@ -42,15 +43,26 @@ interface DedicatedWorkerGlobal {
 
 const workerScope = self as unknown as DedicatedWorkerGlobal
 
-function postProgress(stage: string, percent: number): void {
-  workerScope.postMessage({ kind: 'progress', stage, percent })
+function postProgress(
+  stage: string,
+  percent: number,
+  code?: VectricProgressCode,
+  params?: Record<string, string | number>,
+): void {
+  workerScope.postMessage({
+    kind: 'progress',
+    stage,
+    percent,
+    ...(code ? { code } : {}),
+    ...(params ? { params } : {}),
+  })
 }
 
 async function handleRequest(request: VectricWorkerRequest): Promise<void> {
   if (request.kind === 'crv3d-inspect') {
-    postProgress('Reading Vectric project header', 15)
+    postProgress('reading-header', 15, 'reading-header')
     const cfb = await CfbArchive.open(byteSliceSourceFromBlob(request.file))
-    postProgress('Parsing sheets, layers, and 3D scene tree', 55)
+    postProgress('parsing-document', 55, 'parsing-document')
     const doc = await parseCrv3dArchive(cfb)
     const inspection = summarizeCrv3dDocument(doc)
     workerScope.postMessage({ kind: 'crv3d-inspected', inspection })
@@ -95,7 +107,7 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
   }
 
   // `crv3d-sheet-reliefs`
-  postProgress('Opening .crv3d archive', 8)
+  postProgress('opening-archive', 8, 'opening-archive')
   const cfb = await CfbArchive.open(byteSliceSourceFromBlob(request.file))
   const doc = await parseCrv3dArchive(cfb)
   const sheet = doc.sheets.find((s) => s.sheetUuid === request.sheetUuid)
@@ -107,14 +119,14 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
   const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
   const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 4)
 
-  postProgress(`Compositing 3D reliefs for ${sheet.name}`, 30)
+  postProgress('compositing-reliefs', 30, 'compositing-reliefs', { name: sheet.name })
   const surfaces = await materializeCrv3dSheetReliefs({
     doc,
     sheet,
     poolCache,
     surfaceToleranceIn: request.surfaceToleranceIn,
     onProgress: (pct) => {
-      postProgress(`Compositing 3D reliefs for ${sheet.name}`, 30 + Math.round(pct * 0.35))
+      postProgress('compositing-reliefs', 30 + Math.round(pct * 0.35), 'compositing-reliefs', { name: sheet.name })
     },
   })
   poolCache.clear()
@@ -124,7 +136,9 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
 
   for (let i = 0; i < surfaces.length; i += 1) {
     const surface = surfaces[i]
-    postProgress(`Triangulating ${surface.name}`, 68 + Math.round(((i + 1) / surfaces.length) * 27))
+    postProgress('triangulating-relief', 68 + Math.round(((i + 1) / surfaces.length) * 27), 'triangulating-relief', {
+      name: surface.name,
+    })
     const mesh = triangulateReliefGrid(surface.grid, {
       surfaceTolerance: request.surfaceToleranceIn,
       maxTriangles: request.maxTriangles,

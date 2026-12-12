@@ -180,10 +180,10 @@ test('Real .crv3d fixture parses lazily (skipping Toolpaths/ToolpathData) and co
   )
 
   assert.equal(compRes.report.sheetName, 'Sheet 1')
-  assert.ok(compRes.report.findings.some((f) => f.category === 'Stock' && f.status === 'mapped'))
-  assert.ok(compRes.report.findings.some((f) => f.category === '2D Vectors' && f.status === 'mapped'))
-  assert.ok(compRes.report.findings.some((f) => f.category === '3D Reliefs' && f.status === 'mapped'))
-  assert.ok(compRes.report.findings.some((f) => f.category === 'Toolpaths' && f.status === 'unsupported'))
+  assert.ok(compRes.report.findings.some((f) => f.category === 'stock' && f.code === 'stock-imported' && f.status === 'mapped'))
+  assert.ok(compRes.report.findings.some((f) => f.category === 'vectors' && f.code === 'vectors-converted' && f.status === 'mapped'))
+  assert.ok(compRes.report.findings.some((f) => f.category === 'reliefs' && f.code === 'reliefs-tessellated' && f.status === 'mapped'))
+  assert.ok(compRes.report.findings.some((f) => f.category === 'toolpaths' && f.code === 'toolpaths-skipped' && f.status === 'unsupported'))
 
   // Loading an imported project into the store with `markDirty: true` leaves it unsaved with no file path.
   useProjectStore.getState().openProjectFromText(compRes.serializedCamj, null, { markDirty: true })
