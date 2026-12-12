@@ -23,11 +23,32 @@
 
 export type ProjectConversionStatus = 'mapped' | 'omitted' | 'unsupported' | 'conflicting'
 
+export type ProjectConversionCategoryCode =
+  | 'stock'
+  | 'vectors'
+  | 'reliefs'
+  | 'toolpaths'
+  | 'tabs'
+  | 'doubleSided'
+  | 'otherSheets'
+  | 'geometry'
+
+export type ProjectConversionFindingCode =
+  | 'stock-imported'
+  | 'vectors-converted'
+  | 'reliefs-tessellated'
+  | 'toolpaths-skipped'
+  | 'tabs-converted'
+  | 'tabs-rotary-unsupported'
+  | 'bottom-setup-mapped'
+  | 'other-sheets-omitted'
+  | 'vector-warning'
+
 export interface ProjectConversionFinding {
   status: ProjectConversionStatus
-  category: string
-  message: string
-  detail?: string
+  category: ProjectConversionCategoryCode
+  code: ProjectConversionFindingCode
+  params?: Record<string, string | number>
 }
 
 export interface ProjectConversionReport {

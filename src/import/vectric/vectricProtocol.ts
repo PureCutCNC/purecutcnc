@@ -59,8 +59,30 @@ export type VectricWorkerRequest =
   | Crv3dInspectWorkerRequest
   | Crv3dSheetReliefWorkerRequest
 
+export type VectricProgressCode =
+  | 'reading-header'
+  | 'parsing-document'
+  | 'opening-archive'
+  | 'reading-archive'
+  | 'compositing-reliefs'
+  | 'triangulating-relief'
+  | 'projecting-silhouette'
+  | 'complete'
+
+export interface VectricProgressEvent {
+  code: VectricProgressCode
+  percent: number
+  params?: Record<string, string | number>
+}
+
 export type VectricWorkerResponse =
-  | { kind: 'progress'; stage: string; percent: number }
+  | {
+      kind: 'progress'
+      stage: string
+      percent: number
+      code?: VectricProgressCode
+      params?: Record<string, string | number>
+    }
   | { kind: 'crv3d-inspected'; inspection: Crv3dInspection }
   | { kind: 'meshes'; bodies: VectricMeshBodyTransfer[]; sourceUnits: Units }
   | { kind: 'error'; error: VectricImportErrorPayload }

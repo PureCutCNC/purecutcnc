@@ -49,7 +49,10 @@ export {
   type ProjectImportAdapter,
   type ProjectConversionReport,
   type ProjectConversionFinding,
+  type ProjectConversionCategoryCode,
+  type ProjectConversionFindingCode,
   type ProjectConversionStatus,
 } from './projectImporters'
+export type { VectricProgressCode, VectricProgressEvent } from './vectric/vectricProtocol'
 export { VectricImportError, type VectricImportErrorCode } from './vectric/errors'
 export type { Crv3dInspection, Crv3dSheetSummary } from './vectric/crv3d'
