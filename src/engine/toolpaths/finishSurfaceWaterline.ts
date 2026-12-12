@@ -66,7 +66,11 @@ import { appendAll } from './appendAll'
 import { finishScallopSpacing, finishScallopWaterlineStepdown } from './scallopHeight'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
-import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
+import {
+  checkHeightMapSegment,
+  refineSurfacePathAtCliffs,
+  type SegmentCliffCheckResult,
+} from './surfacePathCliffs'
 
 const WATERLINE_LENGTH_EPSILON_MM = 0.01
 
@@ -565,6 +569,7 @@ interface WaterlineLevel {
   z: number
   contourPaths: ClipperPath[]
   projectZAtPoint?: (point: { x: number; y: number }) => number
+  projectZMax?: number
   source?: string
 }
 
@@ -940,6 +945,7 @@ function generateProjectedWaterlineLevels(
         z,
         contourPaths: terminalCapPaths,
         projectZAtPoint: () => z,
+        projectZMax: z,
         source: 'projectedCap',
       })) return false
 
@@ -957,6 +963,7 @@ function generateProjectedWaterlineLevels(
           z,
           contourPaths: inward,
           projectZAtPoint: () => z,
+          projectZMax: z,
           source: 'projectedCap',
         })) return false
       }
@@ -986,6 +993,7 @@ function generateProjectedWaterlineLevels(
       z,
       contourPaths: clippedTerminalPaths,
       projectZAtPoint: () => z,
+      projectZMax: z,
       source: 'projectedCap',
     })
   }
@@ -1014,6 +1022,7 @@ function generateProjectedWaterlineLevels(
       return true
     }
 
+    const bandMaxZ = Math.max(upper.z, lower.z)
     let stoppedByCollapse = false
     for (let step = 1; step <= maxRingsPerBand; step += 1) {
       const distance = step * stepoverDistance
@@ -1043,6 +1052,7 @@ function generateProjectedWaterlineLevels(
         z,
         contourPaths: clippedToBand,
         projectZAtPoint,
+        projectZMax: bandMaxZ,
         source,
       })) return false
     }
@@ -1509,13 +1519,16 @@ function toProjectedCutMoves(
   zAtPoint: (point: { x: number; y: number }) => number,
   cellSize: number,
   source?: string,
+  checkSegment?: (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number) => SegmentCliffCheckResult,
+  probeZAt?: (x: number, y: number) => number,
 ): ToolpathMove[] {
   if (contour.length < 2) return []
   const lifted = refineSurfacePathAtCliffs(
     contour.map((point) => ({ x: point.x, y: point.y, z: zAtPoint(point) })),
-    (x, y) => zAtPoint({ x, y }),
+    probeZAt ?? ((x, y) => zAtPoint({ x, y })),
     cellSize,
     closed,
+    checkSegment,
   )
   const sequence = closed ? [...lifted, lifted[0]] : lifted
   const moves: ToolpathMove[] = []
@@ -1849,6 +1862,10 @@ export function generateFinishSurfaceWaterline(
     if (!warnings.some((warning) => warning.code === 'finishSlopeEmpty')) warnings.push({ code: 'finishSlopeEmpty' })
     return { moves: [], stepLevels: new Set() }
   }
+  const relatedSubtractsMaxBottom = relatedSubtracts.reduce(
+    (max, subtract) => Math.max(max, subtract.bottomZ),
+    effectiveBottom,
+  )
   const safetyHeightMap = heightMapWithIntersectingAddTops(baseHeightMap, intersectingAdds)
   const linkInSlopeDomain = slopeDomain === null ? null : createSurfaceDomainLinkCheck(slopeDomain)
   const slopeSafeLink = linkInSlopeDomain === null ? undefined : (from: ToolpathPoint, to: ToolpathPoint): boolean => {
@@ -2043,6 +2060,7 @@ export function generateFinishSurfaceWaterline(
     path: ClipperPath
     bbox: { minX: number; maxX: number; minY: number; maxY: number }
     projectZAtPoint?: (point: { x: number; y: number }) => number
+    projectZMax?: number
     source?: string
   }
   const allRingEntries: RingEntry[] = []
@@ -2062,6 +2080,7 @@ export function generateFinishSurfaceWaterline(
         path,
         bbox: { minX, maxX, minY, maxY },
         projectZAtPoint: level.projectZAtPoint,
+        projectZMax: level.projectZMax,
         source: level.source,
       })
     }
@@ -2567,10 +2586,41 @@ export function generateFinishSurfaceWaterline(
             transitionMove.source = ringEntry.source
           }
           canLinkFromPreviousRing = false
+          const sideContactFloorZ = tool.type === 'ball_endmill' ? ringEntry.z - tool.radius : Number.NEGATIVE_INFINITY
+          const ringMinFloorCeil = Math.max(stockFloor, relatedSubtractsMaxBottom, sideContactFloorZ)
+          const waterlineProbeZ = shouldProjectRingToTargetContact
+            ? (x: number, y: number): number => {
+                const mapped = safeToolTipZAt(x, y, baseHeightMap, tool)
+                const contactZ = exactSupport ? exactSupport.tipZAt(x, y, mapped) : mapped
+                const projectedZ = Number.isFinite(contactZ) ? contactZ : projectedZAtPoint({ x, y })
+                const pocketFloorZ = safeSubtractBottomZAtPoint(relatedSubtracts, { x, y }) ?? effectiveBottom
+                return Math.max(projectedZ, stockFloor, pocketFloorZ, sideContactFloorZ)
+              }
+            : undefined
+          const waterlineCheckSegment = shouldProjectRingToTargetContact
+            ? (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number): SegmentCliffCheckResult => {
+                const threshold = (a.z < b.z ? a.z : b.z) + tolerance
+                if (ringMinFloorCeil > threshold) return 'fallback'
+                const needsOffMeshFallback = Boolean(ringEntry.projectZAtPoint) || Math.max(stockFloor, ringEntry.z) > threshold
+                return checkHeightMapSegment(
+                  baseHeightMap, a, b, tool, tolerance, sampleSpacing, 0, false, true,
+                  exactSupport, needsOffMeshFallback ? waterlineProbeZ : undefined,
+                )
+              }
+            : shouldLiftForMeshSafety && intersectingAdds.length > 0
+              ? (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number): SegmentCliffCheckResult => {
+                  const baseZMax = Math.max(stockFloor, ringEntry.projectZMax ?? ringEntry.z)
+                  if (baseZMax > (a.z < b.z ? a.z : b.z) + tolerance) return 'fallback'
+                  return checkHeightMapSegment(
+                    safetyHeightMap, a, b, tool, tolerance, sampleSpacing,
+                    stepoverDistance * 0.5, false, false, null, undefined, false,
+                  )
+                }
+              : undefined
           const cutMovesForContour = shouldProjectToTargetContact
             || intersectingAdds.length > 0
             || ringEntry.projectZAtPoint
-            ? toProjectedCutMoves(safeRun.contour, safeRun.closed, liftedZAtPoint, heightMapCellSize, ringEntry.source)
+            ? toProjectedCutMoves(safeRun.contour, safeRun.closed, liftedZAtPoint, heightMapCellSize, ringEntry.source, waterlineCheckSegment, waterlineProbeZ)
             : safeRun.closed
               ? toClosedCutMoves(safeRun.contour, ringEntry.z)
               : toOpenCutMoves(safeRun.contour, ringEntry.z)

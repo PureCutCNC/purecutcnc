@@ -60,6 +60,13 @@ export interface ExactCutterSupport {
    * `atLeast` — the map's answer. Away from a cliff, `atLeast` unchanged.
    */
   tipZAt(x: number, y: number, atLeast: number): number
+  /**
+   * Conservative test: `true` if any mesh triangle within `radius` of
+   * `[x0..x1] x [y0..y1]` has its top above `threshold`.
+   */
+  canExceedOnBox(x0: number, y0: number, x1: number, y1: number, threshold: number): boolean
+  /** True when `(x, y)` is inside `cliffReach` (so `tipZAt` may lift a finite `atLeast`). */
+  hasNear(x: number, y: number): boolean
 }
 
 interface SupportMesh {
@@ -189,6 +196,21 @@ export function buildExactCutterSupport(
       }
       return best
     },
+    canExceedOnBox(x0: number, y0: number, x1: number, y1: number, threshold: number): boolean {
+      const c0 = Math.max(0, Math.floor((x0 - radius - minX) / bucket))
+      const c1 = Math.min(cols - 1, Math.floor((x1 + radius - minX) / bucket))
+      const r0 = Math.max(0, Math.floor((y0 - radius - minY) / bucket))
+      const r1 = Math.min(rows - 1, Math.floor((y1 + radius - minY) / bucket))
+      for (let r = r0; r <= r1; r += 1) {
+        const base = r * cols
+        for (let col = c0; col <= c1; col += 1) {
+          const start = counts[base + col]
+          if (start < counts[base + col + 1] && triangleMaxZ[members[start]] > threshold) return true
+        }
+      }
+      return false
+    },
+    hasNear: near,
   }
 }
 
