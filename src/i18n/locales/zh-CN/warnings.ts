@@ -220,6 +220,7 @@ export const warningsZhCN: Record<keyof typeof warningsEn, string> = {
   'warnings.clampBlockedCut': '刀具路径已避开压板“{name}” — 其下方及安全间距内的材料保留未加工。',
   'warnings.clampCrossedOne': '压板“{name}”被 {count} 次{moveKind}移动以低于所需安全高度穿越（最低Z {minZ}，要求Z {requiredZ}）。',
   'warnings.clampCrossedMany': '压板“{name}”被 {count} 次{moveKind}移动以低于所需安全高度穿越（最低Z {minZ}，要求Z {requiredZ}）。',
+  'warnings.modelTravelLimitExceeded': '避开模型需要 Z {requiredZ}，超过项目上限 {maxZ}。请检查项目属性中的“毛坯上方的模型”。',
   'warnings.clampTravelLimitExceeded': '压板“{name}”要求的安全高度Z {requiredZ} 超过项目最大行程Z {maxZ}。',
   'warnings.moveKind.rapid': '快速',
   'warnings.moveKind.plunge': '下刀',

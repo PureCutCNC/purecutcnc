@@ -25,6 +25,7 @@ import {
   getOperationSafeZ,
   normalizeToolForProject,
   resolveFeatureZSpan,
+  surfaceCutCeiling,
 } from './geometry'
 import {
   buildInsetRegions,
@@ -533,7 +534,12 @@ export function resolve3DSurfaceStepdown(
     }
   }
 
-  const stockTop = Math.max(modelTopZ, project.stock.thickness)
+  // The upper band may be finished material or absent. Neither is cut here.
+  const cutCeiling = surfaceCutCeiling(project, modelFeatures)
+  const stockTop = Math.min(cutCeiling, Math.max(modelTopZ, project.stock.thickness))
+  if (effectiveBottom >= cutCeiling) {
+    return { ok: false, result: emptyResult(operation, { code: 'surface3dNoStepLevels' }) }
+  }
   const resolvedStepdown = options?.resolveStepdown?.({
     project,
     operation,

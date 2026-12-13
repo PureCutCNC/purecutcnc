@@ -29,6 +29,7 @@ import type {
   Tool,
 } from '../../types/project'
 import { sampleProfilePoints } from '../../types/project'
+import { isBarStock } from '../../types/barStock'
 import { isToolCompatibleWithOperation, supportsPointRoundover } from '../../toolPolicy'
 import { convertToolUnits } from '../../utils/units'
 import { DEFAULT_CLIPPER_SCALE } from '../clipperScale'
@@ -448,8 +449,34 @@ export function getOperationClearance(project: Project): number {
   return Math.max(0, project.meta.operationClearanceZ)
 }
 
+/**
+ * Decide whether this target crosses the band boundary using placed dimensions.
+ * Float32 mesh vertices can round a flush face above stock, especially in inches.
+ * Keep the original level grid and finish paths for targets that fit (#1402).
+ */
+export function surfaceCutCeiling(project: Project, models: readonly SketchFeature[]): number {
+  const top = project.stock.thickness
+  return !isBarStock(project.stock) && models.some((model) => resolveFeatureZSpan(project, model).max > top)
+    ? top
+    : Infinity
+}
+
+/** Setup-local clearance above all physical model material, even outside the target (#1402).
+ * Cache comparisons also ask for the opposite face before setup transforms run.
+ */
+export function modelClearanceTopZ(project: Project, bottomFace = false): number {
+  let top = project.stock.thickness
+  if (project.meta.modelAboveStock === 'not_cut_yet') return top
+  for (const feature of project.features) {
+    if (project.featureDefinitions?.[feature.definitionId]?.operation !== 'model') continue
+    const a = resolveDimensionRef(project, feature.z_top)
+    const b = resolveDimensionRef(project, feature.z_bottom)
+    top = Math.max(top, bottomFace ? project.stock.thickness - Math.min(a, b) : Math.max(a, b))
+  }
+  return top
+}
+
 export function getOperationSafeZ(project: Project, featureSpans: ResolvedFeatureZSpan[] = []): number {
   const highestFeatureZ = featureSpans.reduce((h, span) => Math.max(h, span.max), 0)
-  const stockTop = project.stock.thickness
-  return Math.max(stockTop, highestFeatureZ) + getOperationClearance(project)
+  return Math.max(highestFeatureZ, modelClearanceTopZ(project)) + getOperationClearance(project)
 }

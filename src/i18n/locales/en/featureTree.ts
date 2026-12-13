@@ -236,6 +236,11 @@ export const featureTreeEn = {
   // ── Properties: project-specific ──
   'featureTree.properties.safeZ': 'Safe Z',
   'featureTree.properties.opClearZ': 'Op clear Z',
+  'featureTree.properties.modelAboveStock': 'Model above stock',
+  'featureTree.properties.alreadyMachined': 'Already machined',
+  'featureTree.properties.clearModel': 'Clear the finished material above the stock.',
+  'featureTree.properties.notCutYet': 'Not cut yet',
+  'featureTree.properties.clearBlank': 'Only for a separate blank with nothing above the stock.',
   'featureTree.properties.clampClearXY': 'Clamp clear XY',
   'featureTree.properties.clampClearZ': 'Clamp clear Z',
   'featureTree.properties.maxSpoilboardCutDepth': 'Max spoilboard cut depth',

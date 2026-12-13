@@ -53,7 +53,7 @@ import { projectsEqual } from '../../store/helpers/normalize'
 import { isConstruction, isRegion } from '../../store/helpers/featureRoles'
 import { resolveFeatureInstances, resolveFeatureRow } from '../../store/helpers/resolveFeatures'
 import { getFeatureGeometryProfiles } from '../../text'
-import { normalizeToolForProject } from './geometry'
+import { modelClearanceTopZ, normalizeToolForProject } from './geometry'
 import { foldsNonTargetSubtracts } from './resolver'
 
 /**
@@ -72,7 +72,7 @@ import { foldsNonTargetSubtracts } from './resolver'
  * `showDimensions`, and `copyMode` are metadata or display state.
  */
 export const MACHINING_META_FIELDS = [
-  'units', 'maxTravelZ', 'operationClearanceZ', 'clampClearanceXY', 'clampClearanceZ',
+  'units', 'maxTravelZ', 'operationClearanceZ', 'modelAboveStock', 'clampClearanceXY', 'clampClearanceZ',
   // Bounds an Edge Route's vertical overcut (issue #834).
   'maxSpoilboardCutDepth',
 ] as const
@@ -262,6 +262,11 @@ export function diffToolpathInputs(previous: Project, next: Project): ToolpathIn
     || !machiningMetaEquivalent(previous.meta, next.meta)
     || (previous.dimensions !== next.dimensions && !projectsEqual(previous.dimensions, next.dimensions))
     || !modelAssetsEquivalent(previous.modelAssets, next.modelAssets)
+    // A distant model can change the safe plane on either face (#1402).
+    || (changedFeatureIds.size > 0 && (
+      modelClearanceTopZ(previous) !== modelClearanceTopZ(next)
+      || modelClearanceTopZ(previous, true) !== modelClearanceTopZ(next, true)
+    ))
 
   return { changedFeatureIds, invalidatesEveryOperation }
 }
@@ -280,9 +285,8 @@ export function diffToolpathInputs(previous: Project, next: Project): ToolpathIn
  *
  * - an island or obstacle only counts if it intersects the target union
  *   (`resolver.ts`), so it lies inside the target bbox;
- * - safe/travel Z derives from the operation's **target** spans plus stock
- *   thickness and `operationClearanceZ` (`geometry.ts`) — no distant feature
- *   can raise a retract;
+ * - remote changes to the model clearance plane on either face already
+ *   invalidate all operations in `diffToolpathInputs`;
  * - protected-footprint paths only subtract where they intersect the
  *   operation's own coverage;
  * - rest machining is materialized as region features at creation time, so it

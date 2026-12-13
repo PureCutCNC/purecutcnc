@@ -469,6 +469,10 @@ export const properties = {
   projectTypeSelect: (page: Page) =>
     page.locator('.properties-panel .properties-field--project-type .ui-select'),
 
+  modelAboveStock: (page: Page) => page.getByTestId('model-above-stock').getByRole('button'),
+  modelAboveStockOption: (page: Page, name: string) =>
+    page.getByTestId('model-above-stock').getByRole('option', { name }),
+
   /** The machine/type mismatch note under the machine picker (issue #1028). */
   machineTypeMismatch: (page: Page) => page.getByTestId('machine-type-mismatch'),
 

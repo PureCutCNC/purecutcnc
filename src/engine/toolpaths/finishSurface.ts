@@ -27,7 +27,7 @@ import { surfaceSlopeRange } from './finishSurfaceSlope'
 import type { Operation, Point, Project } from '../../types/project'
 import type { ToolpathWarning } from './warningCodes'
 import type { PocketToolpathResult, ToolpathBounds } from './types'
-import { getOperationSafeZ, normalizeToolForProject } from './geometry'
+import { getOperationSafeZ, normalizeToolForProject, surfaceCutCeiling } from './geometry'
 import { generateStepLevels, retractToSafe, updateBounds } from './pocket'
 import { resolveFinishModelSurface } from './finishModelSurface'
 import { unionClipperPaths } from './modelProtection'
@@ -352,9 +352,13 @@ export function generateFinishSurfaceToolpath(
   // pokes higher than the mesh — those exposed walls live above the model
   // surface and need finishing too. For other strategies, keep modelTopZ as
   // the upper bound (parallel finish samples the model surface only).
-  const stepLevelTopZ = isWaterline
-    ? Math.max(modelTopZ, intersectingAddTopMax)
-    : modelTopZ
+  // Keep the real mesh (including the upper band) for cutter protection. Limit
+  // only the cutting range. An in-stock target keeps its original add levels.
+  const cutCeiling = surfaceCutCeiling(project, modelFeatures)
+  if (effectiveBottom >= cutCeiling) {
+    return { operationId: operation.id, moves: [], warnings: [{ code: 'surface3dNoStepLevels' }], bounds: null, stepLevels: [] }
+  }
+  const stepLevelTopZ = Math.min(cutCeiling, isWaterline ? Math.max(modelTopZ, intersectingAddTopMax) : modelTopZ)
   // Constant scallop follows the surface directly and never consumes Z levels.
   let stepLevels = isConstantScallop ? [] : generateStepLevels(stepLevelTopZ, effectiveBottom, waterlineStepdown)
   if (isWaterline) {
@@ -373,7 +377,7 @@ export function generateFinishSurfaceToolpath(
         merged.add(z)
       }
     }
-    stepLevels = [...merged].sort((a, b) => b - a)
+    stepLevels = [...merged].filter((z) => z <= cutCeiling).sort((a, b) => b - a)
   }
 
   if (!isConstantScallop && stepLevels.length === 0) {
@@ -480,6 +484,7 @@ export function generateFinishSurfaceToolpath(
         hasMachinableSurface,
         warnings,
         retainedCheck,
+        cutCeiling,
       )
       : generateFinishSurfaceParallel(
         project,
@@ -493,6 +498,7 @@ export function generateFinishSurfaceToolpath(
         hasMachinableSurface,
         warnings,
         retainedCheck,
+        cutCeiling,
       )
 
   const finalMoves = strategyResult.moves

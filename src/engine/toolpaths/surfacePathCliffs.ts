@@ -558,3 +558,32 @@ export function refineSurfacePathAtCliffs(
   if (closed) out.pop()
   return out
 }
+
+/**
+ * Split the final cutter path after floor clamps and cliff refinement, which
+ * can both raise vertices. A closed pass must open at a rejected sample so
+ * its closing edge cannot span the missing section (#1402).
+ */
+export function runsBelowStockTop(
+  path: { points: ToolpathPoint[]; closed: boolean },
+  ceiling: number,
+): Array<{ points: ToolpathPoint[]; closed: boolean }> {
+  if (ceiling === Infinity) return [path]
+  const { points, closed } = path
+  const gap = points.findIndex((point) => point.z > ceiling)
+  if (gap < 0) return [path]
+  const runs: Array<{ points: ToolpathPoint[]; closed: boolean }> = []
+  let run: ToolpathPoint[] = []
+  const start = closed ? gap + 1 : 0
+  for (let i = 0; i < points.length; i++) {
+    const point = points[(start + i) % points.length]
+    if (point.z <= ceiling) {
+      run.push(point)
+    } else {
+      if (run.length >= 2) runs.push({ points: run, closed: false })
+      run = []
+    }
+  }
+  if (run.length >= 2) runs.push({ points: run, closed: false })
+  return runs
+}

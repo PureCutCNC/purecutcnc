@@ -32,6 +32,8 @@ import type { ToolpathPoint } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
 import { cutterProfileToolError, getOperationSafeZ } from '../toolpaths/geometry'
 import { setupFrameForOperation, setupToCanonicalPoint } from '../setupOrientation'
+import { projectInSetupFrame } from '../setupFrameProject'
+import { flatFaceProject } from '../aroundFrame'
 import { isBarStock, isSquareStock } from '../../types/barStock'
 import { rotaryTravelZ } from '../toolpaths/squareRotaryStock'
 import type { OperationTarget } from '../../types/project'
@@ -1132,7 +1134,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
   }
 
   /**
-   * The program's fallback safe Z for one operation: the stock top plus the
+   * The program's fallback safe Z for one operation: the material top plus the
    * project's operation clearance, the formula every generator uses
    * (`getOperationSafeZ`), mapped into the emitted machine frame exactly as a
    * move's own Z is. It is read only when the operation's own planned rapids
@@ -1146,7 +1148,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
    */
   const generatorSafeZ = (operation: PostProcessorInput['operations'][number]['operation']): number => {
     const setup = setupFrameForOperation(project, operation)
-    const local = { x: 0, y: 0, z: getOperationSafeZ(project) }
+    const local = { x: 0, y: 0, z: getOperationSafeZ(projectInSetupFrame(flatFaceProject(project), setup)) }
     const canonical = setup ? setupToCanonicalPoint(local, setup) : local
     return projectToMachinePoint(canonical, project.origin, definition, setup).z
   }

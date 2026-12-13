@@ -44,6 +44,7 @@ export interface LiftedLinkOptions {
   linkInside: (from: Point, to: Point) => boolean
   retainedCheck: RetainedMaterialCheck | null
   safeZ: number
+  cutCeiling?: number
   maxDistance: number
 }
 
@@ -71,7 +72,7 @@ export function buildLiftedLink(options: LiftedLinkOptions): (from: ToolpathPoin
       const surfaceZ = surfaceTipZ(x, y)
       if (!Number.isFinite(surfaceZ)) return null
       const z = Math.max(chordZ, surfaceZ)
-      if (z >= safeZ) return null
+      if (z >= safeZ || z > (options.cutCeiling ?? Infinity)) return null
       if (z > chordZ) raised = true
       points.push({ x, y, z })
     }

@@ -231,6 +231,11 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   // ── Properties: project-specific ──
   'featureTree.properties.safeZ': 'Sicheres Z',
   'featureTree.properties.opClearZ': 'Op-Freifahr-Z',
+  'featureTree.properties.modelAboveStock': 'Modell über Rohteil',
+  'featureTree.properties.alreadyMachined': 'Bereits bearbeitet',
+  'featureTree.properties.clearModel': 'Fertiges Material über dem Rohteil überfahren.',
+  'featureTree.properties.notCutYet': 'Noch nicht bearbeitet',
+  'featureTree.properties.clearBlank': 'Nur für ein separates Rohteil ohne Material darüber.',
   'featureTree.properties.clampClearXY': 'Spannzwingen-Freiraum XY',
   'featureTree.properties.clampClearZ': 'Spannzwingen-Freiraum Z',
   'featureTree.properties.maxSpoilboardCutDepth': 'Max. Schnitttiefe in Opferplatte',
