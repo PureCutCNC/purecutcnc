@@ -473,6 +473,7 @@ export type ToolpathWarningCode =
    *  Params: the machine's name. */
   | 'exportMachineTemplateInvalid'
   // clamps travel / postprocessor
+  | 'modelTravelLimitExceeded'
   | 'clampTravelLimitExceeded'
   | 'postWcsNullSelect'
   | 'postToolChangesDisabled'

@@ -25,6 +25,7 @@ import {
   getOperationSafeZ,
   normalizeToolForProject,
   resolveFeatureZSpan,
+  surfaceCutCeiling,
 } from './geometry'
 import {
   buildInsetRegions,
@@ -533,10 +534,12 @@ export function resolve3DSurfaceStepdown(
     }
   }
 
-  // Stock is a box: whatever part of a model stands above its top is air, so
-  // no level starts above it (issue #1402). A model taller than the stock is
-  // how a part is machined in Z bands across two projects.
-  const stockTop = project.stock.thickness
+  // The upper band may be finished material or absent. Neither is cut here.
+  const cutCeiling = surfaceCutCeiling(project, modelFeatures)
+  const stockTop = Math.min(cutCeiling, Math.max(modelTopZ, project.stock.thickness))
+  if (effectiveBottom >= cutCeiling) {
+    return { ok: false, result: emptyResult(operation, { code: 'surface3dNoStepLevels' }) }
+  }
   const resolvedStepdown = options?.resolveStepdown?.({
     project,
     operation,

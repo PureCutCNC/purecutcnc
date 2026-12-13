@@ -62,7 +62,7 @@ import { generateFinishSurfaceCleanupToolpath } from './finishSurfaceCleanup'
 import { generateFinishSurfaceToolpath } from './finishSurface'
 import { generateFollowLineToolpath } from './carving'
 import { generatePocketToolpath } from './pocket'
-import { cutterProfileToolError } from './geometry'
+import { getOperationClearance, modelClearanceTopZ, cutterProfileToolError } from './geometry'
 import { generateRoughSurfaceToolpath } from './roughSurface'
 import { generateSurfaceCleanToolpath } from './surface'
 import { generateVCarveMedialToolpath } from './vcarveMedial'
@@ -372,12 +372,24 @@ export function computeOperationToolpath(
 
   const frame = setupFrameForOperation(project, operation)
   const flat = flatFaceProject(project)
-  if (!frame) {
-    return generateInFrame(withoutUnreachableSubtracts(flat, face))
-  }
-
-  const envelope = generateInFrame(withoutUnreachableSubtracts(projectInSetupFrame(flat, frame), face))
+  const local = withoutUnreachableSubtracts(projectInSetupFrame(flat, frame), face)
+  const envelope = generateInFrame(local)
   if (!envelope) return null
+
+  // Check in the same frame as generation, independently of any clamps.
+  const modelTop = modelClearanceTopZ(local)
+  const requiredZ = modelTop + getOperationClearance(local)
+  const maxZ = local.meta.maxTravelZ
+  if (envelope.result.moves.length && modelTop > local.stock.thickness && requiredZ > maxZ) {
+    envelope.result = {
+      ...envelope.result,
+      warnings: [...envelope.result.warnings, {
+        code: 'modelTravelLimitExceeded',
+        params: { requiredZ: requiredZ.toFixed(3), maxZ: maxZ.toFixed(3) },
+      }],
+    }
+  }
+  if (!frame) return envelope
   return {
     result: toolpathInStockFrame(envelope.result, frame),
     raw: envelope.raw ? toolpathInStockFrame(envelope.raw, frame) : null,

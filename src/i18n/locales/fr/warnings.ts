@@ -216,6 +216,7 @@ export const warningsFr: Record<keyof typeof warningsEn, string> = {
   'warnings.clampBlockedCut': 'Le parcours a été écarté de la bride « {name} » — la matière sous celle-ci et dans son dégagement n’est pas usinée.',
   'warnings.clampCrossedOne': 'La bride « {name} » est traversée par {count} mouvement {moveKind} sous le dégagement requis (Z min. {minZ}, Z requis {requiredZ}).',
   'warnings.clampCrossedMany': 'La bride « {name} » est traversée par {count} mouvements {moveKind} sous le dégagement requis (Z min. {minZ}, Z requis {requiredZ}).',
+  'warnings.modelTravelLimitExceeded': 'Le dégagement du modèle nécessite Z {requiredZ}, au-delà de la limite du projet de {maxZ}. Vérifiez « Modèle au-dessus du brut » dans les propriétés du projet.',
   'warnings.clampTravelLimitExceeded': 'La bride « {name} » exige un dégagement Z {requiredZ}, qui dépasse la course Z maximale du projet {maxZ}.',
   'warnings.moveKind.rapid': 'rapide',
   'warnings.moveKind.plunge': 'plongée',

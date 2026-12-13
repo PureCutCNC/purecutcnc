@@ -1318,6 +1318,8 @@ export interface ProjectMeta {
   copyMode: 'reference' | 'independent'
   maxTravelZ: number
   operationClearanceZ: number
+  /** Only a separate blank has no upper material. Missing values clear the model (#1402). */
+  modelAboveStock?: 'already_machined' | 'not_cut_yet'
   clampClearanceXY: number
   clampClearanceZ: number
   /**

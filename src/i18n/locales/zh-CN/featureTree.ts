@@ -237,6 +237,11 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   // ── Properties: project-specific ──
   'featureTree.properties.safeZ': '安全 Z',
   'featureTree.properties.opClearZ': '操作净空 Z',
+  'featureTree.properties.modelAboveStock': '毛坯上方的模型',
+  'featureTree.properties.alreadyMachined': '已加工',
+  'featureTree.properties.clearModel': '避开毛坯上方已加工的材料。',
+  'featureTree.properties.notCutYet': '尚未加工',
+  'featureTree.properties.clearBlank': '仅适用于上方没有材料的独立毛坯。',
   'featureTree.properties.clampClearXY': '夹具净空 XY',
   'featureTree.properties.clampClearZ': '夹具净空 Z',
   'featureTree.properties.maxSpoilboardCutDepth': '最大垫板切削深度',

@@ -393,6 +393,27 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               onCommit={(next) => setProjectClearances({ operationClearanceZ: next })}
             />
           </label>
+          {currentProjectType === 'milling' && (
+            <label className="properties-field" data-testid="model-above-stock">
+              <span>{t('featureTree.properties.modelAboveStock')}</span>
+              <Select<'already_machined' | 'not_cut_yet'>
+                value={project.meta.modelAboveStock === 'not_cut_yet' ? 'not_cut_yet' : 'already_machined'}
+                options={[
+                  {
+                    value: 'already_machined',
+                    label: t('featureTree.properties.alreadyMachined'),
+                    detail: t('featureTree.properties.clearModel'),
+                  },
+                  {
+                    value: 'not_cut_yet',
+                    label: t('featureTree.properties.notCutYet'),
+                    detail: t('featureTree.properties.clearBlank'),
+                  },
+                ]}
+                onChange={(modelAboveStock) => setProjectClearances({ modelAboveStock })}
+              />
+            </label>
+          )}
           <label className="properties-field">
             <span>{t("featureTree.properties.clampClearXY")}</span>
             <DraftNumberInput

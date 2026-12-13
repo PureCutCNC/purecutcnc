@@ -28,7 +28,7 @@
  */
 
 import { test, expect } from './fixtures'
-import { createNewProject, getProject } from './helpers'
+import { createNewProject, getProject, seedProject } from './helpers'
 import { getStockBounds, type Project, type Stock } from '../src/types/project'
 
 interface BarCase {
@@ -198,4 +198,23 @@ test.describe('the project type is chosen when the project is created (#1046)', 
     expect(created.clamps[0].w).toBeCloseTo(template.clamps[0].w, 6)
     expect(created.clamps[0].h).toBeCloseTo(template.clamps[0].h, 6)
   })
+})
+
+test('Model above stock defaults to clearing material and remembers a separate blank', async ({ app, ui }) => {
+  const { page } = app
+  await createNewProject(page, ui, { type: 'Milling / routing', template: 'Blank metric' })
+  await ui.tree.projectRow(page).click()
+  const setting = ui.properties.modelAboveStock(page)
+  await expect(setting).toContainText('Already machined')
+  await setting.click()
+  await ui.properties.modelAboveStockOption(page, 'Not cut yet').click()
+  await expect(setting).toContainText('Not cut yet')
+  const project = await getProject(page)
+  expect(project.meta).toMatchObject({ modelAboveStock: 'not_cut_yet' })
+  await seedProject(page, JSON.stringify(project))
+  await ui.tree.projectRow(page).click()
+  await expect(setting).toContainText('Not cut yet')
+  await setting.click()
+  await ui.properties.modelAboveStockOption(page, 'Already machined').click()
+  await expect(setting).toContainText('Already machined')
 })

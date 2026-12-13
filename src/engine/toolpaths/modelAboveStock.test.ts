@@ -17,22 +17,27 @@
 /**
  * A model taller than the stock (#1402).
  *
- * Stock is a flat box, so a part is machined in Z bands by making the model
- * taller than the stock in the lower project. Two things must hold there:
- *
- *  - 3D rough cuts nothing above the stock top: that is air.
- *  - Every rapid clears the model top, which is real material from the
- *    upper band, not the stock top.
+ * Both workflows machine the same band. Only the material to clear differs.
  *
  * Run with: npx tsx src/engine/toolpaths/modelAboveStock.test.ts
  */
 
+import { deepStrictEqual, equal, ok } from 'node:assert/strict'
+import { decodeProjectFormat } from '../../store/helpers/projectFormat'
+import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
+import { runPostProcessor } from '../gcode/postprocessor'
+import { computeOperationToolpath } from './generateOperation'
+import { applyClampWarnings } from './clamps'
+import { buildLiftedLink } from './liftedLink'
+import { runsBelowStockTop } from './surfacePathCliffs'
+import { diffToolpathInputs } from './toolpathDependencies'
+import { generateFinishSurfaceCleanupToolpath } from './finishSurfaceCleanup'
 import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature, type Tool } from '../../types/project'
 import { serializeImportedMesh } from '../importedMesh'
 import { projectWithFeatures } from '../../test/projectFixtures'
 import { generateRoughSurfaceToolpath } from './roughSurface'
 import { generateFinishSurfaceToolpath } from './finishSurface'
-import { getOperationClearance, getOperationSafeZ } from './geometry'
+import { getOperationClearance, getOperationSafeZ, normalizeToolForProject } from './geometry'
 import type { ToolpathMove } from './types'
 
 function assert(condition: boolean, message: string): void {
@@ -101,9 +106,22 @@ function boxMesh(): { positions: Float32Array; index: Uint32Array } {
   return { positions: new Float32Array(v.flat()), index: new Uint32Array(faces.flat()) }
 }
 
-function makeProject(stockThickness: number): Project {
+/** A closed prism with low shoulders on both sides of a tall ridge. */
+function ridgeMesh() {
   const { minX, maxX, minY, maxY } = BOX
-  const mesh = boxMesh()
+  const section = [[minX, 0], [maxX, 0], [maxX, 2], [50, MODEL_TOP], [minX, 2]]
+  const vertices = [minY, maxY].flatMap((y) => section.flatMap(([x, z]) => [x, y, z]))
+  const faces = [0, 1, 2, 0, 2, 3, 0, 3, 4, 5, 7, 6, 5, 8, 7, 5, 9, 8]
+  for (let i = 0; i < 5; i++) {
+    const j = (i + 1) % 5
+    faces.push(i, i + 5, j + 5, i, j + 5, j)
+  }
+  return { positions: new Float32Array(vertices), index: new Uint32Array(faces) }
+}
+
+function makeProject(stockThickness: number, ridge = false): Project {
+  const { minX, maxX, minY, maxY } = BOX
+  const mesh = ridge ? ridgeMesh() : boxMesh()
   const model: SketchFeature = {
     id: 'model1',
     name: 'Box',
@@ -166,35 +184,139 @@ function testRoughStaysInsideStock(): void {
   assert(lowest <= EPS, `rough still reaches the stock floor (lowest ${lowest})`)
 }
 
-function testRapidsClearModelTop(): void {
-  console.log('Testing rapids clear a model taller than the stock...')
-  const project = makeProject(6)
-  const floor = MODEL_TOP + getOperationClearance(project)
-  assert(Math.abs(getOperationSafeZ(project) - floor) < EPS, `safe Z ${getOperationSafeZ(project)} is model top + clearance`)
-  for (const kind of ['rough_surface', 'finish_surface'] as const) {
-    const result = generateFinishOrRough(project, kind)
+function generate(project: Project, operation: Operation) {
+  if (operation.kind === 'rough_surface') return generateRoughSurfaceToolpath(project, operation)
+  if (operation.kind === 'finish_surface_cleanup') return generateFinishSurfaceCleanupToolpath(project, operation)
+  return generateFinishSurfaceToolpath(project, operation)
+}
+
+function post(project: Project, operation: Operation, machine: 'grbl' | 'shopbot') {
+  const definition = BUNDLED_DEFINITIONS.find((d) => d.id === machine)
+  ok(definition)
+  const output = runPostProcessor({
+    project,
+    definition,
+    operations: [{
+      operation,
+      tool: normalizeToolForProject(project.tools[0], project),
+      toolpath: generate(project, operation),
+    }],
+    options: { emitToolChanges: false, emitCoolant: false },
+  })
+  ok(output.gcode.length > 0)
+  return output.gcode
+}
+
+const rough = makeOperation('rough_surface')
+const cleanup: Operation = { ...makeOperation('finish_surface'), kind: 'finish_surface_cleanup' }
+const finishes = (['parallel', 'waterline', 'constant_scallop'] as const).map((pocketPattern) => ({
+  ...makeOperation('finish_surface'), pocketPattern,
+}))
+const operations = [rough, cleanup, ...finishes]
+
+testRoughStaysInsideStock()
+for (const mode of ['already_machined', 'not_cut_yet'] as const) {
+  const project = makeProject(6, true)
+  project.meta.modelAboveStock = mode
+  project.origin.z = project.stock.thickness
+  const expectedZ = (mode === 'not_cut_yet' ? 6 : MODEL_TOP) + getOperationClearance(project)
+  for (const operation of operations) {
+    const label = [operation.kind, operation.pocketPattern, mode].join(' ')
+    const result = generate(project, operation)
+    const cuts = result.moves.filter((move) => move.kind === 'cut')
+    ok(cuts.length > 0, label + ': expected in-band cuts ' + JSON.stringify(result.warnings))
+    ok(cuts.every(({ from, to }) => Math.max(from.z, to.z) <= 6 + EPS), label + ': cut above stock')
+    ok(result.stepLevels.every((z) => z <= 6 + EPS), label + ': level above stock')
+    if (operation.kind === 'finish_surface' && operation.pocketPattern !== 'waterline') {
+      // The ridge crosses the stock plane twice. No seam or feed link may connect the sides.
+      ok(cuts.some(({ to }) => to.x < 40) && cuts.some(({ to }) => to.x > 60), label + ': both sides')
+      ok(cuts.every(({ from, to }) => Math.max(from.x, to.x) < 40 || Math.min(from.x, to.x) > 60),
+        label + ': cut across the protected ridge')
+    }
     const rapids = retractAndTravelRapids(result.moves)
-    assert(rapids.length > 0, `${kind} emitted rapids`)
-    for (const move of rapids) {
-      assert(move.to.z >= floor - EPS, `${kind} rapid at z ${move.to.z} is below ${floor}`)
+    ok(rapids.length > 0 && rapids.every(({ to }) => Math.abs(to.z - expectedZ) < EPS), label + ': rapid Z')
+  }
+  for (const machine of ['grbl', 'shopbot'] as const) {
+    const program = post(project, rough, machine)
+    const heights = [...program.matchAll(machine === 'grbl' ? /^G0 Z(-?[\d.]+)/gm : /^JZ,(-?[\d.]+)/gm)]
+    ok(heights.length >= 2, machine + ': start and end heights')
+    for (const match of [heights[0], heights[heights.length - 1]]) {
+      equal(Number(match[1]), expectedZ - project.origin.z, machine + ': posted Z relative to origin')
     }
   }
 }
 
-function generateFinishOrRough(project: Project, kind: 'rough_surface' | 'finish_surface') {
-  return kind === 'rough_surface'
-    ? generateRoughSurfaceToolpath(project, makeOperation(kind))
-    : generateFinishSurfaceToolpath(project, makeOperation(kind))
+// With only an elevated horizontal face there is nothing for parallel finish to cut.
+const box = makeProject(6)
+equal(generate(box, finishes[0]).moves.length, 0)
+for (const operation of operations) {
+  const above = makeProject(6)
+  above.features[0].z_bottom = 8
+  equal(generate(above, operation).moves.length, 0, operation.kind + ': entire model above stock')
 }
 
-function testModelInsideStockUnchanged(): void {
-  console.log('Testing safe Z is stock top + clearance when the model fits the stock...')
-  const project = makeProject(20)
-  const expected = 20 + getOperationClearance(project)
-  assert(Math.abs(getOperationSafeZ(project) - expected) < EPS, `safe Z ${getOperationSafeZ(project)} is stock top + clearance`)
+for (const [value, top] of [[undefined, 15], ['invalid', 15], ['already_machined', 15], ['not_cut_yet', 6]] as const) {
+  const source = { ...box, meta: { ...box.meta, modelAboveStock: value } }
+  const { project } = decodeProjectFormat(JSON.parse(JSON.stringify(source)))
+  equal(getOperationSafeZ(project), top + getOperationClearance(project))
 }
 
-testRoughStaysInsideStock()
-testRapidsClearModelTop()
-testModelInsideStockUnchanged()
+const separate = { ...box, meta: { ...box.meta, modelAboveStock: 'not_cut_yet' as const } }
+equal(getOperationSafeZ(separate, [{ top: 9, bottom: 0, min: 0, max: 9, height: 9 }]), 9 + getOperationClearance(box))
+const travelWarning = (project: Project, maxTravelZ: number) =>
+  computeOperationToolpath({ ...project, meta: { ...project.meta, maxTravelZ } }, rough)
+    ?.result.warnings.find((warning) => warning.code === 'modelTravelLimitExceeded')
+const required = MODEL_TOP + getOperationClearance(box)
+deepStrictEqual(travelWarning(box, required - 1)?.params, {
+  requiredZ: required.toFixed(3), maxZ: (required - 1).toFixed(3),
+})
+equal(travelWarning(box, required), undefined)
+equal(travelWarning(separate, required - 1), undefined)
+ok(diffToolpathInputs(box, separate).invalidatesEveryOperation)
+const raised = { ...box, features: box.features.map((f) => ({ ...f, z_top: 19 })) }
+ok(diffToolpathInputs(box, raised).invalidatesEveryOperation, 'distant model raises every retract')
+const below = { ...box, features: box.features.map((f) => ({ ...f, z_bottom: -3 })) }
+ok(diffToolpathInputs(box, below).invalidatesEveryOperation, 'bottom setup sees the other side')
+
+// A separate blank still requires clamp clearance. A taller clamp adds
+// its own warning even when the upper model band is absent.
+const clamped: Project = {
+  ...separate,
+  meta: { ...separate.meta, maxTravelZ: 25, clampClearanceZ: 2 },
+  clamps: [{ id: 'clamp', name: 'Fixture', type: 'step_clamp', x: 45, y: 10, w: 10, h: 10, height: 18, visible: true }],
+}
+const z = getOperationSafeZ(clamped)
+const crossing: ToolpathMove = { kind: 'rapid', from: { x: 5, y: 15, z }, to: { x: 95, y: 15, z } }
+const travel = { operationId: rough.id, moves: [crossing], warnings: [], bounds: null }
+ok(applyClampWarnings(clamped, travel, rough).moves.some((move) => move.to.z === 20))
+clamped.meta.maxTravelZ = 19
+ok(applyClampWarnings(clamped, travel, rough).warnings.some((warning) => warning.code === 'clampTravelLimitExceeded'))
+
+// Closing a split contour or lifting a short feed link must not restore a skipped crest.
+const points = [3, 4, 8, 3, 4].map((height, x) => ({ x, y: 0, z: height }))
+deepStrictEqual(runsBelowStockTop({ points, closed: true }, 6), [
+  { points: [points[3], points[4], points[0], points[1]], closed: false },
+])
+const link = buildLiftedLink({
+  surfaceTipZ: () => 8, spacing: 0.25, linkInside: () => true, retainedCheck: null,
+  safeZ: 20, cutCeiling: 6, maxDistance: 5,
+})
+equal(link(points[1], points[3]), null)
+
+// A flush face that rounds upward in the transformed Float32Array is still
+// machinable. The export parity matrix exercises the Bottom/inch case too.
+const flush = makeProject(12.1)
+flush.features[0].z_top = flush.stock.thickness
+ok(Math.fround(flush.stock.thickness) > flush.stock.thickness)
+ok(generate(flush, finishes[0]).moves.some((move) => move.kind === 'cut'))
+
+const fits = makeProject(20)
+equal(getOperationSafeZ(fits), 20 + getOperationClearance(fits))
+const fitsSeparate = { ...fits, meta: { ...fits.meta, modelAboveStock: 'not_cut_yet' as const } }
+for (const operation of operations) {
+  deepStrictEqual(generate(fits, operation), generate(fitsSeparate, operation))
+  for (const machine of ['grbl', 'shopbot'] as const) {
+    equal(post(fits, operation, machine), post(fitsSeparate, operation, machine))
+  }
+}
 console.log('modelAboveStock: all tests passed')

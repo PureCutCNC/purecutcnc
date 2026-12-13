@@ -50,7 +50,7 @@ import { retractToSafe, transitionToCutEntry } from './pocket'
 import { finishScallopSpacing } from './scallopHeight'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
-import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
+import { refineSurfacePathAtCliffs, runsBelowStockTop } from './surfacePathCliffs'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 import {
@@ -500,6 +500,7 @@ function emitContours(
   hasMachinableSurface: (point: Point, liftedSurfaceZ: number) => boolean,
   retainedCheck: RetainedMaterialCheck | null,
   support: ExactCutterSupport | null,
+  cutCeiling: number,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const moves: ToolpathMove[] = []
   const stepLevels = new Set<number>()
@@ -526,6 +527,7 @@ function emitContours(
     linkInside: domainCheck.linkInside,
     retainedCheck,
     safeZ,
+    cutCeiling,
     maxDistance: linkMaxDistance,
   })
   // Every pass is lifted before any is emitted, because the travel order is
@@ -547,9 +549,10 @@ function emitContours(
       // (issue #773). The distance field knows nothing of it, so a level set
       // runs straight up to a pocket wall; this is where it stops.
       for (const piece of lifted) {
-        appendAll(pieces, retainedCheck === null
+        const runs = retainedCheck === null
           ? [piece]
-          : retainedCheck.splitPolyline(piece.points, piece.closed, (point) => point.z, (x, y, z) => ({ x, y, z })))
+          : retainedCheck.splitPolyline(piece.points, piece.closed, (point) => point.z, (x, y, z) => ({ x, y, z }))
+        for (const run of runs) appendAll(pieces, runsBelowStockTop(run, cutCeiling))
       }
     }
   }
@@ -639,6 +642,7 @@ export function generateFinishSurfaceConstantScallop(
   hasMachinableSurface: (point: Point, liftedSurfaceZ: number) => boolean,
   warnings: ToolpathWarning[],
   retainedCheck: RetainedMaterialCheck | null = null,
+  cutCeiling = Infinity,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const stepoverRatio = operation.stepover ?? 0.5
   const spacing = finishScallopSpacing(operation, tool) ?? stepoverRatio * tool.diameter
@@ -677,5 +681,6 @@ export function generateFinishSurfaceConstantScallop(
   return emitContours(
     contours, domain, heightMap, tool, operation, safeZ, spacing, minCutZAtPoint, hasMachinableSurface, retainedCheck,
     buildExactCutterSupport(surface.mesh, heightMap, tool),
+    cutCeiling,
   )
 }

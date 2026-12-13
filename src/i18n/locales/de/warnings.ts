@@ -233,6 +233,7 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.clampBlockedCut': 'Werkzeugweg wurde von Spannzwinge „{name}“ freigehalten — Material darunter und innerhalb ihres Freiraums bleibt unbearbeitet.',
   'warnings.clampCrossedOne': 'Spannzwinge „{name}" wird von {count} Bewegung des Typs {moveKind} unterhalb der erforderlichen Freiraumhöhe gekreuzt (min. Z {minZ}, erforderliches Z {requiredZ}).',
   'warnings.clampCrossedMany': 'Spannzwinge „{name}" wird von {count} Bewegungen des Typs {moveKind} unterhalb der erforderlichen Freiraumhöhe gekreuzt (min. Z {minZ}, erforderliches Z {requiredZ}).',
+  'warnings.modelTravelLimitExceeded': 'Das Überfahren des Modells erfordert Z {requiredZ} und überschreitet die Projektgrenze von {maxZ}. Prüfen Sie „Modell über Rohteil“ in den Projekteigenschaften.',
   'warnings.clampTravelLimitExceeded': 'Spannzwinge „{name}" erfordert Freiraum-Z {requiredZ}, was das maximale Verfahr-Z {maxZ} des Projekts überschreitet.',
   'warnings.moveKind.rapid': 'Eilgang',
   'warnings.moveKind.plunge': 'Eintauchen',

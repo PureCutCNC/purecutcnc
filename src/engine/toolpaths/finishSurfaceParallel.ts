@@ -32,6 +32,7 @@ import type { FinishModelSurface } from './finishModelSurface'
 import {
   checkHeightMapSegment,
   refineSurfacePathAtCliffs,
+  runsBelowStockTop,
   type SegmentCliffCheckResult,
 } from './surfacePathCliffs'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
@@ -1488,6 +1489,7 @@ export function generateFinishSurfaceParallel(
   hasMachinableSurface: (point: Point, liftedSurfaceZ: number) => boolean,
   warnings: ToolpathWarning[],
   retainedCheck: RetainedMaterialCheck | null = null,
+  cutCeiling = Infinity,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const stepoverRatio = operation.stepover ?? 0.5
   const stepoverDistance = Math.max(
@@ -1605,6 +1607,7 @@ export function generateFinishSurfaceParallel(
     linkInside: (from, to) => slopeDomain === null || (linkInSlopeDomain?.(from, to) ?? false),
     retainedCheck,
     safeZ,
+    cutCeiling,
     maxDistance: linkMaxDistance,
   })
 
@@ -1701,12 +1704,11 @@ export function generateFinishSurfaceParallel(
           // where the cutter body would enter one (issue #773). The whole
           // segment is its own only run when nothing is violated.
           const runs = retainedCheck === null
-            ? [clampedPoints]
-            : retainedCheck
-              .splitPolyline(clampedPoints, false, (point) => point.z, (x, y, z) => ({ x, y, z }))
-              .map((run) => run.points)
+            ? [{ points: clampedPoints, closed: false }]
+            : retainedCheck.splitPolyline(clampedPoints, false, (point) => point.z, (x, y, z) => ({ x, y, z }))
+          const inStock = cutCeiling === Infinity ? runs : runs.flatMap((run) => runsBelowStockTop(run, cutCeiling))
 
-          for (const cutPoints3D of runs) {
+          for (const { points: cutPoints3D } of inStock) {
             for (const sp of cutPoints3D) {
               outStepLevels.add(sp.z)
             }

@@ -68,6 +68,8 @@ import { resolveVerticalOvercut, verticalOvercutCommentText } from '../toolpaths
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
 import { getOperationSafeZ } from '../toolpaths/geometry'
 import { setupFrameForOperation, setupToCanonicalPoint } from '../setupOrientation'
+import { projectInSetupFrame } from '../setupFrameProject'
+import { flatFaceProject } from '../aroundFrame'
 import { resolveEmittedArc } from './arcFitting'
 import type { ArcMoveDescriptor } from './arcFitting'
 import {
@@ -139,7 +141,7 @@ export function emitOpenSbpProgram(input: PostProcessorInput, linkedComments: re
   // again after a tool change, whose macro is free to change speeds.
   let emittedSpeeds: { xy: string; z: string } | null = null
   /**
-   * The program's fallback safe Z for one operation: the stock top plus the
+   * The program's fallback safe Z for one operation: the material top plus the
    * project's operation clearance, the formula every generator uses
    * (`getOperationSafeZ`), mapped into the emitted frame exactly as a move's
    * own Z is. Read only for an operation whose path carries no rapid of its
@@ -149,7 +151,7 @@ export function emitOpenSbpProgram(input: PostProcessorInput, linkedComments: re
    */
   const generatorSafeZ = (operation: PostProcessorInput['operations'][number]['operation']): number => {
     const setup = setupFrameForOperation(project, operation)
-    const local = { x: 0, y: 0, z: getOperationSafeZ(project) }
+    const local = { x: 0, y: 0, z: getOperationSafeZ(projectInSetupFrame(flatFaceProject(project), setup)) }
     const canonical = setup ? setupToCanonicalPoint(local, setup) : local
     return projectToMachinePoint(canonical, project.origin, definition, setup).z
   }
