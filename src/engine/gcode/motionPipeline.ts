@@ -53,7 +53,7 @@ import { convertLength, exportGeometryTolerance, MM_PER_INCH, type Units } from 
 import { applyEmittedArcFallback, fitArcsInMachineMoves } from './arcFitting'
 import type { ArcMoveDescriptor, EmittedArcOptions, FittedMoveDescriptor } from './arcFitting'
 import type { MachineDefinition, OperationMotionTrace, PinnedMachineDefinition, PlasmaTouchOff, PostProcessorInput } from './types'
-import { pinRotaryAxis, rotaryBorrowedAxis, rotaryDirection, rotaryEnforcesMm, rotaryWord } from './types'
+import { pinRotaryAxis, rotaryBorrowedAxis, rotaryBorrowedWord, rotaryDirection, rotaryEnforcesMm, rotaryWord } from './types'
 import { isSelectableQtPlasmacMaterialNumber } from '../../toolPolicy'
 import { projectToolNumber } from '../../toolNumbers'
 import { setupForOperation, setupFace, setupFrameForOperation } from '../setupOrientation'
@@ -1849,15 +1849,13 @@ export function planOperationMotion(args: PlanOperationMotionArgs): OperationMot
     steps = foldFullCircleArcs(steps)
   }
 
-  // Rotary output (issue #393). The borrowed motor's letter carries the angle
-  // on this machine, so its linear coordinate must never be emitted (rule 3).
-  // The refusal planning has already rejected any operation that moves along
-  // it. The emitter plans each move's feed from the operation's *project*
-  // moves, so dropping the coordinate here cannot hide a move's linear travel
-  // from the path length.
-  const borrowedWord = rotaryWord(definition)
-  if (rotaryBorrowedAxis(definition) !== null && (borrowedWord === 'X' || borrowedWord === 'Y')) {
-    steps = suppressAxisInSteps(steps, borrowedWord.toLowerCase() as 'x' | 'y')
+  // A borrowed motor cannot carry linear travel (issue #393), including when
+  // the sender maps a separate A word onto it (#1297). Feed still uses the
+  // operation's project moves, so suppressing the coordinate cannot hide
+  // linear travel from the path length.
+  const borrowedWord = rotaryBorrowedWord(definition)
+  if (borrowedWord !== null) {
+    steps = suppressAxisInSteps(steps, borrowedWord === 'X' ? 'x' : 'y')
   }
   // A held cross axis (issue #1156) is **not** suppressed here. Dropping the
   // coordinate from the plan would also drop the blocks that only exist

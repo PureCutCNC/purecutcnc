@@ -522,6 +522,12 @@ export type ToolpathWarningCode =
    *  bar to: the controller is at another angle, or at an unknown one because
    *  no rapid has established it yet (issue #393, rule 2). */
   | 'postRotaryAngleNotEstablished'
+  /** A gSender machine template writes a Y word while the Y driver is borrowed. */
+  | 'postGSenderBorrowedYWord'
+  /** The gSender export backstop found Y in a generated executable block. */
+  | 'postGSenderGeneratedYWord'
+  /** The gSender preset requires an X bar for the whole program. */
+  | 'postGSenderBarAlongX'
   /** One of the machine's own template lines (a header, tool-change or other
    *  command) writes the machine's rotary word, so it would turn the bar behind
    *  the planner's back. Every operation is refused on a borrowed motor, and on
@@ -716,6 +722,9 @@ const ERROR_CODES: ReadonlySet<ToolpathWarningCode> = new Set<ToolpathWarningCod
   'postRotaryBorrowedAxisTravel',
   'postRotaryNeedsRoundStock',
   'postRotaryAngleNotEstablished',
+  'postGSenderBorrowedYWord',
+  'postGSenderGeneratedYWord',
+  'postGSenderBarAlongX',
   'postRotaryTemplateUsesBorrowedAxis',
   'postRotaryDrillNotExpanded',
   'postRotaryAxisMismatch',

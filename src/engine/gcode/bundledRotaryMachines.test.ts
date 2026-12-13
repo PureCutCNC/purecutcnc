@@ -50,8 +50,10 @@ function bundled(id: string): MachineDefinition {
   return validateMachineDefinition(structuredClone(found))
 }
 
+const GSENDER = 'grbl-gsender-rotary'
 const ROTARY_BASES: Record<string, string> = {
   'grbl-rotary': 'grbl',
+  [GSENDER]: 'grbl',
   'grbl-rotary-a': 'grbl',
   'grblhal-rotary': 'grblhal',
   'mach3-rotary': 'mach3',
@@ -59,12 +61,12 @@ const ROTARY_BASES: Record<string, string> = {
   'linuxcnc-rotary': 'linuxcnc',
 }
 
-// ── 1. the six machines ─────────────────────────────────────────────────────
+// ── 1. the bundled rotary machines ─────────────────────────────────────────────────────
 
 assert.deepEqual(
   BUNDLED_ROTARY_DEFINITIONS.map((definition) => definition.id),
   Object.keys(ROTARY_BASES),
-  'one bundled rotary machine per controller, plus the Grbl fork',
+  'the list includes the direct GRBL, gSender and Grbl fork presets',
 )
 for (const raw of BUNDLED_ROTARY_DEFINITIONS) {
   assert.ok(BUNDLED_DEFINITIONS.includes(raw), `${raw.id} is in the bundled list`)
@@ -76,14 +78,19 @@ for (const raw of BUNDLED_ROTARY_DEFINITIONS) {
   const { id: _baseId, name: _baseName, description: _baseDescription, ...baseRest } = base
   assert.deepEqual(rest, baseRest, `${raw.id} is its base profile byte for byte, apart from its name and rotary block`)
   assert.ok(rotary, `${raw.id} has a rotary block`)
-  assert.equal(rotary.about, undefined, `${raw.id} follows the bar: no fixed axis`)
+  assert.equal(rotary.about, raw.id === GSENDER ? 'x' : undefined, `${raw.id}: only gSender fixes the bar axis`)
+  assert.equal(rotary.borrowedProgramWord, raw.id === GSENDER ? 'A' : undefined)
   assert.equal(rotary.zeroA, undefined, `${raw.id} ships with Zero A empty`)
   assert.deepEqual(rotary.inverseTimeFeed, { on: 'G93', off: 'G94' }, `${raw.id} writes G93/G94`)
   assert.equal(rotary.reversed, false)
-  assert.ok(rotaryFollowsStock(raw), `${raw.id} reads as following the stock`)
+  assert.equal(rotaryFollowsStock(raw), raw.id !== GSENDER, `${raw.id}: stock-following behavior`)
   const keys = Object.keys(raw)
   assert.equal(keys.indexOf('rotary') + 1, keys.indexOf('coordinateSystem'), `${raw.id}: the rotary key sits before the coordinate system`)
-  assert.match(raw.description, /soft limits|MIN_LIMIT/, `${raw.id}: the description says how to keep A from stopping at a limit`)
+  if (raw.id === GSENDER) {
+    assert.match(raw.description, /enable Rotary Mode and leave Use A-axis for grbl off/)
+  } else {
+    assert.match(raw.description, /soft limits|MIN_LIMIT/, `${raw.id}: the description says how to keep A from stopping at a limit`)
+  }
 }
 assert.equal(bundled('grbl-rotary').rotary?.drive, 'borrowed')
 for (const id of ['grbl-rotary-a', 'grblhal-rotary', 'mach3-rotary', 'uccnc-rotary', 'linuxcnc-rotary']) {
@@ -95,6 +102,7 @@ assert.match(bundled('grblhal-rotary').description, /\$376/, 'the grblHAL notes 
 
 const ENFORCES_MM: Record<string, boolean> = {
   'grbl-rotary': true, // borrowed motor: always
+  [GSENDER]: true,
   'grbl-rotary-a': true, // own A, flagged
   'grblhal-rotary': false,
   'mach3-rotary': false,
@@ -311,6 +319,105 @@ assert.ok(
   !codes(exportSmoke(ownFollowing, { axis: 'y' })).includes('postRotaryAxisMismatch'),
   'a machine that follows the bar is never mismatched',
 )
+
+// ── gSender on the borrowed Y driver (#1297) ────────────────────────────────
+
+{
+  const sender = bundled(GSENDER)
+  const copy = duplicateMachineAsCustom(sender, [], barY)
+  assert.equal(copy.rotary?.about, 'x')
+  assert.equal(copy.rotary?.drive, 'borrowed')
+  assert.equal(rotaryWord(pinRotaryAxis(copy, barX)), 'A')
+  assert.deepEqual(mergeFormData(copy, toFormData(copy)).rotary, copy.rotary)
+  const copyAlongY = validateMachineDefinition(mergeFormData(copy, { ...toFormData(copy), rotaryAbout: 'y' }))
+  assert.equal(copyAlongY.rotary?.borrowedProgramWord, undefined)
+  assert.equal(rotaryWord(pinRotaryAxis(copyAlongY, barY)), 'X')
+  assert.deepEqual(parseMachineImport(serializeMachineExport(copy), [], barY).ok?.rotary, copy.rotary)
+  for (const rotary of [
+    { ...sender.rotary!, drive: 'own' },
+    { ...sender.rotary!, about: 'y' },
+    { ...sender.rotary!, about: undefined },
+  ]) {
+    assert.throws(() => validateMachineDefinition({ ...sender, rotary }), /borrowedProgramWord/)
+  }
+  assert.throws(() => validateMachineDefinition({
+    ...sender,
+    coordinateSystem: { ...sender.coordinateSystem, xAxis: 'Y', yAxis: 'X' },
+  }), /borrowedProgramWord/, 'a reordered machine still has to borrow the physical Y driver')
+
+  const input = smokeInput(validateMachineDefinition({
+    ...sender,
+    toolChange: { ...sender.toolChange, commands: ['M0 (jig Y2, A90); Fixture Y -2'] },
+    program: { ...sender.program, operationHeader: [...sender.program.operationHeader, 'G4 P0 ; wait for Y 2'] },
+  }))
+  input.options.programName = 'Project Y2'
+  input.operations[0].operation.name = 'Turn myJIGY2'
+  input.operations[0].operation.description = 'Setup note A90 and Y-2\nDay 2, a 3mm pass'
+  input.operations[0].tool.name = 'Tool Y2'
+  input.project.setups![1].notes = 'Setup note Y2'
+
+  const exported = runPostProcessor(input)
+  assert.deepEqual(exported.warnings.filter((warning) => warning.code.startsWith('postRotary')), [])
+  assert.match(exported.gcode, /A90\.000/)
+  assert.match(exported.gcode, /;.*Project Y_2/)
+  assert.match(exported.gcode, /;.*Turn myJIGY_2/)
+  assert.match(exported.gcode, /;.*Setup note A_90 and Y_-2/)
+  assert.match(exported.gcode, /;.*Day 2, a 3mm pass/)
+  assert.match(exported.gcode, /THE Y MOTOR DRIVES THE ROTARY/)
+  assert.match(exported.gcode, /;.*Setup note Y_2/)
+  assert.match(exported.gcode, /;.*Tool Y_2/)
+  assert.match(exported.gcode, /M0 \(jig Y_2, A_90\); Fixture Y_ -2/)
+  assert.match(exported.gcode, /G4 P0 ; wait for Y_ 2/)
+  assert.equal(input.operations[0].operation.name, 'Turn myJIGY2')
+  assert.equal(input.operations[0].tool.name, 'Tool Y2')
+  // gSender's load test strips only parentheses and scans the full file for both
+  // letters, including their appearances in semicolon comments and longer names.
+  const senderFile = exported.gcode.replace(/\([^)]*\)/g, '')
+  assert.match(senderFile, /A(?:-?\d| \d)/)
+  assert.doesNotMatch(senderFile, /Y(?:-?\d| \d)/)
+  const turnLine = exported.gcode.split('\n').find((line) => line.includes('A90.000'))!
+  assert.match(turnLine.replace(/A(?=-?\d)/, 'Y'), /Y90\.000/)
+
+  for (const yCommand of ['G0X0Y2', 'G0 Y+ 2', 'G0 Y - (fixture) 2']) {
+    const unsafeTemplate = validateMachineDefinition({
+      ...sender,
+      toolChange: { ...sender.toolChange, commands: [`; harmless Y2\n${yCommand}`] },
+      workCoordinates: { ...sender.workCoordinates, selectCommand: null },
+      program: { ...sender.program, header: ['{wcsCommand}', ...sender.program.header] },
+    })
+    const refused = exportSmoke(unsafeTemplate)
+    assert.equal(refused.gcode, '', yCommand)
+    assert.deepEqual(refused.warnings.find((warning) => warning.code === 'postGSenderBorrowedYWord')?.params,
+      { source: 'toolChange.commands' })
+    assert.ok(codes(refused).includes('postWcsNullSelect'), 'earlier warnings survive a template refusal')
+  }
+  // Bypass schema validation to exercise the last check on generated motion.
+  const generatedY = emitProgramWithoutPlanning(smokeInput({
+    ...sender,
+    motion: { ...sender.motion, rapidCommand: 'G0 Y0' },
+  }))
+  assert.equal(generatedY.gcode, '')
+  assert.match(String(generatedY.warnings.find((warning) => warning.code === 'postGSenderGeneratedYWord')?.params?.line), /G0 Y0/)
+
+  const movingY = smokeInput(sender)
+  movingY.operations[0].toolpath.moves[2].to.y += 1
+  assert.ok(codes(runPostProcessor(movingY)).includes('postRotaryBorrowedAxisTravel'))
+  const wrongBar = exportSmoke(sender, { axis: 'y', flatOnly: true })
+  assert.equal(wrongBar.gcode, '')
+  assert.deepEqual(codes(wrongBar), ['postRotaryBorrowedAxisTravel', 'postGSenderBarAlongX'])
+
+  const inch = exportSmoke(sender, { units: 'inch' })
+  assert.ok(codes(inch).includes('postRotaryInchUnits'))
+  assert.doesNotMatch(inch.gcode.replace(/;[^\r\n]*/g, ''), /A-?\d/)
+  const zeroA = validateMachineDefinition({
+    ...sender,
+    rotary: { ...sender.rotary!, zeroA: 'G92 (fixture A180 Y2) A0 ; inspect Y2' },
+  })
+  const zeroLine = exportSmoke(zeroA).gcode.split('\n').find((line) => line.startsWith('G92'))!
+  assert.doesNotMatch(zeroLine, /Y(?:-?\d| \d)/, 'inline text cannot prevent gSender from rewriting A')
+  assert.equal(zeroLine.replace(/A(?=-?\d| \d)/, 'Y'), 'G92 (fixture A_180 Y_2) Y0 ; inspect Y_2')
+  assert.throws(() => validateMachineDefinition({ ...sender, rotary: { ...sender.rotary!, zeroA: 'G92 Y0' } }), /rotary.zeroA/)
+}
 
 // ── 8. export: millimetres where the controller scales the angle ────────────
 

@@ -298,6 +298,7 @@ export interface TemplateRuleDefinition {
     drive?: 'own' | 'borrowed'
     /** The project axis the bar lies along, for a borrowed motor's letter. */
     about?: 'x' | 'y'
+    borrowedProgramWord?: 'A'
   }
   /** Read only to find a borrowed motor's rotary letter (the other axis). */
   coordinateSystem?: {
@@ -732,6 +733,7 @@ export const MACHINE_STRING_FIELDS: readonly MachineStringFieldSpec[] = [
 
   { path: ['rotary', 'about'], class: { kind: 'enum' } },
   { path: ['rotary', 'drive'], class: { kind: 'enum' } },
+  { path: ['rotary', 'borrowedProgramWord'], class: { kind: 'enum' } },
   { path: ['rotary', 'inverseTimeFeed', 'on'], class: template({ kind: 'inverse-time-on' }) },
   { path: ['rotary', 'inverseTimeFeed', 'off'], class: template({ kind: 'inverse-time-off' }) },
   { path: ['rotary', 'zeroA'], class: template({ kind: 'zero-a' }) },
@@ -1089,7 +1091,7 @@ const ZERO_A_LINE = /^(?:G10\s*L20\s*P\d+\s*[AXY][-+]?0(?:\.0*)?|G92\s*[AXY][-+]
 function machineRotaryLetter(definition: TemplateRuleDefinition): string | null {
   const rotary = definition.rotary
   if (rotary === undefined) return null
-  if (rotary.drive !== 'borrowed') return 'A'
+  if (rotary.drive !== 'borrowed' || rotary.borrowedProgramWord === 'A') return 'A'
   // Not fixed while the machine follows the bar (#1153); refused above.
   if (rotary.about === undefined) return null
   const borrowed = rotary.about === 'x'
@@ -1661,7 +1663,7 @@ export function machineTemplateDiagnostics(
   // The Zero A line is also judged against *this* machine (#1103 slice ca-h):
   // the rules above accept the forms that zero one axis without moving, and
   // this says which axis that must be. On an own-drive machine it is A; on a
-  // borrowed motor it is the borrowed letter, and zeroing anything else would
+  // borrowed motor it is the program word, and zeroing anything else would
   // silently shift a real axis's work coordinate. A `G10 L20 P<n>` line is
   // judged against the active coordinate system too (#1152 correction round 1,
   // finding 3): P names the offset it writes, and on a machine that selects

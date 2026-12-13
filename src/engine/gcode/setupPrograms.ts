@@ -48,7 +48,7 @@ import type { MachiningSetup, Project, RegistrationReference, SetupFace } from '
 import { isBarStock } from '../../types/barStock'
 import { setupFace, setupForOperation } from '../setupOrientation'
 import { manualIndexingApplies } from '../../store/helpers/projectType'
-import { pinRotaryAxis, rotaryWord } from './types'
+import { pinRotaryAxis, rotaryBorrowedWord, rotaryWord } from './types'
 import type { MachineDefinition } from './types'
 
 /**
@@ -417,7 +417,7 @@ export function setupHeaderLines(
     }
   }
   if (around && definition.rotary?.drive === 'borrowed') {
-    lines.push(`THE ${rotaryWord(definition)} MOTOR DRIVES THE ROTARY: SET THE TOOL OVER THE BAR'S CENTRELINE BY HAND`)
+    lines.push(`THE ${rotaryBorrowedWord(definition)} MOTOR DRIVES THE ROTARY: SET THE TOOL OVER THE BAR'S CENTRELINE BY HAND`)
   }
   for (const note of setup.notes.split(/\r?\n/)) {
     const text = note.replace(/\s+/g, ' ').trim()

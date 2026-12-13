@@ -49,9 +49,8 @@ the G-code emitter restated. An emitter keeps only what it has written so far
   default 0 = the top of travel after homing — `outputDialect`,
   `machineKind`, `plasma` and `rotary`
   blocks), `resolveOutputDialect`, `machineCoordinateRapidCommand`, the rotary
-  helpers `rotaryWord` / `rotaryBorrowedAxis` / `rotaryDirection` (which letter
-  the program uses for rotation, which project axis a borrowed motor costs, and
-  the sign a positive angle is multiplied by),
+  helpers `rotaryWord` / `rotaryBorrowedWord` / `rotaryBorrowedAxis` /
+  `rotaryDirection` (program letter, physical motor, project axis and rotary sign),
   `PostProcessorInput`/`Options`/`Result`, and `OperationMotionTrace`.
 - `templateRules.ts` — the template classes and their allowlists (#1057 slice
   F): which field is a *program header*, *tool change*, *footer* or an *inert*
@@ -447,9 +446,9 @@ the G-code emitter restated. An emitter keeps only what it has written so far
   QtPlasmaC table, controller-owned piercing, whose torch path is written (#959);
   `grbl-plasma.json` is the G-code-owned counterpart (per-cut touch-off, #983),
   whose probe/pierce/dwell/cut sequence is written on the same pipeline.
-  `BUNDLED_ROTARY_DEFINITIONS` (#1153) derives six rotary machines from the
-  grbl/grblhal/mach3/uccnc/linuxcnc JSON — borrowed-motor GRBL, a Grbl fork with
-  its own A (`angleScalesWithUnits`), and own-A grblHAL/Mach3/UCCNC/LinuxCNC —
+  `BUNDLED_ROTARY_DEFINITIONS` (#1153, #1297) derives the rotary machines from
+  the grbl/grblhal/mach3/uccnc/linuxcnc JSON — direct borrowed-motor GRBL,
+  borrowed-Y GRBL with gSender, a Grbl fork with its own A (`angleScalesWithUnits`), and own-A grblHAL/Mach3/UCCNC/LinuxCNC —
   with no `about` (they follow the bar through `pinRotaryAxis`) and no Zero A.
 - `bundledRotaryMachines.test.ts` — the #1153 machines: each equals its base but
   for name and rotary block, the bar-axis resolver and copies that pin it, the
@@ -627,6 +626,19 @@ the G-code emitter restated. An emitter keeps only what it has written so far
   whole-operation turning-feed precedence on a round bar, and the program
   ending on its own retract (#1091).
 
+## Borrowed Y in gSender (#1297)
+
+The gSender preset fixes the bar along X and uses `rotary.borrowedProgramWord: 'A'`.
+The physical Y drive remains borrowed, and the planner suppresses its linear
+coordinate. Omit the field to use the physical motor's letter. The preset
+exports metric rotary programs. In gSender, Rotary Mode applies the rotary
+calibration and **Use A-axis for grbl** must be off for A-to-Y streaming.
+
+The G-code emitter escapes A- and Y-like text in semicolon and parenthesized
+comments on this preset. This keeps the sender's detection and translation
+from reading names, notes and inline comments as axis words. An executable
+Y word refuses the export, identifying the rendered template field where available.
+
 ## The cross axis (#1156)
 
 A bar program's cross coordinate — `Y` for a bar along X, `X` for a bar along
@@ -643,8 +655,8 @@ moves it — and returns `'x'`/`'y'` for the machine field to drop, or `null`.
 All four conditions must hold, and if any fails the program's bytes are
 exactly what they were before the rule:
 
-1. `rotary.drive === 'own'`. A borrowed motor's coordinate is already dropped,
-   because there the letter carries the angle.
+1. `rotary.drive === 'own'`. The planner already suppresses linear motion on a
+   borrowed motor's coordinate.
 2. Bar stock, the program writes A, and it is not a manual-index Top/Bottom
    program (`planProgramSetup`'s `manualIndexAngle === null`).
 3. Every move endpoint and drill-cycle point of every operation has a

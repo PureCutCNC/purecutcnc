@@ -141,8 +141,10 @@ const PlasmaDefinitionSchema = z.object({
  *   it only through `pinRotaryAxis`, which resolves it against the stock.
  * - `drive` — `own` means the controller has a fourth axis and the program
  *   uses the word `A`; `borrowed` means the rotary is plugged into the output
- *   of the other horizontal axis, so the program uses that axis's letter and
- *   that linear travel is gone.
+ *   of the other horizontal axis and that linear travel is gone. By default
+ *   the program uses that axis's letter.
+ * - `borrowedProgramWord` — gSender accepts A in the file and translates it
+ *   to Y on a GRBL machine with the rotary wired to the Y driver (#1297).
  * - `reversed` — a positive angle turns the other way.
  * - `inverseTimeFeed` — the commands that switch inverse-time feed on and off;
  *   `null` means the controller has none.
@@ -157,7 +159,7 @@ const PlasmaDefinitionSchema = z.object({
  * - `angleScalesWithUnits` — the controller converts its A word like a length
  *   under G20 (#1153): a Grbl 1.1 fork with a fourth axis turns `A10` by 254°
  *   in an inch program. Read it through `rotaryEnforcesMm`, which also covers
- *   a borrowed motor, whose angle is a linear word on every controller.
+ *   borrowed motors, including the initial metric-only gSender preset.
  */
 export const RotaryDefinitionSchema = z.object({
   about: z.enum(['x', 'y']).optional(),
@@ -175,6 +177,7 @@ export const RotaryDefinitionSchema = z.object({
   // Optional for the same reason as `zeroA`: absent means false, and it is
   // written only when true, so a definition without it keeps its bytes.
   angleScalesWithUnits: z.boolean().optional(),
+  borrowedProgramWord: z.literal('A').optional(),
 })
 export type RotaryDefinition = z.infer<typeof RotaryDefinitionSchema>
 
@@ -216,7 +219,8 @@ export function rotaryFollowsStock(definition: Pick<MachineDefinition, 'rotary'>
  * True when a rotary program for this machine must be in millimetres (#1153):
  * a borrowed motor writes the angle under a linear axis word, which every
  * controller converts like a length under G20, and an own axis flagged
- * `angleScalesWithUnits` does the same to `A`.
+ * `angleScalesWithUnits` does the same to `A`. The gSender borrowed-Y preset
+ * also starts in millimetres while inch streaming is verified (#1297).
  */
 export function rotaryEnforcesMm(definition: Pick<MachineDefinition, 'rotary'> | null | undefined): boolean {
   const rotary = definition?.rotary
@@ -373,6 +377,15 @@ export const MachineDefinitionStructureSchema = MachineDefinitionBaseSchema.supe
     if (definition.machineKind === 'plasma') {
       context.addIssue({ code: 'custom', path: ['rotary'], message: 'A plasma machine cannot have a rotary axis.' })
     }
+    if (definition.rotary.borrowedProgramWord === 'A'
+      && (definition.rotary.drive !== 'borrowed' || definition.rotary.about !== 'x'
+        || !['Y', '-Y'].includes(definition.coordinateSystem.yAxis))) {
+      context.addIssue({
+        code: 'custom',
+        path: ['rotary', 'borrowedProgramWord'],
+        message: 'Sender-translated A output requires a bar along X and a borrowed Y motor.',
+      })
+    }
     if (definition.rotary.drive === 'borrowed') {
       // A machine that follows the bar (#1153) may borrow either horizontal
       // motor, so both must be able to carry the rotary.
@@ -470,15 +483,19 @@ function borrowedMotorEntry(
   return rotary.about === 'x' ? definition.coordinateSystem.yAxis : definition.coordinateSystem.xAxis
 }
 
+/** The physical machine axis a borrowed motor takes over. */
+export function rotaryBorrowedWord(definition: Pick<PinnedMachineDefinition, 'rotary' | 'coordinateSystem'>): 'X' | 'Y' | null {
+  const entry = borrowedMotorEntry(definition)
+  return entry === 'X' || entry === '-X' ? 'X' : entry === 'Y' || entry === '-Y' ? 'Y' : null
+}
+
 /** The letter the program uses for rotation, or null when the machine has no rotary axis. */
 export function rotaryWord(definition: Pick<PinnedMachineDefinition, 'rotary' | 'coordinateSystem'>): 'A' | 'X' | 'Y' | null {
   const rotary = definition.rotary
   if (!rotary) return null
   if (rotary.drive === 'own') return 'A'
-  const entry = borrowedMotorEntry(definition)
-  // A borrowed Z motor is refused by validation; bailing here keeps the helper
-  // total and never invents a rotary word for a definition that cannot run.
-  return entry === 'X' || entry === '-X' ? 'X' : entry === 'Y' || entry === '-Y' ? 'Y' : null
+  const borrowed = rotaryBorrowedWord(definition)
+  return borrowed === 'Y' && rotary.borrowedProgramWord === 'A' ? 'A' : borrowed
 }
 
 /** The PROJECT axis whose linear travel is gone because its motor drives the rotary, or null. */

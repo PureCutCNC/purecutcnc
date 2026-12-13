@@ -161,6 +161,11 @@ export function mergeFormData(
         ...(form.rotaryZeroA.trim().length > 0
           ? { zeroA: form.rotaryZeroA }
           : def.rotary?.zeroA === '' ? { zeroA: '' } : {}),
+        // A copy uses the motor's own word if edited to borrow X on a Y bar.
+        ...(form.rotaryAbout === 'x' && form.rotaryDrive === 'borrowed'
+          && _rotary?.borrowedProgramWord !== undefined
+          ? { borrowedProgramWord: _rotary.borrowedProgramWord }
+          : {}),
         // Written only when ticked, and only for an own axis: a borrowed motor
         // is always millimetre-only, so the flag would say nothing (#1153).
         ...(form.rotaryAngleScalesWithUnits && form.rotaryDrive === 'own'
