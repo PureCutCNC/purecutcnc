@@ -19,6 +19,7 @@ import { ModelRotateTool } from './ModelRotateTool'
 import { ModelLiftTool } from './ModelLiftTool'
 import { useModelLayFlat } from './useModelLayFlat'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { BandPlanes } from './BandPlanes'
 import * as THREE from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
@@ -1215,6 +1216,7 @@ useImperativeHandle(ref, () => ({
       data-model-triangles={modelTriangles === null ? undefined : modelTriangles}
       data-model-placement-preview={layFlat.previewProject ? 'true' : undefined}
     >
+      {project.bands && <BandPlanes key={projectKey} active={isActive} cameraRef={cameraRef} sceneRef={sceneRef} rendererRef={rendererRef} />}
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
       {layFlat.panel}
       {placement?.mode === 'rotate' && onModelPoseClose && (

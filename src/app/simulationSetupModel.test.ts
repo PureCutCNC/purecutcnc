@@ -50,6 +50,12 @@
 
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { createSimulationGrid } from '../engine/simulation/grid'
+import { applyMoveToGrid } from '../engine/simulation/replay'
+import { editBands } from '../store/helpers/bandEdits'
+import { decodeProjectFormat } from '../store/helpers/projectFormat'
+import { convertProjectUnits } from '../utils/units'
+import { findSetupWithTurn } from '../store/helpers/setups'
 import { computeOperationToolpath } from '../engine/toolpaths/generateOperation'
 import type { ToolpathResult } from '../engine/toolpaths/types'
 import type { SimulationGrid } from '../engine/simulation'
@@ -373,14 +379,15 @@ async function testBottomSimulatesLocally(): Promise<void> {
     `the clamp sits where the turned stock puts it (got ${JSON.stringify(clamp)})`,
   )
 
-  // Playback runs the same local motion and starts from fresh stock: Top's
-  // cut, listed before it, is not part of Bottom's starting state.
-  const playback = result.simulationPlaybackInput
-  assert(playback, 'Bottom playback is available')
+  // A first render cannot offer playback until it acquires Top's paths.
+  assert(!result.simulationPlaybackInput, 'Bottom playback waits for the preceding program')
+  const input = builtResult(project)!
+  const playback = input.toolpaths.get('opBottom')!
   assert(playback.moves.every((move) => move.to.z <= STOCK.t + 8 + 1e-9), 'playback moves are setup-local, above the bed')
   assert(playback.moves.some((move) => move.kind === 'cut' && move.to.z > STOCK.t - DEPTH - 1e-9 && move.to.z < STOCK.t), 'and cut down from the top face')
-  const base = playback.getBaseGrid()
-  assert(Math.abs(topZAt(base, topLocal.x, topLocal.y) - STOCK.t) < 1e-6, 'Top\'s cut is not carried into Bottom playback')
+  const base = createSimulationGrid(input.project, { targetLongAxisCells: 240 })
+  assert(base.bottomZ && topZAt({ ...base, topZ: base.bottomZ }, topLocal.x, topLocal.y) === DEPTH, 'earlier pocket on the underside')
+
 }
 
 async function testTopIsUnchanged(): Promise<void> {
@@ -413,3 +420,50 @@ await testTopIsUnchanged()
 testSingleSetupHasNoNote()
 
 console.log('simulation setup model tests passed')
+
+for (const axis of ['x', 'y'] as const) {
+  const project = onBottom(makeProject())
+  project.setups[1].orientation.axis = axis
+  const top = { x: TOP_RECT.x + 10, y: TOP_RECT.y + 6 }
+  const flipped = axis === 'x' ? flipY(top) : { x: 2 * STOCK.x + STOCK.w - top.x, y: top.y }
+  const local = builtResult(project)!
+  const grid = createSimulationGrid(local.project, { targetLongAxisCells: 240 })
+  assert(grid.bottomZ, 'the previous program leaves an underside')
+  assert(topZAt({ ...grid, topZ: grid.bottomZ }, flipped.x, flipped.y) === DEPTH, 'opposing pocket aligns after ' + axis)
+  const move = { from: { ...flipped, z: STOCK.t }, to: { ...flipped, z: DEPTH }, kind: 'plunge' as const }
+  applyMoveToGrid(grid, move, 2, 'flat_endmill', null)
+  assert(topZAt(grid, flipped.x, flipped.y) === 0, 'opposing passes break through')
+  const separate = editBands(project, { action: 'split', splits: [10], glued: true })!
+  const fresh = buildSimulationSetupInput(separate, activeSetup(separate), new Map([['opTop', generate(project, 'opTop')]]))!
+  const blank = createSimulationGrid(fresh.project, { targetLongAxisCells: 240 })
+  assert(blank.stockBottomZ === 10 && blank.stockTopZ === 20, 'individual Bottom blank has its own interval')
+  assert(!blank.bottomZ && topZAt(blank, flipped.x, flipped.y) === 20, 'no cuts from another blank')
+}
+
+const shared = makeProject()
+shared.tabs = [{ id: 'hold', x: 5, y: 5, w: 10, h: 2, z_top: 2, z_bottom: 0, visible: true, name: 'tab' }]
+for (const glued of [true, false]) {
+  resetStore(shared)
+  const state = useProjectStore.getState
+  const split = (z: number) => state().editBands({ action: 'split', splits: [z], glued })
+  assert(split(10), 'enable Z bands')
+  assert(!split(20), 'reject empty band')
+  assert(split(8), 'move a split')
+  state().undo()
+  assert(state().project.bands?.splits[0] === 10, 'undo the split')
+  state().redo()
+  const [upper, lower, reverse] = state().project.setups
+  state().setActiveSetup(lower.id)
+  state().updateTab('hold', { w: 12 })
+  state().setActiveSetup(reverse.id)
+  assert(state().project.tabs[0]?.w === 12, 'both faces share tabs')
+  state().setActiveSetup(upper.id)
+  assert(glued ? !state().project.tabs.length : state().project.tabs[0]?.w === 12, 'independent vs shared tabs')
+  const saved = JSON.parse(state().saveProject())
+  const reopened = decodeProjectFormat(saved).project
+  assert(reopened.version === '3.6' && reopened.bands?.splits[0] === 8, 'save and reopen')
+  assert(findSetupWithTurn(reopened.setups, upper.orientation, 'band', 0)?.id === lower.id, 'matching turns preserve band')
+  const metric = convertProjectUnits(convertProjectUnits(reopened, 'inch'), 'mm')
+  assert(Math.abs((metric.bands?.splits[0] ?? 0) - 8) < 1e-6, 'unit conversion')
+  if (glued) assert(metric.bands?.layerTabs?.[0][0].w === 12, 'layer tab survives conversion')
+}

@@ -28,6 +28,7 @@
  * replay the playback starting stock is built from.
  */
 
+import { isCombined } from '../engine/simulation/combinedStock'
 import { findOperationTool } from '../toolPolicy'
 import { createSimulationGrid } from '../engine/simulation/grid'
 import {
@@ -151,6 +152,12 @@ function emptySimulationResult(context: SimulationContext): SimulationResult {
   }
 }
 
+export function selectedPrefix(project: Project, operations: readonly Operation[], selected: Operation | null): Operation[] {
+  if (!selected || !isCombined(project)) return []
+  const index = operations.findIndex(op => op.id === selected.id)
+  return index <= 0 ? [] : operations.slice(0, index).filter(op => op.enabled && op.toolRef)
+}
+
 /** One selected-operation replay item, or null when it cannot be drawn. */
 function selectedReplayItem(
   context: SimulationContext,
@@ -243,6 +250,10 @@ export function computeSimulationResult({
   if (simulationMode === 'selected') {
     const item = selectedReplayItem(context, selectedInSetup)
     if (!item) return emptySimulationResult(context)
+    if (selectedInSetup && setupInput && isCombined(project)) {
+      const prior = buildPriorReplayItems(context.localProject, setupInput.operations, context.localPaths, selectedInSetup.id)
+      return simulateReplayItemsHeightfield(context.localProject, [...prior, item], context.options)
+    }
     return simulateOperationHeightfield(context.localProject, selectedInSetup!, item.toolpath, context.options)
   }
 
@@ -276,6 +287,10 @@ export async function computeSimulationResultAsync(
   if (simulationMode === 'selected') {
     const item = selectedReplayItem(context, selectedInSetup)
     if (!item) return emptySimulationResult(context)
+    if (selectedInSetup && setupInput && isCombined(project)) {
+      const prior = buildPriorReplayItems(context.localProject, setupInput.operations, context.localPaths, selectedInSetup.id)
+      return simulateReplayItemsHeightfieldChunked(context.localProject, [...prior, item], context.options, chunk)
+    }
     return simulateOperationHeightfieldChunked(
       context.localProject,
       selectedInSetup!,
@@ -315,7 +330,7 @@ export function buildPriorReplayItems(
   return priorOperations
     .filter((operation) =>
       operation.enabled
-      && operation.showToolpath
+      && (isCombined(project) || operation.showToolpath)
       && operation.toolRef,
     )
     .map((operation): SimulationReplayItem | null => {

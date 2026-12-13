@@ -47,6 +47,7 @@ export const viewportEn = {
   'viewport.lightLabel': 'Light',
   'viewport.lightTitle': 'Scene brightness in the 3D and simulation views. Double-click to reset.',
   'viewport.sim.freshStockNote': '{setup} is simulated on fresh stock: material removed by other setups is not shown.',
+  'viewport.sim.combinedStockNote': '{setup} · Flat milling retains cuts from earlier setups on this blank. Separate blanks start fresh.',
   'viewport.sim.playTool': 'Play tool',
   'viewport.sim.playToolDisabledMode': 'Switch to selected mode to use tool playback',
   'viewport.sim.playToolDisabledNoOp': 'Select an operation with a valid toolpath to play',

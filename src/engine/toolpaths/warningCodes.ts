@@ -473,6 +473,7 @@ export type ToolpathWarningCode =
    *  Params: the machine's name. */
   | 'exportMachineTemplateInvalid'
   // clamps travel / postprocessor
+  | 'bandBlocked'
   | 'modelTravelLimitExceeded'
   | 'clampTravelLimitExceeded'
   | 'postWcsNullSelect'
@@ -704,6 +705,7 @@ const ERROR_CODES: ReadonlySet<ToolpathWarningCode> = new Set<ToolpathWarningCod
   'flatBottomNeedsVBit',
   'flatBottomNeedsFlatTool',
   'flatBottomClearanceToolDepth',
+  'bandBlocked',
   'restChainInvalidLink',
   'restChainInvalidPass',
   'restChainSmallerTool',

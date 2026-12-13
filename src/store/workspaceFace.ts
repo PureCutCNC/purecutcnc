@@ -40,6 +40,13 @@ export function switchWorkspaceFace(face: SetupFace): boolean {
   if (face === 'around' && aroundUnavailableReason(store.project) !== null) return false
   if (activeFace(store.project) === face) return true
   if (isFaceEditInProgress(store)) return false
+  if (store.project.bands) {
+    const index = store.project.setups.find(s => s.id === store.project.activeSetupId)?.band
+    const target = store.project.setups.find(s => s.band === index && setupFace(s) === face)
+    if (!target) return false
+    store.setActiveSetup(target.id)
+    return activeFace(useProjectStore.getState().project) === face
+  }
   store.setActiveSetup(findSetupForFace(store.project, face)?.id ?? provisionalSetupId(face))
   return activeFace(useProjectStore.getState().project) === face
 }
@@ -70,6 +77,11 @@ export function revealOperationFace(operationId: string): boolean {
     return false
   }
   if (!setup) return false
+  if (setup.kind === 'band') {
+    if (setup.id === store.project.activeSetupId || isFaceEditInProgress(store)) return false
+    store.setActiveSetup(setup.id)
+    return true
+  }
   const face = setupFace(setup)
   if (face === activeFace(store.project)) return false
   return switchWorkspaceFace(face)

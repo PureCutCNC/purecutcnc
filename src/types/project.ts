@@ -1248,7 +1248,9 @@ export interface MachiningSetup {
    * `'around'`: the setup cuts the unrolled sheet wrapped around the bar.
    * Absent on the flat Top and Bottom setups.
    */
-  kind?: 'around'
+  kind?: 'around' | 'band'
+  /** Ascending layer index, independent of program order. */
+  band?: number
   id: string
   name: string
   orientation: SetupOrientation
@@ -1368,7 +1370,7 @@ export interface Project {
  *  ignore the dialect and export G-code announces that the file is newer.
    *  3.4 marks projects containing a bowl/tray cutting profile (#1286).
    *  3.5 marks projects containing a point-cutting roundover profile (#1365). */
-  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5'
+  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6'
   meta: ProjectMeta
   grid: GridSettings
   stock: Stock
@@ -1392,6 +1394,7 @@ export interface Project {
    * number does not mark it: 0.6.0 stays on 3.3, so the migration keys on the
    * field being absent.
    */
+  bands?: { splits: number[]; layerTabs?: Tab[][] }
   setups: MachiningSetup[]
   /** The setup the workspace is on; new operations join it. Always names an entry of `setups`. */
   activeSetupId: string
@@ -2183,7 +2186,7 @@ export function profileExceedsStock(profile: SketchProfile, stock: Stock): boole
 
 /** The newest project schema version this build understands. */
 export const BOWL_TRAY_PROJECT_VERSION = '3.4'
-export const LATEST_PROJECT_VERSION = '3.5'
+export const LATEST_PROJECT_VERSION = '3.6'
 export const BASE_PROJECT_VERSION = '3.3'
 
 /**

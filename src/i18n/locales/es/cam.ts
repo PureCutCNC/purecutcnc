@@ -18,6 +18,17 @@ import type { camEn } from '../en/cam'
 
 /** Spanish cam interface text. */
 export const camEs: Record<keyof typeof camEn, string> = {
+  'cam.bands.title': 'Bandas Z',
+  'cam.bands.mode': 'Modo de bloque',
+  'cam.bands.single': 'Una pieza · pestañas compartidas',
+  'cam.bands.glued': 'Bloques separados · pestañas independientes',
+  'cam.bands.start': 'Dividir en dos',
+  'cam.bands.split': 'Cota Z',
+  'cam.bands.add': 'Dividir capa superior',
+  'cam.bands.program': 'Programa',
+  'cam.bands.up': 'Adelantar',
+  'cam.bands.down': 'Retrasar',
+  'cam.bands.isolate': 'Aislar banda',
   'cam.plasma.title': 'Corte pasante por plasma',
   'cam.plasma.closedOnly': 'El corte por plasma requiere contornos cerrados de Añadir, Sustraer o Línea. Las trayectorias abiertas aún no están admitidas.',
   'cam.plasma.help': 'Plasma experimental: una pasada a la altura nominal. Lado automático: exterior para Añadir/Línea e interior para Sustraer. Con consumibles estándar, contornos exteriores en sentido horario y agujeros antihorario, vistos desde arriba. Entrada predeterminada: máx(3 mm, espesor); salida: un ancho de corte fuera y ninguna en agujeros. Sin ralentización en esquinas, sobrecorte, micropuentes ni compensación de bisel. Las piezas cortadas pueden volcar sobre los soportes. Solo montajes superiores. Si un arco de agujero no permite perforar con seguridad, se prueba una entrada recta antes de perforar en el centro.',

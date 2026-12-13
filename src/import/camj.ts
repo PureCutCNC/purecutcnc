@@ -594,11 +594,18 @@ export function mergeCamjFolders(input: MergeCamjFoldersInput): MergeCamjFolders
     // `findSetupWithTurn` matches an Around setup only on the same axis: an
     // Around turn is never borrowed across axes, because the imported
     // features keep their own coordinates (issue #395).
-    const existing = findSetupWithTurn(nextSetups, orientation, template.kind)
+    if ((currentProject.bands || sourceProject.bands) && (
+      JSON.stringify(currentProject.bands?.splits) !== JSON.stringify(sourceProject.bands?.splits)
+      || !!currentProject.bands?.layerTabs !== !!sourceProject.bands?.layerTabs
+      || currentProject.stock.thickness !== sourceProject.stock.thickness)) {
+      throw new Error('Match the Z bands, blank mode and thickness before importing operations.')
+    }
+    const existing = findSetupWithTurn(nextSetups, orientation, template.kind, template.band)
     if (existing) return existing.id
     const created: MachiningSetup = {
       id: nextId('su'),
       name: uniqueName(template.name, nextSetups.map((setup) => setup.name)),
+      ...(template.kind === 'band' ? { kind: 'band' as const, band: template.band } : {}),
       ...(template.kind === 'around' ? { kind: 'around' as const } : {}),
       orientation: { ...orientation },
       indexing: 'manual',

@@ -53,6 +53,8 @@ import { generateRotaryOperation, generateRotaryOperationAsync } from './rotaryO
 import type { RotaryBatchFactory } from './rotaryModel'
 import { generatePlasmaProfileToolpath, plasmaSetupIsTop } from './plasma'
 
+import { bandFrame, bandProblem } from '../zBands'
+import { cutsOutsideBand, localBandProject, translatePathZ } from './bandFrame'
 import { applyClampWarnings } from './clamps'
 import { applyEdgeRouteTabs, applyTabsToEdgeRoute, applyTabWarnings } from './tabs'
 import { optimizeLinearMoves } from './linearMoveOptimization'
@@ -214,6 +216,11 @@ export function computeOperationToolpath(
   operation: Operation,
   options: ComputeOperationOptions = {},
 ): OperationToolpathEnvelope | null {
+  const problem = bandProblem(project, operation)
+  if (problem) return {
+    result: { operationId: operation.id, moves: [], warnings: [{ code: 'bandBlocked', params: { reason: problem } }], bounds: null },
+    raw: null,
+  }
   const profileWarning = cutterProfileToolError(project, operation)
   if (profileWarning) {
     return { result: { operationId: operation.id, moves: [], warnings: [profileWarning], bounds: null }, raw: null }
@@ -371,8 +378,11 @@ export function computeOperationToolpath(
   }
 
   const frame = setupFrameForOperation(project, operation)
-  const flat = flatFaceProject(project)
-  const local = withoutUnreachableSubtracts(projectInSetupFrame(flat, frame), face)
+  const band = project.bands ? project.setups.find(s => s.id === operation.setupId) : undefined
+  const slab = band && bandFrame(project, band)
+  const flat = flatFaceProject(slab ? { ...project, tabs: slab.tabs } : project)
+  const turned = withoutUnreachableSubtracts(projectInSetupFrame(flat, frame), face)
+  const local = band ? localBandProject(project, band, turned, operation.kind.startsWith('edge_route')) : turned
   const envelope = generateInFrame(local)
   if (!envelope) return null
 
@@ -388,6 +398,16 @@ export function computeOperationToolpath(
         params: { requiredZ: requiredZ.toFixed(3), maxZ: maxZ.toFixed(3) },
       }],
     }
+  }
+  if (slab) {
+    const exposed = slab.glued || (slab.bottom ? slab.low === 0 : slab.high === project.stock.thickness)
+    if (cutsOutsideBand(envelope.result, slab.height, exposed)) return {
+      result: { operationId: operation.id, moves: [], bounds: null,
+        warnings: [{ code: 'bandBlocked', params: { reason: 'Cut or link crosses the Z split. Check entry, tabs and overcut.' } }] },
+      raw: null,
+    }
+    envelope.result = translatePathZ(envelope.result, slab.base)
+    if (envelope.raw) envelope.raw = translatePathZ(envelope.raw, slab.base)
   }
   if (!frame) return envelope
   return {

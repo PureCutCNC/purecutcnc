@@ -22,6 +22,11 @@
  * Run with: npx tsx src/engine/toolpaths/modelAboveStock.test.ts
  */
 
+import { editBands } from '../../store/helpers/bandEdits'
+import { bandFrame, bandProblem } from '../zBands'
+import { cacheInputsValid, captureCacheInputs } from '../../app/toolpathGeneration/cacheInputs'
+import { setupFrameForOperation } from '../setupOrientation'
+import { toolpathInSetupFrame } from '../setupFrameProject'
 import { deepStrictEqual, equal, ok } from 'node:assert/strict'
 import { decodeProjectFormat } from '../../store/helpers/projectFormat'
 import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
@@ -319,4 +324,67 @@ for (const operation of operations) {
     equal(post(fits, operation, machine), post(fitsSeparate, operation, machine))
   }
 }
-console.log('modelAboveStock: all tests passed')
+
+// Both shoulders rise above the split, with a lower web between them.
+function neckMesh() {
+  const section = [[20, 0], [80, 0], [80, 15], [72, 15], [60, 4], [36, 4], [28, 12], [20, 12]]
+  const vertices = [20, 60].flatMap(y => section.flatMap(([x, z]) => [x, y, z]))
+  const front = [0, 1, 4, 0, 4, 5, 1, 2, 3, 1, 3, 4, 0, 5, 6, 0, 6, 7]
+  const faces = [...front, ...front.slice().reverse().map(i => i + 8)]
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) % 8
+    faces.push(i, i + 8, j + 8, i, j + 8, j)
+  }
+  return { positions: new Float32Array(vertices), index: new Uint32Array(faces) }
+}
+
+for (const glued of [true, false]) {
+  const base = makeProject(15)
+  base.origin.z = 15
+  base.modelAssets['box-mesh'] = serializeImportedMesh({ ...neckMesh(), bounds: { ...BOX, minZ: 0, maxZ: 15 } }, 'stl')
+  const project = editBands(base, { action: 'split', splits: [7], glued })
+  ok(project)
+  const [upper, lower, back] = project.setups
+  const topRough = { ...rough, id: 'upper', setupId: upper.id }
+  const lowerRough = { ...rough, id: 'lower', setupId: lower.id }
+  project.operations = [topRough, lowerRough]
+  equal(project.features, base.features)
+  for (const setup of [upper, lower, back]) {
+    const { base: start, height, zero } = bandFrame(project, setup)
+    equal(zero, glued ? start + height : 15)
+    for (const template of [rough, cleanup, finishes[0]]) {
+      const operation = { ...template, setupId: setup.id }
+      const computed = computeOperationToolpath(project, operation)
+      ok(computed)
+      const path = toolpathInSetupFrame(computed.result, setupFrameForOperation(project, operation))
+      const cuts = path.moves.filter(m => m.kind === 'cut')
+      ok(cuts.length, JSON.stringify(path.warnings))
+      for (const move of cuts) {
+        ok(move.to.z >= start - EPS && move.to.z <= start + height + EPS)
+        if (setup === upper && template === finishes[0]) {
+          ok(!(move.to.x > 42 && move.to.x < 54 && Math.abs(move.to.z - 7) < EPS), 'no flat pass across the web')
+        }
+      }
+      const safe = (glued ? start + height : 15) + getOperationClearance(project)
+      ok(path.moves.some(m => m.kind === 'rapid' && Math.abs(m.to.z - safe) < EPS))
+      for (const id of ['grbl', 'shopbot']) {
+        const definition = BUNDLED_DEFINITIONS.find(d => d.id === id)!
+        const result = runPostProcessor({ project, definition, operations: [{
+          operation, tool: normalizeToolForProject(project.tools[0], project), toolpath: computed.result,
+        }], options: { emitToolChanges: false, emitCoolant: false } })
+        ok(result.gcode.includes('Band ' + ((setup.band ?? 0) + 1)), JSON.stringify(result.warnings))
+      }
+    }
+  }
+  equal(!!bandProblem(project, lowerRough, new Set()), !glued)
+  equal(bandProblem(project, lowerRough, new Set([topRough.id])), null)
+  const stamp = captureCacheInputs(project, lowerRough)
+  const moved = editBands(project, { action: 'split', splits: [8], glued })!
+  equal(cacheInputsValid(stamp, lowerRough, moved), false)
+  equal(cacheInputsValid(stamp, lowerRough, { ...project, operations: [lowerRough] }), false)
+  equal(moved.features, base.features)
+  const blocked = computeOperationToolpath(project, { ...lowerRough, kind: 'drilling' })
+  equal(blocked?.result.warnings[0]?.code, 'bandBlocked')
+}
+
+console.log('modelAboveStock and Z bands: all tests passed')

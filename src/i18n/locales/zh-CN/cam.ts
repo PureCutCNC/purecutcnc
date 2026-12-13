@@ -24,6 +24,17 @@ import type { camEn } from '../en/cam'
  * `.one`/`.other` variants intentionally share one string.
  */
 export const camZhCN: Record<keyof typeof camEn, string> = {
+  'cam.bands.title': 'Z 分层',
+  'cam.bands.mode': '毛坯模式',
+  'cam.bands.single': '整块 · 共享连接片',
+  'cam.bands.glued': '分块 · 独立连接片',
+  'cam.bands.start': '分为两层',
+  'cam.bands.split': '分层高度',
+  'cam.bands.add': '拆分顶层',
+  'cam.bands.program': '程序',
+  'cam.bands.up': '上移',
+  'cam.bands.down': '下移',
+  'cam.bands.isolate': '仅显示层',
   'cam.plasma.title': '等离子贯穿切割',
   'cam.plasma.closedOnly': '等离子贯穿切割需要闭合的添加、减去或线条轮廓。暂不支持开放路径。',
   'cam.plasma.help': '实验性等离子：以名义切割高度单次切割。自动侧别：添加/线条轮廓走外侧，减去孔走内侧。使用标准耗材时，从板材上方看，外轮廓顺时针、孔逆时针。默认引入长度为 3 毫米与板厚的较大值；外轮廓引出长度为一个割缝宽度，孔不引出。不支持拐角减速、过切、微连接或坡口补偿。切下的零件可能在支撑条上翘起。 仅支持顶面装夹。若孔的圆弧引入无法安全穿孔，则先尝试直线引入，再尝试中心穿孔。',

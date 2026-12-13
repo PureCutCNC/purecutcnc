@@ -239,6 +239,7 @@ export function rasterModelTargetHeights(
 
   if (!rastered) return null
   for (let cell = 0; cell < heights.length; cell += 1) {
+    if (project.bands?.layerTabs && heights[cell] > grid.stockTopZ) heights[cell] = grid.stockTopZ
     if (heights[cell] < grid.stockBottomZ) heights[cell] = grid.stockBottomZ
   }
   return heights

@@ -25,6 +25,7 @@
  * the user runs it again.
  */
 
+import { isCombined } from '../../engine/simulation/combinedStock'
 import { findOperationTool } from '../../toolPolicy'
 import type { MachiningSetup, Operation, Project } from '../../types/project'
 import { visibleReplayOperations } from '../simulationCompute'
@@ -101,6 +102,10 @@ export function verifyOperations(
     ? -1
     : setupOperations.findIndex((operation) => operation.id === selectedOperationId)
   const covered = index >= 0 ? setupOperations.slice(0, index + 1) : setupOperations
+  // Hiding a preview cannot put stock back before an isolated cut.
+  if (isCombined(project) && index >= 0) {
+    return covered.filter(op => op.enabled && op.toolRef && findOperationTool(project, op) !== null)
+  }
   const operations = visibleReplayOperations(project, covered)
   if (index >= 0) {
     const selected = setupOperations[index]

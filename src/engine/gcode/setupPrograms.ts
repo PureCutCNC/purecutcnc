@@ -43,6 +43,7 @@
  * a program's comments; names and notes are the user's and are left as typed.
  */
 
+import { bandDescription } from '../zBands'
 import { getStockBounds, isAroundSetup } from '../../types/project'
 import type { MachiningSetup, Project, RegistrationReference, SetupFace } from '../../types/project'
 import { isBarStock } from '../../types/barStock'
@@ -61,7 +62,7 @@ import type { MachineDefinition } from './types'
  */
 export function projectExportsPerSetup(project: Pick<Project, 'setups'>): boolean {
   const setups = project.setups ?? []
-  return setups.length > 1 || setups.some(isAroundSetup)
+  return setups.length > 1 || setups.some(s => isAroundSetup(s) || s.kind === 'band')
 }
 
 /** 1-based position of a setup in the project: its program number. */
@@ -97,8 +98,9 @@ function fileNameStem(text: string): string {
 
 /** The part of a file name that names a setup: its own name, lower-case. */
 function setupFileSlug(setup: MachiningSetup): string {
+  const prefix = setup.band === undefined ? '' : 'band_' + (setup.band + 1) + '_' + setupFace(setup) + '_'
   const slug = setup.name.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '')
-  return slug || setupFace(setup)
+  return prefix + (slug || setupFace(setup))
 }
 
 /**
@@ -396,11 +398,14 @@ export function setupHeaderLines(
   const definition = pinRotaryAxis(unpinnedDefinition, project.stock)
   const number = formatProgramNumber(setupProgramNumber(project, setup.id))
   const around = isAroundSetup(setup)
+  const touchOff = project.bands?.layerTabs
+    ? { ...project, origin: { ...project.origin, z: project.stock.thickness } } : project
   const lines = [
     `SETUP ${number}: ${setup.name} - ${describeSetupTurn(setup)}`,
     around ? ROTARY_ZERO_LINE : `REGISTRATION: ${describeRegistration(project, setup)}`,
-    `TOUCH OFF: ${describeTouchOff(project, setupFace(setup), heldCrossAxis !== null)}`,
+    `TOUCH OFF: ${describeTouchOff(touchOff, setupFace(setup), heldCrossAxis !== null)}`,
   ]
+  if (setup.kind === 'band') lines.push(bandDescription(project, setup).replaceAll('·', '-').replaceAll('–', ' to '))
   if (heldCrossAxis !== null) {
     lines.push(crossAxisHeldLine(heldCrossAxis.toUpperCase() as 'X' | 'Y'))
   }

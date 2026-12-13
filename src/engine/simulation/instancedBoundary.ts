@@ -54,6 +54,7 @@ import {
   STEP_GLSL,
   SURFACE_NORMAL_GLSL,
 } from './heightfieldShader'
+import { createHeightfieldTexture } from './gpuMesh'
 import type { FlatRoundBarDescriptor, SimulationGrid } from './types'
 
 /**
@@ -109,8 +110,9 @@ export const ROUND_BAR_WALL_JOIN_GLSL = /* glsl */ `
   }
 `
 
-const wallVertexShader = (flatRoundBar: boolean, squareBlank: boolean, outline: boolean): string => /* glsl */ `
-  uniform sampler2D uHeightfield;
+const wallVertexShader = (flatRoundBar: boolean, squareBlank: boolean, outline: boolean, twoSided: boolean): string => /* glsl */ `
+${twoSided ? `  uniform sampler2D uUnderside;
+` : ''}  uniform sampler2D uHeightfield;
 ${outline ? `  // Issue #973: each grid corner's offset onto the wall outline, and the
   // wall's direction there for lighting.
   uniform sampler2D uOutlineCorners;
@@ -201,7 +203,9 @@ ${outline ? `
     float hNear = cellHeight(nearCell);
     float hFar = cellHeight(farCell);
     float top = max(hNear, hFar);
-    float bottom = max(min(hNear, hFar), uStockBottomZ);
+${twoSided ? `    // A wall facing an empty neighbour stops at the remaining underside.
+    float lower = top > uStockBottomZ ? texelFetch(uUnderside, hNear > hFar ? nearCell : farCell, 0).r : uStockBottomZ;
+    float bottom = max(min(hNear, hFar), lower);` : `    float bottom = max(min(hNear, hFar), uStockBottomZ);`}
 ${flatRoundBar ? `    // A flat round bar's heightfield carries only the machinable upper half.
     // Its walls land on the static lower half: on the cylindrical surface
     // along the sides (the silhouette where the grid edge is the radius, a
@@ -354,6 +358,44 @@ const wallFragmentShader = (flatRoundBar: boolean): string => /* glsl */ `
 ${flatRoundBar ? `    // A flat round bar's step wall takes the same depth darkening as the lower
     // half it meets, so the equator join has no brightness step either (#1049).
 ` : ''}    fragColor = linearToOutputTexel(vec4(uColor * lighting${flatRoundBar ? ' * depthDarken(vHeight, uStockTopZ)' : ''}, 1.0));
+  }
+`
+
+// A reverse cut can leave a stepped underside. Row instancing supplies
+// a floor and the two shared lower risers per cell. Through-cuts collapse
+// those quads against the same live top texture as the upper walls.
+const undersideVertexShader = /* glsl */ `
+  uniform sampler2D uHeightfield;
+  uniform sampler2D uUnderside;
+  uniform vec2 uOrigin;
+  uniform float uCellSize;
+  uniform float uStockBottomZ;
+  uniform int uCols;
+  uniform int uRows;
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  void main() {
+    int quad = int(position.x + 0.5);
+    int side = quad % 3;
+    ivec2 cell = ivec2(quad / 3, gl_InstanceID);
+    ivec2 stepCell = side == 1 ? ivec2(1, 0) : ivec2(0, 1);
+    float lower = texelFetch(uUnderside, cell, 0).r;
+    float top = texelFetch(uHeightfield, cell, 0).r;
+    vec2 corner = position.yz;
+    vec3 n = vec3(0.0, -1.0, 0.0);
+    if (side != 0) {
+      ivec2 neighbour = min(cell + stepCell, ivec2(uCols - 1, uRows - 1));
+      float other = texelFetch(uUnderside, neighbour, 0).r;
+      if (texelFetch(uHeightfield, neighbour, 0).r <= uStockBottomZ + 0.000001) other = lower;
+      corner = side == 1 ? vec2(1.0, position.y) : vec2(position.y, 1.0);
+      n = vec3(float(stepCell.x), 0.0, float(stepCell.y)) * (other > lower ? 1.0 : -1.0);
+      lower = mix(lower, other, position.z);
+    }
+    if (top <= uStockBottomZ + 0.000001) corner = vec2(0.0);
+    vec2 xy = uOrigin + (vec2(cell) + corner) * uCellSize;
+    vUv = (vec2(cell) + 0.5) / vec2(float(uCols), float(uRows));
+    vNormal = normalize(mat3(modelMatrix) * n);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(xy.x, lower, xy.y, 1.0);
   }
 `
 
@@ -553,7 +595,7 @@ export function createInstancedWallMaterial(
         ? { uOutlineCorners: { value: outline.texture } }
         : {}),
     },
-    vertexShader: aroundShader(wallVertexShader(roundBar, blankSide !== undefined, outline !== undefined), frame),
+    vertexShader: aroundShader(wallVertexShader(roundBar, blankSide !== undefined, outline !== undefined, !!grid.bottomZ), frame),
     fragmentShader: aroundShader(wallFragmentShader(roundBar), frame),
     glslVersion: THREE.GLSL3,
     side: THREE.DoubleSide,
@@ -635,11 +677,19 @@ export function createInstancedBoundaryGroup(
   // The flat stock underside. A round bar's underside is its static lower
   // half, so drawing this quad would leave a flat sheet under the bar.
   if (!roundBar) {
-    const floor = new THREE.Mesh(
-      createFloorGeometry(grid),
-      createFloorMaterial(heightfieldTexture, grid, stockColor, frame, outlineTextures),
-    )
-    group.add(floor)
+    const material = createFloorMaterial(heightfieldTexture, grid, stockColor, frame, outlineTextures)
+    if (grid.bottomZ && !frame) {
+      const texture = createHeightfieldTexture({ ...grid, topZ: grid.bottomZ })
+      material.addEventListener('dispose', () => texture.dispose())
+      material.vertexShader = undersideVertexShader
+      material.fragmentShader = floorFragmentShader(false)
+      for (const shader of [material, verticalWalls.material, horizontalWalls.material]) {
+        shader.uniforms.uUnderside = { value: texture }
+      }
+      group.add(new THREE.Mesh(createWallStripTemplate(grid, 3 * grid.cols, grid.rows), material))
+    } else {
+      group.add(new THREE.Mesh(createFloorGeometry(grid), material))
+    }
   }
 
   if (frame) {

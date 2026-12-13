@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { isCombined, precedingOperations } from '../engine/simulation/combinedStock'
 import { missingOperationChainPass, operationChainPrefix } from '../engine/operations/operationChains'
 import type { ToolpathWarning } from '../engine/toolpaths/warningCodes'
 import { findOperationTool } from '../toolPolicy'
@@ -23,12 +24,13 @@ import type { FlatRoundBarDescriptor, SimulationGrid, SimulationResult } from '.
 import type { ToolpathResult } from '../engine/toolpaths'
 import { normalizeToolForProject } from '../engine/toolpaths/geometry'
 import type { Clamp, Operation, Project, Stock } from '../types/project'
-import { isSquareStock } from '../types/barStock'
+import { isBarStock, isSquareStock } from '../types/barStock'
 import { activeSetup } from '../store/helpers/activeFace'
 import {
   computeSimulationResultAsync,
   priorReplayResult,
   simulationBuildOptions,
+  selectedPrefix,
   visibleReplayOperations,
   type SimulationResultInput,
 } from './simulationCompute'
@@ -201,20 +203,21 @@ export function useSimulationModel({
     return null
   }, [centerTab, project, selectedInSetup, simulationMode, visibleOperations])
 
+  const preceding = useMemo(() => precedingOperations(project, simulationSetup), [project, simulationSetup])
   const requiredOperationIds = useMemo(() => {
     if (centerTab !== 'simulation' || chainWarning) return []
-    // Only the simulated setup's operations: each setup starts from fresh
-    // stock, so another setup's cuts are never part of its starting state.
+    const earlier = preceding.map(op => op.id)
     if (simulationMode === 'visible') {
-      return visibleOperations.map((operation) => operation.id)
+      return earlier.concat(visibleOperations.map((operation) => operation.id))
     }
-    if (!selectedInSetup) return []
+    if (!selectedInSetup) return earlier
     const selectedIndex = setupScopedOperations.findIndex((operation) => operation.id === selectedInSetup.id)
     const prior = selectedIndex >= 0 ? setupScopedOperations.slice(0, selectedIndex) : []
     // The prior replay drops exactly what the visible replay drops
     // (`buildPriorReplayItems` filters the same way), so both use one predicate.
-    return visibleReplayOperations(project, prior).map((operation) => operation.id)
-  }, [centerTab, chainWarning, project, selectedInSetup, setupScopedOperations, simulationMode, visibleOperations])
+    const before = isCombined(project) ? selectedPrefix(project, setupScopedOperations, selectedInSetup) : visibleReplayOperations(project, prior)
+    return earlier.concat(before.map(operation => operation.id))
+  }, [centerTab, chainWarning, preceding, project, selectedInSetup, setupScopedOperations, simulationMode, visibleOperations])
 
   const requiredKey = requiredOperationIds.join(',')
 
@@ -311,10 +314,11 @@ export function useSimulationModel({
   const shownEntries = useMemo<SimulationPathEntry[] | null>(() => {
     if (centerTab !== 'simulation') return null
     if (simulationMode === 'visible') {
-      return paths === null ? null : simulationReplayEntries(visibleOperations, canonicalPaths)
+      return paths === null ? null : simulationReplayEntries([...preceding, ...visibleOperations], canonicalPaths)
     }
-    return selectedInSetup ? simulationReplayEntries([selectedInSetup], canonicalPaths) : []
-  }, [centerTab, canonicalPaths, paths, selectedInSetup, simulationMode, visibleOperations])
+    const prefix = selectedPrefix(project, setupScopedOperations, selectedInSetup)
+    return simulationReplayEntries(selectedInSetup ? [...preceding, ...prefix, selectedInSetup] : preceding, canonicalPaths)
+  }, [centerTab, canonicalPaths, paths, preceding, project, selectedInSetup, setupScopedOperations, simulationMode, visibleOperations])
 
   const shownKey = useMemo<SimulationReplayKey | null>(() => (
     centerTab === 'simulation' && shownEntries !== null
@@ -427,12 +431,8 @@ export function useSimulationModel({
 
     const normalizedSelectedTool = normalizeToolForProject(toolRecord, localProject)
 
-    // Starting stock state for playback: the simulated setup's operations
-    // BEFORE the selected one, replayed into a fresh grid — operations listed
-    // after the selection haven't run yet at this point in the cycle, so their
-    // cuts shouldn't appear, and another setup's never do (fresh stock,
-    // issue #947).
-    //
+    // The physical blank begins with prior setups. Add only earlier
+    // operations in this program to obtain the selected pass's starting state.
     // The replay is deferred until the viewport actually starts playback
     // (`lazyOnce`): while the simulation tab is open this memo re-runs on every
     // project change, and eagerly replaying prior operations each time made
@@ -447,13 +447,14 @@ export function useSimulationModel({
     // the same cells again. The grid is only read — the controller clones it.
     const selectedIndex = setupScopedOperations.findIndex((operation) => operation.id === selectedInSetup.id)
     const priorOperations = selectedIndex > 0 ? setupScopedOperations.slice(0, selectedIndex) : []
+    const prefix = isCombined(project) ? selectedPrefix(project, setupScopedOperations, selectedInSetup) : visibleReplayOperations(project, priorOperations)
     const baseKey: SimulationReplayKey = {
       project,
       setup: simulationSetup,
       detailCells: simulationDetailCells,
       // The operations `buildPriorReplayItems` replays, not the whole slice: the
       // key names what the replay cuts (review P2).
-      items: simulationReplayEntries(visibleReplayOperations(project, priorOperations), canonicalPaths),
+      items: simulationReplayEntries([...preceding, ...prefix], canonicalPaths),
     }
     const getBaseGrid: () => SimulationGrid = lazyOnce((): SimulationGrid => rememberedReplay(
       replayCache,
@@ -510,6 +511,7 @@ export function useSimulationModel({
   }, [
     canonicalPaths,
     centerTab,
+    preceding,
     paths,
     project,
     replayCache,
@@ -527,6 +529,7 @@ export function useSimulationModel({
     id: simulationSetup.id,
     name: simulationSetup.name,
     freshStockNote: simulationSetups(project).length > 1,
+    combined: !isBarStock(project.stock) && project.meta.projectType === 'milling',
   }), [project, simulationSetup])
 
   const simulationClamps = useMemo(

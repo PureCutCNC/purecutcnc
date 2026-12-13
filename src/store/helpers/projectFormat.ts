@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { validBandProject } from '../../engine/zBands'
 import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
 import {
   circleProfile,
@@ -822,7 +823,7 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
 
   const authoritativeProject: Project = {
     ...input,
-    version: input.tools.some((tool) => tool.type === 'point_roundover') ? LATEST_PROJECT_VERSION
+    version: input.bands ? LATEST_PROJECT_VERSION : input.tools.some((tool) => tool.type === 'point_roundover') ? '3.5'
       : input.tools.some((tool) => tool.type === 'bowl_tray') ? BOWL_TRAY_PROJECT_VERSION : BASE_PROJECT_VERSION,
     // A placeholder only: the type the project actually gets is resolved just
     // below from the normalized machine snapshot, and nothing between the two
@@ -913,6 +914,11 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
   const normalizedBase = syncFeatureTreeProject(deduped)
   // Plasma operation defaults also key on missing fields, including mid-release 3.3 files.
   const operations = authoritativeProject.operations.map((operation, index) => normalizeOperation(operation, normalizedBase, index))
+  if (!validBandProject(normalizedBase)) throw new Error('Invalid Z bands, setup membership or stock thickness.')
+  if (normalizedBase.bands?.layerTabs) {
+    const index = setups.find(s => s.id === normalizedBase.activeSetupId)?.band ?? setups[0].band ?? 0
+    normalizedBase.tabs = normalizedBase.bands.layerTabs[index]
+  }
   assertOperationSetupsExist(operations, setups)
   // Stamps every operation with its setup and rebuilds each setup's list.
   const prunedProject = syncProjectSetups(pruneUnusedModelAssets({

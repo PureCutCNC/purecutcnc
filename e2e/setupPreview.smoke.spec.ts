@@ -127,12 +127,12 @@ async function selectOperation(page: Page, name: string, face: 'top' | 'bottom')
   await page.locator('.cam-operation-tree .tree-row--feature').filter({ hasText: name }).click()
 }
 
-test('simulation follows the face in view, cuts Bottom from the top of the flipped stock and explains its fresh stock', async ({ app, ui }, testInfo) => {
+test('simulation follows the face in view, cuts Bottom from the top of the flipped stock and explains shared stock', async ({ app, ui }, testInfo) => {
   const { page } = app
   const project = await seedTwoSetups(page)
   const topId = project.setups[0].id
   const viewport = ui.simSetup.viewport(page)
-  const bottomNote = 'Bottom is simulated on fresh stock: material removed by other setups is not shown.'
+  const bottomNote = 'Bottom · Flat milling retains cuts from earlier setups on this blank. Separate blanks start fresh.'
 
   // The Bottom operation is selected from Top, without switching faces first:
   // its row is a clickable ghost row, and that click is what turns the
@@ -166,7 +166,7 @@ test('simulation follows the face in view, cuts Bottom from the top of the flipp
   // stock in selected mode: the selection does not follow the stock over…
   await ui.face.switchTo(page, 'Top')
   await expect(viewport).toHaveAttribute('data-simulation-setup', topId)
-  await expect(ui.simSetup.info(page)).toHaveAttribute('aria-label', 'Top is simulated on fresh stock: material removed by other setups is not shown.')
+  await expect(ui.simSetup.info(page)).toHaveAttribute('aria-label', 'Top · Flat milling retains cuts from earlier setups on this blank. Separate blanks start fresh.')
   await expect.poll(async () => (await simStats(page)).removed).toBe(0)
   await expect(ui.simSetup.playTool(page)).toBeDisabled()
 

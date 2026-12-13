@@ -59,6 +59,7 @@ import type { ToolpathResult } from '../../engine/toolpaths'
 import { warningSeverity, type ToolpathWarning } from '../../engine/toolpaths/warningCodes'
 import { projectMachineMismatch, operationHiddenByProjectType } from '../../store/helpers/projectType'
 import type { Operation, Project, SetupFace } from '../../types/project'
+import { bandProblem } from '../../engine/zBands'
 import type { GenerationContext, ToolpathGenerationService } from './service'
 
 export interface ExportPostOptions {
@@ -300,11 +301,17 @@ export async function prepareExport(
   // the live one: origin, units, names, tools and setups have to come from the
   // same revision as the paths.
   const preparedById = new Map(prepared.map((row) => [row.operation.id, row]))
+  // A deeper program on one blank cannot assume an omitted or empty
+  // roughing pass cleared its approach. Require it in the ordered set.
+  const clears = token.project.bands ? new Set(prepared.filter(row =>
+    row.toolpath.moves.some(m => m.kind === 'cut') && !programHasError(row.toolpath.warnings),
+  ).map(row => row.operation.id)) : undefined
   const programs: PreparedProgram[] = planSetupPrograms(token.project, cutOperationIds).map((program) => {
     const operations = program.operationIds.flatMap((operationId) => {
       const row = preparedById.get(operationId)
       return row ? [row] : []
     })
+    const prerequisite = clears && operations.map(row => bandProblem(token.project, row.operation, clears)).find(Boolean)
     const result = runPostProcessor({
       project: token.project,
       operations,
@@ -316,6 +323,10 @@ export async function prepareExport(
         captureMotionTrace: options.captureMotionTrace,
       },
     })
+    if (prerequisite && !result.warnings.some(w => w.code === 'bandBlocked')) {
+      result.warnings = [...result.warnings, { code: 'bandBlocked', params: { reason: prerequisite + ' Include the earlier roughing program in this export.' } }]
+      result.gcode = ''
+    }
     return {
       setupId: program.setup?.id ?? null,
       setupName: program.setup?.name ?? null,

@@ -216,6 +216,7 @@ export const warningsEs: Record<keyof typeof warningsEn, string> = {
   'warnings.clampBlockedCut': 'La trayectoria se mantuvo alejada de la mordaza «{name}»: el material debajo de ella y dentro de su holgura queda sin mecanizar.',
   'warnings.clampCrossedOne': 'La mordaza "{name}" es atravesada por {count} movimiento {moveKind} por debajo de la holgura requerida (Z mínima {minZ}; Z requerida {requiredZ}).',
   'warnings.clampCrossedMany': 'La mordaza "{name}" es atravesada por {count} movimientos {moveKind} por debajo de la holgura requerida (Z mínima {minZ}; Z requerida {requiredZ}).',
+  'warnings.bandBlocked': '{reason}',
   'warnings.modelTravelLimitExceeded': 'Para pasar sobre el modelo se necesita Z {requiredZ}, por encima del límite del proyecto de {maxZ}. Revise «Modelo sobre el material» en las propiedades del proyecto.',
   'warnings.clampTravelLimitExceeded': 'La mordaza "{name}" requiere una holgura Z de {requiredZ}, que supera el recorrido Z máximo del proyecto ({maxZ}).',
   'warnings.moveKind.rapid': 'de avance rápido',

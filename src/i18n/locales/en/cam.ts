@@ -22,6 +22,17 @@
  * language pack, so treat renames as breaking and only do them deliberately.
  */
 export const camEn = {
+  'cam.bands.title': 'Z bands',
+  'cam.bands.mode': 'Blank mode',
+  'cam.bands.single': 'One piece · shared tabs',
+  'cam.bands.glued': 'Separate blanks · independent tabs',
+  'cam.bands.start': 'Split stock in two',
+  'cam.bands.split': 'Split Z',
+  'cam.bands.add': 'Split upper layer',
+  'cam.bands.program': 'Program',
+  'cam.bands.up': 'Move earlier',
+  'cam.bands.down': 'Move later',
+  'cam.bands.isolate': 'Isolate band',
   'cam.plasma.title': 'Plasma through-cut',
   'cam.plasma.closedOnly': 'Plasma through-cut requires closed add, subtract or line contours. Open paths are not supported yet.',
   'cam.plasma.help': 'Experimental plasma: one pass at nominal cut height. Auto side cuts outside add/line outlines and inside subtract holes. Standard consumables cut outside clockwise and holes counter-clockwise, viewed above the sheet. Default lead-in: max(3 mm, stock thickness); lead-out: one kerf outside, none for holes. No corner slowdown, overburn, micro-joints or bevel compensation. Cut parts can tip up on the slats. Top setups only. If a hole arc cannot pierce safely, a straight lead is tried before centre piercing.',

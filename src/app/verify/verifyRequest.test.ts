@@ -73,6 +73,8 @@ function testCoveredOperations(): void {
   assert(ids('hidden') === 'a,hidden', `a hidden selection is still verified, got ${ids('hidden')}`)
   assert(ids('off') === 'a', `a disabled selection is not, got ${ids('off')}`)
   assert(ids('elsewhere') === 'a,b,c', 'a selection outside the setup covers the whole setup')
+  const two = { ...p, setups: [...p.setups, { ...p.setups[0], id: 'reverse' }] }
+  assert(verifyOperations(two, p.operations, 'b').map(op => op.id).join() === 'a,hidden,b', 'combined playback includes hidden earlier cuts')
   assert(verifyUptoOperationId(p.operations, 'b') === 'b', 'the selection names the run')
   assert(verifyUptoOperationId(p.operations, 'elsewhere') === null, 'another setup\'s selection does not')
   assert(verifyUptoOperationId(p.operations, null) === null, 'no selection names nothing')

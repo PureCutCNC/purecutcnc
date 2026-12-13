@@ -625,3 +625,38 @@ test('setup properties fit a landscape tablet and keyboard cancel restores focus
 })
 
 })
+
+test('Z bands share a split across both faces and isolate one blank in 3D', async ({ app, ui }) => {
+  const { page } = app
+  await seed(page)
+  const controls = page.locator('.band-controls:visible')
+  await controls.locator('summary').click()
+  await controls.getByRole('combobox', { name: 'Blank mode' }).selectOption('glue')
+  await controls.getByRole('button', { name: 'Split stock in two' }).click()
+  const split = controls.getByRole('spinbutton')
+  await split.fill('0.75')
+  await split.press('Enter')
+  await expect(split).toHaveValue('0.75')
+  await controls.getByRole('combobox').selectOption({ index: 1 })
+  await ui.face.switchTo(page, 'Bottom')
+  const project = await getProject(page) as unknown as Project
+  expect(project.bands?.splits).toEqual([0.75])
+  expect(project.setups.find(s => s.id === project.activeSetupId)?.band).toBe(0)
+  await ui.viewMenu.tab3d(page).click()
+  const layer = page.getByRole('checkbox', { name: 'Isolate band 1' })
+  await layer.check()
+  await expect(layer).toBeChecked()
+  const slider = page.locator('.band-view input[type=range]')
+  await slider.focus()
+  await slider.press('ArrowRight')
+  await expect.poll(async () => ((await getProject(page)) as unknown as Project).bands?.splits[0]).toBeGreaterThan(0.75)
+  const handle = page.locator('.band-handles button:visible').first()
+  await expect(handle).toBeInViewport()
+  const previous = (await getProject(page) as unknown as Project).bands?.splits[0]
+  await handle.hover()
+  const box = (await handle.boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 5, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => (await getProject(page) as unknown as Project).bands?.splits[0]).not.toBe(previous)
+})

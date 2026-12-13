@@ -449,12 +449,17 @@ export function getOperationClearance(project: Project): number {
   return Math.max(0, project.meta.operationClearanceZ)
 }
 
+// Only a temporary slab can carry this override. A one-piece blank still
+// reaches its physical top even when the cutting interval ends below it.
+export const bandClearance = Symbol('physical blank clearance')
+
 /**
  * Decide whether this target crosses the band boundary using placed dimensions.
  * Float32 mesh vertices can round a flush face above stock, especially in inches.
  * Keep the original level grid and finish paths for targets that fit (#1402).
  */
 export function surfaceCutCeiling(project: Project, models: readonly SketchFeature[]): number {
+  if (bandClearance in project) return project.stock.thickness
   const top = project.stock.thickness
   return !isBarStock(project.stock) && models.some((model) => resolveFeatureZSpan(project, model).max > top)
     ? top
@@ -465,6 +470,7 @@ export function surfaceCutCeiling(project: Project, models: readonly SketchFeatu
  * Cache comparisons also ask for the opposite face before setup transforms run.
  */
 export function modelClearanceTopZ(project: Project, bottomFace = false): number {
+  if (bandClearance in project && typeof project[bandClearance] === 'number') return project[bandClearance]
   let top = project.stock.thickness
   if (project.meta.modelAboveStock === 'not_cut_yet') return top
   for (const feature of project.features) {

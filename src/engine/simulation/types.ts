@@ -93,6 +93,8 @@ export interface SimulationGrid {
    * each cell against its own start rather than a uniform top. Never written
    * after grid creation; `topZ` is the mutable copy the cutter lowers.
    */
+  /** Remaining underside after earlier setups on this blank. */
+  bottomZ?: Float32Array
   initialTopZ?: Float32Array
   topZ: Float32Array
   /**

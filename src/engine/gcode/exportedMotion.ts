@@ -44,6 +44,7 @@ import { findOperationTool } from '../../toolPolicy'
 import { isBarStock } from '../../types/barStock'
 import type { Operation, Project } from '../../types/project'
 import { exportGeometryTolerance } from '../../utils/units'
+import { bandProgram } from '../zBands'
 import { setupFrameForOperation } from '../setupOrientation'
 import { normalizeToolForProject } from '../toolpaths/geometry'
 import type { NormalizedTool, ToolpathMove, ToolpathPoint, ToolpathResult } from '../toolpaths/types'
@@ -210,7 +211,8 @@ function firstToolpathPoint(toolpath: ToolpathResult): ToolpathPoint | null {
  * Never throws: a postprocessor failure comes back as `failed` with a reason.
  */
 export function exportOperationMotion(args: ExportOperationMotionArgs): ExportedOperationMotion {
-  const { project, operation, toolpath, definition } = args
+  const { operation, toolpath, definition } = args
+  const project = bandProgram(args.project, operation)
   const reasons = new ReasonList()
   const result = (program: string, moves: ExportedToolpathMove[], postWarnings: ToolpathWarning[]): ExportedOperationMotion => ({
     operationId: operation.id,

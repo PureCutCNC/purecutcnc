@@ -98,7 +98,7 @@ export interface ToolpathCacheInputs {
    * equal says nothing about whether the path was generated in the frame the
    * setup has now.
    */
-  setupOrientation: (SetupOrientation & { kind?: 'around' }) | null
+  setupOrientation: (SetupOrientation & { kind?: 'around' | 'band' }) | null
   /**
    * The rotary finish's preceding-rough dependency (issue #1045).
    *
@@ -208,13 +208,13 @@ export function operationComputationEquals(a: Operation, b: Operation): boolean 
 }
 
 /** The turn of the setup an operation belongs to; null when it names none that exists. */
-function operationSetupOrientation(project: Project, operation: Operation): (SetupOrientation & { kind?: 'around' }) | null {
+function operationSetupOrientation(project: Project, operation: Operation): (SetupOrientation & { kind?: 'around' | 'band' }) | null {
   if (operation.setupId === undefined) return null
   const setup = project.setups?.find((setup) => setup.id === operation.setupId)
   return setup ? { ...setup.orientation, kind: setup.kind } : null
 }
 
-function sameOrientation(a: (SetupOrientation & { kind?: 'around' }) | null, b: (SetupOrientation & { kind?: 'around' }) | null): boolean {
+function sameOrientation(a: (SetupOrientation & { kind?: 'around' | 'band' }) | null, b: (SetupOrientation & { kind?: 'around' | 'band' }) | null): boolean {
   if (a === b) return true
   return a !== null && b !== null && a.axis === b.axis && a.angleDeg === b.angleDeg && a.kind === b.kind
 }
@@ -322,7 +322,13 @@ export function cacheInputsValid(
   project: Project,
 ): boolean {
   if (
-    !operationComputationEquals(inputs.operation, operation)
+    ((inputs.project.bands || project.bands) && (
+      inputs.project.bands !== project.bands || inputs.project.setups !== project.setups
+      || inputs.project.operations !== project.operations || inputs.tools !== project.tools
+      || inputs.project.features !== project.features || inputs.project.featureDefinitions !== project.featureDefinitions
+      || inputs.project.modelAssets !== project.modelAssets || inputs.project.dimensions !== project.dimensions
+    ))
+    || !operationComputationEquals(inputs.operation, operation)
     || inputs.stock !== project.stock
     || inputs.tabs !== project.tabs
     || inputs.clamps !== project.clamps

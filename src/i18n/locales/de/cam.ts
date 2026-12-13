@@ -18,6 +18,17 @@ import type { camEn } from '../en/cam'
 
 /** German CAM operation / tool / add-menu / description translations. */
 export const camDe: Record<keyof typeof camEn, string> = {
+  'cam.bands.title': 'Z-Bänder',
+  'cam.bands.mode': 'Rohteilmodus',
+  'cam.bands.single': 'Ein Stück · gemeinsame Stege',
+  'cam.bands.glued': 'Separate Rohteile · eigene Stege',
+  'cam.bands.start': 'Rohteil teilen',
+  'cam.bands.split': 'Trennhöhe',
+  'cam.bands.add': 'Obere Schicht teilen',
+  'cam.bands.program': 'Programm',
+  'cam.bands.up': 'Früher',
+  'cam.bands.down': 'Später',
+  'cam.bands.isolate': 'Band isolieren',
   'cam.plasma.title': 'Plasma-Durchschnitt',
   'cam.plasma.closedOnly': 'Plasma benötigt geschlossene Hinzufügen-, Abziehen- oder Linienkonturen. Offene Pfade werden noch nicht unterstützt.',
   'cam.plasma.help': 'Experimentelles Plasma: ein Durchgang auf nomineller Schnitthöhe. Automatische Seite: außen bei Hinzufügen/Linie, innen bei Abziehen. Mit Standard-Verbrauchsteilen außen im Uhrzeigersinn, Löcher gegen den Uhrzeigersinn, von oben gesehen. Standard-Einlauf: max(3 mm, Materialdicke); Auslauf: eine Schnittfugenbreite außen, keiner bei Löchern. Keine Eckverlangsamung, kein Überbrand, keine Mikrostege oder Fasenkompensation. Geschnittene Teile können auf den Auflagen kippen. Nur obere Aufspannungen. Ist ein sicherer Bogeneinstich nicht möglich, wird vor dem Mitteneinstich ein gerader Einlauf versucht.',

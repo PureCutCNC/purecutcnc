@@ -18,6 +18,17 @@ import type { camEn } from '../en/cam'
 
 /** French CAM catalog. */
 export const camFr: Record<keyof typeof camEn, string> = {
+  'cam.bands.title': 'Bandes Z',
+  'cam.bands.mode': 'Mode du brut',
+  'cam.bands.single': 'Une pièce · attaches communes',
+  'cam.bands.glued': 'Bruts séparés · attaches indépendantes',
+  'cam.bands.start': 'Diviser en deux',
+  'cam.bands.split': 'Coupe Z',
+  'cam.bands.add': 'Diviser la couche haute',
+  'cam.bands.program': 'Programme',
+  'cam.bands.up': 'Avancer',
+  'cam.bands.down': 'Reculer',
+  'cam.bands.isolate': 'Isoler la bande',
   'cam.plasma.title': 'Découpe traversante plasma',
   'cam.plasma.closedOnly': 'Le plasma exige des contours fermés Ajouter, Soustraire ou Ligne. Les tracés ouverts ne sont pas encore pris en charge.',
   'cam.plasma.help': 'Plasma expérimental : une passe à la hauteur nominale. Côté automatique : extérieur pour Ajouter/Ligne, intérieur pour Soustraire. Avec les consommables standards, contours extérieurs horaires et trous antihoraires, vus du dessus. Entrée par défaut : max(3 mm, épaisseur) ; sortie : une largeur de saignée à l’extérieur, aucune pour les trous. Aucun ralentissement aux angles, surcoupe, micro-attache ni compensation du biseau. Les pièces découpées peuvent basculer sur les supports. Montages supérieurs uniquement. Si un arc de trou ne permet pas un perçage sûr, une entrée droite est essayée avant le perçage au centre.',

@@ -39,6 +39,7 @@ import {
 } from '../types/project'
 import { resolveFeatureInstance, resolvedProjectFeatures } from '../store/helpers/resolveFeatures'
 import { squareStock } from '../types/barStock'
+import { editBands } from '../store/helpers/bandEdits'
 import { projectWithFeatures, replaceProjectFeatures, withBottomSetup } from '../test/projectFixtures'
 import { camjImportWarnings } from '../components/project/camjImportWarnings'
 import { rotarySolidCannedData } from '../store/helpers/rotarySolids'
@@ -357,6 +358,14 @@ function testMergeKeepsOperationTurn(): void {
     return project.setups.find((setup) => setup.id === operation?.setupId)
   }
   const turns = (project: Project) => project.setups.map((setup) => `${setup.orientation.angleDeg}${setup.orientation.axis}`)
+
+  const split = (project: Project) => editBands(project, { action: 'split', splits: [project.stock.thickness / 2], glued: true })!
+  const layered = split(bottomSource('y'))
+  layered.operations = layered.operations.map((op, i) => ({ ...op, setupId: layered.setups[i].id }))
+  const target = split(newProject('Layers', 'mm'))
+  const bands = merge(target, layered)
+  assert(setupOf(bands, 'Top pocket')?.band === 1, 'first Top operation joins the upper layer')
+  assert(setupOf(bands, 'Bottom pocket')?.band === 0, 'second Top operation joins its distinct lower layer')
 
   // A setup turned the same way exists under another id: the operation joins it.
   const twoSided = withBottomSetup(newProject('Target', 'mm'), { axis: 'y', setup: { id: 'target-bottom' } })

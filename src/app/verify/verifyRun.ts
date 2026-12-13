@@ -41,6 +41,7 @@ import type { ExportDeviationKind, ExportParityUnverifiedReason } from '../../en
 import type { ExportedMotionReason, ExportedMotionReasonCode, ExportedOperationMotion } from '../../engine/gcode/exportedMotion'
 import type { MachineDefinition } from '../../engine/gcode/types'
 import { canonicalToSetupPoint } from '../../engine/setupOrientation'
+import { precedingOperations, withStartingStock } from '../../engine/simulation/combinedStock'
 import { createSimulationGrid } from '../../engine/simulation/grid'
 import {
   MODEL_DEVIATION_CLASSES,
@@ -258,13 +259,36 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
   const cancelled = () => options.signal?.aborted === true
 
   if (input.operations.length === 0) return unverifiedRun(input, { code: 'noOperations' })
+  const prior = precedingOperations(project, setup)
+  if (prior.some(op => !input.toolpaths.has(op.id))
+    || (project.bands && [...prior, ...input.operations].some(op =>
+      input.toolpaths.get(op.id)?.warnings.some(w => w.code === 'bandBlocked')))) {
+    return unverifiedRun(input, { code: 'noToolpath' })
+  }
   if (comparisonUsesExport(comparison) && !definition) return unverifiedRun(input, { code: 'noMachine' })
 
   const stockComparison = comparison === 'internalExported' && usesProfileStockComparison(project, setup, input.operations)
+  // A model/export or paired stock comparison must inherit the previous
+  // programs as posted, including the earlier face's own Z reference.
+  const previousPosts = new Map<string, ToolpathResult>()
+  for (const operation of prior) {
+    if (!findOperationTool(project, operation)) return unverifiedRun(input, { code: 'noTool' })
+    if (comparison !== 'modelExported' && !stockComparison) continue
+    await yieldNow()
+    if (cancelled()) return null
+    const toolpath = input.toolpaths.get(operation.id)!
+    try {
+      const { motion } = verifyExportedOperation({ project, operation, toolpath, definition: definition! })
+      if (motion.status !== 'verified') return unverifiedRun(input, motionReasons(motion.reasons)[0] ?? { code: 'postFailed' })
+      previousPosts.set(operation.id, { ...toolpath, moves: motion.moves })
+    } catch {
+      return unverifiedRun(input, { code: 'postFailed' })
+    }
+  }
   const stage: Stage = { reports: new Map(), items: [], exportedItems: [], unverifiedOperations: new Set() }
   const total = input.operations.length + 1
   options.onProgress?.(0, total)
-  const view = setup.kind === 'around' ? null : flatView(project, setup)
+  const view = setup.kind === 'around' ? null : flatView(withStartingStock(project, setup, input.toolpaths), setup)
 
   for (const [index, operation] of input.operations.entries()) {
     await yieldNow()
@@ -332,12 +356,14 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
   if (cancelled()) return null
   let result: VerifyRunResult | null
   if (stockComparison && view && stage.unverifiedOperations.size === 0) {
-    result = await pairedStock(input, stage, view, yieldNow, options.signal)
+    const postedView = previousPosts.size ? flatView(withStartingStock(project, setup, previousPosts), setup) : view
+    if (!postedView) return unverifiedRun(input, { code: 'postFailed' })
+    result = await pairedStock(input, stage, view, postedView.localProject, yieldNow, options.signal)
   } else if (comparison === 'internalExported') {
     result = await internalStock(input, stage, view, yieldNow, cancelled)
     if (result && stockComparison) result.stockComparison = 'unavailable'
   } else {
-    result = await modelComparison(input, stage)
+    result = await modelComparison(input, stage, comparison === 'modelExported' ? previousPosts : input.toolpaths)
   }
   if (result) options.onProgress?.(total, total)
   return result
@@ -394,11 +420,11 @@ export function modelFindings(regions: readonly ModelDeviationRegion[]): VerifyF
   return [...findings, ...intended.values()]
 }
 
-async function modelComparison(input: VerifyRunInput, stage: Stage): Promise<VerifyRunResult> {
+async function modelComparison(input: VerifyRunInput, stage: Stage, previous: ReadonlyMap<string, ToolpathResult>): Promise<VerifyRunResult> {
   const { request, setup } = input
   if (stage.items.length === 0) return unverifiedRun(input, { code: 'noOperations' }, stage.reports)
   const model = await verifyAgainstModel({
-    project: request.project,
+    project: withStartingStock(request.project, setup, previous),
     items: stage.items,
     setup,
     detailCells: request.detailCells,
@@ -455,6 +481,7 @@ async function pairedStock(
   { request, operations }: VerifyRunInput,
   stage: Stage,
   view: NonNullable<ReturnType<typeof flatView>>,
+  exportedProject: Project,
   yieldNow: () => Promise<void>,
   signal?: AbortSignal,
 ): Promise<VerifyRunResult | null> {
@@ -462,6 +489,7 @@ async function pairedStock(
   const comparison = await compareStock(
     view.localProject, modelVerificationGridOptions(view.localProject, request.detailCells),
     stage.items.map(inSetup), stage.exportedItems.map(inSetup), {
+      exportedProject,
       tolerance: request.tolerance ?? defaultModelVerticalTolerance(request.project.meta.units),
       minRegionCells: VERIFY_MIN_REGION_CELLS,
       yieldNow,

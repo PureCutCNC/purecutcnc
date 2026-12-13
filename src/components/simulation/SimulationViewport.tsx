@@ -92,10 +92,7 @@ export interface SimulationPlaybackInput {
 /**
  * The setup the simulation is showing (issue #1112 F3): always the one the
  * workspace face is on, because the header face control is the one place a
- * face is chosen. Each setup runs alone, in its own frame, on fresh stock —
- * the panel explains that whenever the project has another setup, because the
- * operator turns the same part over and the other setup's cuts are really
- * there.
+ * face is chosen. Flat milling retains earlier work on the physical blank.
  */
 export interface SimulationSetupView {
   /** The setup the heightfield runs in. */
@@ -103,6 +100,7 @@ export interface SimulationSetupView {
   name: string
   /** True when the project has more than one setup: the fresh-stock note applies. */
   freshStockNote: boolean
+  combined?: boolean
 }
 
 interface SimulationViewportProps {
@@ -1408,7 +1406,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   // The fresh-stock explanation is an info button at the end of the toolbar
   // (issue #1112 F3), not a full-width line under it.
   const setupNote = setup?.freshStockNote
-    ? t('viewport.sim.freshStockNote', { setup: setup.name })
+    ? t(setup.combined ? 'viewport.sim.combinedStockNote' : 'viewport.sim.freshStockNote', { setup: setup.name })
     : null
 
   return (

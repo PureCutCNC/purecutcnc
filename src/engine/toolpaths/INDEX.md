@@ -307,3 +307,5 @@ Generators and rest calculations resolve tools through `src/toolPolicy.ts` so mi
 - `plasmaStartPoint.ts` — resolves optional contour-local start overrides through each instance transform, preserving move/rotate/scale attachment; focused pick/persistence/units coverage lives in `components/canvas/plasmaStartPoint.test.ts` and `plasmaStartPoint.test.ts`.
 
 - `plasmaSetupIsTop` in `plasma.ts` checks the authoritative setup before the #946 dispatch transforms a Bottom project; both direct plasma generation and dispatch refuse non-Top plasma.
+
+- `bandFrame.ts` — temporary band machining frame and canonical toolpath restoration.

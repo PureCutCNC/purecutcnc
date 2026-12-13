@@ -24,6 +24,7 @@ import { isRotaryOperationKind } from '../../types/project'
 import { usePlasmaStartPointPick } from './plasmaStartPointPick'
 import { PlasmaOperationFields } from './PlasmaOperationFields'
 
+import { BandControls } from './BandControls'
 import { activeSetup } from '../../store/helpers/activeFace'
 import { camSetupSections, crossFaceTargets, operationOnActiveSetup } from './setupSections'
 import { CamSetupSectionView } from './CamSetupSectionView'
@@ -2468,6 +2469,7 @@ export function CAMPanel({
     <div className="cam-panel">
       {mode === 'operations' ? (
         <div className="cam-operations-shell">
+          <BandControls />
           <PanelSplit className="cam-operations-layout" storageKey="operations" initialRatio={0.54} minFirst={160} minSecond={160}>
             <section className="cam-section cam-section--tree">
               <div className="cam-section-header">

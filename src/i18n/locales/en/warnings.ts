@@ -235,6 +235,7 @@ export const warningsEn = {
   'warnings.clampBlockedCut': 'Toolpath was kept clear of clamp “{name}” — material under it and inside its clearance is left uncut.',
   'warnings.clampCrossedOne': 'Clamp "{name}" is crossed by {count} {moveKind} move below required clearance (min Z {minZ}, required Z {requiredZ}).',
   'warnings.clampCrossedMany': 'Clamp "{name}" is crossed by {count} {moveKind} moves below required clearance (min Z {minZ}, required Z {requiredZ}).',
+  'warnings.bandBlocked': '{reason}',
   'warnings.modelTravelLimitExceeded': 'Clearing the model requires Z {requiredZ}, above the project limit of {maxZ}. Check the model above stock setting in project properties.',
   'warnings.clampTravelLimitExceeded': 'Clamp "{name}" requires clearance Z {requiredZ}, which exceeds project max travel Z {maxZ}.',
   'warnings.moveKind.rapid': 'rapid',

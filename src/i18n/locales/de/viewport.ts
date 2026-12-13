@@ -43,6 +43,7 @@ export const viewportDe: Record<keyof typeof viewportEn, string> = {
   'viewport.lightLabel': 'Licht',
   'viewport.lightTitle': 'Szenenhelligkeit in der 3D- und Simulationsansicht. Doppelklick zum Zurücksetzen.',
   'viewport.sim.freshStockNote': '{setup} wird auf frischem Rohmaterial simuliert: Material, das andere Aufspannungen abtragen, wird nicht angezeigt.',
+  'viewport.sim.combinedStockNote': '{setup} · Beim Fräsen bleiben vorherige Schnitte am selben Rohling erhalten.',
   'viewport.sim.playTool': 'Werkzeug abspielen',
   'viewport.sim.playToolDisabledMode': 'Zum Modus „Ausgewählt" wechseln, um die Werkzeug-Wiedergabe zu nutzen',
   'viewport.sim.playToolDisabledNoOp': 'Operation mit gültigem Werkzeugweg zum Abspielen auswählen',

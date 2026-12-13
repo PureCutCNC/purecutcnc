@@ -41,6 +41,7 @@
  * Run with: node --import tsx src/engine/toolpaths/issue1109TabRamp.test.ts
  */
 
+import { editBands } from '../../store/helpers/bandEdits'
 import { readFileSync } from 'node:fs'
 
 import { normalizeProject } from '../../store/helpers/projectFormat'
@@ -602,6 +603,22 @@ function test(name: string, fn: () => void): void {
     console.error(`   ✗ ${name}: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
+
+test('Z bands allow an entry ramp in air above each separate blank', () => {
+  const base = loadedFixture()
+  const split = base.stock.thickness / 2
+  const project = editBands(base, { action: 'split', splits: [split], glued: true })
+  assert(project, 'create two blanks')
+  for (const setup of project.setups.filter(s => s.orientation.angleDeg === 0)) {
+    const operation = { ...outsideOperation(project), setupId: setup.id }
+    const path = computeOperationToolpath(project, operation)?.result
+    assert(path && path.moves.length, 'the contour generates on each blank')
+    const floor = setup.band === 0 ? 0 : split
+    assert(path.moves.some(m => m.kind === 'lead_in' && m.from.z > floor + split), 'a ramp starts in air')
+    const cuts = path.moves.filter(m => m.kind === 'cut')
+    assert(cuts.length && cuts.every(m => m.to.z >= floor - 1e-6 && m.to.z <= floor + split + 1e-6), 'cuts stay in the band')
+  }
+})
 
 test('reported project ramps every level without fallback', testReportedProjectRampsEveryLevelWithoutFallback)
 test('one long segment is clipped before the tab', testOneLongSegmentIsClippedBeforeTheTab)
