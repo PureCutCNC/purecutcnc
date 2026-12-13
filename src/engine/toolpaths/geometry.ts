@@ -448,8 +448,22 @@ export function getOperationClearance(project: Project): number {
   return Math.max(0, project.meta.operationClearanceZ)
 }
 
+/**
+ * Highest top of any imported model, or -Infinity without one. A model taller
+ * than the stock is real material above the stock top (the upper band of a
+ * part machined in two projects), so every rapid must clear it (issue #1402).
+ */
+function highestModelTopZ(project: Project): number {
+  let top = -Infinity
+  for (const feature of project.features) {
+    if (project.featureDefinitions?.[feature.definitionId]?.operation !== 'model') continue
+    top = Math.max(top, resolveDimensionRef(project, feature.z_top), resolveDimensionRef(project, feature.z_bottom))
+  }
+  return top
+}
+
 export function getOperationSafeZ(project: Project, featureSpans: ResolvedFeatureZSpan[] = []): number {
   const highestFeatureZ = featureSpans.reduce((h, span) => Math.max(h, span.max), 0)
   const stockTop = project.stock.thickness
-  return Math.max(stockTop, highestFeatureZ) + getOperationClearance(project)
+  return Math.max(stockTop, highestFeatureZ, highestModelTopZ(project)) + getOperationClearance(project)
 }
