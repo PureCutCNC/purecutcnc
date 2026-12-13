@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { loadPersistedTriangleMesh } from '../../engine/importedMesh'
 import { decodeProjectFormat } from '../../store/helpers/projectFormat'
 import { useProjectStore } from '../../store/projectStore'
-import { getStockBounds } from '../../types/project'
+import { getProfileBounds, getStockBounds } from '../../types/project'
 import { CfbArchive, byteSliceSourceFromBytes } from './cfb'
 import {
   MAX_RELIEF_GRID_CELLS,
@@ -621,4 +621,105 @@ test('PoolReliefCache normalizes metric .crv3d reliefs to canonical inches even 
   assert.ok(Math.abs(mmGrid.yMax - inchGrid.yMax / 25.4) < 1e-6)
   assert.ok(Math.abs(mmGrid.dx - inchGrid.dx / 25.4) < 1e-7)
   assert.ok(Math.abs(mmGrid.zMax - inchGrid.zMax / 25.4) < 1e-6)
+})
+
+test('Real metric multi-sheet .crv3d fixture preserves sheet names, datum offset, vectors, and 3D relief in mm and inches', async () => {
+  const crvBytes = readFixture('metric_test.crv3d')
+  const probe = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const doc = await parseCrv3dArchive(probe)
+  const summary = summarizeCrv3dDocument(doc)
+
+  assert.equal(summary.productName, 'Aspire')
+  assert.equal(summary.versionLabel, '12.010')
+  assert.equal(summary.sourceUnits, 'mm')
+  assert.equal(summary.sheets.length, 2)
+  assert.equal(summary.totalPoolModels, 1)
+
+  const sheet1 = summary.sheets.find((s) => s.name === 'first sheet')
+  const sheet2 = summary.sheets.find((s) => s.name === 'Sheet 2')
+  assert.ok(sheet1, 'expected sheet named "first sheet"')
+  assert.ok(sheet2, 'expected sheet named "Sheet 2"')
+
+  for (const s of [sheet1, sheet2]) {
+    assert.equal(s.sourceUnits, 'mm')
+    assert.ok(Math.abs(s.widthIn - 200 / 25.4) < 1e-6)
+    assert.ok(Math.abs(s.heightIn - 200 / 25.4) < 1e-6)
+    assert.ok(Math.abs(s.thicknessIn - 18 / 25.4) < 1e-6)
+  }
+  assert.equal(sheet1.vectorCount, 1)
+  assert.equal(sheet1.topComponentCount, 1)
+  assert.equal(sheet2.vectorCount, 1)
+  assert.equal(sheet2.topComponentCount, 0)
+
+  const blob = new Blob([crvBytes.slice().buffer])
+
+  // Sheet 2 in mm: closed 9-segment nonagon, no 3D reliefs, 200×200×18 mm stock with (-10, +10) mm datum offset
+  const resSheet2Mm = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'metric_test',
+    targetUnits: 'mm',
+    sheetUuid: sheet2.sheetUuid,
+    surfaceTolerance: 0.05,
+  })
+  const stock2Mm = getStockBounds(resSheet2Mm.project.stock)
+  assert.ok(Math.abs(stock2Mm.maxX - stock2Mm.minX - 200) < 1e-4)
+  assert.ok(Math.abs(stock2Mm.maxY - stock2Mm.minY - 200) < 1e-4)
+  assert.ok(Math.abs(resSheet2Mm.project.stock.thickness - 18) < 1e-4)
+  assert.ok(Math.abs(resSheet2Mm.project.origin.x - 10) < 1e-4)
+  assert.ok(Math.abs(resSheet2Mm.project.origin.y - 210) < 1e-4)
+  assert.equal(resSheet2Mm.project.features.length, 1)
+  assert.equal(Object.keys(resSheet2Mm.project.modelAssets).length, 0)
+  const nonagonDef = resSheet2Mm.project.featureDefinitions[resSheet2Mm.project.features[0].definitionId]
+  assert.equal(nonagonDef.kind, 'polygon')
+  assert.ok(nonagonDef.profile?.closed)
+  assert.equal(nonagonDef.profile.segments.length, 9)
+  const nonagonBoundsMm = getProfileBounds(nonagonDef.profile)
+  assert.ok(nonagonBoundsMm.minX > 22 && nonagonBoundsMm.maxX < 112)
+  assert.ok(nonagonBoundsMm.minY > 32 && nonagonBoundsMm.maxY < 121)
+  assert.ok(resSheet2Mm.report.findings.some((f) => f.category === 'otherSheets' && f.code === 'other-sheets-omitted'))
+
+  // Sheet 1 ("first sheet") in mm: closed 14-segment 7-pointed star + 10 mm tall composited 3D relief
+  const resSheet1Mm = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'metric_test',
+    targetUnits: 'mm',
+    sheetUuid: sheet1.sheetUuid,
+    surfaceTolerance: 0.05,
+  })
+  assert.equal(resSheet1Mm.project.features.length, 2)
+  const starDefMm = resSheet1Mm.project.featureDefinitions[resSheet1Mm.project.features[0].definitionId]
+  assert.equal(starDefMm.kind, 'polygon')
+  assert.ok(starDefMm.profile?.closed)
+  assert.equal(starDefMm.profile.segments.length, 14)
+  const starBoundsMm = getProfileBounds(starDefMm.profile)
+  assert.ok(starBoundsMm.minX > 99 && starBoundsMm.maxX < 159)
+  assert.ok(starBoundsMm.minY > 28 && starBoundsMm.maxY < 86)
+
+  const assetIdsMm = Object.keys(resSheet1Mm.project.modelAssets)
+  assert.equal(assetIdsMm.length, 1)
+  const reliefMeshMm = loadPersistedTriangleMesh(resSheet1Mm.project.modelAssets[assetIdsMm[0]])
+  assert.ok(reliefMeshMm && reliefMeshMm.index.length >= 6)
+  assert.ok(Math.abs(reliefMeshMm.bounds.minX - 23.6) < 0.25)
+  assert.ok(Math.abs(reliefMeshMm.bounds.maxX - 102.1) < 0.25)
+  assert.ok(Math.abs(reliefMeshMm.bounds.minY - 24.7) < 0.25)
+  assert.ok(Math.abs(reliefMeshMm.bounds.maxY - 92.6) < 0.25)
+  assert.ok(Math.abs(reliefMeshMm.bounds.minZ) < 1e-3)
+  assert.ok(Math.abs(reliefMeshMm.bounds.maxZ - 10) < 0.05)
+
+  // Converting the same metric sheet into an inch project scales stock, vectors, and relief by 1/25.4
+  const resSheet1In = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'metric_test',
+    targetUnits: 'inch',
+    sheetUuid: sheet1.sheetUuid,
+    surfaceTolerance: 0.002,
+  })
+  const stock1In = getStockBounds(resSheet1In.project.stock)
+  assert.ok(Math.abs(stock1In.maxX - stock1In.minX - 200 / 25.4) < 1e-4)
+  assert.ok(Math.abs(resSheet1In.project.stock.thickness - 18 / 25.4) < 1e-4)
+  const starDefIn = resSheet1In.project.featureDefinitions[resSheet1In.project.features[0].definitionId]
+  assert.ok(starDefIn.profile)
+  const starBoundsIn = getProfileBounds(starDefIn.profile)
+  assert.ok(Math.abs(starBoundsIn.minX - starBoundsMm.minX / 25.4) < 1e-4)
+  assert.ok(Math.abs(starBoundsIn.maxX - starBoundsMm.maxX / 25.4) < 1e-4)
+  const reliefMeshIn = loadPersistedTriangleMesh(Object.values(resSheet1In.project.modelAssets)[0])
+  assert.ok(reliefMeshIn)
+  assert.ok(Math.abs(reliefMeshIn.bounds.maxZ - 10 / 25.4) < 0.002)
 })
