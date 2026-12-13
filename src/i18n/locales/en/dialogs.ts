@@ -648,7 +648,7 @@ export const dialogsEn = {
   'dialogs.importProject.title': 'Import project',
   'dialogs.importProject.replacesWorkspaceNote': 'Creates a new unsaved project and replaces the current workspace.',
   'dialogs.importProject.noFileSelected': 'No project file selected.',
-  'dialogs.importProject.chooseFile': 'Choose file…',
+  'dialogs.importProject.chooseFile': 'Choose a .crv3d file',
   'dialogs.importProject.chooseDifferentFile': 'Choose another file…',
   'dialogs.importProject.unsupportedFormat': 'Unsupported project file format.',
   'dialogs.importProject.inspecting': 'Reading project…',

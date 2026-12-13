@@ -644,7 +644,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.title': 'Projekt importieren',
   'dialogs.importProject.replacesWorkspaceNote': 'Erstellt ein neues ungespeichertes Projekt und ersetzt den aktuellen Arbeitsbereich.',
   'dialogs.importProject.noFileSelected': 'Keine Projektdatei ausgewählt.',
-  'dialogs.importProject.chooseFile': 'Datei wählen…',
+  'dialogs.importProject.chooseFile': '.crv3d-Datei wählen',
   'dialogs.importProject.chooseDifferentFile': 'Andere Datei wählen…',
   'dialogs.importProject.unsupportedFormat': 'Nicht unterstütztes Projektdateiformat.',
   'dialogs.importProject.inspecting': 'Projekt wird gelesen…',

@@ -650,7 +650,7 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.title': '导入项目',
   'dialogs.importProject.replacesWorkspaceNote': '将创建一个新的未保存项目并替换当前工作区。',
   'dialogs.importProject.noFileSelected': '未选择项目文件。',
-  'dialogs.importProject.chooseFile': '选择文件…',
+  'dialogs.importProject.chooseFile': '选择 .crv3d 文件',
   'dialogs.importProject.chooseDifferentFile': '选择其他文件…',
   'dialogs.importProject.unsupportedFormat': '不支持的项目文件格式。',
   'dialogs.importProject.inspecting': '正在读取项目…',
