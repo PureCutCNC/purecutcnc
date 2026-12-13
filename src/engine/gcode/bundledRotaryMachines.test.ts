@@ -329,6 +329,9 @@ assert.ok(
   assert.equal(copy.rotary?.drive, 'borrowed')
   assert.equal(rotaryWord(pinRotaryAxis(copy, barX)), 'A')
   assert.deepEqual(mergeFormData(copy, toFormData(copy)).rotary, copy.rotary)
+  const copyAlongY = validateMachineDefinition(mergeFormData(copy, { ...toFormData(copy), rotaryAbout: 'y' }))
+  assert.equal(copyAlongY.rotary?.borrowedProgramWord, undefined)
+  assert.equal(rotaryWord(pinRotaryAxis(copyAlongY, barY)), 'X')
   assert.deepEqual(parseMachineImport(serializeMachineExport(copy), [], barY).ok?.rotary, copy.rotary)
   for (const rotary of [
     { ...sender.rotary!, drive: 'own' },
@@ -349,7 +352,7 @@ assert.ok(
   }))
   input.options.programName = 'Project Y2'
   input.operations[0].operation.name = 'Turn myJIGY2'
-  input.operations[0].operation.description = 'Setup note A90 and Y-2'
+  input.operations[0].operation.description = 'Setup note A90 and Y-2\nDay 2, a 3mm pass'
   input.operations[0].tool.name = 'Tool Y2'
   input.project.setups![1].notes = 'Setup note Y2'
 
@@ -359,6 +362,8 @@ assert.ok(
   assert.match(exported.gcode, /;.*Project Y_2/)
   assert.match(exported.gcode, /;.*Turn myJIGY_2/)
   assert.match(exported.gcode, /;.*Setup note A_90 and Y_-2/)
+  assert.match(exported.gcode, /;.*Day 2, a 3mm pass/)
+  assert.match(exported.gcode, /THE Y MOTOR DRIVES THE ROTARY/)
   assert.match(exported.gcode, /;.*Setup note Y_2/)
   assert.match(exported.gcode, /;.*Tool Y_2/)
   assert.match(exported.gcode, /M0 \(jig Y_2, A_90\); Fixture Y_ -2/)
@@ -377,18 +382,29 @@ assert.ok(
     const unsafeTemplate = validateMachineDefinition({
       ...sender,
       toolChange: { ...sender.toolChange, commands: [`; harmless Y2\n${yCommand}`] },
+      workCoordinates: { ...sender.workCoordinates, selectCommand: null },
+      program: { ...sender.program, header: ['{wcsCommand}', ...sender.program.header] },
     })
     const refused = exportSmoke(unsafeTemplate)
     assert.equal(refused.gcode, '', yCommand)
     assert.deepEqual(refused.warnings.find((warning) => warning.code === 'postGSenderBorrowedYWord')?.params,
       { source: 'toolChange.commands' })
+    assert.ok(codes(refused).includes('postWcsNullSelect'), 'earlier warnings survive a template refusal')
   }
+  // Bypass schema validation to exercise the last check on generated motion.
+  const generatedY = emitProgramWithoutPlanning(smokeInput({
+    ...sender,
+    motion: { ...sender.motion, rapidCommand: 'G0 Y0' },
+  }))
+  assert.equal(generatedY.gcode, '')
+  assert.match(String(generatedY.warnings.find((warning) => warning.code === 'postGSenderGeneratedYWord')?.params?.line), /G0 Y0/)
+
   const movingY = smokeInput(sender)
   movingY.operations[0].toolpath.moves[2].to.y += 1
   assert.ok(codes(runPostProcessor(movingY)).includes('postRotaryBorrowedAxisTravel'))
   const wrongBar = exportSmoke(sender, { axis: 'y', flatOnly: true })
   assert.equal(wrongBar.gcode, '')
-  assert.ok(codes(wrongBar).includes('postRotaryAxisMismatch'))
+  assert.deepEqual(codes(wrongBar), ['postRotaryBorrowedAxisTravel', 'postGSenderBarAlongX'])
 
   const inch = exportSmoke(sender, { units: 'inch' })
   assert.ok(codes(inch).includes('postRotaryInchUnits'))

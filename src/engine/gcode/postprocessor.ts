@@ -441,13 +441,11 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
   const warnings: ToolpathWarning[] = []
   const outputUnits = project.meta.units
   const gSenderBorrowedY = definition.rotary?.borrowedProgramWord === 'A'
+  // The X-bar requirement applies to the whole program, including angle-free operations.
   if (gSenderBorrowedY && isBarStock(project.stock) && project.stock.axis === 'y') {
     return {
       gcode: '',
-      warnings: [{
-        code: 'postRotaryAxisMismatch',
-        params: { operation: operations[0]?.operation.name ?? 'program', machineAxis: 'X', stockAxis: 'Y' },
-      }],
+      warnings: [{ code: 'postGSenderBarAlongX' }],
       stats: { lineCount: 0, operationCount: 0, moveCount: 0 },
       ...(options.captureMotionTrace ? { motionTraces: [] } : null),
     }
@@ -624,7 +622,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
     // text in either comment form, leaving the executable words intact.
     const line = gSenderBorrowedY
       ? content.replace(/\([^)\r\n]*\)|;[^\r\n]*/g, (comment) => (
-        comment.replace(/([AY])(?=[ \t]*[+-]?(?:\d|\.\d))/gi, '$1_')
+        comment.replace(/([AY])(?=[ \t]*[+-]?(?:\d|\.\d))/g, '$1_')
       ))
       : content
     if (definition.program.lineNumbers) {
@@ -642,7 +640,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
   // value, and a command that is never written at all (`pauseCommand` with
   // `pauseAfterChange` off) are all judged by what was actually emitted.
   const templateLines: string[] = []
-  let gSenderYTemplate: string | undefined
+  let gSenderYRefusal: ToolpathWarning | undefined
   /**
    * Write a machine template line.
    *
@@ -661,11 +659,11 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
    * marker, so scanning the joined text would lose the code on every line
    * after the first.
    */
-  const emitTemplateLine = (content: string, template = content) => {
+  const emitTemplateLine = (content: string, template: string) => {
     const physicalLines = content.split(/\r?\n/)
     templateLines.push(...physicalLines)
-    if (gSenderBorrowedY && gSenderYTemplate === undefined && physicalLines.some(gSenderExecutableY)) {
-      gSenderYTemplate = template
+    if (gSenderBorrowedY && gSenderYRefusal === undefined && physicalLines.some(gSenderExecutableY)) {
+      gSenderYRefusal = { code: 'postGSenderBorrowedYWord', params: { source: template } }
     }
     emitLine(content)
     if (physicalLines.some((line) => templateCanMoveZ(line, definition.program.commentPrefix))) {
@@ -724,7 +722,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
   const leaveInverseTime = () => {
     if (!state.inverseTime) return
     const off = definition.rotary?.inverseTimeFeed?.off
-    if (off) emitTemplateLine(off)
+    if (off) emitTemplateLine(off, 'rotary.inverseTimeFeed.off')
     state.inverseTime = false
     // The controller's modal F is no longer the feed the emitter tracks (it is
     // a 1/min value, or a command the controller replaced), so the next normal
@@ -963,7 +961,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
     if (directive.mode === 'inverse') {
       if (!state.inverseTime) {
         const on = definition.rotary?.inverseTimeFeed?.on
-        if (on) emitTemplateLine(on)
+        if (on) emitTemplateLine(on, 'rotary.inverseTimeFeed.on')
         state.inverseTime = true
       }
       const axes: Partial<ToolpathPoint> = {
@@ -1010,13 +1008,13 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
   // 2. Units (if not already in header)
   const headerContainsUnits = definition.program.header.some(l => l.includes('{unitsCommand}'))
   if (unitsCommand && !headerContainsUnits) {
-    emitTemplateLine(unitsCommand)
+    emitTemplateLine(unitsCommand, outputUnits === 'mm' ? 'units.mmCommand' : 'units.inchCommand')
   }
 
   // 3. WCS (if not already in header)
   const headerContainsWCS = definition.program.header.some(l => l.includes('{wcsCommand}'))
   if (wcsCommand && !headerContainsWCS) {
-    emitTemplateLine(wcsCommand)
+    emitTemplateLine(wcsCommand, 'workCoordinates.selectCommand')
   } else if (headerContainsWCS && !definition.workCoordinates.selectCommand) {
     warnings.push({ code: 'postWcsNullSelect' })
   }
@@ -1290,9 +1288,12 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
     if (block.pierceMode === 'controller' && sequence.selectMaterial && sequence.materialNumber !== null) {
       // Select, wait, then take the feed: the interpreter reads ahead, so a
       // feed word ahead of the wait takes the previous material's feed.
-      emitTemplateLine(substituteTemplates(block.materialSelectCommand ?? '', { materialNumber: sequence.materialNumber }))
-      emitTemplateLine(block.materialWaitCommand ?? '')
-      emitTemplateLine(block.materialFeedCommand ?? '')
+      emitTemplateLine(
+        substituteTemplates(block.materialSelectCommand ?? '', { materialNumber: sequence.materialNumber }),
+        'plasma.materialSelectCommand',
+      )
+      emitTemplateLine(block.materialWaitCommand ?? '', 'plasma.materialWaitCommand')
+      emitTemplateLine(block.materialFeedCommand ?? '', 'plasma.materialFeedCommand')
       state.feedRate = null
     }
     const plan = planOperationMotion({
@@ -1363,7 +1364,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
             emitMotionLine(definition.motion.rapidCommand, { z: safe })
           }
           emitMotionLine(definition.motion.rapidCommand, { x: item.pierce.x, y: item.pierce.y })
-          emitTemplateLine(probe)
+          emitTemplateLine(probe, 'plasma.touchOff.probeCommand')
           // G38.2 leaves the controller in its own motion mode: the pierce
           // rapid must spell G0 rather than continue the modal one.
           state.motionCommand = null
@@ -1372,10 +1373,10 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
           // probe feed into it: the drop below must spell its configured plunge
           // F even when that feed equals the probe feed (issue #983).
           state.feedRate = null
-          emitTemplateLine(setZero)
+          emitTemplateLine(setZero, 'plasma.touchOff.setZeroCommand')
           plasmaZeroOnSheet = true
           emitMotionLine(definition.motion.rapidCommand, { z: heights.pierceHeight })
-          emitTemplateLine(block.torchOnCommand)
+          emitTemplateLine(block.torchOnCommand, 'plasma.torchOnCommand')
           // A dwell is not a turning move: never written inside inverse time.
           leaveInverseTime()
           emitLine(dwell)
@@ -1387,7 +1388,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
               emitArcLine(move, step.cutFeed)
             }
           }
-          emitTemplateLine(block.torchOffCommand)
+          emitTemplateLine(block.torchOffCommand, 'plasma.torchOffCommand')
           // Z zero is on the sheet now: the operator-zero safe height would be
           // a different height, below the sheet when their zero sits above it.
           emitMotionLine(definition.motion.rapidCommand, { z: heights.sheetSafeZ })
@@ -1400,7 +1401,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
           continue
         }
         travelTo(item.pierce)
-        emitTemplateLine(block.torchOnCommand)
+        emitTemplateLine(block.torchOnCommand, 'plasma.torchOnCommand')
         for (const move of item.moves) {
           if (move.kind === 'linear') {
             emitMotionLine(definition.motion.linearCommand, { x: move.point.x, y: move.point.y })
@@ -1408,7 +1409,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
             emitArcLine(move)
           }
         }
-        emitTemplateLine(block.torchOffCommand)
+        emitTemplateLine(block.torchOffCommand, 'plasma.torchOffCommand')
       }
     }
     if (plan.trace) {
@@ -1539,7 +1540,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
       // feed mode whose F means something else.
       leaveInverseTime()
       if (definition.toolChange.stopSpindleFirst && step.spindleRunningAtToolChange) {
-        emitTemplateLine(definition.feedSpeed.spindleOff)
+        emitTemplateLine(definition.feedSpeed.spindleOff, 'feedSpeed.spindleOff')
       }
 
       const toolContext = {
@@ -1605,12 +1606,15 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
 
     // Spindle On
     if (step.startSpindle) {
-      emitTemplateLine(`${definition.feedSpeed.spindleOnCW} ${definition.feedSpeed.rpmCommand}${formatGCodeNumber(rpm, definition, outputUnits)}`)
+      emitTemplateLine(
+        `${definition.feedSpeed.spindleOnCW} ${definition.feedSpeed.rpmCommand}${formatGCodeNumber(rpm, definition, outputUnits)}`,
+        'feedSpeed.spindleOnCW',
+      )
     }
 
     // Coolant
     if (step.startCoolant && definition.coolant) {
-      emitTemplateLine(definition.coolant.floodOnCommand)
+      emitTemplateLine(definition.coolant.floodOnCommand, 'coolant.floodOnCommand')
     }
 
     // Moves — emit canned cycles for drilling when supported, else expanded G0/G1
@@ -1644,7 +1648,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
 
         // Retract mode (G98 / G99), once before the first canned line
         if (cannedDef.retractMode) {
-          emitTemplateLine(cannedDef.retractMode)
+          emitTemplateLine(cannedDef.retractMode, 'cannedCycles.retractMode')
         }
 
         // Emit modal canned-cycle lines
@@ -1707,11 +1711,11 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
             feedEmitted = true
           }
 
-          emitTemplateLine(segs.join(' '))
+          emitTemplateLine(segs.join(' '), 'cannedCycles')
         }
 
         // Cancel canned cycle
-        emitTemplateLine(cannedDef.cancelCommand)
+        emitTemplateLine(cannedDef.cancelCommand, 'cannedCycles.cancelCommand')
 
         // Reset state: canned cancel breaks motion modality
         state.motionCommand = null
@@ -1845,6 +1849,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
         const pause = substituteTemplates(definition.toolChange.pauseCommand, operationContext)
         emitTemplateLine(
           templateHasMandatoryStop(pause, definition.outputDialect) ? pause : MANUAL_PAUSE_COMMAND,
+          'toolChange.pauseCommand',
         )
         // The operator has just made the bar's current orientation A0, so the
         // controller's A restarts at 0. Keeping the pre-pause number hid the
@@ -1860,7 +1865,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
     // mode whose F means something else.
     if (step.stopSpindleAfter) {
       leaveInverseTime()
-      emitTemplateLine(definition.feedSpeed.spindleOff)
+      emitTemplateLine(definition.feedSpeed.spindleOff, 'feedSpeed.spindleOff')
     }
   })
 
@@ -1893,17 +1898,19 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
   // 6. Program end
   emitTemplateLine(definition.stop.programEndCommand, 'stop.programEndCommand')
 
-  if (gSenderBorrowedY) {
-    // Check the final text as well: an executable Y word would conflict with
-    // the sender's rotary translation even if it came from generated motion.
-    const source = gSenderYTemplate ?? lines.find((line) => line.split(/\r?\n/).some(gSenderExecutableY))
-    if (source !== undefined) {
-      return {
-        gcode: '',
-        warnings: [{ code: 'postGSenderBorrowedYWord', params: { source } }],
-        stats: { lineCount: 0, operationCount: 0, moveCount: 0 },
-        ...(captureTrace ? { motionTraces: [] } : null),
-      }
+  if (gSenderBorrowedY && gSenderYRefusal === undefined) {
+    // Even generated motion must be free of executable Y words.
+    const line = lines.find((entry) => entry.split(/\r?\n/).some(gSenderExecutableY))
+    if (line !== undefined) {
+      gSenderYRefusal = { code: 'postGSenderGeneratedYWord', params: { line } }
+    }
+  }
+  if (gSenderYRefusal !== undefined) {
+    return {
+      gcode: '',
+      warnings: [...warnings, gSenderYRefusal],
+      stats: { lineCount: 0, operationCount: 0, moveCount: 0 },
+      ...(captureTrace ? { motionTraces: [] } : null),
     }
   }
 

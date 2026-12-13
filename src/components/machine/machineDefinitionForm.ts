@@ -161,8 +161,9 @@ export function mergeFormData(
         ...(form.rotaryZeroA.trim().length > 0
           ? { zeroA: form.rotaryZeroA }
           : def.rotary?.zeroA === '' ? { zeroA: '' } : {}),
-        // Preserve a gSender preset's program word in copies and ordinary edits.
-        ...(form.rotaryDrive === 'borrowed' && _rotary?.borrowedProgramWord !== undefined
+        // A copy uses the motor's own word if edited to borrow X on a Y bar.
+        ...(form.rotaryAbout === 'x' && form.rotaryDrive === 'borrowed'
+          && _rotary?.borrowedProgramWord !== undefined
           ? { borrowedProgramWord: _rotary.borrowedProgramWord }
           : {}),
         // Written only when ticked, and only for an own axis: a borrowed motor

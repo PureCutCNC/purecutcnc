@@ -686,6 +686,20 @@ test.describe('bundled rotary machines (#1153)', () => {
     await expect(app.page.getByTestId('export-rotary-mm-notice')).toContainText('Change the project units to mm')
   })
 
+  test('a copy of the gSender preset saves with direct X output when edited for a Y bar', async ({ app, ui }) => {
+    await seedRotaryProject(app.page, { units: 'mm', axis: 'x' })
+    await openManager(app.page, ui)
+    await ui.machineManager.item(app.page, 'GRBL + gSender (borrowed Y)').click()
+    await ui.machineManager.duplicateButton(app.page).click()
+
+    const editor = ui.machineEditor.dialog(app.page)
+    await expect(editor.getByTestId('machine-rotary-word')).toHaveText('Program word: A')
+    await ui.machineEditor.rotaryAxis(app.page).selectOption('y')
+    await expect(editor.getByTestId('machine-rotary-word')).toHaveText('Program word: X')
+    await ui.machineEditor.saveButton(app.page).click()
+    await expect(editor).toHaveCount(0)
+  })
+
   test('the editor offers the inch-scaling checkbox on an own axis only', async ({ app, ui }) => {
     await seedMachineProject(app.page)
     await openManager(app.page, ui)
