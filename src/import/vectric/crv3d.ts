@@ -31,6 +31,7 @@
  */
 
 import type { FlatFace } from '../../types/project'
+import type { Units } from '../../utils/units'
 import { AsyncArchiveReader } from './carchive'
 import { CfbArchive, byteSliceSourceFromBytes, type ByteSliceSource } from './cfb'
 import { combineModeFromCode, type VectricCombineMode } from './clip3d'
@@ -70,6 +71,8 @@ export interface VectricContourTab {
   length: number
   thickness: number
   is3dRamp: boolean
+  /** True when `length`/`thickness` were synthesized as inch defaults (not read in sheet units). */
+  isDefaultSizeInInches?: boolean
 }
 
 export interface VectricCadContourEntity {
@@ -113,6 +116,8 @@ export interface VectricRotaryInfo {
 export interface VectricCadSheet {
   sheetUuid: string
   name: string
+  /** Native length units recorded in the sheet's embedded `MaterialSize` header (`byte 4`: `01` = mm, `00` = inch). */
+  sourceUnits: Units
   x0: number
   y0: number
   x1: number
@@ -135,6 +140,7 @@ export interface VectricPoolEntryDescriptor {
 export type VectricLevelEffect =
   | { kind: 'default' }
   | { kind: 'mirror'; mirrorAxis: number; combineModeCode: number }
+  | { kind: 'crop' }
 
 export interface VectricSceneNode {
   className: 'VectricModelManager' | 'cmRootNode' | 'cmLevelNode' | 'cmGroupNode' | 'cmInstanceNode' | string
@@ -178,6 +184,8 @@ export interface VectricSheetScene {
 export interface Crv3dDocumentData {
   productName: string
   versionLabel: string
+  /** Document-level units from `VectorData/MaterialSize` byte 4 (`01` = mm, `00` = inch), falling back to the active sheet. */
+  sourceUnits: Units
   previewDataUrl: string | null
   topSideUuid: string
   bottomSideUuid: string | null
@@ -193,6 +201,7 @@ export interface Crv3dDocumentData {
 export interface Crv3dSheetSummary {
   sheetUuid: string
   name: string
+  sourceUnits: Units
   widthIn: number
   heightIn: number
   thicknessIn: number
@@ -210,6 +219,7 @@ export interface Crv3dSheetSummary {
 export interface Crv3dInspection {
   productName: string
   versionLabel: string
+  sourceUnits: Units
   previewDataUrl: string | null
   sheets: Crv3dSheetSummary[]
   activeSheetUuid: string
@@ -237,8 +247,8 @@ function parseVersionStream(bytes: Uint8Array): { productName: string; versionLa
     ? new TextDecoder('utf-16le').decode(bytes.subarray(0, bytes.byteLength & ~1))
     : ''
   const combined = `${utf16}\n${ascii}`.replace(/\0+/g, ' ')
-  const prodMatch = /\b(Aspire|VCarve\s*Pro|VCarve\s*Desktop|Cut2D)\b/i.exec(combined)
-  const verMatch = /\b(\d{1,2}\.\d{3})\b/.exec(combined)
+  const prodMatch = /\b(Aspire|VCarve\s*Pro|VCarve\s*Desktop|Cut2D\s*Pro|Cut2D\s*Desktop|Cut2D)\b/i.exec(combined)
+  const verMatch = /\b(\d{1,2}\.\d{3,8})\b/.exec(combined)
   return {
     productName: prodMatch ? prodMatch[1].replace(/\s+/g, ' ') : 'Aspire',
     versionLabel: verMatch ? verMatch[1] : '12.010',
@@ -266,22 +276,21 @@ const INLINE_UUID_MAGIC = new Uint8Array([
 
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000'
 
-const SHEET_VER3_AND_INLINE_UUID_MAGIC = (() => {
-  const out = new Uint8Array(4 + INLINE_UUID_MAGIC.byteLength)
-  out[0] = 0x03
-  out.set(INLINE_UUID_MAGIC, 4)
-  return out
-})()
-
-const SHEET_VER3_AND_WRAPPED_UUID_MAGIC = (() => {
-  const out = new Uint8Array(4 + UT_UUID_MAGIC.byteLength)
-  out[0] = 0x03
-  out.set(UT_UUID_MAGIC, 4)
-  return out
-})()
+const SHEET_VER_AND_UUID_MAGICS = [3, 4].flatMap((ver) => {
+  const inline = new Uint8Array(4 + INLINE_UUID_MAGIC.byteLength)
+  inline[0] = ver
+  inline.set(INLINE_UUID_MAGIC, 4)
+  const wrapped = new Uint8Array(4 + UT_UUID_MAGIC.byteLength)
+  wrapped[0] = ver
+  wrapped.set(UT_UUID_MAGIC, 4)
+  return [
+    { magic: inline, isInline: true },
+    { magic: wrapped, isInline: false },
+  ]
+})
 
 const UNICODE_CSTRING_MAGIC = new Uint8Array([0xff, 0xfe, 0xff])
-const VC_CAD_SHEET_NEW_CLASS_MAGIC = new TextEncoder().encode('\x0a\x00vcCadSheet\x03\x00\x00\x00')
+const VC_CAD_SHEET_CLASS_NAME_MAGIC = new TextEncoder().encode('\x0a\x00vcCadSheet')
 const VMM_NEW_CLASS_MAGIC = new TextEncoder().encode('\x13\x00VectricModelManager')
 const RLF_MODEL_RELIEF_MAGIC = new TextEncoder().encode('\x0e\x00\x00\x00rlfModelRelief')
 const CM_MESH_MODEL_MAGIC = new TextEncoder().encode('\x0b\x00\x00\x00cmMeshModel')
@@ -629,8 +638,9 @@ async function parseVdContour(
 
   for (let i = 0; i < spanCount; i += 1) {
     const spanType = await reader.readU8()
-    // Detect Aspire 12 `vdSpan` base header: `<u32 baseSpanVer=2><u32 derivedVer><3d p0><3d p1><u32 flags=1>`
-    let isAspire12SpanHeader = false
+    // Detect Aspire 12 (`baseSpanVer=2`, 60B header) and V13 (`baseSpanVer=3`, 68B header with +8B field before flags)
+    // `vdSpan` base header: `<u32 baseSpanVer><u32 derivedVer><3d p0><3d p1>[u64 extra if ver=3]<u32 flags>`
+    let spanHeaderExtraBytes = -1
     if (reader.remaining >= 60) {
       const hdrPeek = await reader.peekBytes(8)
       const hdrView = new DataView(hdrPeek.buffer, hdrPeek.byteOffset, 8)
@@ -639,14 +649,18 @@ async function parseVdContour(
       if (baseSpanVer === 2 && (subSpanVer === 0 || subSpanVer === 1 || subSpanVer === 6)) {
         const tailBytes = await reader.readSliceAt(reader.offset + 56, 4)
         const spanFlags = new DataView(tailBytes.buffer, tailBytes.byteOffset, 4).getUint32(0, true)
-        if (spanFlags <= 16) isAspire12SpanHeader = true
+        if (spanFlags <= 16) spanHeaderExtraBytes = 0
+      } else if (baseSpanVer === 3 && (subSpanVer === 0 || subSpanVer === 1 || subSpanVer === 6) && reader.remaining >= 68) {
+        const tailBytes = await reader.readSliceAt(reader.offset + 64, 4)
+        const spanFlags = new DataView(tailBytes.buffer, tailBytes.byteOffset, 4).getUint32(0, true)
+        if (spanFlags <= 16) spanHeaderExtraBytes = 8
       }
     }
 
-    if (isAspire12SpanHeader) {
+    if (spanHeaderExtraBytes >= 0) {
       await reader.skip(8)
       const endPts = await reader.readF64Array(6) // [x0, y0, z0, x1, y1, z1]
-      await reader.skip(4) // spanFlags
+      await reader.skip(spanHeaderExtraBytes + 4) // optional v3 8B field + spanFlags
       if (spanType === 0) {
         spans.push({ type: 'line', x0: endPts[0], y0: endPts[1], x1: endPts[3], y1: endPts[4] })
       } else if (spanType === 1) {
@@ -778,6 +792,7 @@ async function parseVdContour(
                 length: 0.25,
                 thickness: 0.125,
                 is3dRamp: false,
+                isDefaultSizeInInches: true,
               })
             }
           } else {
@@ -827,6 +842,7 @@ async function resolveCadObjectTagFromSideUuid(
   uuidMagic: Uint8Array,
 ): Promise<number | null> {
   // Check both Aspire 12 (`108B` = `<u32 boxVer=1><4d><9d>`) and compact (`104B` = `<4d><9d>`)
+  let matchedBody = false
   for (const midBytes of [108, 104]) {
     const pSheet = pSide + sideByteLen + midBytes
     if (pSheet + uuidMagic.byteLength + 36 > reader.byteLength) continue
@@ -843,45 +859,77 @@ async function resolveCadObjectTagFromSideUuid(
       .toLowerCase()
 
     // Skip internal helper `vcCadContour`s embedded inside `vcCadModelPreview` (`sheetUuid === ZERO_UUID`)
-    if (sheetUuidAscii === ZERO_UUID) continue
+    if (sheetUuidAscii === ZERO_UUID) return null
+    matchedBody = true
+    break
+  }
 
-    // 1a. Fast path (Aspire 12): NULL `utParameterList*` (`0x0000` at `pSide - 22`, `ptVer=1` at `pSide - 20`, `baseVer=10` at `pSide - 82`)
-    if (pSide >= fromOffset + 84) {
-      const pre82 = await reader.readSliceAt(pSide - 82, 82)
-      const pv = new DataView(pre82.buffer, pre82.byteOffset, 82)
-      const baseVer = pv.getUint32(0, true)
-      const nullTag = pv.getUint16(60, true)
-      const ptVer = pv.getUint32(62, true)
-      if (nullTag === 0x0000 && ptVer === 1 && baseVer >= 1 && baseVer <= 30) {
-        const tagPos = await backtrackObjectTagBefore(reader, pSide - 82)
-        if (tagPos !== null && tagPos >= fromOffset) return tagPos
-      }
+  // Aspire 10.5 (`_baseVer = 9`) omits `sheetUuid` after `mat3`; verify `<u32 boxVer=1>` + `mat3` bottom row `[0, 0, 1]`.
+  if (!matchedBody && pSide + sideByteLen + 108 <= reader.byteLength) {
+    const tailSlice = await reader.readSliceAt(pSide + sideByteLen, 108)
+    const tv = new DataView(tailSlice.buffer, tailSlice.byteOffset, 108)
+    if (
+      tv.getUint32(0, true) === 1
+      && tv.getFloat64(84, true) === 0
+      && tv.getFloat64(92, true) === 0
+      && tv.getFloat64(100, true) === 1
+    ) {
+      matchedBody = true
     }
+  }
 
-    // 1b. Fast path (compact test fixture): NULL `utParameterList*` (`0x0000` at `pSide - 2`, `baseVer` at `pSide - 62`)
-    if (pSide >= fromOffset + 64) {
-      const pre62 = await reader.readSliceAt(pSide - 62, 62)
-      const pv = new DataView(pre62.buffer, pre62.byteOffset, 62)
-      const baseVer = pv.getUint32(0, true)
-      const nullTag = pv.getUint16(60, true)
-      if (nullTag === 0x0000 && baseVer >= 1 && baseVer <= 30) {
-        const tagPos = await backtrackObjectTagBefore(reader, pSide - 62)
-        if (tagPos !== null && tagPos >= fromOffset) return tagPos
-      }
+  if (!matchedBody) return null
+
+  // 1a. Fast path (Aspire 12): NULL `utParameterList*` (`0x0000` at `pSide - 22`, `ptVer=1` at `pSide - 20`, `baseVer=10` at `pSide - 82`)
+  if (pSide >= fromOffset + 84) {
+    const pre82 = await reader.readSliceAt(pSide - 82, 82)
+    const pv = new DataView(pre82.buffer, pre82.byteOffset, 82)
+    const baseVer = pv.getUint32(0, true)
+    const nullTag = pv.getUint16(60, true)
+    const ptVer = pv.getUint32(62, true)
+    if (nullTag === 0x0000 && ptVer === 1 && baseVer >= 1 && baseVer <= 30) {
+      const tagPos = await backtrackObjectTagBefore(reader, pSide - 82)
+      if (tagPos !== null && tagPos >= fromOffset) return tagPos
     }
+  }
 
-    // 2. General path: non-null `utParameterList*` preceding `pSide`
-    const scanBack = Math.min(8192, pSide - fromOffset)
-    if (scanBack > 64) {
-      const preBuf = await reader.readSliceAt(pSide - scanBack, scanBack)
-      const preView = new DataView(preBuf.buffer, preBuf.byteOffset, preBuf.byteLength)
-      for (let rel = scanBack - 64; rel >= 2; rel -= 1) {
-        const candVer = preView.getUint32(rel, true)
-        if (candVer >= 8 && candVer <= 15) {
-          const absVer = pSide - scanBack + rel
-          const tagPos = await backtrackObjectTagBefore(reader, absVer)
-          if (tagPos !== null && tagPos >= fromOffset) return tagPos
-        }
+  // 1a'. Fast path (Aspire 10.5 `_baseVer = 9`): extra 4B zero word between `0x0000` and `ptVer=1` (`baseVer` at `pSide - 86`)
+  if (pSide >= fromOffset + 88) {
+    const pre86 = await reader.readSliceAt(pSide - 86, 86)
+    const pv = new DataView(pre86.buffer, pre86.byteOffset, 86)
+    const baseVer = pv.getUint32(0, true)
+    const nullTag = pv.getUint16(60, true)
+    const zeroPad = pv.getUint32(62, true)
+    const ptVer = pv.getUint32(66, true)
+    if (nullTag === 0x0000 && zeroPad === 0 && ptVer === 1 && baseVer >= 1 && baseVer <= 30) {
+      const tagPos = await backtrackObjectTagBefore(reader, pSide - 86)
+      if (tagPos !== null && tagPos >= fromOffset) return tagPos
+    }
+  }
+
+  // 1b. Fast path (compact test fixture): NULL `utParameterList*` (`0x0000` at `pSide - 2`, `baseVer` at `pSide - 62`)
+  if (pSide >= fromOffset + 64) {
+    const pre62 = await reader.readSliceAt(pSide - 62, 62)
+    const pv = new DataView(pre62.buffer, pre62.byteOffset, 62)
+    const baseVer = pv.getUint32(0, true)
+    const nullTag = pv.getUint16(60, true)
+    if (nullTag === 0x0000 && baseVer >= 1 && baseVer <= 30) {
+      const tagPos = await backtrackObjectTagBefore(reader, pSide - 62)
+      if (tagPos !== null && tagPos >= fromOffset) return tagPos
+    }
+  }
+
+  // 2. General path: non-null `utParameterList*` preceding `pSide`
+  const scanBack = Math.min(8192, pSide - fromOffset)
+  if (scanBack > 64) {
+    const preBuf = await reader.readSliceAt(pSide - scanBack, scanBack)
+    const preView = new DataView(preBuf.buffer, preBuf.byteOffset, preBuf.byteLength)
+    for (let rel = scanBack - 64; rel >= 2; rel -= 1) {
+      const candVer = preView.getUint32(rel, true)
+      if (candVer >= 8 && candVer <= 15) {
+        const absVer = pSide - scanBack + rel
+        const tagPos = await backtrackObjectTagBefore(reader, absVer)
+        if (tagPos !== null && tagPos >= fromOffset) return tagPos
       }
     }
   }
@@ -956,23 +1004,34 @@ async function findEndOfLayerEntitiesOffset(
       cursor = cstrPos + 3
     }
   } else {
-    // Last layer: after 3B layer trailer is `16B active_layer_guid + <II 2, sheet_cnt>` (24B),
-    // followed immediately by `0xFFFF <u16 schema> \x0a\x00 "vcCadSheet" \x03\x00\x00\x00` + inline/wrapped `utUuid`!
+    // Last layer: after 3B layer trailer is `16B active_layer_guid + <II 2|3, sheet_cnt>` (24B),
+    // followed immediately by `0xFFFF <u16 schema> \x0a\x00 "vcCadSheet" <u32 sheetVer=3|4>` + inline/wrapped `utUuid`!
     let cursor = fromOffset + 27
     while (cursor < reader.byteLength) {
-      const matchPos = await reader.findPatternFrom(cursor, VC_CAD_SHEET_NEW_CLASS_MAGIC)
+      const matchPos = await reader.findPatternFrom(cursor, VC_CAD_SHEET_CLASS_NAME_MAGIC)
       if (matchPos === null) break
-      const uuidStart = matchPos + VC_CAD_SHEET_NEW_CLASS_MAGIC.byteLength
+      const verStart = matchPos + VC_CAD_SHEET_CLASS_NAME_MAGIC.byteLength
+      const uuidStart = verStart + 4
       if (matchPos >= fromOffset + 31 && uuidStart + 30 <= reader.byteLength) {
         const pre = await reader.readSliceAt(matchPos - 4, 2)
-        const post = await reader.readSliceAt(uuidStart, 30)
+        const verAndPost = await reader.readSliceAt(verStart, 34)
+        const sheetVer = new DataView(verAndPost.buffer, verAndPost.byteOffset, 4).getUint32(0, true)
+        const post = verAndPost.subarray(4)
         if (
           pre[0] === 0xff
           && pre[1] === 0xff
-          && (findSubarray(post, INLINE_UUID_MAGIC) === 0 || findSubarray(post, UT_UUID_MAGIC) === 0)
+          && sheetVer >= 1
+          && sheetVer <= 16
+          && (
+            sheetVer === 2
+            || findSubarray(post, INLINE_UUID_MAGIC) === 0
+            || findSubarray(post, UT_UUID_MAGIC) === 0
+          )
         ) {
           const firstSheetTagStart = matchPos - 4
-          return firstSheetTagStart - 24 - 3
+          // V11+ (`sheetVer >= 3`) has 24B (`16B active_layer_guid + <II u2, sheetCount>`) + 3B layer trailer before first sheet.
+          // Aspire 10.5 (`sheetVer === 2`) has `<u32 sheetCount=1>` immediately before `vcCadSheet`.
+          return sheetVer === 2 ? firstSheetTagStart - 4 - 3 : firstSheetTagStart - 24 - 3
         }
       }
       cursor = matchPos + 4
@@ -1080,15 +1139,26 @@ async function parseCadEntity(
   const layerGuidHex = await reader.readGuidHex()
   await reader.skip(24)
   const cadParams = await skipUtParameterListBeforeUuid(reader)
-  // Aspire 12 writes `<u32 ptVer=1><f64 px><f64 py>` (20B) right before `sideUuid`
-  const preUuidWord = await reader.peekU32()
+  // Aspire 10 (`_baseVer=9`) writes an extra 4-byte zero word before `<u32 ptVer=1><f64 px><f64 py>`.
+  // Aspire 12 writes `<u32 ptVer=1><f64 px><f64 py>` (20B) directly before `sideUuid`.
+  let preUuidWord = await reader.peekU32()
+  if (preUuidWord === 0 && reader.remaining >= 8) {
+    const next8 = await reader.peekBytes(8)
+    const afterZero = new DataView(next8.buffer, next8.byteOffset, 8).getUint32(4, true)
+    if (afterZero === 1 || afterZero === 6 || afterZero === 16) {
+      await reader.skip(4)
+      preUuidWord = afterZero
+    }
+  }
   if (preUuidWord !== 6 && preUuidWord !== 16) {
     await reader.skip(20)
   }
   const sideUuid = await reader.readUtUuid()
-  // Aspire 12 prefixes `bb4` (`4d`) with `<u32 boxVer=1>` -> `108B` before `sheetUuid` (vs `104B` compact)
+  // Aspire 10.5+ prefixes `bb4` (`4d`) with `<u32 boxVer=1>` (36B) vs compact 32B
   let bb4ByteLen = 32
-  if (reader.remaining >= 112) {
+  if (reader.remaining >= 36 && (await reader.peekU32()) === 1) {
+    bb4ByteLen = 36
+  } else if (reader.remaining >= 112) {
     const check108 = await reader.readSliceAt(reader.offset + 108, 4)
     const nextStrLen = new DataView(check108.buffer, check108.byteOffset, 4).getUint32(0, true)
     if (nextStrLen === 16 || nextStrLen === 6) {
@@ -1098,17 +1168,69 @@ async function parseCadEntity(
   await reader.skip(bb4ByteLen)
   const matArr = await reader.readF64Array(9)
   const mat3 = matArr as unknown as Mat3RowMajor
-  const sheetUuid = await reader.readUtUuid()
+  // Aspire 11+ writes per-entity `sheetUuid`; Aspire 10.5 (`_baseVer <= 9`) omits it (single sheet).
+  let sheetUuid = ''
+  if (reader.remaining >= 28) {
+    const postMatPeek = await reader.peekBytes(28)
+    if (
+      findSubarray(postMatPeek, INLINE_UUID_MAGIC) === 0
+      || findSubarray(postMatPeek, UT_UUID_MAGIC) === 0
+    ) {
+      sheetUuid = await reader.readUtUuid()
+    }
+  }
   const subVer = await reader.readU32()
   const payloadStartOffset = reader.offset
+
+  let isDynamicContour = false
+  if (tag.className.startsWith('vcCadDynamic#')) {
+    if (subVer === 2) {
+      isDynamicContour = true
+    } else if (subVer >= 2 && subVer <= 10 && reader.remaining >= 18) {
+      // Version-independent `vdContour` probe (e.g. V13 `vcCadContour` `subVer=5` after an opaque resync):
+      // `<u16 0x80xx classRef><u32 vdContourVer=7><i32><f64 tol in (0, 1]>` or `<u16 0xffff>...vdContour`
+      const probe = await reader.peekBytes(18)
+      const pv = new DataView(probe.buffer, probe.byteOffset, 18)
+      const w0 = pv.getUint16(0, true)
+      if (w0 === 0xffff) {
+        const clsLen = pv.getUint16(4, true)
+        if (clsLen === 9 && new TextDecoder('ascii').decode(probe.subarray(6, 15)) === 'vdContour') {
+          isDynamicContour = true
+        }
+      } else if ((w0 & 0x8000) !== 0 && w0 !== 0xffff) {
+        const contourVer = pv.getUint32(2, true)
+        const tol = pv.getFloat64(10, true)
+        if (contourVer >= 5 && contourVer <= 12 && Number.isFinite(tol) && tol > 0 && tol <= 1) {
+          isDynamicContour = true
+        }
+      }
+    }
+  }
 
   const isContourClass =
     tag.className === 'vcCadPolyline'
     || tag.className === 'vcCadContour'
-    || (tag.className.startsWith('vcCadDynamic#') && subVer === 2)
+    || isDynamicContour
 
   if (isContourClass) {
     const contour = await parseVdContour(reader)
+    // V13 writes an extra trailing `<u32 = 0>` after `tabCount` on both `vcCadContour` and `vcCadPolyline`.
+    if (reader.remaining >= 8 && (await reader.peekU32()) === 0) {
+      const savedAfterContour = reader.offset
+      await reader.skip(4)
+      const nextIsPolylineVer = reader.remaining >= 4 && (await reader.peekU32()) === 1
+      const nextIsAligned =
+        nextIsPolylineVer
+        || (await isCursorAlignedAfterEntity(
+          reader,
+          scope.hasMoreEntitiesInScope,
+          scope.isTopLevelLayerEnd,
+          scope.isLastLayer,
+        ))
+      if (!nextIsAligned) {
+        reader.seek(savedAfterContour)
+      }
+    }
     // `vcCadPolyline` derives from `vcCadContour` and appends `<u32 polylineVer = 1>` (`4B`)
     if (tag.className === 'vcCadPolyline' && reader.remaining >= 4 && (await reader.peekU32()) === 1) {
       await reader.skip(4)
@@ -1712,23 +1834,23 @@ function extractRotaryFromSheetTail(tailBytes: Uint8Array): VectricRotaryInfo | 
 }
 
 async function findNextSheetTagOffset(reader: AsyncArchiveReader, fromOffset: number): Promise<number | null> {
-  // Check both Aspire 12 inline UUID (`<u32=3><INLINE_UUID_MAGIC>`) and wrapped UUID (`<u32=3><UT_UUID_MAGIC>`)
-  for (const sheetMagic of [SHEET_VER3_AND_INLINE_UUID_MAGIC, SHEET_VER3_AND_WRAPPED_UUID_MAGIC]) {
+  // Check both inline UUID and wrapped UUID across sheet versions 3 (V12) and 4 (V13)
+  for (const { magic: sheetMagic, isInline } of SHEET_VER_AND_UUID_MAGICS) {
     let cursor = fromOffset
     while (cursor + 80 <= reader.byteLength) {
-      const ver3Pos = await reader.findPatternFrom(cursor, sheetMagic)
-      if (ver3Pos === null) break
+      const verPos = await reader.findPatternFrom(cursor, sheetMagic)
+      if (verPos === null) break
 
       let nameOffset = -1
-      if (sheetMagic === SHEET_VER3_AND_INLINE_UUID_MAGIC) {
-        nameOffset = ver3Pos + 4 + 64
-      } else if (ver3Pos + 4 + 42 <= reader.byteLength) {
-        const uuidHdr = await reader.readSliceAt(ver3Pos + 4 + 30, 8)
+      if (isInline) {
+        nameOffset = verPos + 4 + 64
+      } else if (verPos + 4 + 42 <= reader.byteLength) {
+        const uuidHdr = await reader.readSliceAt(verPos + 4 + 30, 8)
         const uuidHdrView = new DataView(uuidHdr.buffer, uuidHdr.byteOffset, 8)
         const uuidVer = uuidHdrView.getUint32(0, true)
         const uuidLen = uuidHdrView.getUint32(4, true)
         if (uuidVer >= 1 && uuidVer <= 5 && uuidLen >= 32 && uuidLen <= 64) {
-          nameOffset = ver3Pos + 4 + 38 + uuidLen
+          nameOffset = verPos + 4 + 38 + uuidLen
         }
       }
 
@@ -1736,19 +1858,22 @@ async function findNextSheetTagOffset(reader: AsyncArchiveReader, fromOffset: nu
         const namePeek = await reader.readSliceAt(nameOffset, Math.min(256, reader.byteLength - nameOffset))
         const decodedName = decodeCStringWFromSlice(namePeek, 0)
         if (decodedName !== null) {
-          const tagPos = await backtrackObjectTagBefore(reader, ver3Pos)
+          const tagPos = await backtrackObjectTagBefore(reader, verPos)
           if (tagPos !== null && tagPos >= fromOffset) {
             return tagPos
           }
         }
       }
-      cursor = ver3Pos + 4
+      cursor = verPos + 4
     }
   }
   return null
 }
 
-async function parse2dDataV2Stream(source: ByteSliceSource): Promise<{
+async function parse2dDataV2Stream(
+  source: ByteSliceSource,
+  fallbackMaterialSize?: MaterialSizeInfo | null,
+): Promise<{
   layers: VectricCadLayer[]
   sheets: VectricCadSheet[]
   activeSheetUuid: string
@@ -1800,10 +1925,23 @@ async function parse2dDataV2Stream(source: ByteSliceSource): Promise<{
   }
 
   reader.stage = 'sheets-header'
-  await reader.skip(16) // active_layer_guid
-  const _u2 = await reader.readU32() // 2
-  void _u2
-  const sheetCount = await reader.readU32()
+  // Aspire 11+ (`sheetVer >= 3`) writes `16B active_layer_guid + <u32 u2> + <u32 sheetCount>` before `vcCadSheet`.
+  // Aspire 10.5 (`sheetVer === 2`) writes `<u32 sheetCount=1>` directly before `0xFFFF ... "vcCadSheet"`.
+  let sheetCount: number
+  const sheetHeaderPeek = reader.remaining >= 12 ? await reader.peekBytes(12) : new Uint8Array(0)
+  const isLegacySingleSheetHeader =
+    sheetHeaderPeek.byteLength >= 10
+    && new DataView(sheetHeaderPeek.buffer, sheetHeaderPeek.byteOffset, 4).getUint32(0, true) === 1
+    && sheetHeaderPeek[4] === 0xff
+    && sheetHeaderPeek[5] === 0xff
+  if (isLegacySingleSheetHeader) {
+    sheetCount = await reader.readU32()
+  } else {
+    await reader.skip(16) // active_layer_guid
+    const _u2 = await reader.readU32() // 2 or 3
+    void _u2
+    sheetCount = await reader.readU32()
+  }
   const sheets: VectricCadSheet[] = []
 
   for (let s = 0; s < sheetCount; s += 1) {
@@ -1814,12 +1952,34 @@ async function parse2dDataV2Stream(source: ByteSliceSource): Promise<{
       if (sheetTag.value) sheets.push(sheetTag.value)
       continue
     }
-    const _sheetVer = await reader.readU32() // 3
-    void _sheetVer
+    const sheetVer = await reader.readU32() // 2 (Aspire 10.5), 3 (Aspire 12), or 4 (V13)
+    if (sheetVer <= 2) {
+      // Aspire 10.5 single-sheet layout: stock dimensions live in `VectorData/MaterialSize`.
+      const mat = fallbackMaterialSize
+      const sheetUnits: Units = mat?.units ?? 'inch'
+      const toInch = sheetUnits === 'mm' ? 1 / 25.4 : 1
+      const sheet: VectricCadSheet = {
+        sheetUuid: `legacy-sheet-${s + 1}`,
+        name: `Sheet ${s + 1}`,
+        sourceUnits: sheetUnits,
+        x0: (mat?.x0 ?? 0) * toInch,
+        y0: (mat?.y0 ?? 0) * toInch,
+        x1: (mat?.x1 ?? 10) * toInch,
+        y1: (mat?.y1 ?? 10) * toInch,
+        thickness: Math.max(0.001, (mat?.thickness ?? 1) * toInch),
+        rotary: null,
+      }
+      reader.registerObject(sheetTag.objSlot, sheet)
+      sheets.push(sheet)
+      break
+    }
     const sheetUuid = await reader.readUtUuid()
     const name = await reader.readCStringW()
-    await reader.skip(6) // <IBB>
-    const bbox6 = await reader.readF64Array(6) // [x0, y0, -thickness, x1, y1, 0.0]
+    // Embedded MaterialSize header: `<u32 matVer=8><u8 isMetric (1=mm, 0=inch)><u8 matFlag>`
+    const matHeader = await reader.readBytes(6)
+    const sheetUnits: Units = matHeader[4] === 1 ? 'mm' : 'inch'
+    const toInch = sheetUnits === 'mm' ? 1 / 25.4 : 1
+    const bbox6 = await reader.readF64Array(6) // [x0, y0, -thickness, x1, y1, 0.0] in `sheetUnits`
 
     const tailStart = reader.offset
     let tailEnd: number
@@ -1843,18 +2003,26 @@ async function parse2dDataV2Stream(source: ByteSliceSource): Promise<{
     }
 
     const tailBytes = await reader.readSliceAt(tailStart, tailEnd - tailStart)
-    const rotary = extractRotaryFromSheetTail(tailBytes)
+    const rawRotary = extractRotaryFromSheetTail(tailBytes)
+    const rotary: VectricRotaryInfo | null = rawRotary
+      ? {
+          ...rawRotary,
+          diameter: rawRotary.diameter * toInch,
+          length: rawRotary.length * toInch,
+        }
+      : null
     reader.markOpaqueSkipBoundary()
     reader.seek(tailEnd)
 
-    const thickness = Math.max(0.001, Math.abs(bbox6[5] - bbox6[2]))
+    const thickness = Math.max(0.001, Math.abs(bbox6[5] - bbox6[2]) * toInch)
     const sheet: VectricCadSheet = {
       sheetUuid,
       name: name || `Sheet ${s + 1}`,
-      x0: bbox6[0],
-      y0: bbox6[1],
-      x1: bbox6[3],
-      y1: bbox6[4],
+      sourceUnits: sheetUnits,
+      x0: bbox6[0] * toInch,
+      y0: bbox6[1] * toInch,
+      x1: bbox6[3] * toInch,
+      y1: bbox6[4] * toInch,
       thickness,
       rotary,
     }
@@ -1868,6 +2036,20 @@ async function parse2dDataV2Stream(source: ByteSliceSource): Promise<{
     const peek = await reader.peekBytes(Math.min(32, reader.remaining))
     if (findSubarray(peek, INLINE_UUID_MAGIC) === 0 || findSubarray(peek, UT_UUID_MAGIC) === 0) {
       activeSheetUuid = await reader.readUtUuid()
+    }
+  }
+
+  // Aspire 10.5 (`_baseVer <= 9`) omits per-entity `sheetUuid`; assign those entities to the sole sheet.
+  if (sheets.length > 0) {
+    const defaultSheetUuid = activeSheetUuid || sheets[0].sheetUuid
+    const fillSheetUuid = (ent: VectricCadEntity): void => {
+      if (!ent.sheetUuid) ent.sheetUuid = defaultSheetUuid
+      if (ent.kind === 'group') {
+        for (const child of ent.children) fillSheetUuid(child)
+      }
+    }
+    for (const layer of layers) {
+      for (const ent of layer.entities) fillSheetUuid(ent)
     }
   }
 
@@ -2103,6 +2285,41 @@ async function parseSceneNode(
             const effect: VectricLevelEffect = { kind: 'mirror', mirrorAxis: ma, combineModeCode: mb }
             reader.registerObject(efTag.objSlot, effect)
             node.levelEffects.push(effect)
+          } else if (efTag.className === 'LevelEffectCrop') {
+            const effect: VectricLevelEffect = { kind: 'crop' }
+            reader.registerObject(efTag.objSlot, effect)
+            node.levelEffects.push(effect)
+            // `LevelEffectCrop` embeds `<u32 mode><u32 enabled>`, a `vdContourGroup` with 1..N `vdContour`s,
+            // a 17-byte trailer (`<u32=1>` + 13 zero bytes), and a `veEntityGroup` (`ver`, `u8`, `u32 count`, `16B*count`).
+            await reader.skip(8)
+            const cgTag = await reader.readObjectTag({
+              expectedClass: 'vdContourGroup',
+              fallbackClassPrefix: 'vdContourGroup',
+            })
+            if (cgTag.kind === 'new') {
+              reader.registerObject(cgTag.objSlot, {})
+              await reader.readU32() // vdContourGroup ver = 3
+              const contourCount = await reader.readU32()
+              for (let ci = 0; ci < contourCount; ci += 1) {
+                await parseVdContour(reader, { hasTabs: false })
+              }
+            }
+            if (reader.remaining >= 19) {
+              await reader.skip(17)
+              const egTag = await reader.readObjectTag({
+                expectedClass: 'veEntityGroup',
+                fallbackClassPrefix: 'veEntityGroup',
+              })
+              if (egTag.kind === 'new') {
+                reader.registerObject(egTag.objSlot, {})
+                await reader.readU32() // veEntityGroup ver = 2
+                await reader.skip(1)
+                const guidCount = await reader.readU32()
+                if (guidCount <= 10_000) {
+                  await reader.skip(guidCount * 16)
+                }
+              }
+            }
           } else {
             const effect: VectricLevelEffect = { kind: 'default' }
             reader.registerObject(efTag.objSlot, effect)
@@ -2231,7 +2448,7 @@ function hasVmmHeaderAt(view: DataView, pos: number): boolean {
 }
 
 async function findNextVmmTagOffset(reader: AsyncArchiveReader, fromOffset: number): Promise<number | null> {
-  const maxLookahead = Math.min(4096, reader.byteLength - fromOffset)
+  const maxLookahead = Math.min(262_144, reader.byteLength - fromOffset)
   if (maxLookahead < 6) return null
   const buf = await reader.readSliceAt(fromOffset, maxLookahead)
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
@@ -2505,16 +2722,110 @@ function countEntityStatsForSheet(
   return { vectors, tabs, hasBottomVectors }
 }
 
+function scaleMat3Translation(m: Mat3RowMajor, factor: number): Mat3RowMajor {
+  if (factor === 1) return m
+  return [m[0], m[1], m[2] * factor, m[3], m[4], m[5] * factor, m[6], m[7], m[8]]
+}
+
+function scaleCadEntityToInches(entity: VectricCadEntity, factor: number): void {
+  if (factor === 1) return
+  entity.mat3 = scaleMat3Translation(entity.mat3, factor)
+  if (entity.kind === 'group') {
+    for (const child of entity.children) {
+      scaleCadEntityToInches(child, factor)
+    }
+    return
+  }
+  for (const span of entity.spans) {
+    span.x0 *= factor
+    span.y0 *= factor
+    span.x1 *= factor
+    span.y1 *= factor
+    if (span.type === 'bezier') {
+      span.c1x *= factor
+      span.c1y *= factor
+      span.c2x *= factor
+      span.c2y *= factor
+    }
+  }
+  for (const tab of entity.tabs) {
+    if (!tab.isDefaultSizeInInches) {
+      tab.length *= factor
+      tab.thickness *= factor
+    }
+  }
+}
+
+function scaleSceneNodeToInches(node: VectricSceneNode, factor: number): void {
+  if (factor === 1) return
+  node.m1 = scaleMat3Translation(node.m1, factor)
+  node.m2 = scaleMat3Translation(node.m2, factor)
+  node.fBaseZ *= factor
+  node.tx0 *= factor
+  node.ty0 *= factor
+  node.tx1 *= factor
+  node.ty1 *= factor
+  if (Number.isFinite(node.placedZMin) && Math.abs(node.placedZMin) < 1e6) {
+    node.placedZMin *= factor
+  }
+  if (Number.isFinite(node.placedZMax) && Math.abs(node.placedZMax) < 1e6) {
+    node.placedZMax *= factor
+  }
+  for (const child of node.children) {
+    scaleSceneNodeToInches(child, factor)
+  }
+}
+
+interface MaterialSizeInfo {
+  units: Units
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  thickness: number
+}
+
+function parseMaterialSizeStream(bytes: Uint8Array): MaterialSizeInfo | null {
+  if (bytes.byteLength < 5) return null
+  const units: Units = bytes[4] === 1 ? 'mm' : 'inch'
+  if (bytes.byteLength < 54) {
+    return { units, x0: 0, y0: 0, x1: 10, y1: 10, thickness: 1 }
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const x0 = view.getFloat64(6, true)
+  const y0 = view.getFloat64(14, true)
+  const z0 = view.getFloat64(22, true)
+  const x1 = view.getFloat64(30, true)
+  const y1 = view.getFloat64(38, true)
+  const z1 = view.getFloat64(46, true)
+  return {
+    units,
+    x0: Number.isFinite(x0) ? x0 : 0,
+    y0: Number.isFinite(y0) ? y0 : 0,
+    x1: Number.isFinite(x1) && x1 > x0 ? x1 : 10,
+    y1: Number.isFinite(y1) && y1 > y0 ? y1 : 10,
+    thickness: Math.max(0.001, Number.isFinite(z1 - z0) ? Math.abs(z1 - z0) : 1),
+  }
+}
+
 /**
  * Parse the metadata, 2D vectors, sheets, and 3D scene-graph structure of a
  * `.crv3d` archive while leaving `Toolpaths/ToolpathData` untouched and
  * skipping compressed LZMA relief payloads in `ModelObjects/ObjectData`.
+ *
+ * All returned sheet bounds, 2D vectors, tabs, and 3D scene-node transforms
+ * are normalized into canonical inches so downstream consumers stay unit-safe.
  */
 export async function parseCrv3dArchive(cfb: CfbArchive): Promise<Crv3dDocumentData> {
   const versionEntry = cfb.getStreamInfo('VersionData/Version')
   const { productName, versionLabel } = versionEntry
     ? parseVersionStream(await cfb.readStream('VersionData/Version'))
     : { productName: 'Aspire', versionLabel: '12.010' }
+
+  const materialSizeInfo = cfb.getStreamInfo('VectorData/MaterialSize')
+    ? parseMaterialSizeStream(await cfb.readStream('VectorData/MaterialSize'))
+    : null
+  const materialSizeUnits = materialSizeInfo?.units ?? null
 
   let previewDataUrl: string | null = null
   if (cfb.getStreamInfo('PreviewData/Preview3D_PNG')) {
@@ -2535,12 +2846,28 @@ export async function parseCrv3dArchive(cfb: CfbArchive): Promise<Crv3dDocumentD
       detail: 'MS-CFB archive does not contain a Vectric "VectorData/2dDataV2" stream',
     })
   }
-  const vecData = await parse2dDataV2Stream(cfb.createStreamSliceSource('VectorData/2dDataV2'))
+  const vecData = await parse2dDataV2Stream(cfb.createStreamSliceSource('VectorData/2dDataV2'), materialSizeInfo)
   if (vecData.sheets.length === 0) {
     throw new VectricImportError({
       code: 'no-geometry',
       detail: 'Vectric project contains no sheets in VectorData/2dDataV2',
     })
+  }
+
+  const activeSheetUuid = vecData.activeSheetUuid || vecData.sheets[0].sheetUuid
+  const activeSheet = vecData.sheets.find((s) => s.sheetUuid === activeSheetUuid) ?? vecData.sheets[0]
+  const docSourceUnits: Units = materialSizeUnits ?? activeSheet.sourceUnits
+  const sheetUnitsByUuid = new Map<string, Units>(
+    vecData.sheets.map((s) => [s.sheetUuid, s.sourceUnits]),
+  )
+
+  for (const layer of vecData.layers) {
+    for (const entity of layer.entities) {
+      const units = sheetUnitsByUuid.get(entity.sheetUuid) ?? docSourceUnits
+      if (units === 'mm') {
+        scaleCadEntityToInches(entity, 1 / 25.4)
+      }
+    }
   }
 
   const objData = cfb.getStreamInfo('ModelObjects/ObjectData')
@@ -2551,6 +2878,17 @@ export async function parseCrv3dArchive(cfb: CfbArchive): Promise<Crv3dDocumentD
       )
     : { poolEntries: new Map<string, VectricPoolEntryDescriptor>(), sheetScenes: new Map<string, VectricSheetScene>() }
 
+  for (const [sheetUuid, scene] of objData.sheetScenes.entries()) {
+    const units = sheetUnitsByUuid.get(sheetUuid) ?? docSourceUnits
+    if (units === 'mm') {
+      const factor = 1 / 25.4
+      for (const side of scene.sides) {
+        side.modelingPlaneZ *= factor
+        scaleSceneNodeToInches(side.root, factor)
+      }
+    }
+  }
+
   const skippedToolpathBytes = cfb.listStreams()
     .filter((s) => s.path.startsWith('Toolpaths/'))
     .reduce((sum, s) => sum + s.size, 0)
@@ -2558,12 +2896,13 @@ export async function parseCrv3dArchive(cfb: CfbArchive): Promise<Crv3dDocumentD
   return {
     productName,
     versionLabel,
+    sourceUnits: docSourceUnits,
     previewDataUrl,
     topSideUuid: sidesInfo.topUuid,
     bottomSideUuid: sidesInfo.bottomUuid,
     layers: vecData.layers,
     sheets: vecData.sheets,
-    activeSheetUuid: vecData.activeSheetUuid || vecData.sheets[0].sheetUuid,
+    activeSheetUuid,
     poolEntries: objData.poolEntries,
     sheetScenes: objData.sheetScenes,
     skippedToolpathBytes,
@@ -2601,6 +2940,7 @@ export function summarizeCrv3dDocument(doc: Crv3dDocumentData): Crv3dInspection 
     return {
       sheetUuid: sheet.sheetUuid,
       name: sheet.name,
+      sourceUnits: sheet.sourceUnits,
       widthIn: Math.max(0.001, sheet.x1 - sheet.x0),
       heightIn: Math.max(0.001, sheet.y1 - sheet.y0),
       thicknessIn: sheet.thickness,
@@ -2619,6 +2959,7 @@ export function summarizeCrv3dDocument(doc: Crv3dDocumentData): Crv3dInspection 
   return {
     productName: doc.productName,
     versionLabel: doc.versionLabel,
+    sourceUnits: doc.sourceUnits,
     previewDataUrl: doc.previewDataUrl,
     sheets,
     activeSheetUuid: doc.activeSheetUuid,

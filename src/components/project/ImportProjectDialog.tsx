@@ -121,9 +121,14 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
       })
       if (controller.signal.aborted) return
       setInspection(nextInspection)
-      setSelectedSheetUuid(
-        nextInspection.activeSheetUuid ?? nextInspection.sheets[0]?.sheetUuid ?? '',
-      )
+      const initialSheetUuid = nextInspection.activeSheetUuid ?? nextInspection.sheets[0]?.sheetUuid ?? ''
+      setSelectedSheetUuid(initialSheetUuid)
+      const initialSheet = nextInspection.sheets.find((s) => s.sheetUuid === initialSheetUuid)
+      const detectedUnits = initialSheet?.sourceUnits ?? nextInspection.sourceUnits
+      if (detectedUnits) {
+        setTargetUnits(detectedUnits)
+        setSurfaceTolerance(defaultToleranceForUnits(detectedUnits))
+      }
       setInspecting(false)
     } catch (err) {
       if (controller.signal.aborted) return

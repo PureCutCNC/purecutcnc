@@ -3,7 +3,7 @@
 - **Scope**: Binary specification derived from inspecting self-created `.crv3d` files (Vectric `12.010` format).
 - **Container**: Microsoft OLE2 Compound File Binary (**MS-CFB**), **NOT** `.3dClip`'s 10-byte `<HHHI` TLV container.
 - **Byte Order**: Little-endian (`<`) throughout all streams.
-- **Coordinate Units**: Inches (`1 unit = 1 inch`) for sheet dimensions, `2dDataV2` vectors, and `rlfModelRelief` heightfields.
+- **Coordinate Units**: Determined by the `MaterialSize` header byte 4 (`0x00` = inches, `0x01` = millimeters), present both in top-level `VectorData/MaterialSize` and embedded inside each `vcCadSheet` (`<I ver=8><B isMetric><B flag><6d bbox>`). Sheet dimensions, `2dDataV2` vectors, and 3D scene transforms use that sheet's native units; `rlfModelRelief` headers also carry a `units` word at offset `+0x04` (`1` = inch, otherwise mm). The parser normalizes all parsed coordinates to canonical inches.
 
 ---
 
@@ -66,7 +66,7 @@ Every decompressed pool relief begins with a 64-byte header followed by `nx * ny
 
 | Offset | Type | Field | Description |
 | :--- | :--- | :--- | :--- |
-| `0x00` | `<4I` | `ver, units, nx, ny` | Grid version (`5`), units (`1`=in), width `nx`, height `ny` |
+| `0x00` | `<4I` | `ver, units, nx, ny` | Grid version (`2` or `5`), units (`1`=in, `0`=mm), width `nx`, height `ny` |
 | `0x10` | `<4f` | `x_min, y_min, x_max, y_max` | Local bounding box (`x_min=0, y_min=0`) |
 | `0x20` | `<2f` | `dx, dy` | Native pool pixel pitch (`(x_max - x_min) / nx`, `(y_max - y_min) / ny`) |
 | `0x28` | `<2f` | `ox, oy` | Pool local origin offset (`pool_x = ox + x_min + ix * dx`) |
@@ -95,7 +95,7 @@ After the pool: `<I sheet_cnt>`, then per sheet `<IB>`, `utUuid` (`sheet_uuid`),
 
 Class-specific suffixes:
 - **Container nodes** (`VectricModelManager`, `cmRootNode`, `cmLevelNode`, `cmGroupNode`): `<II ver_grp=6, child_cnt>` + `child_cnt` child tags, plus:
-  - `cmLevelNode`: `<HIBI>` (`effect_cnt`) + effects (`LevelEffectDefault` `ver=1`, or `LevelEffectMirror` `ver=1` `<II ma, mb>`).
+  - `cmLevelNode`: `<HIBI>` (`effect_cnt`) + effects (`LevelEffectDefault` `ver=1`, `LevelEffectMirror` `ver=1` `<II ma, mb>`, or `LevelEffectCrop` `ver=1` `<II>` + `vdContourGroup` + 17B trailer + `veEntityGroup`).
   - `cmGroupNode`: `<H>` (`2B`).
   - `cmRootNode`: `<HI>` (`6B`).
 - **`cmInstanceNode`**: `<I 5>`, `16B ref_guid` (pool `cmModelNode` GUID), `<fB f_inst, b_inst>`.
@@ -131,4 +131,4 @@ Class-specific suffixes:
     - `vcCadObjectGroup` (`sub_ver=1`): `child_cnt` nested `vcCadObject`s.
     - `txtBlock` (`sub_ver=6`): `txtLine` -> `txtWord` -> `txtChar` (`vdContourGroup` glyph outlines + advance/origin/kerning metrics) + `txtBaseCurve` (`vdContour` baseline or curve guide), placed with `utParameterList` (`_txtblk*`) and `vcCadObject.mat3`.
     - `vcCadModelPreview` (`sub_ver=6`) / `vcCadToolpathPreview` (`sub_ver=4`): preview proxy bitmaps/contours (excluded from 2D CAD design vectors).
-  - Footer: `16B active_layer_guid`, `<II u2=2, sheet_cnt>`, `sheet_cnt` × `vcCadSheet` (`ver=3`, `sheet_uuid`, `CStringW name`, `<IBB>`, `bbox6 = [x0, y0, -thickness, x1, y1, 0.0]`, `16B`, `side_cnt` × `mcMaterialSideData`, `mcRotaryMaterialData`), and active sheet UUID.
+  - Footer: `16B active_layer_guid`, `<II u2=2|3, sheet_cnt>`, `sheet_cnt` × `vcCadSheet` (`ver=3|4`, `sheet_uuid`, `CStringW name`, `<I mat_ver=8><B is_metric><B flag>`, `bbox6 = [x0, y0, -thickness, x1, y1, 0.0]`, `16B`, `side_cnt` × `mcMaterialSideData`, `mcRotaryMaterialData`), and active sheet UUID.

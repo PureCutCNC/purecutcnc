@@ -227,6 +227,30 @@ function applyNodeHeightModifiers(node: VectricSceneNode, rawZ: number, px: numb
   return z
 }
 
+function scaleReliefGridToInches(grid: DecodedReliefGrid): DecodedReliefGrid {
+  const factor = 1 / 25.4
+  const scaledHeights = new Float32Array(grid.heights.length)
+  for (let i = 0; i < grid.heights.length; i += 1) {
+    const z = grid.heights[i]
+    scaledHeights[i] = isTransparentHeight(z) ? z : z * factor
+  }
+  return {
+    ...grid,
+    units: 'inch',
+    xMin: grid.xMin * factor,
+    yMin: grid.yMin * factor,
+    xMax: grid.xMax * factor,
+    yMax: grid.yMax * factor,
+    dx: grid.dx * factor,
+    dy: grid.dy * factor,
+    ox: grid.ox * factor,
+    oy: grid.oy * factor,
+    zMin: grid.zMin * factor,
+    zMax: grid.zMax * factor,
+    heights: scaledHeights,
+  }
+}
+
 function mirrorCombineModeFromCode(code: number): VectricCombineMode {
   return combineModeFromCode(code)
 }
@@ -260,7 +284,7 @@ export class PoolReliefCache {
     }
 
     const desc = this.descriptors.get(modelGuidHex)
-    if (!desc || desc.compressedLength <= 0 || desc.uncompressedLength < 64) {
+    if (!desc || desc.reliefClass !== 'rlfModelRelief' || desc.compressedLength <= 0 || desc.uncompressedLength < 64) {
       return null
     }
     if (desc.uncompressedLength > MAX_LZMA_UNCOMPRESSED_BYTES) {
@@ -280,7 +304,9 @@ export class PoolReliefCache {
       desc.uncompressedLength,
     )
     const raw = decodeLzmaRaw(desc.lzmaProps, compressed, desc.uncompressedLength)
-    const decoded = parseDecompressedReliefBytes(raw)
+    const parsed = parseDecompressedReliefBytes(raw)
+    // Normalize metric pool reliefs to canonical inches so they match inch-normalized `.crv3d` sheets/scenes.
+    const decoded = parsed.units === 'mm' ? scaleReliefGridToInches(parsed) : parsed
 
     this.cache.set(modelGuidHex, decoded)
     while (this.cache.size > this.maxEntries) {
