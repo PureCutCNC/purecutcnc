@@ -117,7 +117,7 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
   }
 
   const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
-  const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 4)
+  const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 4, sheet.sourceUnits)
 
   postProgress('compositing-reliefs', 30, 'compositing-reliefs', { name: sheet.name })
   const surfaces = await materializeCrv3dSheetReliefs({

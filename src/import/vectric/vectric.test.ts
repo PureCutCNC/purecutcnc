@@ -36,12 +36,13 @@ import {
   type DecodedReliefGrid,
 } from './clip3d'
 import {
+  PoolReliefCache,
   chooseOutputGridDimensions,
   combineHeights,
   materializeClip3dReliefs,
   sampleReliefBilinear,
 } from './compositor'
-import { parseCrv3dArchive, summarizeCrv3dDocument } from './crv3d'
+import { parseCrv3dArchive, summarizeCrv3dDocument, type VectricPoolEntryDescriptor } from './crv3d'
 import { VectricImportError } from './errors'
 import { triangulateReliefGrid, type RawMeshBuffers } from './heightfieldMesh'
 import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
@@ -588,4 +589,36 @@ test('readClip3dUtf16String stops at the first embedded NUL before trailing junk
   const decoded = readClip3dUtf16String(buf, 0)
   assert.equal(decoded.value, 'Aspire')
   assert.equal(decoded.nextOffset, buf.byteLength)
+})
+
+test('PoolReliefCache normalizes metric .crv3d reliefs to canonical inches even when header u32[1] === 1', async () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const desc = inspection.components[0].stream
+  const guid = '00112233445566778899aabbccddeeff'
+  const entries = new Map<string, VectricPoolEntryDescriptor>([
+    [
+      guid,
+      {
+        modelGuidHex: guid,
+        name: 'Metric Component',
+        reliefClass: 'rlfModelRelief',
+        stlHint: null,
+        streamOffset: desc.compressedOffset,
+        compressedLength: desc.compressedLength,
+        uncompressedLength: desc.uncompressedLength,
+        lzmaProps: desc.lzmaProps,
+      },
+    ],
+  ])
+
+  const src = byteSliceSourceFromBytes(clipBytes)
+  const inchGrid = await new PoolReliefCache(src, entries, 2, 'inch').get(guid)
+  const mmGrid = await new PoolReliefCache(src, entries, 2, 'mm').get(guid)
+  assert.ok(inchGrid && mmGrid)
+  assert.equal(mmGrid.units, 'inch')
+  assert.ok(Math.abs(mmGrid.xMax - inchGrid.xMax / 25.4) < 1e-6)
+  assert.ok(Math.abs(mmGrid.yMax - inchGrid.yMax / 25.4) < 1e-6)
+  assert.ok(Math.abs(mmGrid.dx - inchGrid.dx / 25.4) < 1e-7)
+  assert.ok(Math.abs(mmGrid.zMax - inchGrid.zMax / 25.4) < 1e-6)
 })

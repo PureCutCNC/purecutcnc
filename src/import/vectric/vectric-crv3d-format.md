@@ -3,7 +3,7 @@
 - **Scope**: Binary specification derived from inspecting self-created `.crv3d` files (Vectric `12.010` format).
 - **Container**: Microsoft OLE2 Compound File Binary (**MS-CFB**), **NOT** `.3dClip`'s 10-byte `<HHHI` TLV container.
 - **Byte Order**: Little-endian (`<`) throughout all streams.
-- **Coordinate Units**: Determined by the `MaterialSize` header byte 4 (`0x00` = inches, `0x01` = millimeters), present both in top-level `VectorData/MaterialSize` and embedded inside each `vcCadSheet` (`<I ver=8><B isMetric><B flag><6d bbox>`). Sheet dimensions, `2dDataV2` vectors, and 3D scene transforms use that sheet's native units; `rlfModelRelief` headers also carry a `units` word at offset `+0x04` (`1` = inch, otherwise mm). The parser normalizes all parsed coordinates to canonical inches.
+- **Coordinate Units**: Determined by the `MaterialSize` header byte 4 (`0x00` = inches, `0x01` = millimeters), present both in top-level `VectorData/MaterialSize` and embedded inside each `vcCadSheet` (`<I ver=8><B isMetric><B flag><6d bbox>`). Sheet dimensions, `2dDataV2` vectors, 3D scene transforms, and `ModelObjects/ObjectData` pool reliefs all use the sheet/document's native units (`rlfModelRelief` offset `+0x04` writes `1` in both inch and metric `.crv3d` files). The parser and `PoolReliefCache` normalize all parsed coordinates to canonical inches.
 
 ---
 
@@ -66,7 +66,7 @@ Every decompressed pool relief begins with a 64-byte header followed by `nx * ny
 
 | Offset | Type | Field | Description |
 | :--- | :--- | :--- | :--- |
-| `0x00` | `<4I` | `ver, units, nx, ny` | Grid version (`2` or `5`), units (`1`=in, `0`=mm), width `nx`, height `ny` |
+| `0x00` | `<4I` | `ver, flags, nx, ny` | Grid version (`2` or `5`), flags/units word (`1` in both inch and metric `.crv3d` pools; `.crv3d` uses sheet `MaterialSize` units), width `nx`, height `ny` |
 | `0x10` | `<4f` | `x_min, y_min, x_max, y_max` | Local bounding box (`x_min=0, y_min=0`) |
 | `0x20` | `<2f` | `dx, dy` | Native pool pixel pitch (`(x_max - x_min) / nx`, `(y_max - y_min) / ny`) |
 | `0x28` | `<2f` | `ox, oy` | Pool local origin offset (`pool_x = ox + x_min + ix * dx`) |

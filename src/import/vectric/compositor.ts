@@ -31,6 +31,7 @@
  */
 
 import type { FlatFace } from '../../types/project'
+import type { Units } from '../../utils/units'
 import type { ByteSliceSource } from './cfb'
 import {
   MAX_RELIEF_GRID_CELLS,
@@ -264,15 +265,18 @@ export class PoolReliefCache {
   private readonly source: ByteSliceSource
   private readonly descriptors: ReadonlyMap<string, VectricPoolEntryDescriptor>
   private readonly maxEntries: number
+  private readonly sourceUnits: Units
 
   constructor(
     source: ByteSliceSource,
     descriptors: ReadonlyMap<string, VectricPoolEntryDescriptor>,
     maxEntries = 4,
+    sourceUnits: Units = 'inch',
   ) {
     this.source = source
     this.descriptors = descriptors
     this.maxEntries = Math.max(1, maxEntries)
+    this.sourceUnits = sourceUnits
   }
 
   async get(modelGuidHex: string): Promise<DecodedReliefGrid | null> {
@@ -306,7 +310,11 @@ export class PoolReliefCache {
     const raw = decodeLzmaRaw(desc.lzmaProps, compressed, desc.uncompressedLength)
     const parsed = parseDecompressedReliefBytes(raw)
     // Normalize metric pool reliefs to canonical inches so they match inch-normalized `.crv3d` sheets/scenes.
-    const decoded = parsed.units === 'mm' ? scaleReliefGridToInches(parsed) : parsed
+    // Aspire's `rlfModelRelief` header writes `u32[1] = 1` in both inch and metric `.crv3d` files, so the
+    // enclosing sheet/document units govern whether pool grid coordinates are in mm or inches.
+    const decoded = this.sourceUnits === 'mm' || parsed.units === 'mm'
+      ? scaleReliefGridToInches(parsed)
+      : parsed
 
     this.cache.set(modelGuidHex, decoded)
     while (this.cache.size > this.maxEntries) {

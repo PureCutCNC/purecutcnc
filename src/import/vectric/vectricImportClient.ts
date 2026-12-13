@@ -259,7 +259,7 @@ export async function tessellateCrv3dSheetReliefs(
     const sheet = doc.sheets.find((s) => s.sheetUuid === options.sheetUuid)
     if (!sheet || !cfb.getStreamInfo('ModelObjects/ObjectData')) return []
     const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
-    const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 4)
+    const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 4, sheet.sourceUnits)
     const surfaces = await materializeCrv3dSheetReliefs({
       doc,
       sheet,
