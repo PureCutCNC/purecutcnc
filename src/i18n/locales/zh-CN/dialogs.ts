@@ -86,7 +86,7 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   // ── Import Geometry dialog ──
   'dialogs.importGeometry.title': '导入图形',
   'dialogs.importGeometry.sourceFile': '源文件',
-  'dialogs.importGeometry.chooseFile': '选择 SVG、DXF、STL、OBJ、STEP 或 .camj',
+  'dialogs.importGeometry.chooseFile': '选择 SVG、DXF、STL、OBJ、STEP、.3dClip 或 .camj',
   'dialogs.importGeometry.chooseDifferentFile': '选择其他文件',
   'dialogs.importGeometry.noFileSelected': '未选择文件。',
   'dialogs.importGeometry.settings': '设置',
@@ -120,10 +120,10 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importGeometry.import': '导入',
 
   // ── Import Geometry: error messages ──
-  'dialogs.importGeometry.error.unsupportedFormat': '不支持的导入格式。请使用 .svg、.dxf、.stl、.obj、.step、.stp 或 .camj。',
+  'dialogs.importGeometry.error.unsupportedFormat': '不支持的导入格式。请使用 .svg、.dxf、.stl、.obj、.step、.stp、.3dClip 或 .camj。',
   'dialogs.importGeometry.error.noCamjFolders': '所选 .camj 文件中未找到包含特征的文件夹。',
   'dialogs.importGeometry.error.inspectFailed': '检查图形文件失败。',
-  'dialogs.importGeometry.error.chooseFile': '选择要导入的 SVG、DXF、STL、OBJ、STEP 或 .camj 文件。',
+  'dialogs.importGeometry.error.chooseFile': '选择要导入的 SVG、DXF、STL、OBJ、STEP、.3dClip 或 .camj 文件。',
   'dialogs.importGeometry.error.sourceUnits': '无法检测源文件单位。请选择源文件单位以继续。',
   'dialogs.importGeometry.error.joinTolerance': '连接容差必须为非负数。',
   'dialogs.importGeometry.error.selectFolder': '至少选择一个要导入的文件夹，或勾选"从源文件导入毛坯"。',

@@ -80,7 +80,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   // ── Import Geometry dialog ──
   'dialogs.importGeometry.title': 'Geometrie importieren',
   'dialogs.importGeometry.sourceFile': 'Quelldatei',
-  'dialogs.importGeometry.chooseFile': 'SVG, DXF, STL, OBJ, STEP oder .camj wählen',
+  'dialogs.importGeometry.chooseFile': 'SVG, DXF, STL, OBJ, STEP, .3dClip oder .camj wählen',
   'dialogs.importGeometry.chooseDifferentFile': 'Andere Datei wählen',
   'dialogs.importGeometry.noFileSelected': 'Keine Datei ausgewählt.',
   'dialogs.importGeometry.settings': 'Einstellungen',
@@ -114,10 +114,10 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importGeometry.import': 'Importieren',
 
   // ── Import Geometry: error messages (set via setDialogError) ──
-  'dialogs.importGeometry.error.unsupportedFormat': 'Nicht unterstütztes Importformat. Verwenden Sie .svg, .dxf, .stl, .obj, .step, .stp oder .camj.',
+  'dialogs.importGeometry.error.unsupportedFormat': 'Nicht unterstütztes Importformat. Verwenden Sie .svg, .dxf, .stl, .obj, .step, .stp, .3dClip oder .camj.',
   'dialogs.importGeometry.error.noCamjFolders': 'Keine Ordner mit Features in der ausgewählten .camj-Datei gefunden.',
   'dialogs.importGeometry.error.inspectFailed': 'Geometriedatei konnte nicht geprüft werden.',
-  'dialogs.importGeometry.error.chooseFile': 'Wählen Sie eine SVG-, DXF-, STL-, OBJ-, STEP- oder .camj-Datei zum Importieren.',
+  'dialogs.importGeometry.error.chooseFile': 'Wählen Sie eine SVG-, DXF-, STL-, OBJ-, STEP-, .3dClip- oder .camj-Datei zum Importieren.',
   'dialogs.importGeometry.error.sourceUnits': 'Quelleinheiten konnten nicht erkannt werden. Wählen Sie die Quelleinheiten, um fortzufahren.',
   'dialogs.importGeometry.error.joinTolerance': 'Verbindungstoleranz muss eine nicht negative Zahl sein.',
   'dialogs.importGeometry.error.selectFolder': 'Wählen Sie mindestens einen Ordner zum Importieren, oder aktivieren Sie „Rohteil aus Quelle importieren".',

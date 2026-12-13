@@ -18,10 +18,11 @@
  * Pure tolerance-driven 2.5D heightfield-to-watertight-mesh triangulator.
  *
  * Zero Three.js / DOM dependencies so it runs safely inside `vectric.worker.ts`
- * and Node unit tests. Honors PureCutCNC's `surfaceTolerance` (chordal height
- * deflection) and `MAX_STEP_TRIANGLES` (`2,000,000`) triangle budget, skipping
- * transparent `0x4B18967F` sentinel cells and sealing all outer and interior-hole
- * boundaries with crisp-normal vertical skirts and a flat bottom cap.
+ * and Node unit tests. Uses a 2:1 balanced adaptive quadtree over the heightfield
+ * so smooth or flat regions coarsen locally up to 64×64 cells while detailed
+ * relief features and transparent `0x4B18967F` silhouette boundaries refine
+ * locally to stay strictly within `surfaceTolerance`, with crack-free shared
+ * midpoint vertices, outward-wound vertical skirts, and a flat bottom cap.
  */
 
 import type { DecodedReliefGrid } from './clip3d'
@@ -30,6 +31,11 @@ import { VectricImportError } from './errors'
 
 /** Default triangle cap matching `MAX_STEP_TRIANGLES` in `stepImportClient.ts` without pulling Three.js into the worker. */
 const DEFAULT_MAX_TRIANGLES = 2_000_000
+
+/** Maximum quadtree subdivision level (`size = 1 << 6 = 64` unit quads per leaf). */
+const MAX_QUAD_LEVEL = 6
+const MAX_QUAD_SIZE = 1 << MAX_QUAD_LEVEL
+const EMPTY_LEVEL = 255
 
 export interface RawMeshBuffers {
   positions: Float32Array
@@ -55,92 +61,66 @@ export interface TriangulateReliefOptions {
 }
 
 /**
- * Determine the largest integer grid stride `step` (`1, 2, 4, ...`) whose
- * bilinear interpolation across interior pixels stays within `surfaceTolerance`
- * of the native heightfield, without smoothing across transparency boundaries.
+ * Evaluate exact barycentric height at `(px, py)` on triangle `(x0,y0,z0)-(x1,y1,z1)-(x2,y2,z2)`.
  */
-function selectAdaptiveStride(
-  heights: Float32Array,
-  nx: number,
-  ny: number,
-  dx: number,
-  dy: number,
-  surfaceTolerance: number,
-): { stepX: number; stepY: number } {
-  if (nx <= 2 && ny <= 2) return { stepX: 1, stepY: 1 }
+function evalTriZ(
+  px: number,
+  py: number,
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  x2: number,
+  y2: number,
+  z2: number,
+): number {
+  const dx1 = x1 - x0
+  const dy1 = y1 - y0
+  const dx2 = x2 - x0
+  const dy2 = y2 - y0
+  const det = dx1 * dy2 - dx2 * dy1
+  const qx = px - x0
+  const qy = py - y0
+  const w1 = (qx * dy2 - dx2 * qy) / det
+  const w2 = (dx1 * qy - qx * dy1) / det
+  return z0 + w1 * (z1 - z0) + w2 * (z2 - z0)
+}
 
-  const canCoarsenAxis = (axis: 'x' | 'y', candidateStep: number): boolean => {
-    const limit = axis === 'x' ? nx : ny
-    const axisSpacing = axis === 'x' ? dx : dy
-    if (candidateStep >= limit) return false
+function popcount4(mask: number): number {
+  let c = 0
+  if (mask & 1) c += 1
+  if (mask & 2) c += 1
+  if (mask & 4) c += 1
+  if (mask & 8) c += 1
+  return c
+}
 
-    // Sample up to ~250k pixels evenly to bound stride analysis to < 5 ms on 16M grids
-    const total = nx * ny
-    const rowStep = total > 262_144 ? Math.max(1, Math.floor(Math.sqrt(total / 262_144))) : 1
+/**
+ * Growable typed-array list of `(x0, y0)` leaf origins packed as `y0 * cellsX + x0`.
+ */
+class IntQueue {
+  data: Int32Array
+  length = 0
 
-    if (axis === 'x') {
-      for (let iy = 0; iy < ny; iy += rowStep) {
-        const row = iy * nx
-        for (let ix0 = 0; ix0 + candidateStep < nx; ix0 += candidateStep) {
-          const ix1 = Math.min(nx - 1, ix0 + candidateStep)
-          const z0 = heights[row + ix0]
-          const z1 = heights[row + ix1]
-          const t0 = isTransparentHeight(z0)
-          const t1 = isTransparentHeight(z1)
-          for (let ix = ix0 + 1; ix < ix1; ix += 1) {
-            const zm = heights[row + ix]
-            const tm = isTransparentHeight(zm)
-            // Preserve silhouette detail at fine tolerances while letting larger
-            // surface tolerances coarsen across transparent boundaries.
-            if (tm !== t0 || tm !== t1) {
-              if (candidateStep > 2 && candidateStep * axisSpacing > surfaceTolerance * 2) return false
-              continue
-            }
-            if (!tm) {
-              const frac = (ix - ix0) / (ix1 - ix0)
-              const interp = z0 + (z1 - z0) * frac
-              if (Math.abs(zm - interp) > surfaceTolerance) return false
-            }
-          }
-        }
-      }
-      return true
+  constructor(initialCapacity = 1024) {
+    this.data = new Int32Array(initialCapacity)
+  }
+
+  push(val: number): void {
+    if (this.length >= this.data.length) {
+      const next = new Int32Array(this.data.length * 2)
+      next.set(this.data)
+      this.data = next
     }
-
-    for (let ix = 0; ix < nx; ix += rowStep) {
-      for (let iy0 = 0; iy0 + candidateStep < ny; iy0 += candidateStep) {
-        const iy1 = Math.min(ny - 1, iy0 + candidateStep)
-        const z0 = heights[iy0 * nx + ix]
-        const z1 = heights[iy1 * nx + ix]
-        const t0 = isTransparentHeight(z0)
-        const t1 = isTransparentHeight(z1)
-        for (let iy = iy0 + 1; iy < iy1; iy += 1) {
-          const zm = heights[iy * nx + ix]
-          const tm = isTransparentHeight(zm)
-          if (tm !== t0 || tm !== t1) {
-            if (candidateStep > 2 && candidateStep * axisSpacing > surfaceTolerance * 2) return false
-            continue
-          }
-          if (!tm) {
-            const frac = (iy - iy0) / (iy1 - iy0)
-            const interp = z0 + (z1 - z0) * frac
-            if (Math.abs(zm - interp) > surfaceTolerance) return false
-          }
-        }
-      }
-    }
-    return true
+    this.data[this.length] = val
+    this.length += 1
   }
 
-  let stepX = 1
-  while (stepX * 2 < nx && canCoarsenAxis('x', stepX * 2)) {
-    stepX *= 2
+  clear(): void {
+    this.length = 0
   }
-  let stepY = 1
-  while (stepY * 2 < ny && canCoarsenAxis('y', stepY * 2)) {
-    stepY *= 2
-  }
-  return { stepX, stepY }
 }
 
 /**
@@ -156,8 +136,8 @@ export function triangulateReliefGrid(
     throw new VectricImportError({ code: 'invalid-tolerance' })
   }
 
-  const { nx, ny, heights, xMin, yMin, xMax, yMax, ox, oy } = grid
-  if (nx <= 0 || ny <= 0 || heights.length < nx * ny) {
+  const { nx: rawNx, ny: rawNy, heights: rawHeights, xMin, yMin, xMax, yMax, ox, oy } = grid
+  if (rawNx <= 0 || rawNy <= 0 || rawHeights.length < rawNx * rawNy) {
     throw new VectricImportError({ code: 'no-geometry', detail: 'Empty relief grid' })
   }
 
@@ -167,8 +147,8 @@ export function triangulateReliefGrid(
   // Determine canonical Z shift so the relief sits cleanly above `floorZ >= 0`
   let rawMinZ = Infinity
   let rawMaxZ = -Infinity
-  for (let i = 0; i < nx * ny; i += 1) {
-    const z = heights[i]
+  for (let i = 0; i < rawNx * rawNy; i += 1) {
+    const z = rawHeights[i]
     if (!isTransparentHeight(z)) {
       if (z < rawMinZ) rawMinZ = z
       if (z > rawMaxZ) rawMaxZ = z
@@ -200,67 +180,66 @@ export function triangulateReliefGrid(
     floorZ = 0
   }
 
-  const { stepX, stepY } = selectAdaptiveStride(heights, nx, ny, grid.dx, grid.dy, surfaceTolerance)
-  const cellsX = Math.max(1, Math.ceil(nx / stepX))
-  const cellsY = Math.max(1, Math.ceil(ny / stepY))
-  const cellDx = (xMax - xMin) / cellsX
-  const cellDy = (yMax - yMin) / cellsY
+  // Pad degenerate 1-pixel wide/tall grids to 2 samples so at least one unit quad exists.
+  const nx = Math.max(2, rawNx)
+  const ny = Math.max(2, rawNy)
+  const vertexZ = new Float32Array(nx * ny)
+  for (let iy = 0; iy < ny; iy += 1) {
+    const srcY = Math.min(rawNy - 1, iy)
+    const srcRow = srcY * rawNx
+    const dstRow = iy * nx
+    for (let ix = 0; ix < nx; ix += 1) {
+      const srcX = Math.min(rawNx - 1, ix)
+      const z = rawHeights[srcRow + srcX]
+      vertexZ[dstRow + ix] = isTransparentHeight(z) ? Number.NaN : z + zOffset
+    }
+  }
 
-  const cellZ = new Float32Array(cellsX * cellsY)
-  const activeMask = new Uint8Array(cellsX * cellsY)
+  const cellsX = nx - 1
+  const cellsY = ny - 1
+  const totalCells = cellsX * cellsY
+  const activeMask = new Uint8Array(totalCells)
   let activeCellCount = 0
 
   for (let cy = 0; cy < cellsY; cy += 1) {
-    const py0 = cy * stepY
-    const py1 = Math.min(ny, py0 + stepY)
+    const vRow0 = cy * nx
+    const vRow1 = (cy + 1) * nx
+    const cRow = cy * cellsX
     for (let cx = 0; cx < cellsX; cx += 1) {
-      const px0 = cx * stepX
-      const px1 = Math.min(nx, px0 + stepX)
-      let sum = 0
-      let count = 0
-      for (let py = py0; py < py1; py += 1) {
-        const row = py * nx
-        for (let px = px0; px < px1; px += 1) {
-          const z = heights[row + px]
-          if (!isTransparentHeight(z)) {
-            sum += z
-            count += 1
-          }
-        }
-      }
-      const cIdx = cy * cellsX + cx
-      if (count * 2 >= (px1 - px0) * (py1 - py0) && count > 0) {
-        activeMask[cIdx] = 1
-        cellZ[cIdx] = sum / count + zOffset
+      if (
+        !Number.isNaN(vertexZ[vRow0 + cx])
+        && !Number.isNaN(vertexZ[vRow0 + cx + 1])
+        && !Number.isNaN(vertexZ[vRow1 + cx])
+        && !Number.isNaN(vertexZ[vRow1 + cx + 1])
+      ) {
+        activeMask[cRow + cx] = 1
         activeCellCount += 1
       }
     }
   }
 
+  // Fallback for ultra-thin 1-pixel slivers with opaque samples but no full 2x2 opaque block
   if (activeCellCount === 0) {
-    // If coarse threshold filtered out a thin sliver, keep any cell with >= 1 active pixel
     for (let cy = 0; cy < cellsY; cy += 1) {
-      const py0 = cy * stepY
-      const py1 = Math.min(ny, py0 + stepY)
+      const vRow0 = cy * nx
+      const vRow1 = (cy + 1) * nx
+      const cRow = cy * cellsX
       for (let cx = 0; cx < cellsX; cx += 1) {
-        const px0 = cx * stepX
-        const px1 = Math.min(nx, px0 + stepX)
+        const corners = [vRow0 + cx, vRow0 + cx + 1, vRow1 + cx, vRow1 + cx + 1]
         let sum = 0
         let count = 0
-        for (let py = py0; py < py1; py += 1) {
-          const row = py * nx
-          for (let px = px0; px < px1; px += 1) {
-            const z = heights[row + px]
-            if (!isTransparentHeight(z)) {
-              sum += z
-              count += 1
-            }
+        for (const vi of corners) {
+          if (!Number.isNaN(vertexZ[vi])) {
+            sum += vertexZ[vi]
+            count += 1
           }
         }
         if (count > 0) {
-          const cIdx = cy * cellsX + cx
-          activeMask[cIdx] = 1
-          cellZ[cIdx] = sum / count + zOffset
+          const avg = sum / count
+          for (const vi of corners) {
+            if (Number.isNaN(vertexZ[vi])) vertexZ[vi] = avg
+          }
+          activeMask[cRow + cx] = 1
           activeCellCount += 1
         }
       }
@@ -276,6 +255,24 @@ export function triangulateReliefGrid(
 
   // Heal any 2x2 diagonal-only checkerboard saddles so no corner vertex or vertical
   // edge is shared by two diagonally touching shells (strict 2-manifold guarantee).
+  const ensureCellCornersFinite = (cx: number, cy: number): void => {
+    const v00 = cy * nx + cx
+    const v10 = cy * nx + cx + 1
+    const v01 = (cy + 1) * nx + cx
+    const v11 = (cy + 1) * nx + cx + 1
+    let sum = 0
+    let cnt = 0
+    if (!Number.isNaN(vertexZ[v00])) { sum += vertexZ[v00]; cnt += 1 }
+    if (!Number.isNaN(vertexZ[v10])) { sum += vertexZ[v10]; cnt += 1 }
+    if (!Number.isNaN(vertexZ[v01])) { sum += vertexZ[v01]; cnt += 1 }
+    if (!Number.isNaN(vertexZ[v11])) { sum += vertexZ[v11]; cnt += 1 }
+    const fill = cnt > 0 ? sum / cnt : floorZ
+    if (Number.isNaN(vertexZ[v00])) vertexZ[v00] = fill
+    if (Number.isNaN(vertexZ[v10])) vertexZ[v10] = fill
+    if (Number.isNaN(vertexZ[v01])) vertexZ[v01] = fill
+    if (Number.isNaN(vertexZ[v11])) vertexZ[v11] = fill
+  }
+
   let healedSaddle = true
   while (healedSaddle) {
     healedSaddle = false
@@ -293,34 +290,413 @@ export function triangulateReliefGrid(
         const a11 = activeMask[i11]
         if (a00 === 1 && a11 === 1 && a10 === 0 && a01 === 0) {
           activeMask[i10] = 1
-          cellZ[i10] = 0.5 * (cellZ[i00] + cellZ[i11])
-          activeCellCount += 1
+          ensureCellCornersFinite(cx + 1, cy)
           healedSaddle = true
         } else if (a10 === 1 && a01 === 1 && a00 === 0 && a11 === 0) {
           activeMask[i00] = 1
-          cellZ[i00] = 0.5 * (cellZ[i10] + cellZ[i01])
-          activeCellCount += 1
+          ensureCellCornersFinite(cx, cy)
           healedSaddle = true
         }
       }
     }
   }
 
-  // Count exposed boundary edges (each exposed edge adds 2 vertical wall triangles)
-  let boundaryEdgeCount = 0
+  // O(1) active-cell count queries over any rectangle via 2D prefix sum
+  const psW = cellsX + 1
+  const prefixSum = new Int32Array(psW * (cellsY + 1))
   for (let cy = 0; cy < cellsY; cy += 1) {
-    const row = cy * cellsX
+    const cRow = cy * cellsX
+    const pRow = cy * psW
+    const pNext = (cy + 1) * psW
+    let rowSum = 0
     for (let cx = 0; cx < cellsX; cx += 1) {
-      if (activeMask[row + cx] === 0) continue
-      if (cy === 0 || activeMask[(cy - 1) * cellsX + cx] === 0) boundaryEdgeCount += 1
-      if (cy === cellsY - 1 || activeMask[(cy + 1) * cellsX + cx] === 0) boundaryEdgeCount += 1
-      if (cx === 0 || activeMask[row + cx - 1] === 0) boundaryEdgeCount += 1
-      if (cx === cellsX - 1 || activeMask[row + cx + 1] === 0) boundaryEdgeCount += 1
+      rowSum += activeMask[cRow + cx]
+      prefixSum[pNext + cx + 1] = prefixSum[pRow + cx + 1] + rowSum
     }
   }
 
-  // Top surface (2/cell) + vertical perimeter/hole walls (2/boundary edge) + bottom cap (2/cell)
-  const triangleCount = activeCellCount * 4 + boundaryEdgeCount * 2
+  const activeRectSum = (x0: number, y0: number, x1: number, y1: number): number => {
+    const cx1 = x1 < cellsX ? x1 : cellsX
+    const cy1 = y1 < cellsY ? y1 : cellsY
+    if (x0 >= cx1 || y0 >= cy1) return 0
+    return (
+      prefixSum[cy1 * psW + cx1]
+      - prefixSum[y0 * psW + cx1]
+      - prefixSum[cy1 * psW + x0]
+      + prefixSum[y0 * psW + x0]
+    )
+  }
+
+  // `leafLevel[cy * cellsX + cx]` stores the quadtree level `0..MAX_QUAD_LEVEL`
+  // of the leaf covering cell `(cx, cy)`, or `EMPTY_LEVEL` for transparent cells.
+  const leafLevel = new Uint8Array(totalCells)
+  leafLevel.fill(EMPTY_LEVEL)
+  const levelQueues: IntQueue[] = Array.from({ length: MAX_QUAD_LEVEL + 1 }, () => new IntQueue(256))
+
+  const fillLeaf = (x0: number, y0: number, level: number): void => {
+    const s = 1 << level
+    for (let dy = 0; dy < s; dy += 1) {
+      const row = (y0 + dy) * cellsX + x0
+      leafLevel.fill(level, row, row + s)
+    }
+    levelQueues[level].push(y0 * cellsX + x0)
+  }
+
+  const quadExceedsTwoTriTolerance = (x0: number, y0: number, size: number): boolean => {
+    const x1 = x0 + size
+    const y1 = y0 + size
+    const z00 = vertexZ[y0 * nx + x0]
+    const z10 = vertexZ[y0 * nx + x1]
+    const z11 = vertexZ[y1 * nx + x1]
+    const z01 = vertexZ[y1 * nx + x0]
+    const invS = 1 / size
+    const dz10 = z10 - z00
+    const dz11_10 = z11 - z10
+    const dz11_01 = z11 - z01
+    const dz01 = z01 - z00
+
+    // Fast-reject probes at center and edge midpoints before full scan
+    const half = size >> 1
+    if (Math.abs(vertexZ[(y0 + half) * nx + (x0 + half)] - 0.5 * (z00 + z11)) > surfaceTolerance) {
+      return true
+    }
+    if (Math.abs(vertexZ[y0 * nx + (x0 + half)] - 0.5 * (z00 + z10)) > surfaceTolerance) {
+      return true
+    }
+    if (Math.abs(vertexZ[y1 * nx + (x0 + half)] - 0.5 * (z01 + z11)) > surfaceTolerance) {
+      return true
+    }
+    if (Math.abs(vertexZ[(y0 + half) * nx + x0] - 0.5 * (z00 + z01)) > surfaceTolerance) {
+      return true
+    }
+    if (Math.abs(vertexZ[(y0 + half) * nx + x1] - 0.5 * (z10 + z11)) > surfaceTolerance) {
+      return true
+    }
+
+    for (let dy = 0; dy <= size; dy += 1) {
+      const row = (y0 + dy) * nx + x0
+      // Lower-right triangle `(00, 10, 11)`: `dx >= dy`
+      const baseLR = z00 + dy * dz11_10 * invS
+      const stepLR = dz10 * invS
+      for (let dx = dy; dx <= size; dx += 1) {
+        if (Math.abs(vertexZ[row + dx] - (baseLR + dx * stepLR)) > surfaceTolerance) {
+          return true
+        }
+      }
+      // Upper-left triangle `(00, 11, 01)`: `dx < dy`
+      const baseUL = z00 + dy * dz01 * invS
+      const stepUL = dz11_01 * invS
+      for (let dx = 0; dx < dy; dx += 1) {
+        if (Math.abs(vertexZ[row + dx] - (baseUL + dx * stepUL)) > surfaceTolerance) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  const buildSubtree = (x0: number, y0: number, level: number): void => {
+    const s = 1 << level
+    const sum = activeRectSum(x0, y0, x0 + s, y0 + s)
+    if (sum === 0) return
+
+    if (level === 0) {
+      leafLevel[y0 * cellsX + x0] = 0
+      levelQueues[0].push(y0 * cellsX + x0)
+      return
+    }
+
+    if (sum === s * s && !quadExceedsTwoTriTolerance(x0, y0, s)) {
+      fillLeaf(x0, y0, level)
+      return
+    }
+
+    const childLevel = level - 1
+    const half = s >> 1
+    buildSubtree(x0, y0, childLevel)
+    if (x0 + half < cellsX) buildSubtree(x0 + half, y0, childLevel)
+    if (y0 + half < cellsY) buildSubtree(x0, y0 + half, childLevel)
+    if (x0 + half < cellsX && y0 + half < cellsY) buildSubtree(x0 + half, y0 + half, childLevel)
+  }
+
+  const tilesX = Math.ceil(cellsX / MAX_QUAD_SIZE)
+  const tilesY = Math.ceil(cellsY / MAX_QUAD_SIZE)
+  for (let ty = 0; ty < tilesY; ty += 1) {
+    for (let tx = 0; tx < tilesX; tx += 1) {
+      buildSubtree(tx * MAX_QUAD_SIZE, ty * MAX_QUAD_SIZE, MAX_QUAD_LEVEL)
+    }
+  }
+
+  const splitLeaf = (x0: number, y0: number, level: number): void => {
+    const childLevel = level - 1
+    const half = 1 << childLevel
+    fillLeaf(x0, y0, childLevel)
+    fillLeaf(x0 + half, y0, childLevel)
+    fillLeaf(x0, y0 + half, childLevel)
+    fillLeaf(x0 + half, y0 + half, childLevel)
+  }
+
+  // Enforce 2:1 neighbor balance in one bottom-up pass (`k = 0 .. MAX_QUAD_LEVEL - 2`)
+  const balanceNeighborCell = (ncx: number, ncy: number, maxAllowedLevel: number): void => {
+    if (ncx < 0 || ncx >= cellsX || ncy < 0 || ncy >= cellsY) return
+    const idx = ncy * cellsX + ncx
+    while (true) {
+      const nLev = leafLevel[idx]
+      if (nLev === EMPTY_LEVEL || nLev <= maxAllowedLevel) return
+      const ns = 1 << nLev
+      const mask = ~(ns - 1)
+      splitLeaf(ncx & mask, ncy & mask, nLev)
+    }
+  }
+
+  const enforceTwoToOneBalance = (): void => {
+    for (let k = 0; k <= MAX_QUAD_LEVEL - 2; k += 1) {
+      const s = 1 << k
+      const maxNb = k + 1
+      const q = levelQueues[k]
+      for (let i = 0; i < q.length; i += 1) {
+        const packed = q.data[i]
+        if (leafLevel[packed] !== k) continue
+        const y0 = Math.floor(packed / cellsX)
+        const x0 = packed - y0 * cellsX
+        balanceNeighborCell(x0 - 1, y0, maxNb)
+        balanceNeighborCell(x0 + s, y0, maxNb)
+        balanceNeighborCell(x0, y0 - 1, maxNb)
+        balanceNeighborCell(x0, y0 + s, maxNb)
+      }
+    }
+  }
+
+  enforceTwoToOneBalance()
+
+  const isFinerNeighbor = (cx: number, cy: number, myLevel: number): boolean => {
+    if (cx < 0 || cx >= cellsX || cy < 0 || cy >= cellsY) return false
+    const lev = leafLevel[cy * cellsX + cx]
+    return lev !== EMPTY_LEVEL && lev < myLevel
+  }
+
+  const edgeSplitMask = (x0: number, y0: number, level: number): number => {
+    if (level === 0) return 0
+    const s = 1 << level
+    const half = s >> 1
+    let mask = 0
+    if (isFinerNeighbor(x0, y0 - 1, level) || isFinerNeighbor(x0 + half, y0 - 1, level)) {
+      mask |= 1 // South
+    }
+    if (isFinerNeighbor(x0 + s, y0, level) || isFinerNeighbor(x0 + s, y0 + half, level)) {
+      mask |= 2 // East
+    }
+    if (isFinerNeighbor(x0, y0 + s, level) || isFinerNeighbor(x0 + half, y0 + s, level)) {
+      mask |= 4 // North
+    }
+    if (isFinerNeighbor(x0 - 1, y0, level) || isFinerNeighbor(x0 - 1, y0 + half, level)) {
+      mask |= 8 // West
+    }
+    return mask
+  }
+
+  // Verify seam leaves (which triangulate as a center-fan with shared neighbor midpoints)
+  // also stay strictly within `surfaceTolerance`; split any seam leaf that exceeds it.
+  const quadExceedsFanTolerance = (x0: number, y0: number, size: number, mask: number): boolean => {
+    const half = size >> 1
+    const x1 = x0 + size
+    const y1 = y0 + size
+    const xm = x0 + half
+    const ym = y0 + half
+
+    const z00 = vertexZ[y0 * nx + x0]
+    const z10 = vertexZ[y0 * nx + x1]
+    const z11 = vertexZ[y1 * nx + x1]
+    const z01 = vertexZ[y1 * nx + x0]
+    const zC = vertexZ[ym * nx + xm]
+    const zMS = (mask & 1) !== 0 ? vertexZ[y0 * nx + xm] : 0.5 * (z00 + z10)
+    const zME = (mask & 2) !== 0 ? vertexZ[ym * nx + x1] : 0.5 * (z10 + z11)
+    const zMN = (mask & 4) !== 0 ? vertexZ[y1 * nx + xm] : 0.5 * (z11 + z01)
+    const zMW = (mask & 8) !== 0 ? vertexZ[ym * nx + x0] : 0.5 * (z01 + z00)
+
+    const hasMidS = (mask & 1) !== 0
+    const hasMidE = (mask & 2) !== 0
+    const hasMidN = (mask & 4) !== 0
+    const hasMidW = (mask & 8) !== 0
+
+    for (let dy = 0; dy <= size; dy += 1) {
+      const ry = dy - half
+      const absRy = Math.abs(ry)
+      const row = (y0 + dy) * nx + x0
+      for (let dx = 0; dx <= size; dx += 1) {
+        const rx = dx - half
+        const absRx = Math.abs(rx)
+        let interp: number
+        if (ry <= -absRx) {
+          // South quadrant
+          if (!hasMidS) {
+            interp = evalTriZ(rx, ry, 0, 0, zC, -half, -half, z00, half, -half, z10)
+          } else if (rx <= 0) {
+            interp = evalTriZ(rx, ry, 0, 0, zC, -half, -half, z00, 0, -half, zMS)
+          } else {
+            interp = evalTriZ(rx, ry, 0, 0, zC, 0, -half, zMS, half, -half, z10)
+          }
+        } else if (rx >= absRy) {
+          // East quadrant
+          if (!hasMidE) {
+            interp = evalTriZ(rx, ry, 0, 0, zC, half, -half, z10, half, half, z11)
+          } else if (ry <= 0) {
+            interp = evalTriZ(rx, ry, 0, 0, zC, half, -half, z10, half, 0, zME)
+          } else {
+            interp = evalTriZ(rx, ry, 0, 0, zC, half, 0, zME, half, half, z11)
+          }
+        } else if (ry >= absRx) {
+          // North quadrant
+          if (!hasMidN) {
+            interp = evalTriZ(rx, ry, 0, 0, zC, half, half, z11, -half, half, z01)
+          } else if (rx >= 0) {
+            interp = evalTriZ(rx, ry, 0, 0, zC, half, half, z11, 0, half, zMN)
+          } else {
+            interp = evalTriZ(rx, ry, 0, 0, zC, 0, half, zMN, -half, half, z01)
+          }
+        } else {
+          // West quadrant
+          if (!hasMidW) {
+            interp = evalTriZ(rx, ry, 0, 0, zC, -half, half, z01, -half, -half, z00)
+          } else if (ry >= 0) {
+            interp = evalTriZ(rx, ry, 0, 0, zC, -half, half, z01, -half, 0, zMW)
+          } else {
+            interp = evalTriZ(rx, ry, 0, 0, zC, -half, 0, zMW, -half, -half, z00)
+          }
+        }
+
+        if (Math.abs(vertexZ[row + dx] - interp) > surfaceTolerance) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  // Verify every `level >= 1` leaf after 2:1 balancing (both unsplit leaves created
+  // by balancing splits whose local diagonal changed, and seam leaves that triangulate
+  // as center-fans with shared neighbor midpoints) stays strictly within `surfaceTolerance`.
+  let refinedAny = true
+  while (refinedAny) {
+    refinedAny = false
+    for (let k = MAX_QUAD_LEVEL; k >= 1; k -= 1) {
+      const s = 1 << k
+      const q = levelQueues[k]
+      const count = q.length
+      for (let i = 0; i < count; i += 1) {
+        const packed = q.data[i]
+        if (leafLevel[packed] !== k) continue
+        const y0 = Math.floor(packed / cellsX)
+        const x0 = packed - y0 * cellsX
+        const mask = edgeSplitMask(x0, y0, k)
+        const exceeds = mask === 0
+          ? quadExceedsTwoTriTolerance(x0, y0, s)
+          : quadExceedsFanTolerance(x0, y0, s, mask)
+        if (exceeds) {
+          splitLeaf(x0, y0, k)
+          refinedAny = true
+        }
+      }
+    }
+    if (refinedAny) {
+      enforceTwoToOneBalance()
+    }
+  }
+
+  // Compact final active leaves and count exact triangles + referenced vertices
+  // BEFORE allocating output geometry buffers.
+  const isEmptyCell = (cx: number, cy: number): boolean => {
+    if (cx < 0 || cx >= cellsX || cy < 0 || cy >= cellsY) return true
+    return leafLevel[cy * cellsX + cx] === EMPTY_LEVEL
+  }
+
+  const topVertMap = new Int32Array(nx * ny)
+  topVertMap.fill(-1)
+  let sharedCornerCount = 0
+
+  const markVertex = (vx: number, vy: number): void => {
+    const idx = vy * nx + vx
+    if (topVertMap[idx] === -1) {
+      topVertMap[idx] = sharedCornerCount
+      sharedCornerCount += 1
+    }
+  }
+
+  // Deduplicated final leaf list: parallel arrays `(packedOrigin, levelAndMask)`
+  let totalLeafCount = 0
+  for (let k = 0; k <= MAX_QUAD_LEVEL; k += 1) {
+    const q = levelQueues[k]
+    for (let i = 0; i < q.length; i += 1) {
+      if (leafLevel[q.data[i]] === k) totalLeafCount += 1
+    }
+  }
+
+  const leafOrigins = new Int32Array(totalLeafCount)
+  const leafMeta = new Uint8Array(totalLeafCount) // bits 0..3: level, bits 4..7: split mask
+  let leafWrite = 0
+  let triangleCount = 0
+
+  for (let k = 0; k <= MAX_QUAD_LEVEL; k += 1) {
+    const s = 1 << k
+    const half = s >> 1
+    const q = levelQueues[k]
+    for (let i = 0; i < q.length; i += 1) {
+      const packed = q.data[i]
+      if (leafLevel[packed] !== k) continue
+      const y0 = Math.floor(packed / cellsX)
+      const x0 = packed - y0 * cellsX
+      const mask = edgeSplitMask(x0, y0, k)
+
+      leafOrigins[leafWrite] = packed
+      leafMeta[leafWrite] = k | (mask << 4)
+      leafWrite += 1
+
+      // Mark vertices used by this leaf
+      markVertex(x0, y0)
+      markVertex(x0 + s, y0)
+      markVertex(x0 + s, y0 + s)
+      markVertex(x0, y0 + s)
+      if (mask !== 0) {
+        markVertex(x0 + half, y0 + half)
+        if (mask & 1) markVertex(x0 + half, y0)
+        if (mask & 2) markVertex(x0 + s, y0 + half)
+        if (mask & 4) markVertex(x0 + half, y0 + s)
+        if (mask & 8) markVertex(x0, y0 + half)
+      }
+
+      const topTris = mask === 0 ? 2 : 4 + popcount4(mask)
+      triangleCount += topTris * 2 // top + matching bottom cap
+
+      // Boundary skirts (2 tris per exposed edge or half-edge)
+      if (mask & 1) {
+        if (isEmptyCell(x0, y0 - 1)) triangleCount += 2
+        if (isEmptyCell(x0 + half, y0 - 1)) triangleCount += 2
+      } else if (isEmptyCell(x0, y0 - 1)) {
+        triangleCount += 2
+      }
+
+      if (mask & 2) {
+        if (isEmptyCell(x0 + s, y0)) triangleCount += 2
+        if (isEmptyCell(x0 + s, y0 + half)) triangleCount += 2
+      } else if (isEmptyCell(x0 + s, y0)) {
+        triangleCount += 2
+      }
+
+      if (mask & 4) {
+        if (isEmptyCell(x0 + half, y0 + s)) triangleCount += 2
+        if (isEmptyCell(x0, y0 + s)) triangleCount += 2
+      } else if (isEmptyCell(x0, y0 + s)) {
+        triangleCount += 2
+      }
+
+      if (mask & 8) {
+        if (isEmptyCell(x0 - 1, y0 + half)) triangleCount += 2
+        if (isEmptyCell(x0 - 1, y0)) triangleCount += 2
+      } else if (isEmptyCell(x0 - 1, y0)) {
+        triangleCount += 2
+      }
+    }
+  }
 
   // Check cap BEFORE allocating vertex/index buffers (matching `stepTessellation.ts`);
   // never silently coarsen beyond the requested surface tolerance.
@@ -331,30 +707,9 @@ export function triangulateReliefGrid(
     })
   }
 
-  // Shared corner grid `(cellsX + 1) × (cellsY + 1)` for both top and bottom caps
-  const gridVertsW = cellsX + 1
-  const gridVertsH = cellsY + 1
-  const topVertMap = new Int32Array(gridVertsW * gridVertsH)
-  topVertMap.fill(-1)
-
-  let sharedCornerCount = 0
-  for (let cy = 0; cy < cellsY; cy += 1) {
-    const row = cy * cellsX
-    for (let cx = 0; cx < cellsX; cx += 1) {
-      if (activeMask[row + cx] === 0) continue
-      const corners = [
-        cy * gridVertsW + cx,
-        cy * gridVertsW + (cx + 1),
-        (cy + 1) * gridVertsW + (cx + 1),
-        (cy + 1) * gridVertsW + cx,
-      ]
-      for (const c of corners) {
-        if (topVertMap[c] === -1) {
-          topVertMap[c] = sharedCornerCount
-          sharedCornerCount += 1
-        }
-      }
-    }
+  // Release temporary queues before allocating mesh buffers
+  for (let k = 0; k <= MAX_QUAD_LEVEL; k += 1) {
+    levelQueues[k].clear()
   }
 
   // `[0 .. sharedCornerCount - 1]` = top vertices; `[sharedCornerCount .. 2*sharedCornerCount - 1]` = bottom vertices
@@ -362,34 +717,18 @@ export function triangulateReliefGrid(
   const positions = new Float32Array(totalVertices * 3)
   const index = new Uint32Array(triangleCount * 3)
 
-  const cornerHeightAt = (vx: number, vy: number): number => {
-    let zSum = 0
-    let zCnt = 0
-    for (let dy = -1; dy <= 0; dy += 1) {
-      const cy = vy + dy
-      if (cy < 0 || cy >= cellsY) continue
-      const row = cy * cellsX
-      for (let dx = -1; dx <= 0; dx += 1) {
-        const cx = vx + dx
-        if (cx < 0 || cx >= cellsX) continue
-        if (activeMask[row + cx] === 1) {
-          zSum += cellZ[row + cx]
-          zCnt += 1
-        }
-      }
-    }
-    return zCnt > 0 ? zSum / zCnt : floorZ
-  }
+  const stepXWorld = (xMax - xMin) / cellsX
+  const stepYWorld = (yMax - yMin) / cellsY
 
-  for (let vy = 0; vy < gridVertsH; vy += 1) {
-    const yw = oy + yMin + vy * cellDy + shiftY
-    const vRow = vy * gridVertsW
-    for (let vx = 0; vx < gridVertsW; vx += 1) {
+  for (let vy = 0; vy < ny; vy += 1) {
+    const yw = oy + yMin + vy * stepYWorld + shiftY
+    const vRow = vy * nx
+    for (let vx = 0; vx < nx; vx += 1) {
       const topIdx = topVertMap[vRow + vx]
       if (topIdx === -1) continue
       const botIdx = sharedCornerCount + topIdx
-      const xw = ox + xMin + vx * cellDx + shiftX
-      const zw = cornerHeightAt(vx, vy)
+      const xw = ox + xMin + vx * stepXWorld + shiftX
+      const zw = vertexZ[vRow + vx]
 
       const tBase = topIdx * 3
       positions[tBase] = xw
@@ -404,57 +743,125 @@ export function triangulateReliefGrid(
   }
 
   let nextIdx = 0
-  const pushIndexedQuad = (v0: number, v1: number, v2: number, v3: number): void => {
-    index[nextIdx] = v0
-    index[nextIdx + 1] = v1
-    index[nextIdx + 2] = v2
-    index[nextIdx + 3] = v0
-    index[nextIdx + 4] = v2
-    index[nextIdx + 5] = v3
+  const pushTri = (a: number, b: number, c: number): void => {
+    index[nextIdx] = a
+    index[nextIdx + 1] = b
+    index[nextIdx + 2] = c
+    nextIdx += 3
+  }
+
+  const pushSkirt = (tStart: number, tEnd: number): void => {
+    const bStart = sharedCornerCount + tStart
+    const bEnd = sharedCornerCount + tEnd
+    index[nextIdx] = tEnd
+    index[nextIdx + 1] = tStart
+    index[nextIdx + 2] = bStart
+    index[nextIdx + 3] = tEnd
+    index[nextIdx + 4] = bStart
+    index[nextIdx + 5] = bEnd
     nextIdx += 6
   }
 
-  // Emit top faces, paired boundary walls, and paired bottom faces (100% 2-manifold)
-  for (let cy = 0; cy < cellsY; cy += 1) {
-    const row = cy * cellsX
-    const vRow0 = cy * gridVertsW
-    const vRow1 = (cy + 1) * gridVertsW
+  // Emit top faces, paired bottom faces, and outward-wound boundary skirts (100% 2-manifold)
+  for (let li = 0; li < leafWrite; li += 1) {
+    const packed = leafOrigins[li]
+    const meta = leafMeta[li]
+    const level = meta & 0x0f
+    const mask = meta >> 4
+    const s = 1 << level
+    const half = s >> 1
+    const y0 = Math.floor(packed / cellsX)
+    const x0 = packed - y0 * cellsX
 
-    for (let cx = 0; cx < cellsX; cx += 1) {
-      if (activeMask[row + cx] === 0) continue
+    const t00 = topVertMap[y0 * nx + x0]
+    const t10 = topVertMap[y0 * nx + (x0 + s)]
+    const t11 = topVertMap[(y0 + s) * nx + (x0 + s)]
+    const t01 = topVertMap[(y0 + s) * nx + x0]
 
-      const t00 = topVertMap[vRow0 + cx]
-      const t10 = topVertMap[vRow0 + cx + 1]
-      const t11 = topVertMap[vRow1 + cx + 1]
-      const t01 = topVertMap[vRow1 + cx]
+    const b00 = sharedCornerCount + t00
+    const b10 = sharedCornerCount + t10
+    const b11 = sharedCornerCount + t11
+    const b01 = sharedCornerCount + t01
 
-      const b00 = sharedCornerCount + t00
-      const b10 = sharedCornerCount + t10
-      const b11 = sharedCornerCount + t11
-      const b01 = sharedCornerCount + t01
+    if (mask === 0) {
+      // Unsplit quad: 2 top triangles (+Z) + 2 bottom triangles (-Z)
+      pushTri(t00, t10, t11)
+      pushTri(t00, t11, t01)
+      pushTri(b00, b11, b10)
+      pushTri(b00, b01, b11)
 
-      // Top face (`+Z` normal)
-      pushIndexedQuad(t00, t10, t11, t01)
+      if (isEmptyCell(x0, y0 - 1)) pushSkirt(t00, t10)
+      if (isEmptyCell(x0 + s, y0)) pushSkirt(t10, t11)
+      if (isEmptyCell(x0, y0 + s)) pushSkirt(t11, t01)
+      if (isEmptyCell(x0 - 1, y0)) pushSkirt(t01, t00)
+      continue
+    }
 
-      // Bottom face (`-Z` normal)
-      pushIndexedQuad(b00, b01, b11, b10)
+    const tC = topVertMap[(y0 + half) * nx + (x0 + half)]
+    const bC = sharedCornerCount + tC
 
-      // South wall (`-Y` normal, pairs with top `t00->t10` and bottom `b10->b00`)
-      if (cy === 0 || activeMask[(cy - 1) * cellsX + cx] === 0) {
-        pushIndexedQuad(t10, t00, b00, b10)
-      }
-      // East wall (`+X` normal, pairs with top `t10->t11` and bottom `b11->b10`)
-      if (cx === cellsX - 1 || activeMask[row + cx + 1] === 0) {
-        pushIndexedQuad(t11, t10, b10, b11)
-      }
-      // North wall (`+Y` normal, pairs with top `t11->t01` and bottom `b01->b11`)
-      if (cy === cellsY - 1 || activeMask[(cy + 1) * cellsX + cx] === 0) {
-        pushIndexedQuad(t01, t11, b11, b01)
-      }
-      // West wall (`-X` normal, pairs with top `t01->t00` and bottom `b00->b01`)
-      if (cx === 0 || activeMask[row + cx - 1] === 0) {
-        pushIndexedQuad(t00, t01, b01, b00)
-      }
+    // South edge (`t00 -> t10`)
+    if (mask & 1) {
+      const tMS = topVertMap[y0 * nx + (x0 + half)]
+      const bMS = sharedCornerCount + tMS
+      pushTri(tC, t00, tMS)
+      pushTri(tC, tMS, t10)
+      pushTri(bC, bMS, b00)
+      pushTri(bC, b10, bMS)
+      if (isEmptyCell(x0, y0 - 1)) pushSkirt(t00, tMS)
+      if (isEmptyCell(x0 + half, y0 - 1)) pushSkirt(tMS, t10)
+    } else {
+      pushTri(tC, t00, t10)
+      pushTri(bC, b10, b00)
+      if (isEmptyCell(x0, y0 - 1)) pushSkirt(t00, t10)
+    }
+
+    // East edge (`t10 -> t11`)
+    if (mask & 2) {
+      const tME = topVertMap[(y0 + half) * nx + (x0 + s)]
+      const bME = sharedCornerCount + tME
+      pushTri(tC, t10, tME)
+      pushTri(tC, tME, t11)
+      pushTri(bC, bME, b10)
+      pushTri(bC, b11, bME)
+      if (isEmptyCell(x0 + s, y0)) pushSkirt(t10, tME)
+      if (isEmptyCell(x0 + s, y0 + half)) pushSkirt(tME, t11)
+    } else {
+      pushTri(tC, t10, t11)
+      pushTri(bC, b11, b10)
+      if (isEmptyCell(x0 + s, y0)) pushSkirt(t10, t11)
+    }
+
+    // North edge (`t11 -> t01`)
+    if (mask & 4) {
+      const tMN = topVertMap[(y0 + s) * nx + (x0 + half)]
+      const bMN = sharedCornerCount + tMN
+      pushTri(tC, t11, tMN)
+      pushTri(tC, tMN, t01)
+      pushTri(bC, bMN, b11)
+      pushTri(bC, b01, bMN)
+      if (isEmptyCell(x0 + half, y0 + s)) pushSkirt(t11, tMN)
+      if (isEmptyCell(x0, y0 + s)) pushSkirt(tMN, t01)
+    } else {
+      pushTri(tC, t11, t01)
+      pushTri(bC, b01, b11)
+      if (isEmptyCell(x0, y0 + s)) pushSkirt(t11, t01)
+    }
+
+    // West edge (`t01 -> t00`)
+    if (mask & 8) {
+      const tMW = topVertMap[(y0 + half) * nx + x0]
+      const bMW = sharedCornerCount + tMW
+      pushTri(tC, t01, tMW)
+      pushTri(tC, tMW, t00)
+      pushTri(bC, bMW, b01)
+      pushTri(bC, b00, bMW)
+      if (isEmptyCell(x0 - 1, y0 + half)) pushSkirt(t01, tMW)
+      if (isEmptyCell(x0 - 1, y0)) pushSkirt(tMW, t00)
+    } else {
+      pushTri(tC, t01, t00)
+      pushTri(bC, b00, b01)
+      if (isEmptyCell(x0 - 1, y0)) pushSkirt(t01, t00)
     }
   }
 
