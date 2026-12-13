@@ -84,7 +84,7 @@ export const dialogsEn = {
   // ── Import Geometry dialog ──
   'dialogs.importGeometry.title': 'Import geometry',
   'dialogs.importGeometry.sourceFile': 'Source file',
-  'dialogs.importGeometry.chooseFile': 'Choose SVG, DXF, STL, OBJ, STEP, or .camj',
+  'dialogs.importGeometry.chooseFile': 'Choose SVG, DXF, STL, OBJ, STEP, .3dClip, or .camj',
   'dialogs.importGeometry.chooseDifferentFile': 'Choose different file',
   'dialogs.importGeometry.noFileSelected': 'No file selected.',
   'dialogs.importGeometry.settings': 'Settings',
@@ -118,10 +118,10 @@ export const dialogsEn = {
   'dialogs.importGeometry.import': 'Import',
 
   // ── Import Geometry: error messages (set via setDialogError) ──
-  'dialogs.importGeometry.error.unsupportedFormat': 'Unsupported import format. Use .svg, .dxf, .stl, .obj, .step, .stp, or .camj.',
+  'dialogs.importGeometry.error.unsupportedFormat': 'Unsupported import format. Use .svg, .dxf, .stl, .obj, .step, .stp, .3dClip, or .camj.',
   'dialogs.importGeometry.error.noCamjFolders': 'No folders with features found in the selected .camj file.',
   'dialogs.importGeometry.error.inspectFailed': 'Failed to inspect geometry file.',
-  'dialogs.importGeometry.error.chooseFile': 'Choose an SVG, DXF, STL, OBJ, STEP, or .camj file to import.',
+  'dialogs.importGeometry.error.chooseFile': 'Choose an SVG, DXF, STL, OBJ, STEP, .3dClip, or .camj file to import.',
   'dialogs.importGeometry.error.sourceUnits': 'Source units could not be detected. Choose the source units to continue.',
   'dialogs.importGeometry.error.joinTolerance': 'Join tolerance must be a non-negative number.',
   'dialogs.importGeometry.error.selectFolder': 'Select at least one folder to import, or check "import stock from source".',
