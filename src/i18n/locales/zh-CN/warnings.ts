@@ -282,6 +282,7 @@ export const warningsZhCN: Record<keyof typeof warningsEn, string> = {
   'warnings.postRotaryBorrowedAxisTravel': '加工操作“{operation}”未导出：它沿 {axis} 移动，但该电机在此机床上驱动旋转轴。',
   'warnings.postRotaryNeedsRoundStock': '加工操作“{operation}”未导出：车削需要圆棒毛坯。',
   'warnings.postRotaryAngleNotEstablished': '加工操作“{operation}”未导出：它在棒料转到该角度之前就开始切削。',
+  'warnings.postGSenderBorrowedYWord': 'gSender 借用 Y 轴的预设无法导出可执行的 Y 字。请检查 {source}。',
   'warnings.postRotaryTemplateUsesBorrowedAxis': '机床模板写入了 {axis}，即在此机床上转动旋转轴的词。导出前请将其从机床模板中移除。',
   'warnings.postRotaryDrillNotExpanded': '加工操作“{operation}”未导出：其钻孔没有展开的移动，而旋转轴借用电机时机床不能使用固定循环。',
   'warnings.postRotaryAxisMismatch': '加工操作“{operation}”未导出：机床旋转轴沿 {machineAxis} 方向，而棒料沿 {stockAxis} 方向。',

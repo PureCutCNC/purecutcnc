@@ -527,6 +527,7 @@ export type ToolpathWarningCode =
    *  the planner's back. Every operation is refused on a borrowed motor, and on
    *  a machine with its own axis the program is refused once any exported
    *  operation carries an angle (issue #393, rule 3c). */
+  | 'postGSenderBorrowedYWord'
   | 'postRotaryTemplateUsesBorrowedAxis'
   /** A drilling operation has drill holes but no expanded moves. Canned cycles
    *  are never written on a machine whose rotary borrows a motor, so the holes
@@ -716,6 +717,7 @@ const ERROR_CODES: ReadonlySet<ToolpathWarningCode> = new Set<ToolpathWarningCod
   'postRotaryBorrowedAxisTravel',
   'postRotaryNeedsRoundStock',
   'postRotaryAngleNotEstablished',
+  'postGSenderBorrowedYWord',
   'postRotaryTemplateUsesBorrowedAxis',
   'postRotaryDrillNotExpanded',
   'postRotaryAxisMismatch',

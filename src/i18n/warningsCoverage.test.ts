@@ -104,7 +104,7 @@ const ALL_CODES = [
   'postPlasmaOperationSkipped', 'postPlasmaCutSkipped', 'postPlasmaMaterialMissing', 'postPlasmaCutFeedMissing', 'postPlasmaPlungeFeedMissing', 'postPlasmaSafeHeightMissing', 'postNoToolChangeCommands', 'postWcsNullSelect', 'postToolChangesDisabled',
   'postInvalidToolNumber', 'postToolNumberCollision', 'postNoCoolantCommands', 'postCannedCycleUnsupported',
   'postRotaryNoAxis', 'postRotaryNoInverseTime', 'postRotaryBorrowedAxisTravel', 'postRotaryNeedsRoundStock',
-  'postRotaryAngleNotEstablished', 'postRotaryTemplateUsesBorrowedAxis', 'postRotaryDrillNotExpanded',
+  'postRotaryAngleNotEstablished', 'postGSenderBorrowedYWord', 'postRotaryTemplateUsesBorrowedAxis', 'postRotaryDrillNotExpanded',
   'postRotaryAxisMismatch', 'postRotaryInchUnits',
   'postRotarySquareTurnBelowEnvelope', 'postSquareAroundToolpathStale', 'postRotaryTurnWithoutClearance',
   'postArcNoCapability', 'postArcFallbackLinear',

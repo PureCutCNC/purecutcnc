@@ -369,20 +369,22 @@ assert(
   JSON.stringify(COLUMNS) === JSON.stringify({
     router: ['generic', 'grbl', 'grblhal', 'mach3', 'uccnc', 'linuxcnc', 'shopbot'],
     plasma: ['qtplasmac', 'grbl-plasma'],
-    rotary: ['grbl-rotary', 'grbl-rotary-a', 'grblhal-rotary', 'mach3-rotary', 'uccnc-rotary', 'linuxcnc-rotary'],
+    rotary: ['grbl-rotary', 'grbl-gsender-rotary', 'grbl-rotary-a', 'grblhal-rotary', 'mach3-rotary', 'uccnc-rotary', 'linuxcnc-rotary'],
   }),
   `the bundled posts are the table's columns, got ${JSON.stringify(COLUMNS)}`,
 )
 
 const ALL_OK_ROUTER = 'ok ok ok ok ok ok ok'
-const ALL_OK_ROTARY = 'ok ok ok ok ok ok'
-/** grbl-rotary and grbl-rotary-a are millimetre-only: an inch rotary program is refused (`postRotaryInchUnits`). */
-const ROTARY_INCH = 'failed failed ok ok ok ok'
+const ALL_OK_ROTARY = 'ok ok ok ok ok ok ok'
+/** The gSender preset is fixed to a bar along X. */
+const ROTARY_ALONG_Y = 'ok failed ok ok ok ok ok'
+/** The three GRBL rotary presets use millimetres only: an inch rotary program is refused (`postRotaryInchUnits`). */
+const ROTARY_INCH = 'failed failed failed ok ok ok ok'
 
 /**
  * `row|setup|units` → one cell per column, in column order. Router rows are
  * generic, grbl, grblhal, mach3, uccnc, linuxcnc, shopbot; plasma rows
- * qtplasmac, grbl-plasma; rotary rows the six rotary posts in table order.
+ * qtplasmac, grbl-plasma; rotary rows use the rotary posts in table order.
  */
 const EXPECTED: Record<string, string> = {}
 for (const units of ['mm', 'inch'] as const) {
@@ -402,10 +404,10 @@ Object.assign(EXPECTED, {
   'plasma_profile|top|inch': 'unsupported ok',
   'plasma_profile|bottom|inch': 'unsupported nocut',
   'rotary_rough|around-x|mm': ALL_OK_ROTARY,
-  'rotary_rough|around-y|mm': ALL_OK_ROTARY,
+  'rotary_rough|around-y|mm': ROTARY_ALONG_Y,
   'rotary_rough|around-x|inch': ROTARY_INCH,
   'rotary_finish|around-x|mm': ALL_OK_ROTARY,
-  'rotary_finish|around-y|mm': ALL_OK_ROTARY,
+  'rotary_finish|around-y|mm': ROTARY_ALONG_Y,
   'rotary_finish|around-x|inch': ROTARY_INCH,
   'pocket:wrapped|around-x|mm': ALL_OK_ROTARY,
   'pocket:wrapped|around-x|inch': ROTARY_INCH,

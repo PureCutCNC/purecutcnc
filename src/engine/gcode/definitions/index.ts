@@ -86,6 +86,12 @@ export const BUNDLED_ROTARY_DEFINITIONS: MachineDefinition[] = [
     rotary: { drive: 'borrowed', reversed: false, inverseTimeFeed: INVERSE_TIME },
   }),
   rotaryVariant(baseGrbl, {
+    id: 'grbl-gsender-rotary',
+    name: 'GRBL + gSender (borrowed Y)',
+    description: 'Stock GRBL with the rotary motor on the Y driver and the bar along X. In gSender, enable Rotary Mode and leave Use A-axis for grbl off. The file uses A, which gSender sends to GRBL as Y. Rotary programs are in mm only.',
+    rotary: { about: 'x', drive: 'borrowed', reversed: false, inverseTimeFeed: INVERSE_TIME, borrowedProgramWord: 'A' },
+  }),
+  rotaryVariant(baseGrbl, {
     id: 'grbl-rotary-a',
     name: 'GRBL 4-axis fork + rotary A',
     description: 'Grbl 1.1 fork with a fourth axis A (Monport-type boards). The firmware scales A by 25.4 under G20, so rotary programs are in mm only. Turn soft limits off ($20=0) or set $133 past any job; in gSender enable \'Use A-axis for grbl\'.',

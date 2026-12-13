@@ -678,6 +678,14 @@ test.describe('bundled rotary machines (#1153)', () => {
     })
   }
 
+  test('the gSender borrowed-Y preset is selectable and shows the metric export requirement', async ({ app, ui }) => {
+    await seedRotaryProject(app.page, { units: 'inch', axis: 'x' })
+    await selectMachine(app.page, ui, 'GRBL + gSender (borrowed Y)')
+    await expect(app.page.getByTestId('machine-rotary-mm-required')).toContainText('millimetres only')
+    await openExportDialog(app.page, ui)
+    await expect(app.page.getByTestId('export-rotary-mm-notice')).toContainText('Change the project units to mm')
+  })
+
   test('the editor offers the inch-scaling checkbox on an own axis only', async ({ app, ui }) => {
     await seedMachineProject(app.page)
     await openManager(app.page, ui)

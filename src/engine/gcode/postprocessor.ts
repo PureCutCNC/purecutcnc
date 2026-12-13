@@ -426,6 +426,13 @@ function lastPlannedAngle(steps: readonly FittedMoveDescriptor[]): number | null
   return null
 }
 
+function gSenderExecutableY(line: string): boolean {
+  // GRBL discards spaces even inside words, including between a sign and
+  // its value. Check the same executable text after stripping both comment forms.
+  const code = templateLineCode(line, 'gcode').replace(/\s/g, '')
+  return /Y[+-]?(?:[0-9.#]|\[)/i.test(code)
+}
+
 function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): PostProcessorResult {
   const { project, operations, options } = input
   // The bar axis is resolved once, against this program's stock (#1153).
@@ -433,7 +440,19 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
   const lines: string[] = []
   const warnings: ToolpathWarning[] = []
   const outputUnits = project.meta.units
-  
+  const gSenderBorrowedY = definition.rotary?.borrowedProgramWord === 'A'
+  if (gSenderBorrowedY && isBarStock(project.stock) && project.stock.axis === 'y') {
+    return {
+      gcode: '',
+      warnings: [{
+        code: 'postRotaryAxisMismatch',
+        params: { operation: operations[0]?.operation.name ?? 'program', machineAxis: 'X', stockAxis: 'Y' },
+      }],
+      stats: { lineCount: 0, operationCount: 0, moveCount: 0 },
+      ...(options.captureMotionTrace ? { motionTraces: [] } : null),
+    }
+  }
+
   const state: ModalState = {
     motionCommand: null,
     feedRate: null,
@@ -600,11 +619,19 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
   let emittedPosition: { x: number; y: number } | null = null
 
   const emitLine = (content: string) => {
+    // gSender scans semicolon comments on load and can also see inline
+    // parenthesized comments during translation (#1297). Escape axis-like
+    // text in either comment form, leaving the executable words intact.
+    const line = gSenderBorrowedY
+      ? content.replace(/\([^)\r\n]*\)|;[^\r\n]*/g, (comment) => (
+        comment.replace(/([AY])(?=[ \t]*[+-]?(?:\d|\.\d))/gi, '$1_')
+      ))
+      : content
     if (definition.program.lineNumbers) {
-      lines.push(`N${state.lineNumber} ${content}`)
+      lines.push(`N${state.lineNumber} ${line}`)
       state.lineNumber += definition.program.lineNumberIncrement
     } else {
-      lines.push(content)
+      lines.push(line)
     }
   }
 
@@ -615,6 +642,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
   // value, and a command that is never written at all (`pauseCommand` with
   // `pauseAfterChange` off) are all judged by what was actually emitted.
   const templateLines: string[] = []
+  let gSenderYTemplate: string | undefined
   /**
    * Write a machine template line.
    *
@@ -633,9 +661,12 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
    * marker, so scanning the joined text would lose the code on every line
    * after the first.
    */
-  const emitTemplateLine = (content: string) => {
+  const emitTemplateLine = (content: string, template = content) => {
     const physicalLines = content.split(/\r?\n/)
     templateLines.push(...physicalLines)
+    if (gSenderBorrowedY && gSenderYTemplate === undefined && physicalLines.some(gSenderExecutableY)) {
+      gSenderYTemplate = template
+    }
     emitLine(content)
     if (physicalLines.some((line) => templateCanMoveZ(line, definition.program.commentPrefix))) {
       state.zKnown = false
@@ -669,7 +700,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
         : substituteTemplates(template, context)
       for (const line of expanded.split(/\r?\n/)) {
         if (line.trim().length > 0) {
-          emitTemplateLine(line)
+          emitTemplateLine(line, 'program.operationHeader')
         }
       }
     }
@@ -973,7 +1004,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
 
   // 1. Header
   definition.program.header.forEach(line => {
-    emitTemplateLine(substituteTemplates(line, commonContext))
+    emitTemplateLine(substituteTemplates(line, commonContext), 'program.header')
   })
 
   // 2. Units (if not already in header)
@@ -1516,11 +1547,11 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
       }
 
       definition.toolChange.commands.forEach(cmd => {
-        emitTemplateLine(substituteTemplates(cmd, toolContext))
+        emitTemplateLine(substituteTemplates(cmd, toolContext), 'toolChange.commands')
       })
 
       if (definition.toolChange.pauseAfterChange) {
-        emitTemplateLine(definition.toolChange.pauseCommand)
+        emitTemplateLine(definition.toolChange.pauseCommand, 'toolChange.pauseCommand')
       }
     }
 
@@ -1856,11 +1887,25 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
 
   // 5. Footer
   definition.program.footer.forEach(line => {
-    emitTemplateLine(substituteTemplates(line, commonContext))
+    emitTemplateLine(substituteTemplates(line, commonContext), 'program.footer')
   })
 
   // 6. Program end
-  emitTemplateLine(definition.stop.programEndCommand)
+  emitTemplateLine(definition.stop.programEndCommand, 'stop.programEndCommand')
+
+  if (gSenderBorrowedY) {
+    // Check the final text as well: an executable Y word would conflict with
+    // the sender's rotary translation even if it came from generated motion.
+    const source = gSenderYTemplate ?? lines.find((line) => line.split(/\r?\n/).some(gSenderExecutableY))
+    if (source !== undefined) {
+      return {
+        gcode: '',
+        warnings: [{ code: 'postGSenderBorrowedYWord', params: { source } }],
+        stats: { lineCount: 0, operationCount: 0, moveCount: 0 },
+        ...(captureTrace ? { motionTraces: [] } : null),
+      }
+    }
+  }
 
   // The machine's own templates may not write the word that turns the rotary
   // (issue #393, rule 3c), judged on the lines the program actually wrote. On a
