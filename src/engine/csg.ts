@@ -565,9 +565,11 @@ export function buildFeatureMesh(
     //
     // With an orientation the non-uniform Z scale must land AFTER the rotation,
     // so the two cannot share a node (Three composes a node as T·R·S). The
-    // rotation gets its own group between the uniform scale and the Z fit;
-    // uniform scale commutes with rotation, so the result is identical to the
-    // per-vertex path in loadSTLTransformedGeometry.
+    // rotation gets its own group, followed by the uniform scale, then the Z
+    // fit — the same order as the per-vertex path in loadSTLTransformedGeometry.
+    // The rotation pivots on the unscaled bounds centre, so it must come before
+    // the scale: a uniform scale commutes with the rotation but not with that
+    // pivot's translation (issue #1412).
     const innerGroup = new THREE.Group()
     if (orientation && persistedMesh) {
       innerGroup.scale.set(1, 1, zScaleFactor)
@@ -575,8 +577,13 @@ export function buildFeatureMesh(
 
       const orientGroup = new THREE.Group()
       orientGroup.matrixAutoUpdate = false
+      // Rotate about the mesh-local bounds centre FIRST, then scale: S·R_c.
+      // `matrix.scale()` would post-multiply (R_c·S), rotating about the
+      // unscaled centre and shifting the model by (scale − 1) times that
+      // centre's offset — invisible at scale 1, a visible slide after an
+      // inch → mm conversion sets scale to 25.4 (issue #1412).
       orientGroup.matrix.fromArray(modelOrientationAroundBoundsMatrix4(orientation, persistedMesh.bounds))
-      orientGroup.matrix.scale(new THREE.Vector3(userScale, userScale, userScale))
+      orientGroup.matrix.premultiply(new THREE.Matrix4().makeScale(userScale, userScale, userScale))
       innerGroup.add(orientGroup)
       for (const chunk of chunks) {
         orientGroup.add(new THREE.Mesh(chunk, material))
