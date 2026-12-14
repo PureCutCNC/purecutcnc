@@ -41,14 +41,18 @@ import {
   chooseOutputGridDimensions,
   combineHeights,
   materializeClip3dReliefs,
+  materializeCrv3dSheetReliefs,
   sampleReliefBilinear,
 } from './compositor'
 import {
   IDENTITY_MAT3,
   parseCrv3dArchive,
   summarizeCrv3dDocument,
+  type Crv3dDocumentData,
   type VectricCadContourEntity,
+  type VectricCadSheet,
   type VectricPoolEntryDescriptor,
+  type VectricSceneNode,
 } from './crv3d'
 import { VectricImportError } from './errors'
 import { triangulateReliefGrid, triangulateReliefGridIslands, type RawMeshBuffers } from './heightfieldMesh'
@@ -636,6 +640,28 @@ test('PoolReliefCache normalizes metric .crv3d reliefs to canonical inches even 
   assert.ok(Math.abs(mmGrid.yMax - inchGrid.yMax / 25.4) < 1e-6)
   assert.ok(Math.abs(mmGrid.dx - inchGrid.dx / 25.4) < 1e-7)
   assert.ok(Math.abs(mmGrid.zMax - inchGrid.zMax / 25.4) < 1e-6)
+
+  // `.crv` embedded 3D clipart (`cmMeshModel`) decodes and normalizes identically; unknown classes return null.
+  const meshGuid = '11223344556677889900aabbccddeeff'
+  const unknownGuid = '22334455667788990011aabbccddeeff'
+  entries.set(meshGuid, {
+    ...entries.get(guid)!,
+    modelGuidHex: meshGuid,
+    name: 'Clipart Mesh Model',
+    reliefClass: 'cmMeshModel',
+  })
+  entries.set(unknownGuid, {
+    ...entries.get(guid)!,
+    modelGuidHex: unknownGuid,
+    name: 'Unsupported Pool Entry',
+    reliefClass: 'unknownModelClass',
+  })
+  const meshMmGrid = await new PoolReliefCache(src, entries, 4, 'mm').get(meshGuid)
+  assert.ok(meshMmGrid)
+  assert.equal(meshMmGrid.units, 'inch')
+  assert.ok(Math.abs(meshMmGrid.xMax - mmGrid.xMax) < 1e-6)
+  assert.ok(Math.abs(meshMmGrid.zMax - mmGrid.zMax) < 1e-6)
+  assert.equal(await new PoolReliefCache(src, entries, 4, 'mm').get(unknownGuid), null)
 })
 
 test('Real metric multi-sheet .crv3d fixture preserves sheet names, datum offset, vectors, and 3D relief in mm and inches', async () => {
@@ -1326,6 +1352,7 @@ test('Aspire 6.5–8.0 3D ObjectData (scene-first, cmNode ver=11/12, modelVer=2/
   }
 })
 
+
 test('PoolReliefCache.getHeader decodes dimensions without populating full heightfield cache', async () => {
   const clipBytes = readFixture('example.3dClip')
   const inspection = inspectClip3dBuffer(clipBytes)
@@ -1429,4 +1456,141 @@ test('buildCombinedModelSolid skips model/line features without building solids'
   const mod = await getManifoldModule()
   const solid = buildCombinedModelSolid(mod, res.project)
   assert.equal(solid, null)
+})
+
+test('Multi-component mixed-resolution sheet reliefs resample to budget and report resampledStepIn', async () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const desc0 = inspection.components[0].stream
+  const desc1 = inspection.components[1].stream
+  const guidA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const guidB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+
+  const sheet: VectricCadSheet = {
+    sheetUuid: 'sheet-mixed-dpi',
+    name: 'Mixed DPI Sheet',
+    sourceUnits: 'inch',
+    x0: 0,
+    y0: 0,
+    x1: 12,
+    y1: 12,
+    thickness: 1,
+    rotary: null,
+  }
+
+  const makeInstance = (guidHex: string, refPoolGuidHex: string, scaleXY: number): VectricSceneNode => ({
+    className: 'cmInstanceNode',
+    guidHex,
+    name: refPoolGuidHex,
+    visible: true,
+    combineMode: 'add',
+    combineModeCode: 0,
+    m1: [scaleXY, 0, 0, 0, scaleXY, 0, 0, 0, 1],
+    m2: IDENTITY_MAT3,
+    fScale1: 1,
+    fBaseZ: 0,
+    fZScale: 1,
+    tiltOn: false,
+    tiltDeg: 0,
+    tx0: 0,
+    ty0: 0,
+    tx1: 0,
+    ty1: 0,
+    fadeOn: false,
+    fadeAmt: 0,
+    placedZMin: 0,
+    placedZMax: 1,
+    children: [],
+    levelEffects: [],
+    refPoolGuidHex,
+  })
+
+  const root: VectricSceneNode = {
+    className: 'VectricModelManager',
+    guidHex: '00000000000000000000000000000001',
+    name: 'Root',
+    visible: true,
+    combineMode: 'add',
+    combineModeCode: 0,
+    m1: IDENTITY_MAT3,
+    m2: IDENTITY_MAT3,
+    fScale1: 1,
+    fBaseZ: 0,
+    fZScale: 1,
+    tiltOn: false,
+    tiltDeg: 0,
+    tx0: 0,
+    ty0: 0,
+    tx1: 0,
+    ty1: 0,
+    fadeOn: false,
+    fadeAmt: 0,
+    placedZMin: 0,
+    placedZMax: 1,
+    children: [
+      makeInstance('inst-a', guidA, 2.0),
+      makeInstance('inst-b', guidB, 0.25),
+    ],
+    levelEffects: [],
+    refPoolGuidHex: null,
+  }
+
+  const poolEntries = new Map<string, VectricPoolEntryDescriptor>([
+    [
+      guidA,
+      {
+        modelGuidHex: guidA,
+        name: 'Coarse Base',
+        reliefClass: 'rlfModelRelief',
+        stlHint: null,
+        streamOffset: desc0.compressedOffset,
+        compressedLength: desc0.compressedLength,
+        uncompressedLength: desc0.uncompressedLength,
+        lzmaProps: desc0.lzmaProps,
+      },
+    ],
+    [
+      guidB,
+      {
+        modelGuidHex: guidB,
+        name: 'Fine Clipart',
+        reliefClass: 'cmMeshModel',
+        stlHint: null,
+        streamOffset: desc1.compressedOffset,
+        compressedLength: desc1.compressedLength,
+        uncompressedLength: desc1.uncompressedLength,
+        lzmaProps: desc1.lzmaProps,
+      },
+    ],
+  ])
+
+  const doc: Crv3dDocumentData = {
+    productName: 'VCarve Desktop',
+    versionLabel: '12.511',
+    sourceUnits: 'inch',
+    previewDataUrl: null,
+    topSideUuid: 'top',
+    bottomSideUuid: null,
+    layers: [],
+    sheets: [sheet],
+    activeSheetUuid: sheet.sheetUuid,
+    poolEntries,
+    sheetScenes: new Map([[sheet.sheetUuid, { sheetUuid: sheet.sheetUuid, sides: [{ face: 'top', sideUuid: 'top', modelingPlaneZ: 0, root }] }]]),
+    skippedToolpathBytes: 0,
+  }
+
+  const poolCache = new PoolReliefCache(byteSliceSourceFromBytes(clipBytes), poolEntries, 4, 'inch')
+  const surfaces = await materializeCrv3dSheetReliefs({
+    doc,
+    sheet,
+    poolCache,
+    surfaceToleranceIn: 0.005,
+    maxCompositeCells: 60_000,
+  })
+  assert.equal(surfaces.length, 1)
+  assert.ok(surfaces[0].grid.nx * surfaces[0].grid.ny <= 60_000)
+  assert.ok(
+    surfaces[0].resampledStepIn !== undefined && surfaces[0].resampledStepIn > 0,
+    'expected resampledStepIn to be populated when multi-component union exceeds maxCompositeCells',
+  )
 })

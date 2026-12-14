@@ -30,6 +30,7 @@ export interface VectricMeshBodyTransfer {
   positions: Float32Array
   index: Uint32Array
   appliedToleranceIn?: number
+  resampledStepIn?: number
   silhouetteLoops?: Float32Array[]
   topViewRgba?: Uint8ClampedArray
   topViewWidth?: number

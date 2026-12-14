@@ -162,6 +162,7 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
         positions: island.positions,
         index: island.index,
         appliedToleranceIn: island.appliedTolerance,
+        ...(surface.resampledStepIn !== undefined ? { resampledStepIn: surface.resampledStepIn } : {}),
         silhouetteLoops: island.silhouetteLoops,
         topViewRgba: island.topViewRgba,
         topViewWidth: island.topViewWidth,

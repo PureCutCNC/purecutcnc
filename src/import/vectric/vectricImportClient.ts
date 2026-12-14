@@ -43,11 +43,15 @@ export interface VectricMeshBody {
   name: string
   face: FlatFace
   mesh: ImportedTriangleMesh
+<<<<<<< HEAD
   appliedToleranceIn?: number
   silhouetteLoops?: Float32Array[]
   topViewRgba?: Uint8ClampedArray
   topViewWidth?: number
   topViewHeight?: number
+=======
+  resampledStepIn?: number
+>>>>>>> cb5d3498 (feat(import): add Vectric .crv project import and cmMeshModel decoding (#1334))
 }
 
 export interface VectricWorkerHandle {
@@ -231,6 +235,7 @@ export async function tessellateClip3dFile(
             index: b.index,
             bounds: computeMeshBounds(b.positions),
           },
+          ...(b.resampledStepIn !== undefined ? { resampledStepIn: b.resampledStepIn } : {}),
         })),
       }
     },
@@ -300,6 +305,7 @@ export async function tessellateCrv3dSheetReliefs(
             bounds: computeMeshBounds(island.positions),
           },
           appliedToleranceIn: island.appliedTolerance,
+          ...(surface.resampledStepIn !== undefined ? { resampledStepIn: surface.resampledStepIn } : {}),
           silhouetteLoops: island.silhouetteLoops,
           topViewRgba: island.topViewRgba,
           topViewWidth: island.topViewWidth,
@@ -332,6 +338,7 @@ export async function tessellateCrv3dSheetReliefs(
           bounds: computeMeshBounds(b.positions),
         },
         appliedToleranceIn: b.appliedToleranceIn,
+        ...(b.resampledStepIn !== undefined ? { resampledStepIn: b.resampledStepIn } : {}),
         silhouetteLoops: b.silhouetteLoops,
         topViewRgba: b.topViewRgba,
         topViewWidth: b.topViewWidth,

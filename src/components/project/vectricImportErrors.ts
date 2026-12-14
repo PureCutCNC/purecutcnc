@@ -127,6 +127,15 @@ export function projectConversionFindingMessage(
         unit: p.unit ?? '',
         limit: Number(p.limit ?? 2_000_000).toLocaleString(languageTag),
       })
+    case 'reliefs-resampled':
+      return td('dialogs.importProject.finding.reliefsResampled', {
+        step: p.step ?? '',
+        unit: p.unit ?? '',
+      })
+    case 'reliefs-unsupported-model':
+      return td('dialogs.importProject.finding.reliefsUnsupportedModel', { count: p.count ?? 0 })
+    case 'level-crop-omitted':
+      return td('dialogs.importProject.finding.levelCropOmitted')
     case 'toolpaths-skipped':
       return td('dialogs.importProject.finding.toolpathsSkipped', {
         size: formatImportByteSize(Number(p.bytes ?? 0), td),

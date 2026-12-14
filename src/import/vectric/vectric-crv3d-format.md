@@ -1,9 +1,9 @@
-# Vectric `.crv3d` Binary Format Specification
+# Vectric `.crv3d` & `.crv` Binary Format Specification
 
-- **Scope**: Binary specification derived from inspecting self-created `.crv3d` files (Vectric `12.010` format).
+- **Scope**: Binary specification derived from inspecting self-created `.crv3d` files (Aspire `10.5`–`12.010`) and `.crv` files (VCarve / Cut2D `12.5`–`12.7`).
 - **Container**: Microsoft OLE2 Compound File Binary (**MS-CFB**), **NOT** `.3dClip`'s 10-byte `<HHHI` TLV container.
 - **Byte Order**: Little-endian (`<`) throughout all streams.
-- **Coordinate Units**: Determined by the `MaterialSize` header byte 4 (`0x00` = inches, `0x01` = millimeters), present both in top-level `VectorData/MaterialSize` and embedded inside each `vcCadSheet` (`<I ver=8><B isMetric><B flag><6d bbox>`). Sheet dimensions, `2dDataV2` vectors, 3D scene transforms, and `ModelObjects/ObjectData` pool reliefs all use the sheet/document's native units (`rlfModelRelief` offset `+0x04` writes `1` in both inch and metric `.crv3d` files). The parser and `PoolReliefCache` normalize all parsed coordinates to canonical inches.
+- **Coordinate Units**: Determined by the `MaterialSize` header byte 4 (`0x00` = inches, `0x01` = millimeters), present both in top-level `VectorData/MaterialSize` and embedded inside each `vcCadSheet` (`<I ver=8><B isMetric><B flag><6d bbox>`). Sheet dimensions, `2dDataV2` vectors, 3D scene transforms, and `ModelObjects/ObjectData` pool reliefs (`rlfModelRelief` and `cmMeshModel`) all use the sheet/document's native units (both classes write `u32[1] = 1` in both inch and metric files). The parser and `PoolReliefCache` normalize all parsed coordinates to canonical inches.
 - **Double-Sided Flip Direction**: `VectorData/MaterialSize` `u32@0x42` (and `vcCadSheet` `tailBytes` `+12`) encodes `flipDirection`: `1` = Horizontal (left-to-right flip about Y), `0` = Vertical (top-to-bottom flip about X). Bottom-side 2D contours and 3D reliefs are un-mirrored / half-turned into canonical stock space using this axis.
 - **Aspire 9.0–10.5 Schema Deltas**: `2dDataV2` uses `u1=4` and `vcCadSheet` `ver=2` (single sheet); `vcCadObject` `ver=8` (Aspire 9.0–9.5) omits `bb4` and `mat3`, while `ver=9` (Aspire 10.0–10.5) omits per-entity `sheet_uuid`. `ModelObjects/ObjectData` uses `sdModelManager` `ver=1` (single-sheet Part B without `sheet_cnt`/`sheet_uuid`), `cmNode` `ver=13` (omits `<I meta_cnt>`), `ver_grp=4|5|6`, and `level_ver=2|3|4`.
 - **Aspire 6.5–8.0 Schema Deltas**: Single-sided only (no `SideData/Sides`). `2dDataV2` uses `u1=2` (`6.5`) or `u1=3` (`7.5`/`8.0`), `vcCadObject` `baseVer=5|6|7` (no `sideUuid`, `bb4`/`mat3`, or `sheetUuid`; `baseVer=5` skips `4B`, `6` skips `24B`, `7` skips `28B`), `vdContour` `ver=3|4` with MFC polymorphic span objects (`vdLineSpan`, `vdArcSpan`, `vdBezierSpan`, `vdTabLineSpan`; `ver=3` omits 2B `aux` before `tabCount`), `txtBlock` (`charVer=3` 73B tail, `lineVer=1` 32B/line + 20B pre-`txtBaseCurve`), and a `116B` bbox/transform block before `<I sheet_cnt=1><vcCadSheet ver=2>`. `ModelObjects/ObjectData` writes the scene graph first (`<I 2>` + `VectricModelManager` `vmmVer=2|3`, `cmNodeVer=11` `29B` post / `12` `45B` post, `ver_grp=3` `1B` trailer; Aspire 8.0 adds `cmLevelNode` `level_ver=1` + cyclic `cmRootNode`), followed by `<I pool_count>` × (`vmmObjectNode` + `cmModelNode` + `<I model_ver=2|3>` + `9B` + LZMA + `3B`/`45B` trailer), `rlfDrawableRelief`, and the stream-end `modelingPlaneZ` footer (`01 00*8 ff ff ff 00 <f64> <CStringW>`). Pre-Aspire 6.5 files (`2dDataV2` `u1 < 2`) are rejected with `unsupported-version`.
@@ -16,9 +16,10 @@ A `.crv3d` file begins with the standard 8-byte OLE2 signature `D0 CF 11 E0 A1 B
 
 | Stream Path | Role |
 | :--- | :--- |
-| `VersionData/Version` | Product name, version (`12.010`), build date, license GUID |
+| `VersionData/Version` | Product name (`Aspire`, `VCarve Pro`, `VCarve Desktop`, `Cut2D Pro`, `Cut2D Desktop`), version (`12.010`, `12.511`, `12.70261107 Beta`), build date, license info |
 | `PreviewData/Preview2D_GIF` | Embedded 2D sheet thumbnail (`GIF89a`) |
-| `PreviewData/Preview3D_PNG` | Embedded 3D viewport thumbnail (`PNG`) |
+| `PreviewData/Preview3D_PNG` | Embedded 3D viewport thumbnail (`PNG`; omitted in 2D-only / `.crv` files) |
+| `AssemblyData/Meshes` | Optional V13 assembly metadata stream (ignored on import) |
 | `SideData/Sides` | `sdSideManager` -> `sdSidePair` -> `sdMaterialSide` (`"Top"`, `"Bottom"` UUIDs) |
 | `VectorData/MaterialSize` | Active material dimensions and origin metadata |
 | `VectorData/DocumentData` | Document-level settings |
@@ -60,22 +61,23 @@ Inside `ObjectData` Part B, `VectricModelManager`'s first child (`cmLevelNode`) 
 2. **Per Pool Entry (`0..pool_count-1`)**:
    - `vmmObjectNode` (`<II` ver/flags) -> `cmModelNode` (`ver=14`, `meta_cnt`).
    - Optional metadata (`meta_cnt` entries), e.g. `"ModelImport"` or `"CreateShape"`.
-   - `<IBIIB>` + `<I len><ASCII rcls>` (`"rlfModelRelief"` or `"cmMeshModel"` — **both** embed an LZMA relief heightfield).
+   - `<IBIIB>` + `<I len><ASCII rcls>` (`"rlfModelRelief"` for sculpted Aspire reliefs, or `"cmMeshModel"` for embedded 3D clipart meshes in `.crv` and `.crv3d` — **both** embed an EOS-less LZMA1 `float32` relief heightfield).
    - **LZMA Relief Block**: `<III>` (`u0=0`, `uncomp_len`, `props_len=5`) + `5B props` + `<I comp_len>` + `comp_len` EOS-less `FORMAT_ALONE` LZMA bytes.
    - Post-LZMA trailer: `45B` (`cmMeshModel`) or `78B` (`rlfModelRelief`).
+   - 2D-only `.crv` files (e.g. Cut2D) have `pool_count = 0` in `ModelObjects/ObjectData`.
 
 ### 3.2 Decompressed 64-Byte Relief Header & Sentinel
 Every decompressed pool relief begins with a 64-byte header followed by `nx * ny` little-endian `float32` heights (row-major `Y` outer, `X` inner):
 
 | Offset | Type | Field | Description |
 | :--- | :--- | :--- | :--- |
-| `0x00` | `<4I` | `ver, flags, nx, ny` | Grid version (`2` or `5`), flags/units word (`1` in both inch and metric `.crv3d` pools; `.crv3d` uses sheet `MaterialSize` units), width `nx`, height `ny` |
+| `0x00` | `<4I` | `ver, flags, nx, ny` | Grid version (`2` for `.3dClip` and `cmMeshModel`; `2` or `5` for `rlfModelRelief`), flags/units word (`1` in both inch and metric `.crv3d`/`.crv` pools; uses sheet `MaterialSize` units), width `nx`, height `ny` |
 | `0x10` | `<4f` | `x_min, y_min, x_max, y_max` | Local bounding box (`x_min=0, y_min=0`) |
 | `0x20` | `<2f` | `dx, dy` | Native pool pixel pitch (`(x_max - x_min) / nx`, `(y_max - y_min) / ny`) |
 | `0x28` | `<2f` | `ox, oy` | Pool local origin offset (`pool_x = ox + x_min + ix * dx`) |
 | `0x30` | `<f` | `r2` | Optional internal Z reference |
-| `0x34` | `<2f` | `z_min, z_max` | Raw height bounds in pool space |
-| `0x3C` | `<I` | `tail_flag` | Flags (`0`) |
+| `0x34` | `<2f` | `z_min, z_max` | Raw height bounds in pool space (`cmMeshModel` commonly writes `z_max = 9999999.0f`; recomputed from valid non-sentinel samples) |
+| `0x3C` | `<I` | `tail_flag` | Flags (`0` or `1`) |
 | `0x40` | `<f4[ny,nx]` | `z_grid` | **`0x4B18967F` (`9999999.0f`) = outside-footprint transparent sentinel**; `0.0f` = valid material height |
 
 ### 3.3 Part B: Per-Sheet Scene Graph & `cmNode` (`ver=14`) Layout
@@ -119,8 +121,10 @@ Class-specific suffixes:
    - `2`: `Merge High` (`max(A, B)`)
    - `3`: `Merge Low` (`min(A, B)`)
    - `4`: `Multiply` (`A * B`; multiplying against transparent remains transparent)
-5. **`LevelEffectMirror(ma, mb)`**:
-   Reflects sheet query coordinates across sheet center (`ma=1`: X mirror; `ma=2`: Y mirror) and combines the mirrored level pass using `combineModeFromCode(mb)` (e.g., `mb=2` = `Merge High`).
+5. **`LevelEffectMirror(ma, mb)` & `LevelEffectCrop`**:
+   `LevelEffectMirror` reflects sheet query coordinates across sheet center (`ma=1`: X mirror; `ma=2`: Y mirror) and combines the mirrored level pass using `combineModeFromCode(mb)` (e.g., `mb=2` = `Merge High`). `LevelEffectCrop` is parsed in the `CArchive` stream to preserve alignment, not applied to composited relief pixels, and flagged in the conversion report (`level-crop-omitted`).
+6. **Mixed-resolution sheet compositing**:
+   When a multi-component sheet combines large reliefs with high-DPI `cmMeshModel` clipart whose union grid exceeds 16M cells, compositing resamples onto a sheet-budgeted grid within 16M cells and reports `reliefs-resampled` in the conversion report.
 
 ---
 
@@ -130,7 +134,7 @@ Class-specific suffixes:
 - **`VectorData/2dDataV2`**:
   - `<III>` (`2, 5, layer_cnt`) -> `layer_cnt` × `vcCadLayer` (`guid`, `CStringW name`, `9B`, `u8 visible`, `ent_cnt` × `vcCadObject`, `3B`).
   - `vcCadObject` (`ver=10`): `ent_guid`, `layer_guid`, `24B`, `utParameterList*`, `side_uuid`, `bb4`, `mat3` (`3x3` `f64`), `sheet_uuid`, `sub_ver`, followed by class-specific payload:
-    - `vcCadPolyline` (`sub_ver=2`) / `vcCadContour` (`sub_ver=2`): `vdContour` (`ver=7`, `<id>` + `u8 closed` + `9B` + `span_cnt` spans: `0`=line, `1`=bulge arc, `2`=cubic bezier, plus `16B` GUID + `<iH>` + `tab_cnt` `vcToolpathTab`s). Span coordinates are already stored in sheet space.
+    - `vcCadPolyline` (`sub_ver=2`) / `vcCadContour` (`sub_ver=2`, or V13 `sub_ver=5`): `vdContour` (`ver=7`, `<id>` + `u8 closed` + `9B` + `span_cnt` spans: `0`=line, `1`=bulge arc, `2`=cubic bezier, `baseSpanVer=2` or V13 `baseSpanVer=3` with +8B header field, plus `16B` GUID + `<iH>` + `tab_cnt` `vcToolpathTab`s). Span coordinates are already stored in sheet space.
     - `vcCadObjectGroup` (`sub_ver=1`): `child_cnt` nested `vcCadObject`s.
     - `txtBlock` (`sub_ver=6`): `txtLine` -> `txtWord` -> `txtChar` (`vdContourGroup` glyph outlines + advance/origin/kerning metrics) + `txtBaseCurve` (`vdContour` baseline or curve guide), placed with `utParameterList` (`_txtblk*`) and `vcCadObject.mat3`.
     - `vcCadModelPreview` (`sub_ver=6`) / `vcCadToolpathPreview` (`sub_ver=4`): preview proxy bitmaps/contours (excluded from 2D CAD design vectors).

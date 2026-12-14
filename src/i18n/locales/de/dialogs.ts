@@ -624,7 +624,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.rotarySolid.profile.error.missingSource': 'Die Quellform existiert nicht mehr.',
   'dialogs.rotarySolid.profile.error.unsupported': 'Die gewählte Form ist keine gezeichnete Kontur.',
 
-  // ── Vectric .3dClip & .crv3d Import ──
+  // ── Vectric .3dClip, .crv3d & .crv Import ──
   'dialogs.importGeometry.formatLabel.3dclip': 'Vectric 3D-Clipart (.3dClip)',
   'dialogs.importGeometry.tessellatingClip3d': '3D-Relief wird entpackt und trianguliert',
   'dialogs.importGeometry.clip3dPreviewAlt': 'Eingebettete Vectric-3D-Clipart-Vorschau',
@@ -644,7 +644,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.title': 'Projekt importieren',
   'dialogs.importProject.replacesWorkspaceNote': 'Erstellt ein neues ungespeichertes Projekt und ersetzt den aktuellen Arbeitsbereich.',
   'dialogs.importProject.noFileSelected': 'Keine Projektdatei ausgewählt.',
-  'dialogs.importProject.chooseFile': '.crv3d-Datei wählen',
+  'dialogs.importProject.chooseFile': '.crv3d- oder .crv-Datei wählen',
   'dialogs.importProject.chooseDifferentFile': 'Andere Datei wählen…',
   'dialogs.importProject.unsupportedFormat': 'Nicht unterstütztes Projektdateiformat.',
   'dialogs.importProject.inspecting': 'Projekt wird gelesen…',
@@ -662,7 +662,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.commit': 'Projekt importieren',
   'dialogs.importProject.progress.readingHeader': 'Vectric-Projektkopf wird gelesen',
   'dialogs.importProject.progress.parsingDocument': 'Blätter, Ebenen und 3D-Szenenbaum werden gelesen',
-  'dialogs.importProject.progress.openingArchive': '.crv3d-Archiv wird geöffnet',
+  'dialogs.importProject.progress.openingArchive': 'Vectric-Archiv wird geöffnet',
   'dialogs.importProject.progress.readingArchive': 'Vectric-Projektarchiv wird gelesen',
   'dialogs.importProject.progress.compositingReliefs': '3D-Reliefs für {name} werden zusammengesetzt',
   'dialogs.importProject.progress.triangulatingRelief': '{name} wird trianguliert',
@@ -684,6 +684,9 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.finding.vectorsConverted': '{count} 2D-Vektorkontur(en) mit analytischen Linien, Bögen und kubischen Bézierkurven konvertiert.',
   'dialogs.importProject.finding.reliefsTessellated': '{count} zusammengesetzte 3D-Reliefoberfläche(n) trianguliert (Toleranz {tolerance} {unit}).',
   'dialogs.importProject.finding.reliefToleranceRelaxed': 'Die Oberflächentoleranz wurde von {requested} {unit} auf {applied} {unit} gelockert, um das Limit von {limit} Dreiecken einzuhalten.',
+  'dialogs.importProject.finding.reliefsResampled': '3D-Reliefs mit gemischter Auflösung wurden auf ein {step} {unit}-Blattraster zusammengesetzt, um das 16M-Zellen-Limit einzuhalten.',
+  'dialogs.importProject.finding.reliefsUnsupportedModel': '{count} 3D-Modell(e) mit einem nicht unterstützten Vectric-Poolformat übersprungen.',
+  'dialogs.importProject.finding.levelCropOmitted': 'Ebenen-Zuschnitt (LevelEffectCrop) wird auf zusammengesetzte 3D-Reliefs nicht angewendet; prüfen Sie die Reliefgrenzen.',
   'dialogs.importProject.finding.toolpathsSkipped': 'Vectric-Werkzeugwege ({size}) werden nicht importiert; erstellen Sie Operationen in PureCutCNC für Ihre Maschine.',
   'dialogs.importProject.finding.tabsConverted': '{count} Kontur-Haltesteg(e) konvertiert (3D-Rampenstege werden als weiche PureCutCNC-Haltestege abgebildet). Prüfen Sie Breite, Höhe und Position vor dem Fräsen.',
   'dialogs.importProject.finding.tabsRotaryUnsupported': 'Kontur-Haltestege werden auf Rotationsblättern nicht unterstützt und wurden ausgelassen.',

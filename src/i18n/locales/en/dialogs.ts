@@ -628,7 +628,7 @@ export const dialogsEn = {
   'dialogs.rotarySolid.profile.error.missingSource': 'The source shape no longer exists.',
   'dialogs.rotarySolid.profile.error.unsupported': 'The picked shape is not a drawn outline.',
 
-  // ── Vectric .3dClip import ──
+  // ── Vectric .3dClip, .crv3d & .crv import ──
   'dialogs.importGeometry.formatLabel.3dclip': 'Vectric 3D clipart (.3dClip)',
   'dialogs.importGeometry.tessellatingClip3d': 'Decompressing and triangulating 3D relief',
   'dialogs.importGeometry.clip3dPreviewAlt': 'Vectric 3D clipart embedded preview',
@@ -648,7 +648,7 @@ export const dialogsEn = {
   'dialogs.importProject.title': 'Import project',
   'dialogs.importProject.replacesWorkspaceNote': 'Creates a new unsaved project and replaces the current workspace.',
   'dialogs.importProject.noFileSelected': 'No project file selected.',
-  'dialogs.importProject.chooseFile': 'Choose a .crv3d file',
+  'dialogs.importProject.chooseFile': 'Choose a .crv3d or .crv file',
   'dialogs.importProject.chooseDifferentFile': 'Choose another file…',
   'dialogs.importProject.unsupportedFormat': 'Unsupported project file format.',
   'dialogs.importProject.inspecting': 'Reading project…',
@@ -666,7 +666,7 @@ export const dialogsEn = {
   'dialogs.importProject.commit': 'Import project',
   'dialogs.importProject.progress.readingHeader': 'Reading project header',
   'dialogs.importProject.progress.parsingDocument': 'Parsing sheets, layers, and 3D scene tree',
-  'dialogs.importProject.progress.openingArchive': 'Opening .crv3d archive',
+  'dialogs.importProject.progress.openingArchive': 'Opening project archive',
   'dialogs.importProject.progress.readingArchive': 'Reading project archive',
   'dialogs.importProject.progress.compositingReliefs': 'Compositing 3D reliefs for {name}',
   'dialogs.importProject.progress.triangulatingRelief': 'Triangulating {name}',
@@ -688,6 +688,9 @@ export const dialogsEn = {
   'dialogs.importProject.finding.vectorsConverted': 'Converted {count} 2D vector contour(s) with analytic lines, arcs, and cubic curves.',
   'dialogs.importProject.finding.reliefsTessellated': 'Tessellated {count} composited 3D relief surface(s) (tolerance {tolerance} {unit}).',
   'dialogs.importProject.finding.reliefToleranceRelaxed': 'Surface tolerance was relaxed from {requested} {unit} to {applied} {unit} to stay within the {limit}-triangle limit.',
+  'dialogs.importProject.finding.reliefsResampled': 'Composited mixed-resolution 3D reliefs onto a {step} {unit} sheet grid to stay within the 16M-cell limit.',
+  'dialogs.importProject.finding.reliefsUnsupportedModel': 'Skipped {count} 3D model(s) using an unsupported pool format.',
+  'dialogs.importProject.finding.levelCropOmitted': 'Level boundary cropping is not applied to composited 3D reliefs; verify relief bounds.',
   'dialogs.importProject.finding.toolpathsSkipped': 'Vectric toolpaths ({size}) are not imported; create PureCutCNC operations for your machine.',
   'dialogs.importProject.finding.tabsConverted': 'Converted {count} contour holding tab(s) (3D ramp tabs map to PureCutCNC smooth tabs). Verify tab width, height, and placement before cutting.',
   'dialogs.importProject.finding.tabsRotaryUnsupported': 'Contour holding tabs are not supported on rotary sheets and were omitted.',

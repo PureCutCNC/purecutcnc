@@ -1,10 +1,10 @@
 # INDEX — src/import/vectric/
 
-Vectric Aspire project (`.crv3d`) and 3D clipart (`.3dClip`) binary parsers, EOS-less LZMA1 decoder, relief compositor, 2D contour/tab translator, worker pipeline, and single-sheet `.camj` builder with conversion reporting.
+Vectric Aspire (`.crv3d`), VCarve / Cut2D (`.crv`), and 3D clipart (`.3dClip`) binary parsers, EOS-less LZMA1 decoder, relief compositor (`rlfModelRelief` + `cmMeshModel`), 2D contour/tab translator, worker pipeline, and single-sheet `.camj` builder with conversion reporting.
 
 ## Files
 - `vectric-3dclip-format.md` — `.3dClip` binary format specification
-- `vectric-crv3d-format.md` — `.crv3d` binary format specification
+- `vectric-crv3d-format.md` — `.crv3d` & `.crv` binary format specification
 - `errors.ts` — `VectricImportError`, typed failure codes (`VectricImportErrorCode`), and worker-serializable payload helpers
 - `lzma.ts` — pure TypeScript EOS-less LZMA1 range decoder (`parseLzmaProperties`, `decodeLzmaRaw`) written from the published LZMA format description
 - `cfb.ts` — lazy MS-CFB (OLE2 v3/v4) compound file reader over `ByteSliceSource` (`Blob.slice` or `Uint8Array`), MiniFAT + DIFAT + FAT chains; skips unrequested streams such as `Toolpaths/ToolpathData` without reading their sectors
