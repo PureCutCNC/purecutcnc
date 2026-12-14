@@ -378,6 +378,48 @@ for (const [bodyIndex, source] of [
 }
 
 // ---------------------------------------------------------------------------
+// 6b. Scale ≠ 1 with a translated instance: preview still matches CAM (#1412)
+// ---------------------------------------------------------------------------
+
+{
+  // An inch project converted to mm sets `stl.scale` to 25.4 and scales the
+  // instance translation, while the asset stays in inches. The preview must
+  // rotate about the mesh-local centre before scaling, exactly as CAM does;
+  // scaling first slid the drawn model away from its toolpaths.
+  for (const [axis, orientation] of [['X', X90], ['Y', Y90], ['Z', Z90], ['bust', { rx: 0, ry: 180, rz: -90 }]] as const) {
+    const source = offsetBoxMesh(1.5, -0.5, 0.25)
+    const oriented = orientImportedMesh(source, orientation)
+    const height = oriented.bounds.maxZ - oriented.bounds.minZ
+    const id = `scaled-${axis}`
+    const inch = makeProject(orientation, 0.5, 0.5 + height, id, source)
+    inch.meta.units = 'inch'
+    inch.features[0].transform = { ...IDENTITY_MATRIX, e: 0.75, f: -0.4 }
+    const project = convertProjectUnits(inch, 'mm')
+    const definition = project.featureDefinitions[id]
+    assertApprox(definition.stl?.scale ?? 1, 25.4, `${axis}: converted scale`)
+
+    const feature = resolveFeatureInstance(project, id)
+    assert(feature, `${axis}: scaled model should resolve`)
+    const cam = loadSTLTransformedGeometry(feature, project)
+    assert(cam, `${axis}: scaled CAM geometry should load`)
+    const bounds = positionBounds(cam.positions)
+    assertApprox(bounds.minX, (oriented.bounds.minX + 0.75) * 25.4, `${axis}: CAM X min in mm`, 1e-3)
+    assertApprox(bounds.minY, (oriented.bounds.minY - 0.4) * 25.4, `${axis}: CAM Y min in mm`, 1e-3)
+
+    const preview = buildFeatureMesh(project, feature, false, false, undefined, threePalette)
+    preview.updateMatrixWorld(true)
+    const previewBounds = new THREE.Box3().setFromObject(preview)
+    const eps = 1e-3
+    assertApprox(previewBounds.min.x, bounds.minX, `${axis}: scaled preview X min`, eps)
+    assertApprox(previewBounds.max.x, bounds.maxX, `${axis}: scaled preview X max`, eps)
+    assertApprox(previewBounds.min.y, bounds.minZ, `${axis}: scaled preview Z min`, eps)
+    assertApprox(previewBounds.max.y, bounds.maxZ, `${axis}: scaled preview Z max`, eps)
+    assertApprox(previewBounds.min.z, bounds.minY, `${axis}: scaled preview Y min`, eps)
+    assertApprox(previewBounds.max.z, bounds.maxY, `${axis}: scaled preview Y max`, eps)
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 7. A Z band that does not match the rotated height still fits, as before
 // ---------------------------------------------------------------------------
 
