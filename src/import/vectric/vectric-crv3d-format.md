@@ -4,6 +4,8 @@
 - **Container**: Microsoft OLE2 Compound File Binary (**MS-CFB**), **NOT** `.3dClip`'s 10-byte `<HHHI` TLV container.
 - **Byte Order**: Little-endian (`<`) throughout all streams.
 - **Coordinate Units**: Determined by the `MaterialSize` header byte 4 (`0x00` = inches, `0x01` = millimeters), present both in top-level `VectorData/MaterialSize` and embedded inside each `vcCadSheet` (`<I ver=8><B isMetric><B flag><6d bbox>`). Sheet dimensions, `2dDataV2` vectors, 3D scene transforms, and `ModelObjects/ObjectData` pool reliefs all use the sheet/document's native units (`rlfModelRelief` offset `+0x04` writes `1` in both inch and metric `.crv3d` files). The parser and `PoolReliefCache` normalize all parsed coordinates to canonical inches.
+- **Double-Sided Flip Direction**: `VectorData/MaterialSize` `u32@0x42` (and `vcCadSheet` `tailBytes` `+12`) encodes `flipDirection`: `1` = Horizontal (left-to-right flip about Y), `0` = Vertical (top-to-bottom flip about X). Bottom-side 2D contours and 3D reliefs are un-mirrored / half-turned into canonical stock space using this axis.
+- **Aspire 9.0–10.5 Schema Deltas**: `2dDataV2` uses `u1=4` and `vcCadSheet` `ver=2` (single sheet); `vcCadObject` `ver=8` (Aspire 9.0–9.5) omits `bb4` and `mat3`, while `ver=9` (Aspire 10.0–10.5) omits per-entity `sheet_uuid`. `ModelObjects/ObjectData` uses `sdModelManager` `ver=1` (single-sheet Part B without `sheet_cnt`/`sheet_uuid`), `cmNode` `ver=13` (omits `<I meta_cnt>`), `ver_grp=4|5|6`, and `level_ver=2|3|4`. Pre-Aspire 9.0 files (`2dDataV2` `u1 < 4` or `ObjectData` starting directly at `VectricModelManager` without `sdModelManager`) are rejected with `unsupported-version`.
 
 ---
 

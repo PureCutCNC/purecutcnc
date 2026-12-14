@@ -67,6 +67,7 @@ export class AsyncArchiveReader {
   private readonly classSlotByName = new Map<string, number>()
   private lastOpaqueSkipSlot: number | null = null
   private latestOpaqueSkipSlot: number | null = null
+  private hasEverOpaqueSkipped = false
   private partBStartSlot: number | null = null
   private partBSpliced = false
 
@@ -111,6 +112,7 @@ export class AsyncArchiveReader {
       this.lastOpaqueSkipSlot = this.loadArray.length
     }
     this.latestOpaqueSkipSlot = this.loadArray.length
+    this.hasEverOpaqueSkipped = true
   }
 
   /**
@@ -588,6 +590,10 @@ export class AsyncArchiveReader {
       if (options?.fallbackClassPrefix) {
         return materializeSkippedClassSlot(`${options.fallbackClassPrefix}#${classIdx}`)
       }
+    }
+
+    if (this.hasEverOpaqueSkipped && options?.fallbackClassPrefix) {
+      return materializeSkippedClassSlot(`${options.fallbackClassPrefix}#${classIdx}`)
     }
 
     return null

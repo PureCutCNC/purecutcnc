@@ -274,6 +274,7 @@ export async function tessellateCrv3dSheetReliefs(
         worldShiftX: -sheet.x0 + options.sheetOffsetXIn,
         worldShiftY: -sheet.y1,
         stockThicknessInGridUnits: sheet.thickness,
+        baseFloorZ: surface.planeOffsetZ,
       })
       return {
         name: surface.name,

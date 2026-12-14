@@ -70,6 +70,8 @@ export interface MaterializedReliefSurface {
   face: FlatFace
   combineMode: VectricCombineMode
   grid: DecodedReliefGrid
+  /** Modeling plane Z in inches when the side relief sits above Z=0 (double-sided sheets). */
+  planeOffsetZ?: number
 }
 
 export function multiplyMat3(a: Mat3RowMajor, b: Mat3RowMajor): Mat3RowMajor {
@@ -288,7 +290,12 @@ export class PoolReliefCache {
     }
 
     const desc = this.descriptors.get(modelGuidHex)
-    if (!desc || desc.reliefClass !== 'rlfModelRelief' || desc.compressedLength <= 0 || desc.uncompressedLength < 64) {
+    if (
+      !desc
+      || (desc.reliefClass !== 'rlfModelRelief' && desc.reliefClass !== 'cmMeshModel')
+      || desc.compressedLength <= 0
+      || desc.uncompressedLength < 64
+    ) {
       return null
     }
     if (desc.uncompressedLength > MAX_LZMA_UNCOMPRESSED_BYTES) {
@@ -680,10 +687,18 @@ export async function materializeCrv3dSheetReliefs(params: {
     maxY = Math.min(maxY, sheet.y1)
     if (maxX <= minX || maxY <= minY) return null
 
+    const rawSpanX = maxX - minX
+    const rawSpanY = maxY - minY
+    const minStepForBudget = Math.max(
+      Math.sqrt((rawSpanX * rawSpanY) / Math.max(4, Math.floor(maxCompositeCells * 0.98))),
+      rawSpanX / (MAX_RELIEF_GRID_DIMENSION - 2),
+      rawSpanY / (MAX_RELIEF_GRID_DIMENSION - 2),
+    )
+    const effectiveStep = Math.max(Number.isFinite(finestStep) ? finestStep : 0.01, minStepForBudget)
     const dims = chooseOutputGridDimensions(
-      maxX - minX,
-      maxY - minY,
-      Number.isFinite(finestStep) ? finestStep : 0.01,
+      rawSpanX,
+      rawSpanY,
+      effectiveStep,
       maxCompositeCells,
     )
 
@@ -720,6 +735,7 @@ export async function materializeCrv3dSheetReliefs(params: {
       face: side.face,
       combineMode: 'add',
       grid,
+      ...(side.modelingPlaneZ < -1e-9 && planeOffsetZ > 1e-4 ? { planeOffsetZ } : {}),
     }
   }
 

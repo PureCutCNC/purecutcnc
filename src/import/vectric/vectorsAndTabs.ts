@@ -51,8 +51,14 @@ import {
 export interface SheetPlacementTransform {
   /** Sheet `x0` in Vectric inches. */
   sheetX0In: number
+  /** Sheet `x1` in Vectric inches (for double-sided horizontal un-mirroring). */
+  sheetX1In?: number
+  /** Sheet `y0` in Vectric inches (for double-sided vertical un-mirroring). */
+  sheetY0In?: number
   /** Sheet `y1` (`y0 + heightIn`) in Vectric inches (top edge -> `Y = 0` in PureCutCNC). */
   sheetY1In: number
+  /** Double-sided flip axis (`'y'` = Vectric Horizontal flip about Y, `'x'` = Vertical flip about X). */
+  bottomFlipAxis?: 'x' | 'y'
   /** Horizontal offset in inches when placing sheets side-by-side (`0` in per-sheet mode). */
   sheetOffsetXIn: number
   /** Scale factor from Vectric inches to `targetUnits` (`1` for `'inch'`, `25.4` for `'mm'`). */
@@ -79,10 +85,24 @@ function mat3AverageLinearScale(m: Mat3RowMajor): number {
   return 0.5 * (sx + sy)
 }
 
-function mapSheetInchToProjectPoint(xs: number, ys: number, placement: SheetPlacementTransform): Point {
+function mapSheetInchToProjectPoint(
+  xs: number,
+  ys: number,
+  placement: SheetPlacementTransform,
+  face: FlatFace = 'top',
+): Point {
+  let effX = xs
+  let effY = ys
+  if (face === 'bottom') {
+    if ((placement.bottomFlipAxis ?? 'x') === 'y') {
+      effX = placement.sheetX0In + (placement.sheetX1In ?? placement.sheetX0In) - xs
+    } else {
+      effY = (placement.sheetY0In ?? 0) + placement.sheetY1In - ys
+    }
+  }
   return {
-    x: (xs - placement.sheetX0In + placement.sheetOffsetXIn) * placement.unitScale,
-    y: (placement.sheetY1In - ys) * placement.unitScale,
+    x: (effX - placement.sheetX0In + placement.sheetOffsetXIn) * placement.unitScale,
+    y: (placement.sheetY1In - effY) * placement.unitScale,
   }
 }
 
@@ -163,21 +183,23 @@ export function convertVectricContourToProfile(
   contour: VectricCadContourEntity,
   parentMat: Mat3RowMajor,
   placement: SheetPlacementTransform,
+  face: FlatFace = 'top',
 ): SketchProfile | null {
   if (contour.spans.length === 0) return null
   const worldMat = multiplyMat3(parentMat, contour.mat3)
 
   const circleHit = tryExtractCircleInSheetSpace(contour.spans, contour.closed, worldMat)
   if (circleHit) {
-    const centerProj = mapSheetInchToProjectPoint(circleHit.centerIn.x, circleHit.centerIn.y, placement)
-    const edgeProj = mapSheetInchToProjectPoint(circleHit.edgePointIn.x, circleHit.edgePointIn.y, placement)
+    const centerProj = mapSheetInchToProjectPoint(circleHit.centerIn.x, circleHit.centerIn.y, placement, face)
+    const edgeProj = mapSheetInchToProjectPoint(circleHit.edgePointIn.x, circleHit.edgePointIn.y, placement, face)
     const radius = Math.hypot(edgeProj.x - centerProj.x, edgeProj.y - centerProj.y)
     if (radius <= 1e-7) return null
     const baseCircle = circleProfile(centerProj.x, centerProj.y, radius)
+    const cw = face === 'bottom' ? !circleHit.clockwiseInProject : circleHit.clockwiseInProject
     return {
       ...baseCircle,
       segments: baseCircle.segments.map((seg) =>
-        seg.type === 'circle' ? { ...seg, clockwise: circleHit.clockwiseInProject } : seg,
+        seg.type === 'circle' ? { ...seg, clockwise: cw } : seg,
       ),
     }
   }
@@ -190,7 +212,7 @@ export function convertVectricContourToProfile(
 
   const firstSpan = contour.spans[0]
   const startSheet = applyMat3ToPoint(worldMat, firstSpan.x0, firstSpan.y0)
-  const startProj = mapSheetInchToProjectPoint(startSheet.x, startSheet.y, placement)
+  const startProj = mapSheetInchToProjectPoint(startSheet.x, startSheet.y, placement, face)
   const segments: Segment[] = []
 
   for (const span of contour.spans) {
@@ -198,7 +220,7 @@ export function convertVectricContourToProfile(
       const endSheet = applyMat3ToPoint(worldMat, span.x1, span.y1)
       segments.push({
         type: 'line',
-        to: mapSheetInchToProjectPoint(endSheet.x, endSheet.y, placement),
+        to: mapSheetInchToProjectPoint(endSheet.x, endSheet.y, placement, face),
       })
       continue
     }
@@ -209,9 +231,9 @@ export function convertVectricContourToProfile(
       const endSheet = applyMat3ToPoint(worldMat, span.x1, span.y1)
       segments.push({
         type: 'bezier',
-        control1: mapSheetInchToProjectPoint(c1Sheet.x, c1Sheet.y, placement),
-        control2: mapSheetInchToProjectPoint(c2Sheet.x, c2Sheet.y, placement),
-        to: mapSheetInchToProjectPoint(endSheet.x, endSheet.y, placement),
+        control1: mapSheetInchToProjectPoint(c1Sheet.x, c1Sheet.y, placement, face),
+        control2: mapSheetInchToProjectPoint(c2Sheet.x, c2Sheet.y, placement, face),
+        to: mapSheetInchToProjectPoint(endSheet.x, endSheet.y, placement, face),
       })
       continue
     }
@@ -222,17 +244,17 @@ export function convertVectricContourToProfile(
       const p1Sheet = applyMat3ToPoint(worldMat, span.x1, span.y1)
       const effBulge = det < 0 ? -span.bulge : span.bulge
       const arcInfo = bulgeCenterAndRadius(p0Sheet, p1Sheet, effBulge)
-      const endProj = mapSheetInchToProjectPoint(p1Sheet.x, p1Sheet.y, placement)
+      const endProj = mapSheetInchToProjectPoint(p1Sheet.x, p1Sheet.y, placement, face)
       if (!arcInfo) {
         segments.push({ type: 'line', to: endProj })
       } else {
-        const centerProj = mapSheetInchToProjectPoint(arcInfo.center.x, arcInfo.center.y, placement)
+        const centerProj = mapSheetInchToProjectPoint(arcInfo.center.x, arcInfo.center.y, placement, face)
         segments.push({
           type: 'arc',
           to: endProj,
           center: centerProj,
-          // Negating Y reverses orientation (`dxf.ts` line 381)
-          clockwise: !arcInfo.clockwiseInYUp,
+          // Negating Y reverses orientation (`dxf.ts` line 381); bottom un-mirroring flips once more.
+          clockwise: face === 'bottom' ? arcInfo.clockwiseInYUp : !arcInfo.clockwiseInYUp,
         })
       }
     } else {
@@ -240,7 +262,7 @@ export function convertVectricContourToProfile(
       const localArc = bulgeCenterAndRadius({ x: span.x0, y: span.y0 }, { x: span.x1, y: span.y1 }, span.bulge)
       if (!localArc) {
         const endSheet = applyMat3ToPoint(worldMat, span.x1, span.y1)
-        segments.push({ type: 'line', to: mapSheetInchToProjectPoint(endSheet.x, endSheet.y, placement) })
+        segments.push({ type: 'line', to: mapSheetInchToProjectPoint(endSheet.x, endSheet.y, placement, face) })
       } else {
         const a0 = Math.atan2(span.y0 - localArc.center.y, span.x0 - localArc.center.x)
         const totalSweep = 4 * Math.atan(span.bulge)
@@ -263,9 +285,9 @@ export function convertVectricContourToProfile(
           const pe = applyMat3ToPoint(worldMat, p1x, p1y)
           segments.push({
             type: 'bezier',
-            control1: mapSheetInchToProjectPoint(c1.x, c1.y, placement),
-            control2: mapSheetInchToProjectPoint(c2.x, c2.y, placement),
-            to: mapSheetInchToProjectPoint(pe.x, pe.y, placement),
+            control1: mapSheetInchToProjectPoint(c1.x, c1.y, placement, face),
+            control2: mapSheetInchToProjectPoint(c2.x, c2.y, placement, face),
+            to: mapSheetInchToProjectPoint(pe.x, pe.y, placement, face),
           })
         }
       }
@@ -397,9 +419,9 @@ function collectSheetContours(
   for (const ent of entities) {
     if (ent.sheetUuid !== sheetUuid) continue
     if (ent.kind === 'contour') {
-      const profile = convertVectricContourToProfile(ent, parentMat, placement)
-      if (!profile) continue
       const face: FlatFace = bottomSideUuid && ent.sideUuid === bottomSideUuid ? 'bottom' : 'top'
+      const profile = convertVectricContourToProfile(ent, parentMat, placement, face)
+      if (!profile) continue
       const worldMat = multiplyMat3(parentMat, ent.mat3)
       const kindLabel = profile.segments.length === 1 && profile.segments[0].type === 'circle'
         ? 'Circle'

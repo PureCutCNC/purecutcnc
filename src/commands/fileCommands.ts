@@ -78,6 +78,13 @@ export function useFileCommands({
     await fileActions.open()
   }
 
+  async function handleImportProject() {
+    const ok = await fileActions.confirmDiscardIfDirty()
+    if (ok) {
+      onImportProject?.()
+    }
+  }
+
   async function handleSaveProject() {
     await fileActions.save()
   }
@@ -109,7 +116,7 @@ export function useFileCommands({
         label: t('file.importProject'),
         enabled: Boolean(onImportProject),
         active: false,
-        onActivate: () => onImportProject?.(),
+        onActivate: handleImportProject,
       },
       importGeometry: {
         id: 'importGeometry',

@@ -24,6 +24,7 @@ import { barLength, isSquareStock } from '../../types/barStock'
 import type { Project } from '../../types/project'
 import { formatLength } from '../../utils/units'
 import { platform } from '../../platform'
+import { useFileActions } from '../../platform/useFileActions'
 import { loadVersion } from '../../utils/version'
 import { PanelSplit } from '../cam/PanelSplit'
 import { isTabletMode, useShellMode } from './useShellMode'
@@ -131,6 +132,7 @@ export function AppShell({
 }: AppShellProps) {
   const shellMode = useShellMode()
   const { t } = useI18n()
+  const fileActions = useFileActions()
   const tabletShell = isTabletMode(shellMode)
   const [rightDrawerRequested, setRightDrawerOpen] = useState(false)
   const [leftDrawerRequested, setLeftDrawerOpen] = useState(false)
@@ -503,7 +505,9 @@ export function AppShell({
                     type="button"
                     title={t('file.importProject')}
                     aria-label={t('file.importProject')}
-                    onClick={() => {
+                    onClick={async () => {
+                      const ok = await fileActions.confirmDiscardIfDirty()
+                      if (!ok) return
                       setLeftDrawerOpen(false)
                       setShowImportProjectDialog(true)
                     }}

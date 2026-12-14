@@ -58,6 +58,11 @@ export interface TriangulateReliefOptions {
    * recessed reliefs (`zMax <= 0`) into canonical `[0, stockThickness]` Z space.
    */
   stockThicknessInGridUnits?: number
+  /**
+   * Optional base floor Z in `grid.units` (e.g. double-sided modeling plane Z)
+   * so reliefs on one side do not extend down to Z = 0 through the opposite face.
+   */
+  baseFloorZ?: number
 }
 
 /**
@@ -173,11 +178,18 @@ export function triangulateReliefGrid(
   const shiftedMinZ = rawMinZ + zOffset
   const shiftedMaxZ = rawMaxZ + zOffset
   const minSolidDepth = Math.max(1e-3, surfaceTolerance * 2)
-  let floorZ = shiftedMinZ >= minSolidDepth ? 0 : Math.max(0, shiftedMinZ - minSolidDepth)
+  const requestedFloorZ =
+    options.baseFloorZ !== undefined && Number.isFinite(options.baseFloorZ) && options.baseFloorZ > 0
+      ? Math.min(options.baseFloorZ, shiftedMinZ)
+      : 0
+  let floorZ =
+    shiftedMinZ >= requestedFloorZ + minSolidDepth
+      ? requestedFloorZ
+      : Math.max(0, shiftedMinZ - minSolidDepth)
   if (shiftedMaxZ - floorZ < minSolidDepth) {
     // Ensure flat `Z = 0` plateaus still form a non-degenerate 3D solid
     zOffset += minSolidDepth - (shiftedMaxZ - floorZ)
-    floorZ = 0
+    floorZ = requestedFloorZ
   }
 
   // Pad degenerate 1-pixel wide/tall grids to 2 samples so at least one unit quad exists.

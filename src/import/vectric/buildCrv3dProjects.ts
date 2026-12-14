@@ -26,9 +26,11 @@ import {
   recommendedSilhouetteZSteps,
 } from '../../components/project/importedModelArtifacts'
 import {
+  computeMeshBounds,
   flipImportedMeshPlanY,
   normalizeImportedMeshForStorage,
   serializeImportedMesh,
+  splitMeshByConnectedComponents,
 } from '../../engine/importedMesh'
 import { orientationForFace } from '../../engine/setupOrientation'
 import { pruneUnusedModelAssets } from '../../store/helpers/modelAssets'
@@ -210,56 +212,106 @@ async function materializeReliefFeaturesForSheet(params: {
     // Convert Y-up world coordinates `(xs - x0, ys - y1, z)` into Y-down project coordinates `(X, Y, Z)`
     const flipped = flipImportedMeshPlanY(body.mesh, 'none')
     const normalizedMesh = normalizeImportedMeshForStorage(flipped, unitScale)
-    const modelHeight = Math.max(0.01, normalizedMesh.bounds.maxZ - normalizedMesh.bounds.minZ)
-    const zSteps = recommendedSilhouetteZSteps(modelHeight, targetUnits)
 
-    onProgress?.({
-      code: 'projecting-silhouette',
-      percent: 75 + Math.round(((i + 1) / bodies.length) * 20),
-      params: { name: body.name },
-    })
-    const artifacts = await deriveImportedModelArtifacts(normalizedMesh, {
-      silhouetteZSteps: zSteps,
-    })
-    if (!artifacts) continue
+    // Bottom-side reliefs live in the flipped Bottom setup frame; apply the exact half-turn
+    // (`orientationForFace('bottom', sheet.bottomFlipAxis)`) into canonical stock space.
+    if (body.face === 'bottom') {
+      const stockW = Math.max(0.001, (sheet.x1 - sheet.x0) * unitScale)
+      const stockH = Math.max(0.001, (sheet.y1 - sheet.y0) * unitScale)
+      const stockT = Math.max(0.001, sheet.thickness * unitScale)
+      const pos = normalizedMesh.positions
+      if (sheet.bottomFlipAxis === 'y') {
+        for (let k = 0; k < pos.length; k += 3) {
+          pos[k] = stockW - pos[k]
+          pos[k + 2] = stockT - pos[k + 2]
+        }
+      } else {
+        for (let k = 0; k < pos.length; k += 3) {
+          pos[k + 1] = stockH - pos[k + 1]
+          pos[k + 2] = stockT - pos[k + 2]
+        }
+      }
+      normalizedMesh.bounds = computeMeshBounds(pos)
+    }
 
-    idCounters.featureSeq += 1
-    const featureId = `f${String(idCounters.featureSeq).padStart(4, '0')}`
-    const persistedMesh = serializeImportedMesh(normalizedMesh, 'crv3d')
+    const MAX_RELIEF_ISLANDS = 64
+    const rawParts = splitMeshByConnectedComponents(normalizedMesh)
+    let parts = rawParts
+    if (rawParts.length > 1) {
+      let totalArea = 0
+      for (const p of rawParts) {
+        totalArea += Math.max(0, p.bounds.maxX - p.bounds.minX) * Math.max(0, p.bounds.maxY - p.bounds.minY)
+      }
+      const minSpeckSpan = convertLength(0.5, 'mm', targetUnits)
+      const filtered = rawParts.filter((p) => {
+        const dx = p.bounds.maxX - p.bounds.minX
+        const dy = p.bounds.maxY - p.bounds.minY
+        return !(dx < minSpeckSpan && dy < minSpeckSpan && p.index.length < 90 && dx * dy < 1e-4 * totalArea)
+      })
+      if (filtered.length > 0) parts = filtered
+    }
+    if (parts.length > MAX_RELIEF_ISLANDS) {
+      parts = [normalizedMesh]
+    }
 
-    features.push({
-      id: featureId,
-      name: body.name,
-      kind: 'stl',
-      folderId: null,
-      authoringFace: body.face,
-      stl: {
-        format: 'crv3d',
-        mesh: persistedMesh,
-        scale: 1,
-        axisSwap: 'none',
-        silhouettePaths: artifacts.silhouettePaths,
-        topViewDataUrl: artifacts.topViewDataUrl,
-      },
-      sketch: {
-        profile: artifacts.profile,
-        origin: { x: 0, y: 0 },
-        orientationAngle: 0,
-        dimensions: [],
-        constraints: [],
-      },
-      operation: 'model',
-      z_top: artifacts.meshZTop,
-      z_bottom: artifacts.meshZBottom,
-      visible: true,
-      locked: false,
-    })
+    for (let partIdx = 0; partIdx < parts.length; partIdx += 1) {
+      const partMesh = parts[partIdx]
+      const partName = parts.length > 1 ? `${body.name} ${partIdx + 1}` : body.name
+      const modelHeight = Math.max(0.01, partMesh.bounds.maxZ - partMesh.bounds.minZ)
+      const zSteps = recommendedSilhouetteZSteps(modelHeight, targetUnits)
+
+      onProgress?.({
+        code: 'projecting-silhouette',
+        percent: 75 + Math.round(((i + 1) / bodies.length) * 20),
+        params: { name: partName },
+      })
+      const artifacts = await deriveImportedModelArtifacts(partMesh, {
+        silhouetteZSteps: zSteps,
+      })
+      if (!artifacts) continue
+
+      idCounters.featureSeq += 1
+      const featureId = `f${String(idCounters.featureSeq).padStart(4, '0')}`
+      const persistedMesh = serializeImportedMesh(partMesh, 'crv3d')
+
+      features.push({
+        id: featureId,
+        name: partName,
+        kind: 'stl',
+        folderId: null,
+        authoringFace: body.face,
+        stl: {
+          format: 'crv3d',
+          mesh: persistedMesh,
+          scale: 1,
+          axisSwap: 'none',
+          silhouettePaths: artifacts.silhouettePaths,
+          topViewDataUrl: artifacts.topViewDataUrl,
+        },
+        sketch: {
+          profile: artifacts.profile,
+          origin: { x: 0, y: 0 },
+          orientationAngle: 0,
+          dimensions: [],
+          constraints: [],
+        },
+        operation: 'model',
+        z_top: artifacts.meshZTop,
+        z_bottom: artifacts.meshZBottom,
+        visible: true,
+        locked: false,
+      })
+    }
   }
 
   return { features, hasBottomModels }
 }
 
-function createSetupsForFaces(hasBottomContent: boolean, stock: Stock): {
+function createSetupsForFaces(
+  hasBottomContent: boolean,
+  stock: Stock,
+  bottomFlipAxis: 'x' | 'y' = 'x',
+): {
   setups: MachiningSetup[]
   activeSetupId: string
 } {
@@ -267,7 +319,7 @@ function createSetupsForFaces(hasBottomContent: boolean, stock: Stock): {
   if (!hasBottomContent) {
     return { setups: [topSetup], activeSetupId: topSetup.id }
   }
-  const flipAxis = stock.shape === 'round' ? stock.axis : 'x'
+  const flipAxis = stock.shape === 'round' ? stock.axis : bottomFlipAxis
   const bottomSetup: MachiningSetup = {
     id: 'su0002',
     name: 'Bottom',
@@ -454,7 +506,10 @@ export async function importCrv3dSheetProject(
     sheet,
     placement: {
       sheetX0In: sheet.x0,
+      sheetX1In: sheet.x1,
+      sheetY0In: sheet.y0,
       sheetY1In: sheet.y1,
+      bottomFlipAxis: sheet.bottomFlipAxis,
       sheetOffsetXIn: 0,
       unitScale,
       targetUnits: options.targetUnits,
@@ -488,7 +543,11 @@ export async function importCrv3dSheetProject(
   if (reliefRes.hasBottomModels) hasBottomContent = true
 
   const starter = newProject(projectName)
-  const { setups, activeSetupId } = createSetupsForFaces(hasBottomContent && !isRotary, stock)
+  const { setups, activeSetupId } = createSetupsForFaces(
+    hasBottomContent && !isRotary,
+    stock,
+    sheet.bottomFlipAxis,
+  )
 
   const rawInput: ProjectFormatInput = {
     ...starter,

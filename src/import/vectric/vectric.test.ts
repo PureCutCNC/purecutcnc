@@ -42,11 +42,18 @@ import {
   materializeClip3dReliefs,
   sampleReliefBilinear,
 } from './compositor'
-import { parseCrv3dArchive, summarizeCrv3dDocument, type VectricPoolEntryDescriptor } from './crv3d'
+import {
+  IDENTITY_MAT3,
+  parseCrv3dArchive,
+  summarizeCrv3dDocument,
+  type VectricCadContourEntity,
+  type VectricPoolEntryDescriptor,
+} from './crv3d'
 import { VectricImportError } from './errors'
 import { triangulateReliefGrid, type RawMeshBuffers } from './heightfieldMesh'
 import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
 import { importCrv3dSheetProject } from './buildCrv3dProjects'
+import { convertVectricContourToProfile } from './vectorsAndTabs'
 import { tessellateClip3dFile } from './vectricImportClient'
 
 const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__')
@@ -169,16 +176,19 @@ test('Real .crv3d fixture parses lazily (skipping Toolpaths/ToolpathData) and co
     compRes.project.featureFolders.map((f) => f.name),
     ['Layer 1', 'Layer 2', 'Layer 3'],
   )
-  // 29 vector contours (17 plain contours + 12 outlined glyphs across 2 txtBlocks) + 1 composited 3D relief = 30 features
-  assert.equal(compRes.project.features.length, 30)
+  // 29 vector contours (17 plain contours + 12 outlined glyphs across 2 txtBlocks) + 3 split 3D relief islands = 32 features
+  assert.equal(compRes.project.features.length, 32)
   const assetIds = Object.keys(compRes.project.modelAssets)
-  assert.equal(assetIds.length, 1)
-  const reliefMesh = loadPersistedTriangleMesh(compRes.project.modelAssets[assetIds[0]])
-  assert.ok(reliefMesh && reliefMesh.index.length >= 6)
-  assert.ok(reliefMesh.bounds.minX >= -1e-4, `expected sheet-clipped minX >= 0, got ${reliefMesh.bounds.minX}`)
+  assert.equal(assetIds.length, 3)
+  const reliefMeshes = assetIds.map((id) => loadPersistedTriangleMesh(compRes.project.modelAssets[id]))
+  for (const reliefMesh of reliefMeshes) {
+    assert.ok(reliefMesh && reliefMesh.index.length >= 6)
+    assert.ok(reliefMesh.bounds.minX >= -1e-4, `expected sheet-clipped minX >= 0, got ${reliefMesh.bounds.minX}`)
+  }
+  const maxReliefZ = Math.max(...reliefMeshes.map((m) => m!.bounds.maxZ))
   assert.ok(
-    reliefMesh.bounds.maxZ > 0.88 && reliefMesh.bounds.maxZ <= 0.91,
-    `expected composited maxZ ≈ 0.899, got ${reliefMesh.bounds.maxZ}`,
+    maxReliefZ > 0.88 && maxReliefZ <= 0.91,
+    `expected composited maxZ ≈ 0.899, got ${maxReliefZ}`,
   )
 
   assert.equal(compRes.report.sheetName, 'Sheet 1')
@@ -722,4 +732,159 @@ test('Real metric multi-sheet .crv3d fixture preserves sheet names, datum offset
   const reliefMeshIn = loadPersistedTriangleMesh(Object.values(resSheet1In.project.modelAssets)[0])
   assert.ok(reliefMeshIn)
   assert.ok(Math.abs(reliefMeshIn.bounds.maxZ - 10 / 25.4) < 0.002)
+})
+
+test('PoolReliefCache decodes cmMeshModel pool entries identically to rlfModelRelief', async () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const desc = inspection.components[0].stream
+  const guid = 'aabbccddeeff00112233445566778899'
+  const entries = new Map<string, VectricPoolEntryDescriptor>([
+    [
+      guid,
+      {
+        modelGuidHex: guid,
+        name: 'Baked Mesh Model',
+        reliefClass: 'cmMeshModel',
+        stlHint: null,
+        streamOffset: desc.compressedOffset,
+        compressedLength: desc.compressedLength,
+        uncompressedLength: desc.uncompressedLength,
+        lzmaProps: desc.lzmaProps,
+      },
+    ],
+  ])
+
+  const grid = await new PoolReliefCache(byteSliceSourceFromBytes(clipBytes), entries, 2, 'inch').get(guid)
+  assert.ok(grid)
+  assert.equal(grid.nx, 421)
+  assert.equal(grid.ny, 421)
+})
+
+test('Pre-Aspire 9.0 2dDataV2 schema (u1 < 4) is rejected with unsupported-version instead of corrupt-archive', async () => {
+  const legacy2d = new Uint8Array(12)
+  const dv = new DataView(legacy2d.buffer)
+  dv.setUint32(0, 1, true)
+  dv.setUint32(4, 3, true) // Aspire 7/8 schema
+  dv.setUint32(8, 0, true)
+  const stubCfb = {
+    getStreamInfo: (path: string) => (path === 'VectorData/2dDataV2' ? { path, size: legacy2d.byteLength } : undefined),
+    readStream: async () => legacy2d,
+    createStreamSliceSource: () => byteSliceSourceFromBytes(legacy2d),
+    listStreams: () => [],
+  } as unknown as CfbArchive
+  await assert.rejects(
+    () => parseCrv3dArchive(stubCfb),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'unsupported-version',
+  )
+})
+
+test('Bottom-face contours un-mirror along bottomFlipAxis and reverse arc/circle winding', () => {
+  const contour: VectricCadContourEntity = {
+    kind: 'contour',
+    entityGuidHex: '01',
+    layerGuidHex: '02',
+    sideUuid: 'bottom',
+    sheetUuid: 'sheet-1',
+    mat3: IDENTITY_MAT3,
+    closed: true,
+    spans: [
+      { type: 'arc', x0: 2, y0: 5, x1: 4, y1: 5, bulge: 1 },
+      { type: 'arc', x0: 4, y0: 5, x1: 2, y1: 5, bulge: 1 },
+    ],
+    tabs: [],
+  }
+  const placement = {
+    sheetX0In: 0,
+    sheetX1In: 10,
+    sheetY0In: 0,
+    sheetY1In: 20,
+    bottomFlipAxis: 'y' as const,
+    sheetOffsetXIn: 0,
+    unitScale: 1,
+    targetUnits: 'inch' as const,
+    stockThickness: 1,
+  }
+  const topProfile = convertVectricContourToProfile(contour, IDENTITY_MAT3, placement, 'top')
+  const bottomProfile = convertVectricContourToProfile(contour, IDENTITY_MAT3, placement, 'bottom')
+  assert.ok(topProfile && bottomProfile)
+  // Top circle centered at X=3, Y=(20-5)=15 (start at rightmost X=4); bottom un-mirrored across X=[0,10] centers at X=7, Y=15 (start at X=8) with flipped winding
+  assert.ok(Math.abs(topProfile.start.x - 4) < 1e-6)
+  assert.ok(Math.abs(bottomProfile.start.x - 8) < 1e-6)
+  assert.ok(Math.abs(bottomProfile.start.y - 15) < 1e-6)
+  const topSeg = topProfile.segments[0]
+  const botSeg = bottomProfile.segments[0]
+  assert.equal(topSeg.type, 'circle')
+  assert.equal(botSeg.type, 'circle')
+  assert.notEqual(topSeg.clockwise, botSeg.clockwise)
+})
+
+test('Multi-island bottom relief splits into per-island features, half-turns into stock space, and matches flip axis', async () => {
+  const crvBytes = readFixture('metric_test.crv3d')
+  const blob = new Blob([crvBytes.slice().buffer])
+  const cfbProbe = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const doc = await parseCrv3dArchive(cfbProbe)
+  const sheet = doc.sheets[0]
+
+  // Two disjoint boxes in setup-local Y-down mm coordinates: [10..30, 10..30, 10..16] and [140..170, 120..150, 10..15]
+  const makeBox = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => ({
+    positions: new Float32Array([
+      x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0,
+      x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
+    ]),
+    index: new Uint32Array([
+      0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
+      0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5,
+      2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+    ]),
+    bounds: { minX: x0, minY: y0, minZ: z0, maxX: x1, maxY: y1, maxZ: z1 },
+  })
+  // Two disjoint boxes in setup-local Y-up inch coordinates (normalized by 25.4 into [10..30] and [140..170] mm)
+  const s = 1 / 25.4
+  const b1 = makeBox(10 * s, -30 * s, 10 * s, 30 * s, -10 * s, 16 * s)
+  const b2 = makeBox(140 * s, -150 * s, 10 * s, 170 * s, -120 * s, 15 * s)
+  const combinedPositions = new Float32Array(b1.positions.length + b2.positions.length)
+  combinedPositions.set(b1.positions, 0)
+  combinedPositions.set(b2.positions, b1.positions.length)
+  const combinedIndex = new Uint32Array(b1.index.length + b2.index.length)
+  combinedIndex.set(b1.index, 0)
+  for (let i = 0; i < b2.index.length; i += 1) combinedIndex[b1.index.length + i] = b2.index[i] + 8
+
+  const res = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'island_test',
+    targetUnits: 'mm',
+    sheetUuid: sheet.sheetUuid,
+    surfaceTolerance: 0.05,
+    tessellateSheet: async () => [
+      {
+        name: 'Sheet 1 Relief (Bottom)',
+        face: 'bottom',
+        mesh: {
+          positions: combinedPositions,
+          index: combinedIndex,
+          bounds: { minX: 10 * s, minY: -150 * s, minZ: 10 * s, maxX: 170 * s, maxY: -10 * s, maxZ: 16 * s },
+        },
+      },
+    ],
+  })
+
+  const reliefFeatures = res.project.features.filter((f) => res.project.featureDefinitions[f.definitionId].kind === 'stl')
+  assert.equal(reliefFeatures.length, 2)
+  assert.equal(reliefFeatures[0].authoringFace, 'bottom')
+  assert.equal(reliefFeatures[1].authoringFace, 'bottom')
+  // Default bottomFlipAxis on metric_test is 'x': Y mirrors across 200mm and Z mirrors across 18mm
+  const def0 = res.project.featureDefinitions[reliefFeatures[0].definitionId]
+  const def1 = res.project.featureDefinitions[reliefFeatures[1].definitionId]
+  const pb0 = getProfileBounds(def0.profile!)
+  const pb1 = getProfileBounds(def1.profile!)
+  assert.ok(pb0.maxX - pb0.minX < 35 && pb1.maxX - pb1.minX < 35, 'each island gets its own tight profile')
+  assert.ok(Math.abs(pb0.minY - 170) < 1 && Math.abs(pb0.maxY - 190) < 1)
+  assert.ok(Math.abs(pb1.minY - 50) < 1 && Math.abs(pb1.maxY - 80) < 1)
+  assert.ok(
+    Math.abs(Number(reliefFeatures[0].z_bottom) - 2) < 1e-4
+    && Math.abs(Number(reliefFeatures[0].z_top) - 8) < 1e-4,
+  )
+  const bottomSetup = res.project.setups.find((s) => s.name === 'Bottom')
+  assert.ok(bottomSetup)
+  assert.equal(bottomSetup.orientation.axis, sheet.bottomFlipAxis)
 })

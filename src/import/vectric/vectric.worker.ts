@@ -145,6 +145,7 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
       worldShiftX: -sheet.x0 + request.sheetOffsetXIn,
       worldShiftY: -sheet.y1,
       stockThicknessInGridUnits: sheet.thickness,
+      baseFloorZ: surface.planeOffsetZ,
     })
     bodies.push({
       name: surface.name,

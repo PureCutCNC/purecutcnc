@@ -26,7 +26,6 @@ import {
   type ProjectConversionReport,
 } from '../../import'
 import { useI18n } from '../../i18n/i18nContext'
-import { useFileActions } from '../../platform/useFileActions'
 import { useProjectStore } from '../../store/projectStore'
 import { convertLength, type Units } from '../../utils/units'
 import {
@@ -66,7 +65,6 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
   const titleId = useId()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
-  const fileActions = useFileActions()
   const currentProjectUnits = useProjectStore((s) => s.project.meta.units)
 
   const [sourceFile, setSourceFile] = useState<File | null>(null)
@@ -155,9 +153,6 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
       setErrorMessage(td('dialogs.importGeometry.error.vectricTolerance'))
       return
     }
-
-    const okToReplace = await fileActions.confirmDiscardIfDirty()
-    if (!okToReplace) return
 
     abortRef.current?.abort()
     const controller = new AbortController()
