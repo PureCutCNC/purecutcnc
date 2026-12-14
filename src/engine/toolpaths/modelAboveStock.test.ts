@@ -32,7 +32,7 @@ import { exportOperationMotion } from '../gcode/exportedMotion'
 import { suggestLayerTabs } from '../operations/layerTabs'
 import { verifyAgainstModel, MODEL_DEVIATION_OK, MODEL_DEVIATION_UNINTENDED_LEFTOVER } from '../simulation/modelDeviation'
 import { withStartingStock } from '../simulation/combinedStock'
-import { internalReplayItem } from '../../app/verify/verifyRun'
+import { internalReplayItem, runVerification } from '../../app/verify/verifyRun'
 import type { ToolpathResult } from './types'
 import { assessLayer } from '../simulation/layerSupport'
 import { localBandProject } from './bandFrame'
@@ -349,6 +349,30 @@ for (const operation of operations) {
   equal(layerPieces(local, [rough]).length, 1)
 }
 
+{
+  const whole = makeProject(15, true)
+  const op = { ...rough, setupId: whole.activeSetupId }
+  const tabs = suggestLayerTabs(whole, op)
+  equal(tabs.length, 4, 'whole-model silhouette without layers')
+  equal(Math.min(...tabs.map(t => t.x + t.w / 2)), BOX.minX)
+  ok(tabs.every(t => t.z_bottom === 0))
+  const split = editBands(whole, { action: 'split', splits: [8] })!
+  const upper = suggestLayerTabs(split, { ...op, setupId: split.activeSetupId })
+  equal(upper.length, 4)
+  ok(upper.every(t => t.z_bottom === 8 && t.x > BOX.minX && t.x + t.w < BOX.maxX),
+    'tapered upper layer anchors to its own footprint')
+}
+
+{
+  const overhang = makeProject(15)
+  const mesh = boxMesh()
+  for (let i = 0; i < 12; i += 3) mesh.positions[i] += mesh.positions[i] < 50 ? 12 : -12
+  overhang.modelAssets['box-mesh'] = serializeImportedMesh({ ...mesh, bounds: { ...BOX, minZ: 0, maxZ: 15 } }, 'stl')
+  const tabs = suggestLayerTabs(overhang, { ...rough, setupId: overhang.activeSetupId })
+  equal(tabs.length, 4)
+  ok(tabs.every(t => t.x + t.w > 32 && t.x < 68), 'an overhang cannot leave whole-model tabs in air')
+}
+
 // Both shoulders rise above the split, with a lower web between them.
 function neckMesh() {
   const section = [[20, 0], [80, 0], [80, 15], [72, 15], [60, 4], [36, 4], [28, 12], [20, 12]]
@@ -420,8 +444,19 @@ function neckMesh() {
     }
   }
   equal(project.tabs.length, 0, 'CAM alone places no tabs')
-  const { tabs } = suggestLayerTabs(project, topRough)
-  ok(tabs.length >= 2 && tabs.every(t => t.z_bottom === 7))
+  const tabs = suggestLayerTabs(project, topRough)
+  equal(tabs.length, 8, 'four positions per disconnected piece')
+  equal(tabs.filter(t => t.x < 45).length, 4)
+  ok(tabs.every(t => t.z_bottom === 7 && t.z_top <= 15))
+  const centres = (items: typeof tabs) => items.map(t => [t.x + t.w / 2, t.y + t.h / 2])
+  const bottomOp = { ...topRough, setupId: project.setups[3].id }
+  deepStrictEqual(centres(suggestLayerTabs({ ...project, activeSetupId: bottomOp.setupId }, bottomOp)),
+    centres(tabs), 'both faces use the same physical bottom')
+  const manual = { ...tabs[0], id: 'manual' }
+  const partial = { ...project, tabs: [manual], bands: { ...project.bands!, layerTabs: [[], [manual]] } }
+  deepStrictEqual(centres(suggestLayerTabs(partial, topRough)), centres(tabs.slice(1)), 'leave manual tab in place')
+  deepStrictEqual(centres(suggestLayerTabs({ ...project, operations: [] }, topRough)), centres(tabs),
+    'placement only needs the target outline, even without any cuts')
   const held = { ...project, tabs, bands: { ...project.bands!, layerTabs: [[], tabs] } }
   const merge = { action: 'apply' as const, layers: [{ ...layerRows(held)[0], sources: [0, 1] }],
     datum: 'surface' as const, splits: [], confirmed: false }
@@ -449,7 +484,16 @@ function neckMesh() {
   const checked = assessLayer(held, 1, generated(held))!
   equal(checked.released.size, 0, 'tabs connect both pieces')
   equal(checked.liveTabs.size, tabs.length)
-  deepStrictEqual(suggestLayerTabs(held, edge), { tabs: [], supported: true }, 'preserve existing support')
+  deepStrictEqual(suggestLayerTabs(held, edge), [], 'repeat placement leaves existing tabs alone')
+  for (const [source, sequence, expected] of [[project, cuts, 2], [held, generated(held), 0]] as const) {
+    const result = await runVerification({
+      request: { project: source, setupId: upper.id, comparison: 'modelInternal', uptoOperationId: edge.id, detailCells: 240 },
+      setup: upper, operations: source.operations, definition: null,
+      toolpaths: new Map(sequence.map(c => [c.operation.id, c.toolpath])),
+    })
+    equal(result?.supportWarnings?.filter(w => w.code === 'layerReleased').length, expected, 'Verify reports loose parts')
+    ok(!result?.supportWarnings?.some(w => w.code === 'layerTabLost'))
+  }
   const reverse = { ...edge, id: 'reverse', setupId: project.setups[3].id }
   const empty = { ...cuts[1].toolpath, moves: [] }
   const safeReturn = { operation: reverse, toolpath: { ...empty, moves: [{

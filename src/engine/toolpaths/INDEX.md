@@ -310,4 +310,4 @@ Generators and rest calculations resolve tools through `src/toolPolicy.ts` so mi
 
 - `bandFrame.ts` — local blank coordinates for simulation and viewport clipping, model projection for machining and Verify, and canonical toolpath restoration.
 
-- `layerProjection.ts` — caches each transformed mesh projection by blank height, preserving disjoint contours and the original assembly definitions.
+- `layerProjection.ts` — caches each transformed mesh projection by blank height, preserving disjoint contours and the original assembly definitions. Resolves the contact outline directly at the tab base without generating cuts.

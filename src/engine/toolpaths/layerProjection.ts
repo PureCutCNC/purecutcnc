@@ -27,10 +27,18 @@ import { resolveClosedModelSection } from './modelSection'
 import { featureFootprintPaths, offsetClipperPaths, unionClipperPaths, pointInClipperPaths } from './modelProtection'
 import type { ClipperPath, ToolpathPoint } from './types'
 
-export function layerPieces(local: Project, ops: Operation[]): Point[][] {
+/** Use the saved/projected outline by default. For bottom tabs the model
+ * section is the outline that can actually touch a tab on that blank. */
+export function layerPieces(local: Project, ops: Operation[], contactZ?: number): Point[][] {
   const targets = new Set(ops.flatMap(op => op.target.source === 'features' ? op.target.featureIds : []))
   const paths = resolvedProjectFeatures(local).flatMap(f => {
     if (!targets.has(f.id) || f.operation === 'subtract') return []
+    if (contactZ !== undefined && f.kind === 'stl') {
+      const mesh = loadSTLTransformedGeometry(f, local)
+      if (!mesh) return []
+      const section = resolveClosedModelSection(mesh, contactZ, 0)
+      return section.paths.length ? [section.paths] : []
+    }
     const rings = featureFootprintPaths(f).map(path => toClipperPath(normalizeWinding(fromClipperPath(path), false)))
     return rings.length ? [rings] : []
   })

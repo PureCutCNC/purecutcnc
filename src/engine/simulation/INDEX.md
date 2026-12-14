@@ -67,4 +67,4 @@ shape. Pure logic + Three.js mesh builders — no React.
 
 - `combinedStock.ts` — prior programs on a physical blank, opposing surface and through-cut seed (#1406).
 
-- `layerSupport.ts` — two-face cutter replay, remaining stock connectivity, tab contact and the Verify footprint for separate blanks.
+- `layerSupport.ts` — two-face cutter replay, remaining stock connectivity, tab contact, shared Verify/export warnings and the Verify footprint for separate blanks.

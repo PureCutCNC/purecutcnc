@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { ToolpathWarning } from '../toolpaths/warningCodes'
 import type { Operation, Point, Project, Tab } from '../../types/project'
 import { layerPieces } from '../toolpaths/layerProjection'
 import { findOperationTool } from '../../toolPolicy'
@@ -152,4 +153,28 @@ export function assessLayer(project: Project, index: number, cuts: LayerCut[]) {
     })
   }
   return { pieces, released, liveTabs }
+}
+
+/** Verify and export report the same issues for the same cut sequence.
+ * A severed tab belongs to the final result, a release to the first
+ * operation that freed the piece. Neither changes the authored tabs. */
+export function layerSupportWarnings(project: Project, index: number, cuts: LayerCut[]) {
+  const warnings: { operationId?: string; warning: ToolpathWarning }[] = []
+  const bands = project.bands
+  if (!bands || !bands.layers[index]) return warnings
+  const layer = bands.layers[index]
+  const support = assessLayer(project, index, cuts)
+  if (!support) return warnings
+  for (const [piece, operationId] of support.released) {
+    const operation = cuts.find(c => c.operation.id === operationId)?.operation.name ?? operationId
+    warnings.push({ operationId, warning: {
+      code: 'layerReleased', params: { layer: layer.name, piece: piece + 1, operation },
+    } })
+  }
+  for (const tab of bands.layerTabs[index]) {
+    if (tab.visible && !support.liveTabs.has(tab.id)) warnings.push({ warning: {
+      code: 'layerTabLost', params: { layer: layer.name, tab: tab.name },
+    } })
+  }
+  return warnings
 }

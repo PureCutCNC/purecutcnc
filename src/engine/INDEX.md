@@ -85,6 +85,4 @@ Pure-logic CAM core. No React, no DOM. Everything here is testable in isolation.
 
 - `zBands.ts` — canonical Z splits, physical blanks, program order and setup-local limits (#1406).
 
-- `operations/layerTabs.ts` — user-requested contour tab candidates validated against the regenerated layer sequence.
-
-- `operations/layerTabs.worker.ts` — runs an explicit layer tab check off the UI thread on a single project snapshot.
+- `operations/layerTabs.ts` — editable tabs from each selected model outline or layer contact contour using the 2.5D layout.

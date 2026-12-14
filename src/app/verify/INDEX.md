@@ -19,7 +19,7 @@ tolerance marks it out of date.
   Previous setups seed the grid with internal or posted paths for the
   corresponding comparison (#1406).
 - `verifyRequest.test.ts` — comparison list, covered operations, staleness.
-- `verifyRun.ts` — one run. Model ↔ Internal replays the generated paths and
+- `verifyRun.ts` — one run, including separate layer support warnings for the replayed cuts. Model ↔ Internal replays the generated paths and
   calls `verifyAgainstModel`; Model ↔ Exported posts each operation with the
   project's machine through `verifyExportedOperation` and replays
   `motion.moves` (`exportedReplayItem`); Internal ↔ Exported reports the

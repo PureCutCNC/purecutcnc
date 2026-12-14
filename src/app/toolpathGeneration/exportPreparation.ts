@@ -51,7 +51,7 @@
 
 import { runPostProcessor } from '../../engine/gcode/postprocessor'
 import { planSetupPrograms } from '../../engine/gcode/setupPrograms'
-import { assessLayer } from '../../engine/simulation/layerSupport'
+import { layerSupportWarnings } from '../../engine/simulation/layerSupport'
 import { machineExportDiagnostics } from '../../engine/gcode/types'
 import type { MachineDefinition, PostProcessorResult } from '../../engine/gcode/types'
 import type { MachineTemplateDiagnostic } from '../../engine/gcode/templateRules'
@@ -347,21 +347,12 @@ export async function prepareExport(
     }
   })
 
-  token.project.bands?.layers.forEach((layer, index) => {
+  token.project.bands?.layers.forEach((_, index) => {
     const last = programs.filter(p => token.project.setups.some(s => s.id === p.setupId && s.band === index)).at(-1)
     if (!last) return
-    const support = assessLayer(token.project, index, sequence)
-    if (!support) return
-    for (const [piece, id] of support.released) {
-      const program = programs.find(p => p.operations.some(row => row.operation.id === id))
-        ?? last
-      const operation = sequence.find(row => row.operation.id === id)?.operation.name
-      program.result.warnings.push({ code: 'layerReleased', params: { layer: layer.name, piece: piece + 1, operation: operation ?? id } })
-    }
-    for (const tab of token.project.bands!.layerTabs[index]) {
-      if (tab.visible && !support.liveTabs.has(tab.id)) last.result.warnings.push({
-        code: 'layerTabLost', params: { layer: layer.name, tab: tab.name },
-      })
+    for (const { operationId, warning } of layerSupportWarnings(token.project, index, sequence)) {
+      const program = programs.find(p => p.operations.some(row => row.operation.id === operationId)) ?? last
+      program.result.warnings.push(warning)
     }
   })
 

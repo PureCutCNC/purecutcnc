@@ -35,6 +35,8 @@
  * be made for reads `unverified` with its reasons — it is never left out.
  */
 
+import { layerSupportWarnings } from '../../engine/simulation/layerSupport'
+import type { ToolpathWarning } from '../../engine/toolpaths/warningCodes'
 import { findOperationTool } from '../../toolPolicy'
 import { verifyExportedOperation } from '../../engine/gcode/exportParity'
 import type { ExportDeviationKind, ExportParityUnverifiedReason } from '../../engine/gcode/exportParity'
@@ -142,6 +144,8 @@ export interface VerifyRunResult {
   unattributed: VerifyFinding[]
   /** Present when the covered cuts qualify for a paired stock comparison. */
   stockComparison?: 'compared' | 'unavailable'
+  /** Workholding observations are separate from geometry and motion parity. */
+  supportWarnings?: ToolpathWarning[]
   /** Null for an Around setup or when nothing was compared. */
   display: VerifyDisplay | null
 }
@@ -366,6 +370,15 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
     if (result && stockComparison) result.stockComparison = 'unavailable'
   } else {
     result = await modelComparison(input, stage, comparison === 'modelExported' ? previousPosts : input.toolpaths)
+  }
+  if (result?.status === 'verified' && project.bands && setup.band !== undefined && !stage.unverifiedOperations.size) {
+    // Use the paths actually shown in the result, including prior programs.
+    const earlier = comparison === 'modelExported' ? previousPosts : input.toolpaths
+    const cuts = prior.map(operation => ({ operation, toolpath: earlier.get(operation.id)! }))
+    for (const [i, operation] of input.operations.entries()) {
+      cuts.push({ operation, toolpath: stage.items[i].toolpath })
+    }
+    result.supportWarnings = layerSupportWarnings(project, setup.band, cuts).map(entry => entry.warning)
   }
   if (result) options.onProgress?.(total, total)
   return result

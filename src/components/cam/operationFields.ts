@@ -302,7 +302,7 @@ export interface OperationFieldSpec {
   /** Reference-diagram kind rendered in the row's icon rail, when it has one. */
   paramRef?: OperationParamRefKind
   /** Whether the field is offered for this operation. Pure. */
-  appliesTo: (operation: Operation, tool?: Tool | null, layered?: boolean) => boolean
+  appliesTo: (operation: Operation, tool?: Tool | null) => boolean
 }
 
 const always = () => true
@@ -344,8 +344,8 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
   {
     id: 'tabs',
     group: 'target',
-    appliesTo: (operation, _tool, layered) => operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside'
-      || (!!layered && ['rough_surface', 'finish_surface', 'finish_surface_cleanup'].includes(operation.kind)),
+    appliesTo: (operation) => operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside'
+      || ['rough_surface', 'finish_surface', 'finish_surface_cleanup'].includes(operation.kind),
   },
   // ── Tool.
   { id: 'tool', group: 'tool', appliesTo: always },
@@ -672,13 +672,12 @@ export function operationFieldsForGroup(
   group: OperationFieldGroupId,
   operation: Operation,
   tool?: Tool | null,
-  layered = false,
 ): OperationFieldSpec[] {
   return OPERATION_FIELDS.filter((field) => {
     const fieldGroup = typeof field.group === 'function' ? field.group(operation) : field.group
     if (isRotaryOperationKind(operation.kind) && !['name', 'description', 'kind', 'enabled', 'target', 'targetSource', 'tool', 'stepover', 'stepdown', 'stockToLeaveRadial', 'feed', 'plungeFeed', 'rpm', 'rotaryChuckSupport', 'rotaryTailSupport', 'rotaryPassDirection', 'rotaryContinuousHelix'].includes(field.id)) return false
     if (operation.kind === 'plasma_profile' && !['name', 'description', 'kind', 'enabled', 'target', 'targetSource', 'tool', 'feed', 'arcFitting'].includes(field.id)) return false
-    return fieldGroup === group && field.appliesTo(operation, tool, layered)
+    return fieldGroup === group && field.appliesTo(operation, tool)
   })
 }
 

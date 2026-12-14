@@ -600,13 +600,9 @@ testClearingControlsMatchTheDeclaration()
 testScallopHeightHidesTheOverridesItReplaces()
 testEmptyNoteStartsAsALink()
 
-console.log('operationFields tests passed')
-
-{
-  const count = (kind: OperationKind, layered: boolean) =>
-    operationFieldsForGroup('target', makeOperation({ kind }), null, layered).filter(f => f.id === 'tabs').length
-  for (const kind of ['rough_surface', 'finish_surface', 'finish_surface_cleanup'] as const) {
-    assert(count(kind, true) === 1 && count(kind, false) === 0, kind + ' offers tabs only on separate blanks')
-  }
-  assert(count('edge_route_outside', false) === 1 && count('edge_route_inside', true) === 1, 'edge routing retains tabs')
+for (const kind of ['rough_surface', 'finish_surface', 'finish_surface_cleanup', 'edge_route_outside', 'edge_route_inside'] as const) {
+  const fields = operationFieldsForGroup('target', makeOperation({ kind }))
+  assert(fields.filter(f => f.id === 'tabs').length === 1, kind + ' offers a single outline tab action')
 }
+
+console.log('operationFields tests passed')

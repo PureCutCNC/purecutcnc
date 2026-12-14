@@ -26,7 +26,7 @@ import { Icon } from '../Icon'
 import { isTabletMode, useShellMode } from '../layout/useShellMode'
 import { resolveFeatureInstance, resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { useI18n } from '../../i18n/i18nContext'
-import { activeFace, aroundUnavailableReason, isBarModelFeature, isFaceEditInProgress, isGhostFeature, isModelFeature, isThroughFeature, projectUsesBothFaces } from '../../store/helpers/activeFace'
+import { activeFace, activeSetup, aroundUnavailableReason, isBarModelFeature, isFaceEditInProgress, isGhostFeature, isModelFeature, isThroughFeature, projectUsesBothFaces } from '../../store/helpers/activeFace'
 import { switchWorkspaceFace } from '../../store/workspaceFace'
 import { FaceChip } from './FaceChip'
 import { referencePickIntent } from '../canvas/referencePickIntent'
@@ -120,6 +120,8 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
   // model is one more reason to show them: its row is in the Around layer.
   const bothFaces = projectUsesBothFaces(project) || barModels.length > 0
   const workspaceFace = activeFace(project)
+  const layerName = project.bands?.layers[activeSetup(project).band ?? 0]?.name
+  const tabsLabel = t('featureTree.tree.tabs')
   // A face section heading switches face exactly as the header control does,
   // and refuses the same way: an edit in progress belongs to its own face.
   const faceEditInProgress = useProjectStore(isFaceEditInProgress)
@@ -1000,7 +1002,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
           </div>
         )}
         <TreeRow
-          label={t('featureTree.tree.tabs')}
+          label={layerName ? `${tabsLabel} · ${layerName}` : tabsLabel}
           kind="tabs"
           depth={0}
           isSelected={selection.selectedNode?.type === 'tabs_root'}

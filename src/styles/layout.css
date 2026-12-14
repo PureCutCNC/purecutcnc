@@ -1903,7 +1903,8 @@
   user-select: none;
 }
 
-.tree-row::before {
+.tree-row:where(:not(.tree-row--tabs))::before,
+.tree-branch--tabs::after {
   content: '';
   position: absolute;
   left: -2px;
@@ -2118,6 +2119,34 @@
   overflow: hidden;
   text-overflow: ellipsis;
   user-select: none;
+}
+
+/* The tab group identifies the active blank even when its four actions
+   leave too little space for the layer name on one line. */
+.tree-row--tabs {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.tree-branch--tabs {
+  position: relative;
+}
+
+.tree-row--tabs .tree-label-wrap {
+  flex: 1 1 90px;
+}
+
+.tree-row--tabs .tree-row-actions {
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.tree-row--tabs .tree-label {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .tree-row-actions {
