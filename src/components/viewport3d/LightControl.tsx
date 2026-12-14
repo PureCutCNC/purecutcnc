@@ -18,6 +18,7 @@ import { useId, useRef, useState } from 'react'
 import { LIGHT_EXPOSURE_DEFAULT, LIGHT_EXPOSURE_MAX, LIGHT_EXPOSURE_MIN } from '../../engine/sceneLighting'
 import { useOutsideDismiss } from '../../hooks/useOutsideDismiss'
 import { useI18n } from '../../i18n/i18nContext'
+import { Icon } from '../Icon'
 import { useLightExposure } from './lightExposure'
 
 /**
@@ -78,6 +79,7 @@ export function SimulationLightButton() {
         onClick={() => setOpen(previous => !previous)}
       >
         {t('viewport.lightLabel')}
+        <Icon id="chevron-down" size={14} />
       </button>
       {open && (
         <div className="simulation-light__panel" id={panelId}>
