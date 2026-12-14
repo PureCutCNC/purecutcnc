@@ -15,6 +15,7 @@
  */
 
 import { isBarStock } from '../../types/barStock'
+import { translatePathZ } from '../toolpaths/bandFrame'
 import type { MachiningSetup, Project } from '../../types/project'
 import { findOperationTool } from '../../toolPolicy'
 import { normalizeToolForProject } from '../toolpaths/geometry'
@@ -41,9 +42,8 @@ export function precedingOperations(project: Project, setup: MachiningSetup) {
 export function withStartingStock(project: Project, setup: MachiningSetup, paths: ReadonlyMap<string, ToolpathResult>): Project {
   const prior = precedingOperations(project, setup)
   if (!project.bands && !prior.length) return project
-  const { glued, height, base, bottom, tabs, zero } = bandFrame(project, setup)
-  const floor = glued ? base : 0
-  const ceiling = glued ? base + height : project.stock.thickness
+  const { height: ceiling, base, bottom, tabs } = bandFrame(project, setup)
+  const floor = 0
   const frame = bottom ? setupFrame(setup.orientation, project.stock) : undefined
   const seed = (grid: SimulationGrid) => {
     grid.stockBottomZ = floor
@@ -60,7 +60,7 @@ export function withStartingStock(project: Project, setup: MachiningSetup, paths
       if (!path || !tool) continue
       const source = project.setups.find(s => s.id === op.setupId)
       const reverse = source?.orientation.angleDeg !== setup.orientation.angleDeg
-      const local = toolpathInSetupFrame(path, frame)
+      const local = translatePathZ(toolpathInSetupFrame(path, frame), -base)
       const normalized = normalizeToolForProject(tool, project)
       const item: SimulationReplayItem = {
         operationId: op.id, operationName: op.name, toolRef: tool.id, toolType: tool.type,
@@ -78,6 +78,6 @@ export function withStartingStock(project: Project, setup: MachiningSetup, paths
     }
     grid.initialTopZ = topZ.slice()
   }
-  const seeded = { ...project, tabs, origin: glued ? { ...project.origin, z: zero } : project.origin, [seedBlank]: seed }
+  const seeded = { ...project, tabs, [seedBlank]: seed }
   return seeded
 }

@@ -51,6 +51,7 @@
 
 import { runPostProcessor } from '../../engine/gcode/postprocessor'
 import { planSetupPrograms } from '../../engine/gcode/setupPrograms'
+import { assessLayer } from '../../engine/simulation/layerSupport'
 import { machineExportDiagnostics } from '../../engine/gcode/types'
 import type { MachineDefinition, PostProcessorResult } from '../../engine/gcode/types'
 import type { MachineTemplateDiagnostic } from '../../engine/gcode/templateRules'
@@ -59,7 +60,6 @@ import type { ToolpathResult } from '../../engine/toolpaths'
 import { warningSeverity, type ToolpathWarning } from '../../engine/toolpaths/warningCodes'
 import { projectMachineMismatch, operationHiddenByProjectType } from '../../store/helpers/projectType'
 import type { Operation, Project, SetupFace } from '../../types/project'
-import { bandProblem } from '../../engine/zBands'
 import type { GenerationContext, ToolpathGenerationService } from './service'
 
 export interface ExportPostOptions {
@@ -239,18 +239,33 @@ export async function prepareExport(
     return { status: 'blocked', token, reason: { kind: 'no-operations' } }
   }
 
+  // A single-program download still starts from the earlier operations
+  // planned on that blank. Request those paths for workholding only, never
+  // add them to the user's file selection or mix in another layer's cuts.
+  const requested = new Set(cutOperationIds)
+  const supportIds: string[] = []
+  token.project.bands?.layers.forEach((_, index) => {
+    const ordered = token.project.setups.filter(s => s.band === index)
+      .flatMap(s => token.project.operations.filter(o => o.setupId === s.id))
+    let end = ordered.length
+    while (end && !requested.has(ordered[end - 1].id)) end--
+    for (const op of ordered.slice(0, end)) {
+      if (op.enabled && op.toolRef && !requested.has(op.id)) supportIds.push(op.id)
+    }
+  })
+
   // Requested together rather than in sequence: they are independent, and the
   // service's own queue decides the order work actually runs in. The assembled
   // rows below are put back into project order regardless, because the order
   // operations are posted in is the order they will be cut.
   const outcomes = await Promise.all(
-    cutOperationIds.map(async (operationId) => ({
+    [...cutOperationIds, ...supportIds].map(async (operationId) => ({
       operationId,
       outcome: await service.request(context, operationId, { purpose: 'export', signal }),
     })),
   )
 
-  const prepared: PreparedOperation[] = []
+  const sequence: PreparedOperation[] = []
   for (const { operationId, outcome } of outcomes) {
     if (outcome.status === 'failed') {
       return {
@@ -274,12 +289,14 @@ export async function prepareExport(
       return { status: 'blocked', token, reason: { kind: 'missing-tool', operationId } }
     }
 
-    prepared.push({
+    sequence.push({
       operation,
       tool: normalizeToolForProject(toolRecord, token.project),
       toolpath: outcome.result,
     })
   }
+
+  const prepared = sequence.filter(row => requested.has(row.operation.id))
 
   // A project whose type and machine disagree cannot be exported (issue
   // #1028). Every program of it carries the refusal as an **error** warning, so
@@ -301,17 +318,11 @@ export async function prepareExport(
   // the live one: origin, units, names, tools and setups have to come from the
   // same revision as the paths.
   const preparedById = new Map(prepared.map((row) => [row.operation.id, row]))
-  // A deeper program on one blank cannot assume an omitted or empty
-  // roughing pass cleared its approach. Require it in the ordered set.
-  const clears = token.project.bands ? new Set(prepared.filter(row =>
-    row.toolpath.moves.some(m => m.kind === 'cut') && !programHasError(row.toolpath.warnings),
-  ).map(row => row.operation.id)) : undefined
   const programs: PreparedProgram[] = planSetupPrograms(token.project, cutOperationIds).map((program) => {
     const operations = program.operationIds.flatMap((operationId) => {
       const row = preparedById.get(operationId)
       return row ? [row] : []
     })
-    const prerequisite = clears && operations.map(row => bandProblem(token.project, row.operation, clears)).find(Boolean)
     const result = runPostProcessor({
       project: token.project,
       operations,
@@ -323,10 +334,6 @@ export async function prepareExport(
         captureMotionTrace: options.captureMotionTrace,
       },
     })
-    if (prerequisite && !result.warnings.some(w => w.code === 'bandBlocked')) {
-      result.warnings = [...result.warnings, { code: 'bandBlocked', params: { reason: prerequisite + ' Include the earlier roughing program in this export.' } }]
-      result.gcode = ''
-    }
     return {
       setupId: program.setup?.id ?? null,
       setupName: program.setup?.name ?? null,
@@ -337,6 +344,24 @@ export async function prepareExport(
       result: mismatchWarning
         ? { ...result, warnings: [...result.warnings, mismatchWarning] }
         : result,
+    }
+  })
+
+  token.project.bands?.layers.forEach((layer, index) => {
+    const last = programs.filter(p => token.project.setups.some(s => s.id === p.setupId && s.band === index)).at(-1)
+    if (!last) return
+    const support = assessLayer(token.project, index, sequence)
+    if (!support) return
+    for (const [piece, id] of support.released) {
+      const program = programs.find(p => p.operations.some(row => row.operation.id === id))
+        ?? last
+      const operation = sequence.find(row => row.operation.id === id)?.operation.name
+      program.result.warnings.push({ code: 'layerReleased', params: { layer: layer.name, piece: piece + 1, operation: operation ?? id } })
+    }
+    for (const tab of token.project.bands!.layerTabs[index]) {
+      if (tab.visible && !support.liveTabs.has(tab.id)) last.result.warnings.push({
+        code: 'layerTabLost', params: { layer: layer.name, tab: tab.name },
+      })
     }
   })
 

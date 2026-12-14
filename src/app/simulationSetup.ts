@@ -38,6 +38,8 @@
  * (issue #1049), so the simulation draws a bar rather than a block.
  */
 
+import { localBandProject, translatePathZ } from '../engine/toolpaths/bandFrame'
+import { bandFrame } from '../engine/zBands'
 import { withStartingStock } from '../engine/simulation/combinedStock'
 import type { BarStock, Clamp, MachineOrigin, MachiningSetup, Operation, Project, RoundStock } from '../types/project'
 import { isAroundSetup, isRoundStock } from '../types/project'
@@ -266,13 +268,14 @@ export function buildSimulationSetupInput(
   }
 
   const frame = around ? undefined : frameForSetup(setup, project)
+  const base = project.bands ? bandFrame(project, setup).base : 0
   const localToolpaths = new Map<string, ToolpathResult>()
   for (const operation of operations) {
     const toolpath = toolpaths.get(operation.id)
     if (!toolpath) continue
     localToolpaths.set(
       operation.id,
-      around ? turnedPath(toolpath, around) : toolpathInSetupFrame(toolpath, frame),
+      around ? turnedPath(toolpath, around) : translatePathZ(toolpathInSetupFrame(toolpath, frame), -base),
     )
   }
 
@@ -296,7 +299,7 @@ export function buildSimulationSetupInput(
     : undefined
 
   return {
-    project: localProject,
+    project: project.bands ? localBandProject(project, setup, localProject) : localProject,
     operations,
     toolpaths: localToolpaths,
     ...(bar ? { bar } : {}),

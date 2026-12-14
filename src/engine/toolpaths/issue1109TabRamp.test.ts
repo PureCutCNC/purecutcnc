@@ -607,7 +607,7 @@ function test(name: string, fn: () => void): void {
 test('Z bands allow an entry ramp in air above each separate blank', () => {
   const base = loadedFixture()
   const split = base.stock.thickness / 2
-  const project = editBands(base, { action: 'split', splits: [split], glued: true })
+  const project = editBands(base, { action: 'split', splits: [split] })
   assert(project, 'create two blanks')
   for (const setup of project.setups.filter(s => s.orientation.angleDeg === 0)) {
     const operation = { ...outsideOperation(project), setupId: setup.id }

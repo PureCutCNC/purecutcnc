@@ -596,12 +596,13 @@ export function mergeCamjFolders(input: MergeCamjFoldersInput): MergeCamjFolders
     // features keep their own coordinates (issue #395).
     if ((currentProject.bands || sourceProject.bands) && (
       JSON.stringify(currentProject.bands?.splits) !== JSON.stringify(sourceProject.bands?.splits)
-      || !!currentProject.bands?.layerTabs !== !!sourceProject.bands?.layerTabs
+      || currentProject.bands?.datum !== sourceProject.bands?.datum
       || currentProject.stock.thickness !== sourceProject.stock.thickness)) {
-      throw new Error('Match the Z bands, blank mode and thickness before importing operations.')
+      throw new Error('Match the layer boundaries, Z zero and thickness before importing operations.')
     }
     const existing = findSetupWithTurn(nextSetups, orientation, template.kind, template.band)
     if (existing) return existing.id
+    if (currentProject.bands) throw new Error('Match the layer flip axes before importing operations.')
     const created: MachiningSetup = {
       id: nextId('su'),
       name: uniqueName(template.name, nextSetups.map((setup) => setup.name)),

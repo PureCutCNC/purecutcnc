@@ -22,8 +22,19 @@
  * Run with: npx tsx src/engine/toolpaths/modelAboveStock.test.ts
  */
 
-import { editBands } from '../../store/helpers/bandEdits'
-import { bandFrame, bandProblem } from '../zBands'
+import { setupHeaderLines } from '../gcode/setupPrograms'
+import { pinRotaryAxis } from '../gcode/types'
+import { machineToProjectPoint, projectToMachinePoint } from '../gcode/utils'
+import { exportOperationMotion } from '../gcode/exportedMotion'
+import { suggestLayerTabs } from '../operations/layerTabs'
+import { verifyAgainstModel, MODEL_DEVIATION_OK, MODEL_DEVIATION_UNINTENDED_LEFTOVER } from '../simulation/modelDeviation'
+import { withStartingStock } from '../simulation/combinedStock'
+import { internalReplayItem } from '../../app/verify/verifyRun'
+import type { ToolpathResult } from './types'
+import { assessLayer } from '../simulation/layerSupport'
+import { localBandProject } from './bandFrame'
+import { editBands, layerRows } from '../../store/helpers/bandEdits'
+import { bandFrame, bandProgram, bandProblem, validBandProject } from '../zBands'
 import { cacheInputsValid, captureCacheInputs } from '../../app/toolpathGeneration/cacheInputs'
 import { setupFrameForOperation } from '../setupOrientation'
 import { toolpathInSetupFrame } from '../setupFrameProject'
@@ -338,11 +349,11 @@ function neckMesh() {
   return { positions: new Float32Array(vertices), index: new Uint32Array(faces) }
 }
 
-for (const glued of [true, false]) {
+{
   const base = makeProject(15)
   base.origin.z = 15
   base.modelAssets['box-mesh'] = serializeImportedMesh({ ...neckMesh(), bounds: { ...BOX, minZ: 0, maxZ: 15 } }, 'stl')
-  const project = editBands(base, { action: 'split', splits: [7], glued })
+  const project = editBands(base, { action: 'split', splits: [7] })
   ok(project)
   const [upper, lower, back] = project.setups
   const topRough = { ...rough, id: 'upper', setupId: upper.id }
@@ -351,7 +362,7 @@ for (const glued of [true, false]) {
   equal(project.features, base.features)
   for (const setup of [upper, lower, back]) {
     const { base: start, height, zero } = bandFrame(project, setup)
-    equal(zero, glued ? start + height : 15)
+    equal(zero, start + height)
     for (const template of [rough, cleanup, finishes[0]]) {
       const operation = { ...template, setupId: setup.id }
       const computed = computeOperationToolpath(project, operation)
@@ -365,26 +376,193 @@ for (const glued of [true, false]) {
           ok(!(move.to.x > 42 && move.to.x < 54 && Math.abs(move.to.z - 7) < EPS), 'no flat pass across the web')
         }
       }
-      const safe = (glued ? start + height : 15) + getOperationClearance(project)
+      const safe = (start + height) + getOperationClearance(project)
       ok(path.moves.some(m => m.kind === 'rapid' && Math.abs(m.to.z - safe) < EPS))
       for (const id of ['grbl', 'shopbot']) {
         const definition = BUNDLED_DEFINITIONS.find(d => d.id === id)!
         const result = runPostProcessor({ project, definition, operations: [{
           operation, tool: normalizeToolForProject(project.tools[0], project), toolpath: computed.result,
         }], options: { emitToolChanges: false, emitCoolant: false } })
-        ok(result.gcode.includes('Band ' + ((setup.band ?? 0) + 1)), JSON.stringify(result.warnings))
+        ok(result.gcode.includes('Layer ' + ((setup.band ?? 0) + 1)), JSON.stringify(result.warnings))
       }
     }
   }
-  equal(!!bandProblem(project, lowerRough, new Set()), !glued)
-  equal(bandProblem(project, lowerRough, new Set([topRough.id])), null)
+  const edge = { ...topRough, id: 'edge', kind: 'edge_route_outside' as const, pass: 'finish' as const }
+  project.operations = [topRough, edge]
+  const generated = (p: Project) => p.operations.map(operation => ({
+    operation, toolpath: computeOperationToolpath(p, operation)!.result,
+  }))
+  const cuts = generated(project)
+  const status = assessLayer(project, 1, cuts)!
+  equal(status.pieces.length, 2, 'disconnected heel and headstock')
+  equal(status.released.size, 2)
+  for (const op of [edge, topRough, cleanup, finishes[0]]) {
+    const output = computeOperationToolpath(project, { ...op, setupId: upper.id })!.result
+    ok(output.moves.some(m => m.kind === 'cut' && m.to.x < 35))
+    ok(output.moves.some(m => m.kind === 'cut' && m.to.x > 70))
+    for (const m of output.moves) {
+      if (Math.min(m.from.x, m.to.x) < 51 && Math.max(m.from.x, m.to.x) > 45) {
+        ok(m.kind === 'rapid' && Math.min(m.from.z, m.to.z) >= 15, 'stay clear of standing web')
+      }
+    }
+  }
+  equal(project.tabs.length, 0, 'CAM alone places no tabs')
+  const tabs = suggestLayerTabs(project, edge)
+  ok(tabs.length >= 2 && tabs.every(t => t.z_bottom === 7))
+  const held = { ...project, tabs, bands: { ...project.bands!, layerTabs: [[], tabs] } }
+  const merge = { action: 'apply' as const, layers: [{ ...layerRows(held)[0], sources: [0, 1] }],
+    datum: 'surface' as const, splits: [], confirmed: false }
+  equal(editBands(held, merge), null, 'must explicitly accept combining operations')
+  merge.confirmed = true
+  const incompatible = { ...held, setups: held.setups.map(s => s === lower ? { ...s, notes: 'Other registration' } : s) }
+  equal(editBands(incompatible, merge), null, 'cannot silently replace registration notes')
+  const conflict = { ...held, bands: { ...held.bands, layerTabs: [[{ ...tabs[0], id: 'duplicate' }], tabs] } }
+  equal(editBands(conflict, merge), null, 'do not merge overlapping tabs')
+  equal(validBandProject({ ...held, setups: held.setups.slice(0, -1) }), false)
+  const combined = editBands(held, merge)!
+  deepStrictEqual(combined.tabs, tabs)
+  equal(combined.operations.length, 2)
+  ok(combined.operations.every(o => !o.enabled))
+  const rows = layerRows(held)
+  rows[1].name = '  LAYER 1 '
+  const rename = { ...merge, splits: [8], layers: rows }
+  equal(editBands(held, rename), null)
+  rows[1].name = 'Crown'
+  const named = editBands(held, rename)!
+  equal(named.bands!.layers[1].id, held.bands.layers[1].id)
+  equal(named.bands!.layerTabs[1][0].z_bottom, 8)
+  equal(named.setups[0].name, 'Crown · Top')
+  equal(named.operations[0].setupId, upper.id)
+  const checked = assessLayer(held, 1, generated(held))!
+  equal(checked.released.size, 0, 'tabs connect both pieces')
+  equal(checked.liveTabs.size, tabs.length)
+  deepStrictEqual(suggestLayerTabs(held, edge), [], 'preserve existing support')
+  const reverse = { ...edge, id: 'reverse', setupId: project.setups[3].id }
+  const empty = { ...cuts[1].toolpath, moves: [] }
+  const safeReturn = { operation: reverse, toolpath: { ...empty, moves: [{
+    kind: 'cut' as const, from: { x: 48, y: 20, z: 8 }, to: { x: 48, y: 60, z: 8 },
+  }] } }
+  const heldCuts = generated(held)
+  equal(assessLayer(held, 1, [...heldCuts, safeReturn])!.liveTabs.size, tabs.length, 'a flip alone leaves tabs')
+  const sever = { operation: reverse, toolpath: { ...empty, moves: cuts[1].toolpath.moves.filter(m => m.kind === 'cut').map(m =>
+    ({ ...m, from: { ...m.from, z: 15 }, to: { ...m.to, z: 15 } })) } }
+  const after = assessLayer(held, 1, [...heldCuts, sever])!
+  equal(after.released.size, 2)
+  ok([...after.released.values()].every(id => id === reverse.id), 'actual reverse cut severs the connections')
+  const reordered = { ...held, setups: [...held.setups].reverse() }
+  equal(assessLayer(reordered, 1, [...heldCuts, sever])!.liveTabs.size, 0)
+  const bottom = project.setups[3]
+  project.operations = [topRough, { ...topRough, id: 'reverse-rough', setupId: bottom.id }]
+  for (const posted of [false, true]) {
+    const paths = new Map<string, ToolpathResult>()
+    for (const operation of project.operations) {
+      const setup = operation === topRough ? upper : bottom
+      const path = computeOperationToolpath(project, operation)!.result
+      const moves = posted ? exportOperationMotion({ project, operation, toolpath: path,
+        definition: BUNDLED_DEFINITIONS.find(d => d.id === 'grbl')! }).moves : path.moves
+      const toolpath = { ...path, moves }
+      paths.set(operation.id, toolpath)
+      const result = await verifyAgainstModel({ project: withStartingStock(project, setup, paths),
+        setup, items: [internalReplayItem(project, operation, toolpath)!], detailCells: 240 })
+      ok(result.status === 'verified')
+      const grid = result.grid
+      const at = (x: number) => Math.floor((40 - grid.originY) / grid.cellSize) * grid.cols
+        + Math.floor((x - grid.originX) / grid.cellSize)
+      equal(result.summary.gougeCells, 0)
+      equal(grid.topZ[at(50)], 8)
+      equal(result.cellClasses[at(50)], MODEL_DEVIATION_OK, 'standing web is outside machining area')
+      if (setup === upper) {
+        equal(result.cellClasses[at(30)], MODEL_DEVIATION_UNINTENDED_LEFTOVER, 'still show unfinished taper')
+      } else {
+        equal(grid.bottomZ?.[at(30)], 4, 'reverse face inherits roughing on the upper blank')
+        equal(grid.bottomZ?.[at(50)], 0)
+      }
+    }
+  }
+  project.operations = [topRough, lowerRough]
+  equal(bandProblem(project, lowerRough), null)
   const stamp = captureCacheInputs(project, lowerRough)
-  const moved = editBands(project, { action: 'split', splits: [8], glued })!
+  const moved = editBands(project, { action: 'split', splits: [8] })!
   equal(cacheInputsValid(stamp, lowerRough, moved), false)
   equal(cacheInputsValid(stamp, lowerRough, { ...project, operations: [lowerRough] }), false)
   equal(moved.features, base.features)
   const blocked = computeOperationToolpath(project, { ...lowerRough, kind: 'drilling' })
   equal(blocked?.result.warnings[0]?.code, 'bandBlocked')
+}
+
+// A separated head and shoulder share only material below the split.
+// The 6 mm cutter reaches the overlapping strip in an 8 mm gap. A 4 mm
+// gap cannot be cleared to full depth without gouging a finished wall.
+for (const gap of [8, 4, 26]) {
+  const mesh = neckMesh()
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const x = mesh.positions[i]
+    if (x === 36 || x === 28) mesh.positions[i] = 50 - gap / 2
+    if (x === 60 || x === 72) mesh.positions[i] = 50 + gap / 2
+  }
+  const base = makeProject(15)
+  base.modelAssets['box-mesh'] = serializeImportedMesh({ ...mesh, bounds: { ...BOX, minZ: 0, maxZ: 15 } }, 'stl')
+  const p = editBands(base, { action: 'split', splits: [7] })!
+  for (const setup of p.setups.filter(s => s.band === 1)) {
+    const operation = { ...rough, setupId: setup.id }
+    const path = computeOperationToolpath(p, operation)!.result
+    equal(path.warnings.some(w => w.code === 'layerGap'), gap === 4)
+    const wallPasses = path.moves.filter(m => m.kind === 'cut' && Math.abs(m.to.x - 50) < gap / 2
+      && Math.max(m.from.y, m.to.y) >= 22 && Math.min(m.from.y, m.to.y) <= 58 && m.to.z <= 9)
+    equal(wallPasses.length > 0, gap >= 6)
+    for (const pass of wallPasses) {
+      ok(Math.abs(pass.to.x - 50) <= gap / 2 - 3 + EPS)
+      ok(Math.abs(pass.to.x - 50) >= gap / 2 - 3.01)
+    }
+    const read = exportOperationMotion({ project: p, operation, toolpath: path,
+      definition: BUNDLED_DEFINITIONS.find(d => d.id === 'grbl')! })
+    equal(read.status, 'verified')
+    if (gap === 26) for (const move of read.moves) {
+      if (Math.min(move.from.x, move.to.x) < 52 && Math.max(move.from.x, move.to.x) > 48) {
+        equal(move.kind, 'rapid', 'posted transfers clear the retained stock')
+      }
+    }
+  }
+}
+
+for (const axis of ['x', 'y'] as const) {
+  const base = makeProject(30)
+  base.features[0].z_top = 30
+  base.origin.z = 30
+  const p = editBands(base, { action: 'split', splits: [12] })!
+  const definition = BUNDLED_DEFINITIONS.find(d => d.id === 'grbl')!
+  const machine = pinRotaryAxis(definition, p.stock)
+  for (const setup of p.setups.filter(s => s.band === 1)) {
+    setup.orientation.axis = axis
+    const bottom = setup.orientation.angleDeg === 180
+    const operation = { ...rough, setupId: setup.id }
+    const frame = setupFrameForOperation(p, operation)
+    for (const datum of ['surface', 'table'] as const) {
+      p.bands!.datum = datum
+      const mapping = bandFrame(p, setup)
+      equal(mapping.height, 18)
+      equal(mapping.canonicalZero, (bottom === (datum === 'surface')) ? 12 : 30)
+      const header = setupHeaderLines(p, setup, definition).join(' ')
+      ok(header.includes('table 0') && header.includes('local Z0 = ' + mapping.datum))
+      ok(header.includes('assembly Z0 = ' + mapping.canonicalZero))
+      const fixture = { ...p, clamps: clamped.clamps }
+      equal(localBandProject(fixture, setup, fixture).clamps[0].height, 18)
+      const point = { x: 22, y: 27, z: 20 }
+      const { origin } = bandProgram(p, operation)
+      const posted = projectToMachinePoint(point, origin, machine, frame)
+      equal(posted.z, (bottom ? 10 : 8) - (datum === 'surface' ? 18 : 0))
+      deepStrictEqual(machineToProjectPoint(posted, origin, machine, frame), point)
+      const local = localBandProject(p, setup, p)
+      equal(local.stock.thickness, 18)
+      equal(local.origin.z, datum === 'surface' ? 18 : 0)
+      const toolpath = computeOperationToolpath(p, operation)!.result
+      ok(toolpath.moves.length, JSON.stringify(toolpath.warnings))
+      const read = exportOperationMotion({ project: p, operation, toolpath, definition })
+      equal(read.status, 'verified', JSON.stringify(read.reasons))
+      ok(read.moves.some(m => m.kind === 'cut' && m.to.z >= 12 - EPS && m.to.z <= 30 + EPS))
+      equal(p.origin.z, 30)
+    }
+  }
 }
 
 console.log('modelAboveStock and Z bands: all tests passed')

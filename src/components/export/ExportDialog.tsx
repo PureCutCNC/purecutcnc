@@ -163,10 +163,10 @@ export function ExportDialog({ onClose, service, contextRef, initialOperationIds
   const [saveFailedFile, setSaveFailedFile] = useState<string | null>(null)
 
   function programLabel(program: Pick<PreparedProgram, 'programNumber' | 'setupName'>): string {
-    const setup = project.bands && project.setups[program.programNumber - 1]
+    const setup = project.bands && project.setups.filter(s => s.operationIds.length)[program.programNumber - 1]
     return td('dialogs.export.programLabel', {
       number: formatProgramNumber(program.programNumber),
-      setup: setup ? [setup.name, bandDescription(project, setup), describeRegistration(project, setup)].join(' · ') : program.setupName ?? '',
+      setup: setup ? [bandDescription(project, setup), describeRegistration(project, setup)].join(' · ') : program.setupName ?? '',
     })
   }
 

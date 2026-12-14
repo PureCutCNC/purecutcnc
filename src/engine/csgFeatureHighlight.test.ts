@@ -446,8 +446,8 @@ function assertColorsAreDistinct(a: number, b: number, label: string): void {
   // The temporary Lay flat scene is an additional geometry input. Neither
   // selection nor hover should rebuild the scene while a pose is previewed.
   assert(
-    viewportSource.includes('const sceneProject = layFlat.previewProject ?? project'),
-    'the Lay flat preview must fall back to the live project outside a draft',
+    viewportSource.includes('const sceneProject = layFlat.previewProject ?? layer?.scene ?? project'),
+    'Lay flat takes precedence over an isolated blank, otherwise draw the live project',
   )
   assert(
     viewportSource.includes(

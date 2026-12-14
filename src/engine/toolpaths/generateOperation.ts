@@ -44,6 +44,7 @@
  * branches on a face.
  */
 
+import { layerGapWarning } from './layerProjection'
 import { isRotaryOperationKind } from '../../types/project'
 import { flatBottomVCarveChain, operationChainPrefix } from '../operations/operationChains'
 import { generateFlatBottomVCarve, type FlatBottomClearance } from './flatBottomVCarve'
@@ -400,8 +401,8 @@ export function computeOperationToolpath(
     }
   }
   if (slab) {
-    const exposed = slab.glued || (slab.bottom ? slab.low === 0 : slab.high === project.stock.thickness)
-    if (cutsOutsideBand(envelope.result, slab.height, exposed)) return {
+    if (layerGapWarning(local, operation)) envelope.result.warnings.push({ code: 'layerGap' })
+    if (cutsOutsideBand(envelope.result, slab.height)) return {
       result: { operationId: operation.id, moves: [], bounds: null,
         warnings: [{ code: 'bandBlocked', params: { reason: 'Cut or link crosses the Z split. Check entry, tabs and overcut.' } }] },
       raw: null,

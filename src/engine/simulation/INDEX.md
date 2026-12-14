@@ -66,3 +66,5 @@ shape. Pure logic + Three.js mesh builders — no React.
 - [`planning/SIMULATION_GPU_HEIGHTFIELD_DESIGN.md`](../../../planning/SIMULATION_GPU_HEIGHTFIELD_DESIGN.md)
 
 - `combinedStock.ts` — prior programs on a physical blank, opposing surface and through-cut seed (#1406).
+
+- `layerSupport.ts` — two-face cutter replay, remaining stock connectivity, tab contact and the Verify footprint for separate blanks.

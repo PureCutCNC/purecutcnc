@@ -118,6 +118,7 @@ export function operationOnActiveSetup(project: Project, operation: Operation): 
   const listed = saved.some((setup) => setup.id === active.id) ? saved : [...saved, active]
   if (!setupListGrouped(project, listed)) return true
   const owner = setupForOperation(project, operation) ?? listed[0]
+  if (project.bands) return owner?.id === active.id
   return owner !== undefined && setupFace(owner) === setupFace(active)
 }
 
@@ -148,7 +149,7 @@ export function setupCardHeader(
   section: CamSetupSection,
   t: (key: keyof typeof camEn, params?: MessageParams) => string,
 ): SetupCardHeader {
-  const label = section.face === 'top'
+  const label = section.setup.kind === 'band' ? section.setup.name : section.face === 'top'
     ? t('cam.setup.top')
     : section.face === 'bottom'
       ? t('cam.setup.bottom')
@@ -163,9 +164,9 @@ export function setupCardHeader(
   const programNumber = t('cam.setup.programFull', { number })
   return {
     label,
-    ariaLabel: `${operations} ${section.operations.length} ${programNumber}`,
+    ariaLabel: section.setup.kind === 'band' ? programChip + ' · ' + label : `${operations} ${section.operations.length} ${programNumber}`,
     programChip,
-    warn: section.face !== 'around' && section.registrationMissing,
+    warn: section.face !== 'around' && section.registrationMissing && (section.setup.kind !== 'band' || section.operations.length > 0),
     empty: section.operations.length === 0,
   }
 }

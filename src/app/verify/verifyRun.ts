@@ -55,6 +55,7 @@ import {
 import { modelSetupView } from '../../engine/simulation/modelTarget'
 import { finalizeEdgeCrossings, replayItemsIntoGrid } from '../../engine/simulation/replay'
 import type { SimulationGrid, SimulationReplayItem } from '../../engine/simulation/types'
+import { translatePathZ } from '../../engine/toolpaths/bandFrame'
 import { toolpathInSetupFrame } from '../../engine/setupFrameProject'
 import { normalizeToolForProject } from '../../engine/toolpaths/geometry'
 import type { ToolpathResult } from '../../engine/toolpaths/types'
@@ -333,7 +334,8 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
           stage.exportedItems.push(exportedReplayItem(internal, motion))
         }
         entry.findings = parity.deviations.map((deviation, n) => {
-          const local = view?.frame ? canonicalToSetupPoint(deviation.location, view.frame) : deviation.location
+          const point = view?.frame ? canonicalToSetupPoint(deviation.location, view.frame) : deviation.location
+          const local = view?.base ? { ...point, z: point.z - view.base } : point
           return {
             id: `${operation.id}:${n}`,
             kind: deviation.kind,
@@ -485,7 +487,7 @@ async function pairedStock(
   yieldNow: () => Promise<void>,
   signal?: AbortSignal,
 ): Promise<VerifyRunResult | null> {
-  const inSetup = (item: SimulationReplayItem) => ({ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) })
+  const inSetup = (item: SimulationReplayItem) => ({ ...item, toolpath: translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) })
   const comparison = await compareStock(
     view.localProject, modelVerificationGridOptions(view.localProject, request.detailCells),
     stage.items.map(inSetup), stage.exportedItems.map(inSetup), {
@@ -530,7 +532,7 @@ async function internalStock(
   const grid = createSimulationGrid(view.localProject, modelVerificationGridOptions(view.localProject, input.request.detailCells))
   const cellCodes = new Uint8Array(grid.cols * grid.rows)
   const before = new Float32Array(grid.topZ.length)
-  const localItems = stage.items.map((item) => ({ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) }))
+  const localItems = stage.items.map((item) => ({ ...item, toolpath: translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) }))
   for (const item of localItems) {
     await yieldNow()
     if (cancelled()) return null

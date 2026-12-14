@@ -914,7 +914,7 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
   const normalizedBase = syncFeatureTreeProject(deduped)
   // Plasma operation defaults also key on missing fields, including mid-release 3.3 files.
   const operations = authoritativeProject.operations.map((operation, index) => normalizeOperation(operation, normalizedBase, index))
-  if (!validBandProject(normalizedBase)) throw new Error('Invalid Z bands, setup membership or stock thickness.')
+  if (!validBandProject(normalizedBase)) throw new Error('Invalid stock layers, setup membership or stock thickness.')
   if (normalizedBase.bands?.layerTabs) {
     const index = setups.find(s => s.id === normalizedBase.activeSetupId)?.band ?? setups[0].band ?? 0
     normalizedBase.tabs = normalizedBase.bands.layerTabs[index]

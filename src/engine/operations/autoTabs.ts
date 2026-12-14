@@ -71,7 +71,7 @@ function nearestPerimeterPoint(points: Point[], target: Point): Point | null {
   return nearest
 }
 
-function tabRectsAt(
+export function tabRectsAt(
   count: 2 | 4,
   size: number,
   profilePoints: Point[],

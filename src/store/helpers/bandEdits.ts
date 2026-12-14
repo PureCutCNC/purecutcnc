@@ -17,50 +17,116 @@
 import { validBandProject, validSplits } from '../../engine/zBands'
 import { defaultTopSetup, type Project, type MachiningSetup } from '../../types/project'
 
+export interface LayerRow {
+  id: string
+  name: string
+  /** Existing layers explicitly assigned to this destination. */
+  sources: number[]
+}
+
 export type BandEdit =
-  | { action: 'split'; splits: number[]; glued: boolean }
+  | { action: 'split'; splits: number[] }
+  | { action: 'apply'; splits: number[]; layers: LayerRow[]; datum: 'surface' | 'table'; confirmed: boolean }
   | { action: 'order'; id: string; direction: 1 | -1 }
+
+export function layerRows(project: Project): LayerRow[] {
+  return (project.bands?.layers ?? [{ id: 'layer-1', name: 'Layer 1' }])
+    .map((layer, index) => ({ ...layer, sources: [index] }))
+}
+
+function occupied(project: Project, setup: MachiningSetup) {
+  return setup.registration.length || setup.notes || project.operations.some(o => o.setupId === setup.id)
+}
 
 export function editBands(project: Project, edit: BandEdit): Project | null {
   if (edit.action === 'order') {
     const setups = project.setups.slice()
     const i = setups.findIndex(s => s.id === edit.id)
-    const j = i + edit.direction
+    let j = i + edit.direction
+    while (setups[j] && !setups[j].operationIds.length) j += edit.direction
     if (!project.bands || !setups[i] || !setups[j]) return null
     setups.splice(j, 0, ...setups.splice(i, 1))
     return { ...project, setups }
   }
-  const { splits, glued } = edit
-  if (!validSplits(project.stock.thickness, splits)) return null
+  const { splits } = edit
   const old = project.bands
+  const rows = edit.action === 'apply' ? edit.layers : layerRows(project)
+  if (edit.action === 'split' && !old) {
+    for (let i = 1; i <= splits.length; i++) rows.push({ id: 'layer-' + (i + 1), name: 'Layer ' + (i + 1), sources: [] })
+  }
   const last = splits.length
-  // Never drop an assigned operation or discard a layer's workholding.
-  if (old && (last < old.splits.length || glued !== !!old.layerTabs)) return null
-  const layerTabs = glued ? Array.from({ length: last + 1 }, (_, i) => {
-    const previous = old?.layerTabs?.[i] ?? (i === 0 ? project.tabs : [])
-    const delta = (splits[i - 1] ?? 0) - (old?.splits[i - 1] ?? 0)
-    // A glued layer's tabs stay at their height above that blank's base.
-    return delta ? previous.map(tab => ({ ...tab, z_bottom: tab.z_bottom + delta, z_top: tab.z_top + delta })) : previous
-  }) : undefined
-  const setups: MachiningSetup[] = project.setups.map(setup => ({
-    ...setup, kind: 'band', band: setup.band ?? (setup.orientation.angleDeg === 180 ? 0 : last),
+  if (rows.length !== last + 1 || (last && !validSplits(project.stock.thickness, splits))) return null
+  const sources = rows.flatMap(r => r.sources).sort((a, b) => a - b)
+  if (sources.length !== (old?.layers.length ?? 1) || sources.some((v, i) => v !== i)) return null
+  const merging = rows.some(row => row.sources.length > 1)
+  if (merging && (edit.action !== 'apply' || !edit.confirmed)) return null
+  const layerTabs = rows.map(({ sources }) => sources.flatMap(i => {
+    const previous = old?.layerTabs[i] ?? project.tabs
+    const dest = rows.findIndex(r => r.sources.includes(i))
+    const delta = (splits[dest - 1] ?? 0) - (old?.splits[i - 1] ?? 0)
+    // When combining stock preserve the physical placement, including manual tabs.
+    return delta && sources.length === 1 ? previous.map(t => ({ ...t, z_bottom: t.z_bottom + delta, z_top: t.z_top + delta })) : previous
   }))
-  // Default to outside-in machining from each face. Empty setups emit no file.
-  for (let i = 0; i <= last; i++) {
+  if (layerTabs.some(tabs => new Set(tabs.map(tab => tab.id)).size !== tabs.length)) return null
+  // Coincident tabs from different blanks cannot both stand for one
+  // connection. Resolve them in the individual layers before combining.
+  if (old && rows.some(({ sources }) => sources.some((a, i) => sources.slice(i + 1).some(b =>
+    old.layerTabs[a].some(t => old.layerTabs[b].some(u =>
+      t.x < u.x + u.w && u.x < t.x + t.w && t.y < u.y + u.h && u.y < t.y + t.h
+      && t.z_bottom < u.z_top && u.z_bottom < t.z_top)))))) return null
+  const setups: MachiningSetup[] = []
+  const disabled = new Set<string>()
+  const redirects = new Map<string, string>()
+  for (const setup of project.setups) {
+    const band = old ? rows.findIndex(r => r.sources.includes(setup.band!)) : setup.orientation.angleDeg ? 0 : last
+    const row = rows[band]
+    if (!row) return null
+    const face = setup.orientation.angleDeg ? 'Bottom' : 'Top'
+    const { kind: _kind, band: _band, ...rest } = setup
+    const next: MachiningSetup = last
+      ? { ...rest, kind: 'band', band, name: row.name.trim() + ' · ' + face }
+      : { ...rest, name: face }
+    if (row.sources.length > 1) {
+      disabled.add(setup.id)
+      const other = setups.find(s => s.band === next.band && s.orientation.angleDeg === setup.orientation.angleDeg)
+      if (other) {
+        if (occupied(project, other) && occupied(project, setup)
+          && (other.orientation.axis !== setup.orientation.axis || other.notes !== setup.notes
+            || JSON.stringify(other.registration) !== JSON.stringify(setup.registration))) return null
+        if (!occupied(project, other)) Object.assign(other, { orientation: next.orientation, notes: next.notes, registration: next.registration })
+        redirects.set(setup.id, other.id)
+        continue
+      }
+    }
+    setups.push(next)
+  }
+  const active = redirects.get(project.activeSetupId) ?? project.activeSetupId
+  const operations = merging ? project.operations.map(op => op.setupId && disabled.has(op.setupId)
+    ? { ...op, enabled: false, setupId: redirects.get(op.setupId) ?? op.setupId } : op) : project.operations
+  if (!last) {
+    const { bands: _bands, ...plain } = project
+    const used = setups.filter(s => s.registration.length || s.notes || operations.some(o => o.setupId === s.id))
+    const keep = used.length ? used : [setups.find(s => s.id === active) ?? setups[0]]
+    return { ...plain, activeSetupId: keep.some(s => s.id === active) ? active : keep[0].id,
+      operations, tabs: layerTabs[0], setups: keep,
+      version: project.tools.some(t => t.type === 'point_roundover') ? '3.5'
+        : project.tools.some(t => t.type === 'bowl_tray') ? '3.4' : '3.3' }
+  }
+  for (let band = 0; band <= last; band++) {
     for (const angleDeg of [0, 180]) {
-      const band = angleDeg === 0 ? last - i : i
       if (setups.some(s => s.band === band && s.orientation.angleDeg === angleDeg)) continue
       let id = 'band-' + band + '-' + angleDeg
       while (setups.some(s => s.id === id)) id += '-'
       setups.push({ ...defaultTopSetup(), id, kind: 'band', band, orientation: { axis: 'x', angleDeg },
-        name: 'Band ' + (band + 1) + (angleDeg ? ' Bottom' : ' Top') })
+        name: rows[band].name.trim() + (angleDeg ? ' · Bottom' : ' · Top') })
     }
   }
-  if (!old || last !== old.splits.length) {
-    setups.sort((a, b) => a.orientation.angleDeg - b.orientation.angleDeg
-      || (a.orientation.angleDeg ? 1 : -1) * ((a.band ?? 0) - (b.band ?? 0)))
-  }
-  const next: Project = { ...project, setups, version: '3.6', bands: { splits: [...splits], ...(layerTabs && { layerTabs }) } }
+  if (!old) setups.sort((a, b) => a.orientation.angleDeg - b.orientation.angleDeg
+    || (a.orientation.angleDeg ? 1 : -1) * (a.band! - b.band!))
+  const layers = rows.map(({ id, name }) => ({ id, name: name.trim() }))
+  const datum = edit.action === 'apply' ? edit.datum : old?.datum ?? 'surface'
+  const next: Project = { ...project, setups, operations, activeSetupId: active, version: '3.6',
+    bands: { splits: [...splits], layers, layerTabs, datum } }
   return validBandProject(next) ? next : null
 }
 
@@ -71,9 +137,7 @@ export function syncBandTabs(previous: Project, next: Project): Project {
   const index = next.setups.find(s => s.id === next.activeSetupId)?.band ?? 0
   if (previous.bands === next.bands && previous.activeSetupId === next.activeSetupId && previous.tabs !== next.tabs) {
     const layerTabs = layers.slice()
-    const low = next.bands.splits[index - 1] ?? 0
-    const tabs = next.tabs.map(tab => low > 0 && tab.z_top <= low && !previous.tabs.some(t => t.id === tab.id)
-      ? { ...tab, z_bottom: tab.z_bottom + low, z_top: tab.z_top + low } : tab)
+    const tabs = next.tabs
     layerTabs[index] = tabs
     return { ...next, tabs, bands: { ...next.bands, layerTabs } }
   }

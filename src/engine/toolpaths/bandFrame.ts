@@ -15,41 +15,44 @@
  */
 
 import type { Operation, Project, MachiningSetup } from '../../types/project'
+import { projectedLayer } from './layerProjection'
 import { bandFrame } from '../zBands'
-import { bandClearance, getOperationSafeZ, resolveDimensionRef, modelClearanceTopZ } from './geometry'
+import { bandClearance, getOperationSafeZ, resolveDimensionRef } from './geometry'
 import type { ToolpathPoint, ToolpathResult } from './types'
 
 /** Work in a transient slab. Keep the entire mesh span so a split never rescales the model. */
-export function localBandProject(project: Project, setup: MachiningSetup, local: Project, contour = false): Project {
-  const { base, height, glued } = bandFrame(project, setup)
+export function localBandProject(project: Project, setup: Pick<MachiningSetup, 'band' | 'orientation'>, local: Project, contour = false): Project {
+  const { base, height, datum } = bandFrame(project, setup)
   const shift = (z: number) => z - base
   const bound = (z: number) => contour ? Math.min(height, Math.max(0, z)) : z
-  const clearanceTop = glued ? height : modelClearanceTopZ(local) - base
   const projected = {
     ...local,
-    meta: { ...local.meta, maxTravelZ: local.meta.maxTravelZ - (glued ? 0 : base),
-      modelAboveStock: glued ? 'not_cut_yet' : local.meta.modelAboveStock },
+    meta: { ...local.meta, modelAboveStock: 'not_cut_yet' },
     stock: { ...local.stock, thickness: height },
-    origin: { ...local.origin, z: glued ? height : shift(local.origin.z) },
+    origin: { ...local.origin, z: datum },
     features: local.features.map(feature => {
       const limit = local.featureDefinitions[feature.definitionId]?.operation === 'model' ? shift : (z: number) => bound(shift(z))
       return { ...feature, z_top: limit(resolveDimensionRef(local, feature.z_top)),
         z_bottom: limit(resolveDimensionRef(local, feature.z_bottom)) }
     }),
     tabs: local.tabs.map(t => ({ ...t, z_top: shift(t.z_top), z_bottom: shift(t.z_bottom) }))
-      .filter(t => t.z_top > 0 && (!glued || t.z_bottom < height)),
-    clamps: glued ? local.clamps : local.clamps.map(c => ({ ...c, height: shift(c.height) })),
-    [bandClearance]: clearanceTop,
+      .filter(t => t.z_top > 0 && t.z_bottom < height),
+    [bandClearance]: height,
   } satisfies Project & { [bandClearance]: number }
-  return projected
+  const result = projectedLayer(projected)
+  // Contouring reads the instance span. Bound it after projection so the
+  // original model is never rescaled to the layer.
+  if (contour) result.features = result.features.map(f => ({
+    ...f, z_bottom: bound(resolveDimensionRef(result, f.z_bottom)), z_top: bound(resolveDimensionRef(result, f.z_top)),
+  }))
+  return result
 }
 
 
 export function bandSafeZ(project: Project, operation: Operation, local: Project): number {
   if (!project.bands) return getOperationSafeZ(local)
   const setup = project.setups.find(s => s.id === operation.setupId)!
-  const { base, height, glued } = bandFrame(project, setup)
-  if (!glued) return getOperationSafeZ(local)
+  const { base, height } = bandFrame(project, setup)
   return base + getOperationSafeZ({ ...local, stock: { ...local.stock, thickness: height },
     meta: { ...local.meta, modelAboveStock: 'not_cut_yet' } })
 }
@@ -64,11 +67,8 @@ export function translatePathZ(path: ToolpathResult, delta: number): ToolpathRes
     bounds: bounds && { ...bounds, minZ: bounds.minZ + delta, maxZ: bounds.maxZ + delta } }
 }
 
-/** A ramp may start in air above an exposed face. Inside a one-piece
- * blank, the same lateral motion could cross uncut stock in another band. */
-export function cutsOutsideBand(result: ToolpathResult, height: number, exposed: boolean): boolean {
+export function cutsOutsideBand(result: ToolpathResult, height: number): boolean {
   return result.moves.some(m => m.kind !== 'rapid' && (
     Math.min(m.from.z, m.to.z) < -1e-6 ||
-    (m.kind !== 'plunge' && Math.max(m.from.z, m.to.z) > height + 1e-6
-      && !(exposed && (m.kind === 'lead_in' || m.kind === 'lead_out')))))
+    (m.kind === 'cut' && Math.max(m.from.z, m.to.z) > height + 1e-6)))
 }

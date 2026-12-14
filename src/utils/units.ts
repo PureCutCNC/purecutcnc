@@ -509,7 +509,9 @@ export function convertProjectUnits(project: Project, toUnits: Units): Project {
     operations: project.operations.map((operation) => convertOperation(operation, fromUnits, toUnits)),
     ...(project.bands && { bands: {
       splits: project.bands.splits.map(z => convertLength(z, fromUnits, toUnits)),
-      ...(project.bands.layerTabs && { layerTabs: project.bands.layerTabs.map(layer => layer.map(tab => convertTab(tab, fromUnits, toUnits))) }),
+      layers: project.bands.layers,
+      datum: project.bands.datum,
+      layerTabs: project.bands.layerTabs.map(layer => layer.map(tab => convertTab(tab, fromUnits, toUnits))),
     } }),
     setups: (project.setups ?? []).map((setup) => convertSetup(setup, fromUnits, toUnits)),
     tabs: project.tabs.map((tab) => convertTab(tab, fromUnits, toUnits)),

@@ -449,8 +449,7 @@ export function getOperationClearance(project: Project): number {
   return Math.max(0, project.meta.operationClearanceZ)
 }
 
-// Only a temporary slab can carry this override. A one-piece blank still
-// reaches its physical top even when the cutting interval ends below it.
+// A layer carries its own physical ceiling, independent of the assembly.
 export const bandClearance = Symbol('physical blank clearance')
 
 /**

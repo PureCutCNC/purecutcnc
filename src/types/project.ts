@@ -1394,8 +1394,14 @@ export interface Project {
    * number does not mark it: 0.6.0 stays on 3.3, so the migration keys on the
    * field being absent.
    */
-  bands?: { splits: number[]; layerTabs?: Tab[][] }
   setups: MachiningSetup[]
+  /** Separate physical blanks in ascending assembly Z. Layer IDs survive edits. */
+  bands?: {
+    splits: number[]
+    layers: { id: string; name: string }[]
+    layerTabs: Tab[][]
+    datum: 'surface' | 'table'
+  }
   /** The setup the workspace is on; new operations join it. Always names an entry of `setups`. */
   activeSetupId: string
   tabs: Tab[]

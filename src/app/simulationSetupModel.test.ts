@@ -433,19 +433,19 @@ for (const axis of ['x', 'y'] as const) {
   const move = { from: { ...flipped, z: STOCK.t }, to: { ...flipped, z: DEPTH }, kind: 'plunge' as const }
   applyMoveToGrid(grid, move, 2, 'flat_endmill', null)
   assert(topZAt(grid, flipped.x, flipped.y) === 0, 'opposing passes break through')
-  const separate = editBands(project, { action: 'split', splits: [10], glued: true })!
+  const separate = editBands(project, { action: 'split', splits: [10] })!
   const fresh = buildSimulationSetupInput(separate, activeSetup(separate), new Map([['opTop', generate(project, 'opTop')]]))!
   const blank = createSimulationGrid(fresh.project, { targetLongAxisCells: 240 })
-  assert(blank.stockBottomZ === 10 && blank.stockTopZ === 20, 'individual Bottom blank has its own interval')
-  assert(!blank.bottomZ && topZAt(blank, flipped.x, flipped.y) === 20, 'no cuts from another blank')
+  assert(blank.stockBottomZ === 0 && blank.stockTopZ === 10, 'individual Bottom blank has its own interval')
+  assert(!blank.bottomZ && topZAt(blank, flipped.x, flipped.y) === 10, 'no cuts from another blank')
 }
 
 const shared = makeProject()
 shared.tabs = [{ id: 'hold', x: 5, y: 5, w: 10, h: 2, z_top: 2, z_bottom: 0, visible: true, name: 'tab' }]
-for (const glued of [true, false]) {
+{
   resetStore(shared)
   const state = useProjectStore.getState
-  const split = (z: number) => state().editBands({ action: 'split', splits: [z], glued })
+  const split = (z: number) => state().editBands({ action: 'split', splits: [z] })
   assert(split(10), 'enable Z bands')
   assert(!split(20), 'reject empty band')
   assert(split(8), 'move a split')
@@ -458,12 +458,12 @@ for (const glued of [true, false]) {
   state().setActiveSetup(reverse.id)
   assert(state().project.tabs[0]?.w === 12, 'both faces share tabs')
   state().setActiveSetup(upper.id)
-  assert(glued ? !state().project.tabs.length : state().project.tabs[0]?.w === 12, 'independent vs shared tabs')
+  assert(!state().project.tabs.length, 'independent layer tabs')
   const saved = JSON.parse(state().saveProject())
   const reopened = decodeProjectFormat(saved).project
   assert(reopened.version === '3.6' && reopened.bands?.splits[0] === 8, 'save and reopen')
   assert(findSetupWithTurn(reopened.setups, upper.orientation, 'band', 0)?.id === lower.id, 'matching turns preserve band')
   const metric = convertProjectUnits(convertProjectUnits(reopened, 'inch'), 'mm')
   assert(Math.abs((metric.bands?.splits[0] ?? 0) - 8) < 1e-6, 'unit conversion')
-  if (glued) assert(metric.bands?.layerTabs?.[0][0].w === 12, 'layer tab survives conversion')
+  assert(metric.bands?.layerTabs?.[0][0].w === 12, 'layer tab survives conversion')
 }

@@ -43,7 +43,7 @@
  * a program's comments; names and notes are the user's and are left as typed.
  */
 
-import { bandDescription } from '../zBands'
+import { bandDescription, bandFrame } from '../zBands'
 import { getStockBounds, isAroundSetup } from '../../types/project'
 import type { MachiningSetup, Project, RegistrationReference, SetupFace } from '../../types/project'
 import { isBarStock } from '../../types/barStock'
@@ -67,7 +67,8 @@ export function projectExportsPerSetup(project: Pick<Project, 'setups'>): boolea
 
 /** 1-based position of a setup in the project: its program number. */
 export function setupProgramNumber(project: Pick<Project, 'setups'>, setupId: string): number {
-  const index = project.setups?.findIndex((setup) => setup.id === setupId) ?? -1
+  const setups = project.setups?.filter(s => s.kind !== 'band' || s.operationIds.length || s.id === setupId)
+  const index = setups?.findIndex((setup) => setup.id === setupId) ?? -1
   return index + 1
 }
 
@@ -98,9 +99,8 @@ function fileNameStem(text: string): string {
 
 /** The part of a file name that names a setup: its own name, lower-case. */
 function setupFileSlug(setup: MachiningSetup): string {
-  const prefix = setup.band === undefined ? '' : 'band_' + (setup.band + 1) + '_' + setupFace(setup) + '_'
   const slug = setup.name.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '')
-  return prefix + (slug || setupFace(setup))
+  return slug || setupFace(setup)
 }
 
 /**
@@ -398,8 +398,9 @@ export function setupHeaderLines(
   const definition = pinRotaryAxis(unpinnedDefinition, project.stock)
   const number = formatProgramNumber(setupProgramNumber(project, setup.id))
   const around = isAroundSetup(setup)
-  const touchOff = project.bands?.layerTabs
-    ? { ...project, origin: { ...project.origin, z: project.stock.thickness } } : project
+  const { height, datum } = bandFrame(project, setup)
+  const touchOff = project.bands
+    ? { ...project, stock: { ...project.stock, thickness: height }, origin: { ...project.origin, z: datum } } : project
   const lines = [
     `SETUP ${number}: ${setup.name} - ${describeSetupTurn(setup)}`,
     around ? ROTARY_ZERO_LINE : `REGISTRATION: ${describeRegistration(project, setup)}`,
@@ -436,5 +437,9 @@ export function setupLacksRegistration(project: Pick<Project, 'setups'>, setup: 
   // An Around setup has no registration to declare: a chuck locates the bar,
   // and its header line is the rotary zeroing instruction (issue #395).
   if (isAroundSetup(setup)) return false
+  if (setup.kind === 'band') {
+    const blank = project.setups.filter(s => s.band === setup.band && s.operationIds.length)
+    return blank.findIndex(s => s.id === setup.id) > 0 && !setup.registration.length
+  }
   return setupProgramNumber(project, setup.id) > 1 && setup.registration.length === 0
 }

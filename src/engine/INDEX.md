@@ -84,3 +84,5 @@ Pure-logic CAM core. No React, no DOM. Everything here is testable in isolation.
 - `chuckGeometry.ts` — display-only body and 3/4/6 gripping jaws used by `buildClampMesh` in 3D and Simulation (#1112 M); legacy fixtures keep their cylinder and collision readers keep the body envelope. `chuckGeometry.test.ts` checks jaw counts, contact and both stock axes/shapes.
 
 - `zBands.ts` — canonical Z splits, physical blanks, program order and setup-local limits (#1406).
+
+- `operations/layerTabs.ts` — user-requested contour tab candidates validated against the regenerated layer sequence.

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { StockLayers } from './StockLayers'
 import { ModelPlacementButton } from './ModelPlacementButton'
 import { memo, useCallback, useContext, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
@@ -874,6 +875,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               </label>
             </>
           )}
+          {currentProjectType === 'milling' && !round && !square && <StockLayers />}
         </div>
       </div>
     )

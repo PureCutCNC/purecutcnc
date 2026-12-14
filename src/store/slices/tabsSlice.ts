@@ -19,6 +19,7 @@ import { activeFace } from '../helpers/activeFace'
 import { operationFace } from '../../engine/setupTargets'
 import type { Tab } from '../../types/project'
 import type { ProjectStore, SelectionState } from '../types'
+import { suggestLayerTabs } from '../../engine/operations/layerTabs'
 import { buildAutoTabsForFeature } from '../../engine/operations/autoTabs'
 import { convertLength } from '../../utils/units'
 import { featureHasShapeWithOperation } from '../../text'
@@ -261,28 +262,33 @@ export function createTabsSlice(
       set((s) => {
         const operation = s.project.operations.find((entry) => entry.id === operationId) ?? null
         if (activeFace(s.project) === 'around' || (operation && operationFace(s.project, operation) === 'around')) return {}
-        if (!operation || (operation.kind !== 'edge_route_inside' && operation.kind !== 'edge_route_outside')) {
-          return {}
-        }
-
-        if (operation.target.source !== 'features' || operation.target.featureIds.length === 0) {
-          return {}
-        }
-
-        const expectedOperation = operation.kind === 'edge_route_inside' ? 'subtract' : 'add'
-        const targetFeatures = operation.target.featureIds
-          .map((featureId) => resolveFeatureInstance(s.project, featureId))
-          .filter((feature) => feature !== null)
-          // An add text qualifies for an inside route through its counters (#861).
-          .filter((feature) => featureHasShapeWithOperation(feature, expectedOperation) || feature.operation === 'model' || feature.operation === 'region')
-
-        if (targetFeatures.length === 0) {
-          return {}
-        }
-
+        if (!operation) return {}
         const createdTabs: Tab[] = []
-        for (const feature of targetFeatures) {
-          createdTabs.push(...buildAutoTabsForFeature(feature, s.project, operation, [...s.project.tabs, ...createdTabs]))
+        if (s.project.bands) {
+          createdTabs.push(...suggestLayerTabs(s.project, operation))
+        } else {
+          if ((operation.kind !== 'edge_route_inside' && operation.kind !== 'edge_route_outside')) {
+            return {}
+          }
+
+          if (operation.target.source !== 'features' || operation.target.featureIds.length === 0) {
+            return {}
+          }
+
+          const expectedOperation = operation.kind === 'edge_route_inside' ? 'subtract' : 'add'
+          const targetFeatures = operation.target.featureIds
+            .map((featureId) => resolveFeatureInstance(s.project, featureId))
+            .filter((feature) => feature !== null)
+            // An add text qualifies for an inside route through its counters (#861).
+            .filter((feature) => featureHasShapeWithOperation(feature, expectedOperation) || feature.operation === 'model' || feature.operation === 'region')
+
+          if (targetFeatures.length === 0) {
+            return {}
+          }
+
+          for (const feature of targetFeatures) {
+            createdTabs.push(...buildAutoTabsForFeature(feature, s.project, operation, [...s.project.tabs, ...createdTabs]))
+          }
         }
         if (createdTabs.length === 0) {
           return {}

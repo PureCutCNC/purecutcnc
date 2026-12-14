@@ -42,6 +42,7 @@ import {
   type ExportPostOptions,
 } from './exportPreparation'
 import { makeOperation, makeResult, projectWith } from './testSupport'
+import { editBands } from '../../store/helpers/bandEdits'
 import { syncProjectSetups } from '../../store/helpers/setups'
 import { withBottomSetup } from '../../test/projectFixtures'
 import type { Operation, Project, Tool } from '../../types/project'
@@ -297,6 +298,27 @@ async function main(): Promise<void> {
     // An error in one program blocks every file of the export.
     const broken = [top, { ...bottom, result: { ...bottom.result, warnings: [{ code: 'postSetupOperationRefused' as const }] } }]
     assert(exportHasError(broken), 'an error in one program blocks the whole export')
+  })
+
+  await test('a selected reverse layer export checks the earlier face but posts only the requested program', async () => {
+    const base = withTools([])
+    const p = editBands(base, { action: 'split', splits: [base.stock.thickness / 2] })!
+    const [top, other, , reverse] = p.setups
+    p.operations = [top, other, reverse].map((setup, i) => ({
+      ...makeOperation(['first', 'unrelated', 'selected'][i]), kind: 'rough_surface', setupId: setup.id,
+    }))
+    const h = harness(syncProjectSetups(p))
+    const token = createExportToken(1, h.context, ['selected'], definition, OPTIONS)
+    const pending = prepareExport(h.service, h.context, token, definition, OPTIONS)
+    for (const id of ['selected', 'first']) {
+      await flush()
+      assert(h.executor().inFlight.length === 1, 'acquire ' + id)
+      h.executor().release({ status: 'completed', result: makeResult(id, 4), raw: null })
+    }
+    const preparation = await pending
+    assert(preparation.status === 'ready' && preparation.programs.length === 1
+      && preparation.programs[0].operations.map(r => r.operation.id).join(',') === 'selected',
+    'the support prefix never becomes a second file')
   })
 
   await test('an error code blocks the export and a warning does not', () => {

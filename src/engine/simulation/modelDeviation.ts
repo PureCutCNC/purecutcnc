@@ -50,7 +50,9 @@
  * exactly the batch replay's.
  */
 
+import { layerVerificationArea } from './layerSupport'
 import { getManifoldModule } from '../csg'
+import { translatePathZ } from '../toolpaths/bandFrame'
 import { toolpathInSetupFrame } from '../setupFrameProject'
 import { isRotaryOperationKind, isRoundStock, type MachiningSetup, type Operation, type Project, type RoundStock, type Tab } from '../../types/project'
 import { barCentre, barInscribedRadius, barLength, barPivotZ } from '../../types/barStock'
@@ -1108,7 +1110,7 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
   if (!target) return unverified('noModel', warnings, operationIds)
   const flatBottomPasses = applyFlatBottomModelTarget(grid, target, view.localProject, view.face, operationIds)
 
-  const localItems = items.map((item) => ({ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) }))
+  const localItems = items.map((item) => ({ ...item, toolpath: translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) }))
   const { lastItem } = replayItemsWithRemovalAttribution(grid, localItems)
 
   const floor = modelDeviationToleranceFloor(grid, view.localProject)
@@ -1143,6 +1145,14 @@ export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promis
   const tabCeilings = tabIntendedCeilings(grid, view.localProject.tabs ?? [], routeToolRadius)
   const classification = classifyModelDeviation(grid, target, allowances, tolerance, tabCeilings ?? undefined)
   const swept = cellsSweptByCutter(grid, localItems)
+  if (project.bands) {
+    const area = layerVerificationArea(view.localProject, grid, localItems)
+    if (area) for (let i = 0; i < count; i++) {
+      if (!area[i] && !swept[i] && classification.cellClasses[i] === MODEL_DEVIATION_UNINTENDED_LEFTOVER) {
+        classification.cellClasses[i] = MODEL_DEVIATION_OK
+      }
+    }
+  }
   const scrapCells = releaseScrap(grid, target, classification, lastItem, swept, tolerance.vertical)
   // A region joins its neighbours of the same kind within its operation's tool
   // radius: what one pass could have left is one finding.

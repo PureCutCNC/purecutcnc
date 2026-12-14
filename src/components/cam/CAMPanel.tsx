@@ -24,7 +24,6 @@ import { isRotaryOperationKind } from '../../types/project'
 import { usePlasmaStartPointPick } from './plasmaStartPointPick'
 import { PlasmaOperationFields } from './PlasmaOperationFields'
 
-import { BandControls } from './BandControls'
 import { activeSetup } from '../../store/helpers/activeFace'
 import { camSetupSections, crossFaceTargets, operationOnActiveSetup } from './setupSections'
 import { CamSetupSectionView } from './CamSetupSectionView'
@@ -994,11 +993,13 @@ export function CAMPanel({
   }
 
   function handleAutoPlaceTabs() {
-    if (!selectedOperation || (selectedOperation.kind !== 'edge_route_inside' && selectedOperation.kind !== 'edge_route_outside')) {
+    if (!selectedOperation || (!project.bands && selectedOperation.kind !== 'edge_route_inside' && selectedOperation.kind !== 'edge_route_outside')) {
       return
     }
 
     autoPlaceTabsForOperation(selectedOperation.id)
+    if (project.bands) setOperationActionMessage(useProjectStore.getState().project.tabs.length > project.tabs.length
+      ? null : { operationId: selectedOperation.id, text: camT('cam.bands.noTabs') })
   }
 
   const bookletBusy = exportingBookletOperationId !== null && exportingBookletOperationId === selectedOperation?.id
@@ -1261,6 +1262,9 @@ export function CAMPanel({
           {isTrochoidalRoughEdge ? (
             <span className="cam-field-message">{camT('cam.operation.restTrochoidalUnavailable')}</span>
           ) : null}
+          {project.bands && ['rough_surface', 'finish_surface', 'finish_surface_cleanup'].includes(operation.kind) && (
+            <button type="button" className="feat-btn" onClick={handleAutoPlaceTabs}>{camT('cam.operation.autoPlaceTabs')}</button>
+          )}
           {operationActionMessage?.operationId === operation.id ? (
             <span className="cam-field-message">{operationActionMessage.text}</span>
           ) : null}
@@ -2469,7 +2473,6 @@ export function CAMPanel({
     <div className="cam-panel">
       {mode === 'operations' ? (
         <div className="cam-operations-shell">
-          <BandControls />
           <PanelSplit className="cam-operations-layout" storageKey="operations" initialRatio={0.54} minFirst={160} minSecond={160}>
             <section className="cam-section cam-section--tree">
               <div className="cam-section-header">
@@ -2565,14 +2568,14 @@ export function CAMPanel({
                     )}
                   </div>
                 ) : null}
-                {project.operations.length === 0 && !setupSections.grouped ? (
+                {project.operations.length === 0 && (!setupSections.grouped || !!project.bands) ? (
                   <div className="panel-empty">
                     {camT('cam.panel.operationsEmpty')}
                   </div>
                 ) : (
                   <div className="feature-tree-panel cam-operation-tree">
                     <div className="tree-list">
-                      {setupSections.sections.map((section) => (
+                      {setupSections.sections.filter(s => !project.bands || s.operations.length).map((section) => (
                         <CamSetupSectionView key={section.setup.id} section={section} grouped={setupSections.grouped} projectType={projectType(project)} selectedOperationId={selectedOperationId} openForWarning={section.operations.some((operation) => uncutWarnings.has(operation.id))} generating={section.operations.some((operation) => generatingOperationIds?.has(operation.id))} generationPaused={generationPaused} onExport={onExport} onProperties={() => setEditingSetupId(section.setup.id)} onToggleToolpaths={(visible) => setSetupOperationToolpathVisibility(section.setup.id, visible)}>
                         {section.operations.map((operation) => {
                         // An operation of a setup the workspace is not on is a

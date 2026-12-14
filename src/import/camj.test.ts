@@ -359,7 +359,7 @@ function testMergeKeepsOperationTurn(): void {
   }
   const turns = (project: Project) => project.setups.map((setup) => `${setup.orientation.angleDeg}${setup.orientation.axis}`)
 
-  const split = (project: Project) => editBands(project, { action: 'split', splits: [project.stock.thickness / 2], glued: true })!
+  const split = (project: Project) => editBands(project, { action: 'split', splits: [project.stock.thickness / 2] })!
   const layered = split(bottomSource('y'))
   layered.operations = layered.operations.map((op, i) => ({ ...op, setupId: layered.setups[i].id }))
   const target = split(newProject('Layers', 'mm'))
