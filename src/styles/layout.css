@@ -1903,8 +1903,8 @@
   user-select: none;
 }
 
-.tree-row:where(:not(.tree-row--tabs))::before,
-.tree-branch--tabs::after {
+.tree-row:where(:not(.tree-row--section))::before,
+.tree-row--section:not(.tree-row--nested) .tree-branch::after {
   content: '';
   position: absolute;
   left: -2px;
@@ -2121,29 +2121,54 @@
   user-select: none;
 }
 
-/* The tab group identifies the active blank even when its four actions
-   leave too little space for the layer name on one line. */
-.tree-row--tabs {
+/* Keep each heading together and wrap its actions as a group only if
+   their natural widths do not fit. Leaf rows retain the existing grid. */
+.tree-row-heading {
+  display: contents;
+}
+
+.tree-row--section {
   display: flex;
   flex-wrap: wrap;
   row-gap: 4px;
 }
 
-.tree-branch--tabs {
+.tree-row--section .tree-row-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 max-content;
+}
+
+.tree-row--section .tree-branch {
   position: relative;
+  flex: none;
 }
 
-.tree-row--tabs .tree-label-wrap {
-  flex: 1 1 90px;
+.tree-row--section .tree-branch--folder {
+  width: auto;
+  height: auto;
 }
 
-.tree-row--tabs .tree-row-actions {
+.tree-row--section .tree-folder-chevron {
+  min-width: 24px;
+  min-height: 28px;
+}
+
+.tree-row--section .tree-row-actions {
   margin-left: auto;
+  max-width: 100%;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
 
-.tree-row--tabs .tree-label {
+.tree-row--section .tree-row-actions:empty {
+  display: none;
+}
+
+.tree-row--section .tree-label {
   white-space: normal;
   text-wrap: balance;
   overflow-wrap: anywhere;

@@ -25,9 +25,9 @@
  * ─────────────────────────────────────────────────────────────────────
  */
 
-import { BASE_PROJECT_VERSION } from '../src/types/project'
+import { BASE_PROJECT_VERSION, type Project } from '../src/types/project'
 import { test, expect } from './fixtures'
-import { seedLinkedProject } from './featureReferences.helpers'
+import { buildLinkedProjectJson, seedLinkedProject } from './featureReferences.helpers'
 import {
   seedProject,
   getProject,
@@ -370,3 +370,59 @@ test.describe('Feature references browser smoke', () => {
     await expect(ui.canvas.any(app.page)).toBeAttached()
   })
 })
+
+// A tablet drawer and the desktop project panel have different available
+// widths and hit targets. Measure actual row contents in each shell.
+for (const [mode, width, height, touch] of [
+  ['desktop-wide', 2160, 950, false], ['desktop-compact', 1280, 800, false],
+  ['tablet', 1024, 768, true], ['tablet-compact', 860, 600, true],
+] as const) {
+  test.describe('project tree ' + mode, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch })
+    test('fits project groups and folders to their labels and controls', async ({ app, ui }) => {
+      const { page } = app
+      const source: Project = JSON.parse(buildLinkedProjectJson())
+      source.featureFolders = [{ id: 'group', name: 'Folder with a longer name', collapsed: true, grouped: true }]
+      source.features[0].folderId = 'group'
+      source.featureTree = [
+        { type: 'folder', folderId: 'group' },
+        ...source.features.slice(1).map(feature => ({ type: 'feature' as const, featureId: feature.id })),
+      ]
+      await seedProject(page, JSON.stringify(source))
+      if (touch) await ui.tree.openProjectPanelButton(page).tap()
+      const sections = ui.tree.sections(page)
+      const folder = ui.tree.folderRows(page).first()
+      await expect(folder).toBeVisible()
+      await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+      const labels = ui.tree.sectionLabel(sections)
+      const clipped = await labels.evaluateAll(nodes => nodes
+        .filter(node => !node.clientWidth || node.scrollWidth > node.clientWidth + 1)
+        .map(node => node.textContent))
+      expect(clipped).toEqual([])
+      expect(await sections.evaluateAll(rows => rows.every(row => row.scrollWidth <= row.clientWidth + 1))).toBe(true)
+
+      const tabs = sections.filter({ has: page.getByText('Tabs', { exact: true }) })
+      await expect(ui.tree.actions(tabs).getByRole('button')).toHaveCount(4)
+      for (const [row, wrap] of [[tabs, mode === 'desktop-compact'], [folder, true]] as const) {
+        const labelBottom = await ui.tree.sectionLabel(row).evaluate(el => el.getBoundingClientRect().bottom)
+        const tops = await ui.tree.actions(row).getByRole('button').evaluateAll(buttons =>
+          buttons.map(button => button.getBoundingClientRect().top))
+        expect(new Set(tops).size).toBe(1)
+        expect(tops[0] >= labelBottom).toBe(wrap)
+      }
+
+      const expand = folder.getByRole('button', { name: 'Expand folder' })
+      if (touch) {
+        await expect(folder.getByRole('button', { name: 'Drag to reorder' })).toBeVisible()
+        const targets = await sections.getByRole('button').evaluateAll(buttons =>
+          buttons.map(button => button.getBoundingClientRect()).map(rect => Math.min(rect.width, rect.height)))
+        expect(Math.min(...targets)).toBeGreaterThanOrEqual(44)
+        await expand.tap()
+      } else {
+        await expand.click()
+      }
+      await expect(folder.getByRole('button', { name: 'Collapse folder' })).toBeVisible()
+    })
+  })
+}

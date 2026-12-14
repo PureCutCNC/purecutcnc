@@ -1242,8 +1242,8 @@
   padding-left: 0 !important;
 }
 
-[data-shell-mode="tablet"] .tree-row:has(.tree-drag-grip) .tree-branch,
-[data-shell-mode="tablet-compact"] .tree-row:has(.tree-drag-grip) .tree-branch {
+[data-shell-mode="tablet"] .tree-row:not(.tree-row--section):has(.tree-drag-grip) .tree-branch,
+[data-shell-mode="tablet-compact"] .tree-row:not(.tree-row--section):has(.tree-drag-grip) .tree-branch {
   display: none;
 }
 
@@ -1262,6 +1262,13 @@
   touch-action: none;
   opacity: 0.6;
   padding: 0;
+}
+
+/* A folder needs its expand button as well as its reorder grip. */
+:is([data-shell-mode="tablet"], [data-shell-mode="tablet-compact"]) .tree-row--section :is(.tree-action-btn, .tree-folder-chevron) {
+  flex: none;
+  width: var(--touch-target, 44px);
+  height: var(--touch-target, 44px);
 }
 
 [data-shell-mode="tablet"] .tree-drag-grip:active,

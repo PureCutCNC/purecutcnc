@@ -1244,6 +1244,7 @@ function TreeRow({
       className={[
         'tree-row',
         `tree-row--${kind}`,
+        depth === 0 || kind === 'folder' ? 'tree-row--section' : '',
         depth > 0 ? 'tree-row--nested' : '',
         depth > 1 ? 'tree-row--deep' : '',
         isSelected ? 'tree-row--selected' : '',
@@ -1275,131 +1276,133 @@ function TreeRow({
       }}
       style={{ paddingLeft: `${depth * 8}px` }}
     >
-      <span className={`tree-branch tree-branch--${kind}`}>
-        {kind === 'folder' ? (
-          <>
-            {onToggleCollapsed ? (
-              <button
-                type="button"
-                className="tree-folder-chevron"
-                onClick={(e) => { e.stopPropagation(); onToggleCollapsed() }}
-                aria-label={collapsed ? t('featureTree.treeRow.folder.expand') : t('featureTree.treeRow.folder.collapse')}
-                tabIndex={0}
-              >
-                <Icon id="chevron-down" className={`tree-chevron-icon${collapsed ? ' tree-chevron-icon--collapsed' : ''}`} size={14} />
-              </button>
-            ) : null}
-            <Icon id="folder" className="tree-icon--folder" />
-          </>
-        ) : (
-          kind === 'project'
-            ? t('featureTree.tree.branch.project')
-            : kind === 'grid'
-              ? t('featureTree.tree.branch.grid')
-              : kind === 'stock'
-                ? t('featureTree.tree.branch.stock')
-                : kind === 'origin'
-                  ? t('featureTree.tree.branch.origin')
-                : kind === 'backdrop'
-                  ? t('featureTree.tree.branch.backdrop')
-                : kind === 'features'
-                  ? t('featureTree.tree.branch.features')
-                  : kind === 'regions'
-                    ? t('featureTree.tree.branch.regions')
-                  : kind === 'constructions'
-                    ? t('featureTree.tree.branch.construction')
-                  : kind === 'tabs'
-                    ? t('featureTree.tree.branch.tabs')
-                  : kind === 'clamps'
-                    ? t('featureTree.tree.branch.clamps')
-                    : kind === 'tab'
-                      ? t('featureTree.tree.branch.tab')
-                    : kind === 'clamp'
-                      ? t('featureTree.tree.branch.clamp')
-                      : t('featureTree.tree.branch.feature')
-        )}
-      </span>
-      {hasGrip ? (
-        <button
-          type="button"
-          className="tree-action-btn tree-drag-grip"
-          title={t('featureTree.treeRow.grip.dragToReorder')}
-          aria-label={t('featureTree.treeRow.grip.dragToReorder')}
-          onPointerDown={(e) => {
-            if (e.pointerType !== 'touch') return
-            e.preventDefault()
-            e.stopPropagation()
-            e.currentTarget.setPointerCapture(e.pointerId)
-            gripDragRef.current = { lastSwapY: e.clientY, pointerId: e.pointerId }
-          }}
-          onPointerMove={(e) => {
-            const state = gripDragRef.current
-            if (!state || state.pointerId !== e.pointerId) return
-            e.preventDefault()
-            const delta = e.clientY - state.lastSwapY
-            const threshold = 36
-            if (delta > threshold && onMoveDown) {
-              onMoveDown()
-              state.lastSwapY = e.clientY
-            } else if (delta < -threshold && onMoveUp) {
-              onMoveUp()
-              state.lastSwapY = e.clientY
-            }
-          }}
-          onPointerUp={(e) => {
-            gripDragRef.current = null
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId)
-            }
-          }}
-          onPointerCancel={(e) => {
-            gripDragRef.current = null
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId)
-            }
-          }}
-        >
-          <svg viewBox="0 0 14 14" width="12" height="12" focusable="false" aria-hidden="true" style={{ display: 'block' }}>
-            <circle cx="5" cy="3.5" r="1.2" fill="currentColor" /><circle cx="9" cy="3.5" r="1.2" fill="currentColor" />
-            <circle cx="5" cy="7" r="1.2" fill="currentColor" /><circle cx="9" cy="7" r="1.2" fill="currentColor" />
-            <circle cx="5" cy="10.5" r="1.2" fill="currentColor" /><circle cx="9" cy="10.5" r="1.2" fill="currentColor" />
-          </svg>
-        </button>
-      ) : null}
-      <div className="tree-label-wrap">
-        <span className="tree-label" title={label}>{label}</span>
-        {kind === 'feature' && operation === 'region' ? (
-          <span
-            className={`tree-region-badge${regionMaskMode === 'exclude' ? ' tree-region-badge--exclude' : ''}`}
-            title={
-              regionMaskMode === 'exclude'
-                ? t('featureTree.treeRow.badge.region.excludeTooltip')
-                : t('featureTree.treeRow.badge.region.includeTooltip')
-            }
+      <div className="tree-row-heading">
+        <span className={`tree-branch tree-branch--${kind}`}>
+          {kind === 'folder' ? (
+            <>
+              {onToggleCollapsed ? (
+                <button
+                  type="button"
+                  className="tree-folder-chevron"
+                  onClick={(e) => { e.stopPropagation(); onToggleCollapsed() }}
+                  aria-label={collapsed ? t('featureTree.treeRow.folder.expand') : t('featureTree.treeRow.folder.collapse')}
+                  tabIndex={0}
+                >
+                  <Icon id="chevron-down" className={`tree-chevron-icon${collapsed ? ' tree-chevron-icon--collapsed' : ''}`} size={14} />
+                </button>
+              ) : null}
+              <Icon id="folder" className="tree-icon--folder" />
+            </>
+          ) : (
+            kind === 'project'
+              ? t('featureTree.tree.branch.project')
+              : kind === 'grid'
+                ? t('featureTree.tree.branch.grid')
+                : kind === 'stock'
+                  ? t('featureTree.tree.branch.stock')
+                  : kind === 'origin'
+                    ? t('featureTree.tree.branch.origin')
+                  : kind === 'backdrop'
+                    ? t('featureTree.tree.branch.backdrop')
+                  : kind === 'features'
+                    ? t('featureTree.tree.branch.features')
+                    : kind === 'regions'
+                      ? t('featureTree.tree.branch.regions')
+                    : kind === 'constructions'
+                      ? t('featureTree.tree.branch.construction')
+                    : kind === 'tabs'
+                      ? t('featureTree.tree.branch.tabs')
+                    : kind === 'clamps'
+                      ? t('featureTree.tree.branch.clamps')
+                      : kind === 'tab'
+                        ? t('featureTree.tree.branch.tab')
+                      : kind === 'clamp'
+                        ? t('featureTree.tree.branch.clamp')
+                        : t('featureTree.tree.branch.feature')
+          )}
+        </span>
+        {hasGrip ? (
+          <button
+            type="button"
+            className="tree-action-btn tree-drag-grip"
+            title={t('featureTree.treeRow.grip.dragToReorder')}
+            aria-label={t('featureTree.treeRow.grip.dragToReorder')}
+            onPointerDown={(e) => {
+              if (e.pointerType !== 'touch') return
+              e.preventDefault()
+              e.stopPropagation()
+              e.currentTarget.setPointerCapture(e.pointerId)
+              gripDragRef.current = { lastSwapY: e.clientY, pointerId: e.pointerId }
+            }}
+            onPointerMove={(e) => {
+              const state = gripDragRef.current
+              if (!state || state.pointerId !== e.pointerId) return
+              e.preventDefault()
+              const delta = e.clientY - state.lastSwapY
+              const threshold = 36
+              if (delta > threshold && onMoveDown) {
+                onMoveDown()
+                state.lastSwapY = e.clientY
+              } else if (delta < -threshold && onMoveUp) {
+                onMoveUp()
+                state.lastSwapY = e.clientY
+              }
+            }}
+            onPointerUp={(e) => {
+              gripDragRef.current = null
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId)
+              }
+            }}
+            onPointerCancel={(e) => {
+              gripDragRef.current = null
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId)
+              }
+            }}
           >
-            {regionMaskMode === 'exclude' ? t('featureTree.treeRow.badge.region.exclude') : t('featureTree.treeRow.badge.region.include')}
-          </span>
+            <svg viewBox="0 0 14 14" width="12" height="12" focusable="false" aria-hidden="true" style={{ display: 'block' }}>
+              <circle cx="5" cy="3.5" r="1.2" fill="currentColor" /><circle cx="9" cy="3.5" r="1.2" fill="currentColor" />
+              <circle cx="5" cy="7" r="1.2" fill="currentColor" /><circle cx="9" cy="7" r="1.2" fill="currentColor" />
+              <circle cx="5" cy="10.5" r="1.2" fill="currentColor" /><circle cx="9" cy="10.5" r="1.2" fill="currentColor" />
+            </svg>
+          </button>
         ) : null}
-        {kind === 'feature' && operation === 'construction' ? (
-          <span
-            className="tree-construction-badge"
-            title={t('featureTree.treeRow.badge.construction.tooltip')}
-          >
-            {t('featureTree.treeRow.badge.construction.label')}
-          </span>
-        ) : null}
-        {kind === 'feature' && linkedCount && linkedCount > 1 ? (
-          <span
-            className="tree-linked-badge"
-            title={t('featureTree.treeRow.badge.linked', { count: linkedCount })}
-          >
-            <Icon id="link" className="tree-icon--link" />
-          </span>
-        ) : null}
-        {kind === 'feature' && warning ? <UncutWorkBadge text={warning} /> : null}
-        {kind === 'feature' && effectWarning ? <NoEffectBadge text={effectWarning} /> : null}
-        {kind === 'feature' && surfaceStartWarning ? <NoEffectBadge text={surfaceStartWarning} surfaceStart /> : null}
-        {chips}
+        <div className="tree-label-wrap">
+          <span className="tree-label" title={label}>{label}</span>
+          {kind === 'feature' && operation === 'region' ? (
+            <span
+              className={`tree-region-badge${regionMaskMode === 'exclude' ? ' tree-region-badge--exclude' : ''}`}
+              title={
+                regionMaskMode === 'exclude'
+                  ? t('featureTree.treeRow.badge.region.excludeTooltip')
+                  : t('featureTree.treeRow.badge.region.includeTooltip')
+              }
+            >
+              {regionMaskMode === 'exclude' ? t('featureTree.treeRow.badge.region.exclude') : t('featureTree.treeRow.badge.region.include')}
+            </span>
+          ) : null}
+          {kind === 'feature' && operation === 'construction' ? (
+            <span
+              className="tree-construction-badge"
+              title={t('featureTree.treeRow.badge.construction.tooltip')}
+            >
+              {t('featureTree.treeRow.badge.construction.label')}
+            </span>
+          ) : null}
+          {kind === 'feature' && linkedCount && linkedCount > 1 ? (
+            <span
+              className="tree-linked-badge"
+              title={t('featureTree.treeRow.badge.linked', { count: linkedCount })}
+            >
+              <Icon id="link" className="tree-icon--link" />
+            </span>
+          ) : null}
+          {kind === 'feature' && warning ? <UncutWorkBadge text={warning} /> : null}
+          {kind === 'feature' && effectWarning ? <NoEffectBadge text={effectWarning} /> : null}
+          {kind === 'feature' && surfaceStartWarning ? <NoEffectBadge text={surfaceStartWarning} surfaceStart /> : null}
+          {chips}
+        </div>
       </div>
       <div className="tree-row-actions">
         {(kind === 'features' || kind === 'regions' || kind === 'constructions' || kind === 'tabs' || kind === 'clamps') && onShowAll ? (

@@ -266,6 +266,10 @@ export const tree = {
   /** All tree rows (any kind). */
   rows: (page: Page) => page.locator('.tree-row'),
 
+  /** Project headings and folders share a wrapping action bar. */
+  sections: (page: Page) => page.locator('.feature-tree-panel:visible .tree-row--section'),
+  sectionLabel: (row: Locator) => row.locator('.tree-label'),
+
   /** Project root row. */
   projectRow: (page: Page) => page.locator('.tree-row--project'),
 
