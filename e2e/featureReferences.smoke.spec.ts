@@ -417,7 +417,9 @@ for (const [mode, width, height, touch] of [
         await expect(folder.getByRole('button', { name: 'Drag to reorder' })).toBeVisible()
         const targets = await sections.getByRole('button').evaluateAll(buttons =>
           buttons.map(button => button.getBoundingClientRect()).map(rect => Math.min(rect.width, rect.height)))
-        expect(Math.min(...targets)).toBeGreaterThanOrEqual(44)
+        // Match tablet1112's tenth-pixel precision. The drawer transform
+        // can report a 44px button as 43.99998px in Chromium.
+        expect(Math.round(Math.min(...targets) * 10) / 10).toBeGreaterThanOrEqual(44)
         await expand.tap()
       } else {
         await expand.click()
