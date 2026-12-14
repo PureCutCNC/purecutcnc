@@ -1376,10 +1376,32 @@
   font-size: 13px;
 }
 
+.import-dialog__info-row select {
+  width: auto;
+  min-width: 130px;
+  max-width: 100%;
+  flex-shrink: 1;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%2394aabc'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  padding-right: 26px;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+
+.import-dialog__info-row select:hover {
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--line-strong));
+}
+
 .import-dialog__info-row select:focus,
 .import-dialog__info-row input[type="number"]:focus {
   outline: none;
   border-color: var(--accent);
+}
+
+.import-dialog__info-row select:focus {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
 }
 
 .import-dialog__field-note {
