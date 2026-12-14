@@ -368,6 +368,17 @@
     min-height: var(--touch-target, 44px);
   }
 
+  .viewport-presets .simulation-toolbar-toggle {
+    min-height: var(--touch-target, 44px);
+    min-width: var(--touch-target, 44px);
+  }
+
+  .viewport-presets .simulation-detail-control,
+  .simulation-light .viewport-light-control,
+  .simulation-light .viewport-light-control__slider {
+    min-height: var(--touch-target, 44px);
+  }
+
   .viewport-presets .simulation-mode-toggle__btn,
   .viewport-presets .preset-btn {
     height: var(--touch-target, 44px);
@@ -1190,6 +1201,8 @@
 /* Tablet body: tool rail + centre only */
 [data-shell-mode="tablet"] .app-body--tablet,
 [data-shell-mode="tablet-compact"] .app-body--tablet {
+  /* A wide command bar must not push viewport controls past the screen. */
+  max-width: 100vw;
   grid-template-columns: 48px minmax(0, 1fr) !important;
   grid-template-rows: 1fr !important;
   gap: 0 !important;

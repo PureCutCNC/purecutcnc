@@ -51,7 +51,7 @@ import type { VerifyFinding } from '../../app/verify/verifyRun'
 import { createCellTintTexture, writeCellTint } from '../../engine/simulation/cellTint'
 import { VerifyPanel } from './VerifyPanel'
 import { createSceneLightRig } from '../../engine/sceneLighting'
-import { LightControl } from '../viewport3d/LightControl'
+import { SimulationLightButton } from '../viewport3d/LightControl'
 import { useLightExposure } from '../viewport3d/lightExposure'
 import { useVerifySceneObjects, verifyFindingBox, verifyKindColours, verifyTintColours } from './verifyScene'
 
@@ -1521,22 +1521,22 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
               {t(label)}
             </button>
           ))}
-          {verify && (
-            <button
-              className={`simulation-mode-toggle__btn ${verifyActive ? 'simulation-mode-toggle__btn--active' : ''}`}
-              type="button"
-              data-simulation-mode="verify"
-              aria-pressed={verifyActive}
-              title={t('verify.modeTitle')}
-              onClick={() => {
-                if (playbackEnabled) handlePlaybackToggle()
-                verify.setActive(true)
-              }}
-            >
-              {t('verify.mode')}
-            </button>
-          )}
         </div>
+        {verify && (
+          <button
+            className="simulation-toolbar-toggle"
+            type="button"
+            data-simulation-mode="verify"
+            aria-pressed={verifyActive}
+            title={t('verify.modeTitle')}
+            onClick={() => {
+              if (playbackEnabled) handlePlaybackToggle()
+              verify.setActive(!verifyActive)
+            }}
+          >
+            {t('verify.mode')}
+          </button>
+        )}
         <label className="simulation-detail-control" title={t('viewport.sim.detailTitle')}>
           <span className="simulation-detail-control__label">{t('viewport.sim.detailLabel')}</span>
           <input
@@ -1550,9 +1550,9 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           />
           <span className="simulation-detail-control__value">{detailCells}</span>
         </label>
-        <LightControl />
         <button
-          className={`simulation-mode-toggle__btn simulation-playback-toggle ${playbackEnabled ? 'simulation-mode-toggle__btn--active' : ''}`}
+          className="simulation-toolbar-toggle"
+          aria-pressed={playbackEnabled}
           type="button"
           onClick={handlePlaybackToggle}
           disabled={verifyActive || mode === 'visible' || !playbackInput || webglStatus === 'unavailable'}
@@ -1565,6 +1565,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           {t('viewport.sim.playTool')}
         </button>
         <div className="viewport-presets__group viewport-presets__group--views">
+          <SimulationLightButton />
           <ViewPresetMenu
             activePreset={activePreset}
             onSelect={(preset) => controlsRef.current?.setPreset(preset)}

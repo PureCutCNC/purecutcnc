@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+import { useId, useRef, useState } from 'react'
 import { LIGHT_EXPOSURE_DEFAULT, LIGHT_EXPOSURE_MAX, LIGHT_EXPOSURE_MIN } from '../../engine/sceneLighting'
+import { useOutsideDismiss } from '../../hooks/useOutsideDismiss'
 import { useI18n } from '../../i18n/i18nContext'
 import { useLightExposure } from './lightExposure'
 
@@ -44,5 +46,44 @@ export function LightControl() {
       />
       <span className="viewport-light-control__value">{`${Math.round(exposure * 100)}%`}</span>
     </label>
+  )
+}
+
+/** Simulation has a crowded toolbar. Keep the shared slider out of its layout. */
+export function SimulationLightButton() {
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  const host = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const panelId = useId()
+  useOutsideDismiss({ open, refs: host, onDismiss: () => setOpen(false) })
+
+  return (
+    <div
+      className="simulation-light"
+      ref={host}
+      onKeyDown={(event) => {
+        if (open && event.key === 'Escape') trigger.current?.focus({ preventScroll: true })
+      }}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+    >
+      <button
+        type="button"
+        ref={trigger}
+        className="simulation-toolbar-toggle"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => setOpen(previous => !previous)}
+      >
+        {t('viewport.lightLabel')}
+      </button>
+      {open && (
+        <div className="simulation-light__panel" id={panelId}>
+          <LightControl />
+        </div>
+      )}
+    </div>
   )
 }
