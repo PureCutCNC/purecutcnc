@@ -39,6 +39,8 @@ export const camEn = {
   'cam.bands.isolate': 'Isolate',
   'cam.bands.up': 'Move earlier',
   'cam.bands.down': 'Move later',
+  'cam.bands.tabCheckFailed': 'Could not check tab positions. Try again.',
+  'cam.bands.supported': 'Simulation shows every piece still attached to the stock. No tabs added.',
   'cam.bands.noTabs': 'Check support for each separate piece. No additional safe tabs were found.',
   'cam.plasma.title': 'Plasma through-cut',
   'cam.plasma.closedOnly': 'Plasma through-cut requires closed add, subtract or line contours. Open paths are not supported yet.',

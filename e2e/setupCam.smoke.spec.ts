@@ -668,6 +668,24 @@ test('layer cards activate, expand, reorder and move work independently', async 
     await row.getByRole('button', { name: 'Add', exact: true }).click()
   }
   await add('Upper · Top')
+  const properties = ui.setupCam.properties(page)
+  const auto = properties.getByRole('button', { name: 'Auto place tabs', exact: true })
+  await expect(auto).toBeVisible()
+  // The worker must never commit a late answer for another blank.
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const state = useProjectStore.getState()
+    const pending = state.autoPlaceTabsForOperation(state.project.operations[0].id)
+    const lower = state.project.setups.find(s => s.band === 0)!
+    state.setActiveSetup(lower.id)
+    const switched = useProjectStore.getState().project
+    if (await pending !== 'unavailable' || useProjectStore.getState().project !== switched) throw new Error('stale tab suggestions')
+    state.setActiveSetup(state.project.activeSetupId)
+  })
+  expect((await project()).tabs).toHaveLength(0)
+  await auto.click()
+  await expect.poll(async () => (await project()).tabs.length > 0
+    || await properties.getByRole('status').filter({ hasText: /No tabs added|No additional safe tabs/ }).isVisible()).toBe(true)
   await ui.tree.stockRow(page).click()
   await controls.getByRole('button', { name: /Lower/ }).click()
   await add('Lower · Top')

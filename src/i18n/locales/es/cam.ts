@@ -35,6 +35,8 @@ export const camEs: Record<keyof typeof camEn, string> = {
   'cam.bands.isolate': 'Aislar',
   'cam.bands.up': 'Adelantar',
   'cam.bands.down': 'Retrasar',
+  'cam.bands.tabCheckFailed': 'No se pudieron comprobar las posiciones de los puentes. Inténtelo de nuevo.',
+  'cam.bands.supported': 'La simulación muestra que todas las piezas siguen unidas al material. No se añadieron puentes.',
   'cam.bands.noTabs': 'Compruebe la sujeción de cada pieza. No hay más puentes seguros.',
   'cam.plasma.title': 'Corte pasante por plasma',
   'cam.plasma.closedOnly': 'El corte por plasma requiere contornos cerrados de Añadir, Sustraer o Línea. Las trayectorias abiertas aún no están admitidas.',

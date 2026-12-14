@@ -21,11 +21,11 @@ import { bandClearance, getOperationSafeZ, resolveDimensionRef } from './geometr
 import type { ToolpathPoint, ToolpathResult } from './types'
 
 /** Work in a transient slab. Keep the entire mesh span so a split never rescales the model. */
-export function localBandProject(project: Project, setup: Pick<MachiningSetup, 'band' | 'orientation'>, local: Project, contour = false): Project {
+export function localBandFrame(project: Project, setup: Pick<MachiningSetup, 'band' | 'orientation'>, local: Project, contour = false) {
   const { base, height, datum } = bandFrame(project, setup)
   const shift = (z: number) => z - base
   const bound = (z: number) => contour ? Math.min(height, Math.max(0, z)) : z
-  const projected = {
+  return {
     ...local,
     meta: { ...local.meta, modelAboveStock: 'not_cut_yet' },
     stock: { ...local.stock, thickness: height },
@@ -39,7 +39,13 @@ export function localBandProject(project: Project, setup: Pick<MachiningSetup, '
       .filter(t => t.z_top > 0 && t.z_bottom < height),
     [bandClearance]: height,
   } satisfies Project & { [bandClearance]: number }
-  const result = projectedLayer(projected)
+}
+
+/** CAM and Verify need the intersected mesh. Simulation uses the cuts
+ * directly and the isolated viewport clips the model in the renderer. */
+export function localBandProject(project: Project, setup: Pick<MachiningSetup, 'band' | 'orientation'>, local: Project, contour = false): Project {
+  const result = projectedLayer(localBandFrame(project, setup, local, contour))
+  const bound = (z: number) => Math.min(result.stock.thickness, Math.max(0, z))
   // Contouring reads the instance span. Bound it after projection so the
   // original model is never rescaled to the layer.
   if (contour) result.features = result.features.map(f => ({

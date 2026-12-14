@@ -17,7 +17,7 @@
 import type { StateCreator } from 'zustand'
 import { activeFace } from '../helpers/activeFace'
 import { operationFace } from '../../engine/setupTargets'
-import type { Tab } from '../../types/project'
+import type { Operation, Project, Tab } from '../../types/project'
 import type { ProjectStore, SelectionState } from '../types'
 import { suggestLayerTabs } from '../../engine/operations/layerTabs'
 import { buildAutoTabsForFeature } from '../../engine/operations/autoTabs'
@@ -38,8 +38,28 @@ export type TabsSlice = Pick<
   | 'autoPlaceTabsForOperation'
 >
 
+async function checkLayer(project: Project, operation: Operation, signal?: AbortSignal) {
+  if (typeof Worker === 'undefined') return suggestLayerTabs(project, operation)
+  const worker = new Worker(new URL('../../engine/operations/layerTabs.worker.ts', import.meta.url), { type: 'module' })
+  let cancelled: () => void = () => {}
+  try {
+    return await new Promise<ReturnType<typeof suggestLayerTabs> | null>((resolve, reject) => {
+      worker.onmessage = event => resolve(event.data)
+      worker.onerror = event => reject(new Error(event.message))
+      worker.onmessageerror = () => reject(new Error('Failed to read layer tab suggestions'))
+      cancelled = () => resolve(null)
+      signal?.addEventListener('abort', cancelled, { once: true })
+      worker.postMessage({ project, operation })
+    })
+  } finally {
+    signal?.removeEventListener('abort', cancelled)
+    worker.terminate()
+  }
+}
+
 export function createTabsSlice(
   set: Parameters<StateCreator<ProjectStore>>[0],
+  get: () => ProjectStore,
 ): TabsSlice {
 
   return {
@@ -258,42 +278,45 @@ export function createTabsSlice(
         }
       }),
 
-    autoPlaceTabsForOperation: (operationId) =>
+    autoPlaceTabsForOperation: async (operationId, signal) => {
+      const { project } = get()
+      const operation = project.operations.find(entry => entry.id === operationId)
+      if (!operation || signal?.aborted || activeFace(project) === 'around' || operationFace(project, operation) === 'around') {
+        return 'unavailable'
+      }
+      const createdTabs: Tab[] = []
+      if (project.bands) {
+        const suggestion = await checkLayer(project, operation, signal)
+        // Never write suggestions calculated for an earlier blank or edit.
+        if (!suggestion || signal?.aborted || get().project !== project) return 'unavailable'
+        if (suggestion.supported) return 'supported'
+        createdTabs.push(...suggestion.tabs)
+      } else {
+        if (operation.kind !== 'edge_route_inside' && operation.kind !== 'edge_route_outside') {
+          return 'unavailable'
+        }
+
+        if (operation.target.source !== 'features' || operation.target.featureIds.length === 0) {
+          return 'unavailable'
+        }
+
+        const expectedOperation = operation.kind === 'edge_route_inside' ? 'subtract' : 'add'
+        const targetFeatures = operation.target.featureIds
+          .map((featureId) => resolveFeatureInstance(project, featureId))
+          .filter((feature) => feature !== null)
+          // An add text qualifies for an inside route through its counters (#861).
+          .filter((feature) => featureHasShapeWithOperation(feature, expectedOperation) || feature.operation === 'model' || feature.operation === 'region')
+
+        if (targetFeatures.length === 0) {
+          return 'unavailable'
+        }
+
+        for (const feature of targetFeatures) {
+          createdTabs.push(...buildAutoTabsForFeature(feature, project, operation, [...project.tabs, ...createdTabs]))
+        }
+      }
+      if (createdTabs.length === 0) return 'unavailable'
       set((s) => {
-        const operation = s.project.operations.find((entry) => entry.id === operationId) ?? null
-        if (activeFace(s.project) === 'around' || (operation && operationFace(s.project, operation) === 'around')) return {}
-        if (!operation) return {}
-        const createdTabs: Tab[] = []
-        if (s.project.bands) {
-          createdTabs.push(...suggestLayerTabs(s.project, operation))
-        } else {
-          if ((operation.kind !== 'edge_route_inside' && operation.kind !== 'edge_route_outside')) {
-            return {}
-          }
-
-          if (operation.target.source !== 'features' || operation.target.featureIds.length === 0) {
-            return {}
-          }
-
-          const expectedOperation = operation.kind === 'edge_route_inside' ? 'subtract' : 'add'
-          const targetFeatures = operation.target.featureIds
-            .map((featureId) => resolveFeatureInstance(s.project, featureId))
-            .filter((feature) => feature !== null)
-            // An add text qualifies for an inside route through its counters (#861).
-            .filter((feature) => featureHasShapeWithOperation(feature, expectedOperation) || feature.operation === 'model' || feature.operation === 'region')
-
-          if (targetFeatures.length === 0) {
-            return {}
-          }
-
-          for (const feature of targetFeatures) {
-            createdTabs.push(...buildAutoTabsForFeature(feature, s.project, operation, [...s.project.tabs, ...createdTabs]))
-          }
-        }
-        if (createdTabs.length === 0) {
-          return {}
-        }
-
         return {
           project: {
             ...s.project,
@@ -317,6 +340,8 @@ export function createTabsSlice(
             transactionStart: null,
           },
         }
-      }),
+      })
+      return 'placed'
+    },
   }
 }

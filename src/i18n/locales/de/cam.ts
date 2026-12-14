@@ -35,6 +35,8 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.bands.isolate': 'Isolieren',
   'cam.bands.up': 'Früher',
   'cam.bands.down': 'Später',
+  'cam.bands.tabCheckFailed': 'Stegpositionen konnten nicht geprüft werden. Erneut versuchen.',
+  'cam.bands.supported': 'In der Simulation bleiben alle Teile mit dem Rohling verbunden. Keine Haltestege hinzugefügt.',
   'cam.bands.noTabs': 'Halt jedes Teils prüfen. Keine weiteren sicheren Haltestege gefunden.',
   'cam.plasma.title': 'Plasma-Durchschnitt',
   'cam.plasma.closedOnly': 'Plasma benötigt geschlossene Hinzufügen-, Abziehen- oder Linienkonturen. Offene Pfade werden noch nicht unterstützt.',

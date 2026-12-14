@@ -312,7 +312,7 @@ export const useProjectStore = create<ProjectStore>((rawSet, get) => {
   ...createDimensionToolSlice(set, get),
   ...createToolsSlice(set, get),
   ...createClampsSlice(set, get),
-  ...createTabsSlice(set),
+  ...createTabsSlice(set, get),
   ...createBackdropSlice(set),
   ...createMachineDefsSlice(set),
   ...createOperationsSlice(set, get),

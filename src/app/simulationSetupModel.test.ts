@@ -48,6 +48,9 @@
  * Run with: npx tsx src/app/simulationSetupModel.test.ts
  */
 
+import { makeCountingService } from './toolpathGeneration/testSupport'
+import { selectNeededOperationIds } from './useToolpathGeneration'
+import { layerMeshes } from '../engine/csg'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createSimulationGrid } from '../engine/simulation/grid'
@@ -435,6 +438,7 @@ for (const axis of ['x', 'y'] as const) {
   assert(topZAt(grid, flipped.x, flipped.y) === 0, 'opposing passes break through')
   const separate = editBands(project, { action: 'split', splits: [10] })!
   const fresh = buildSimulationSetupInput(separate, activeSetup(separate), new Map([['opTop', generate(project, 'opTop')]]))!
+  assert(!(layerMeshes in fresh.project), 'replay a blank without projecting the model')
   const blank = createSimulationGrid(fresh.project, { targetLongAxisCells: 240 })
   assert(blank.stockBottomZ === 0 && blank.stockTopZ === 10, 'individual Bottom blank has its own interval')
   assert(!blank.bottomZ && topZAt(blank, flipped.x, flipped.y) === 10, 'no cuts from another blank')
@@ -466,4 +470,33 @@ shared.tabs = [{ id: 'hold', x: 5, y: 5, w: 10, h: 2, z_top: 2, z_bottom: 0, vis
   const metric = convertProjectUnits(convertProjectUnits(reopened, 'inch'), 'mm')
   assert(Math.abs((metric.bands?.splits[0] ?? 0) - 8) < 1e-6, 'unit conversion')
   assert(metric.bands?.layerTabs?.[0][0].w === 12, 'layer tab survives conversion')
+}
+
+{
+  const layered = editBands(shared, { action: 'split', splits: [10] })!
+  const operations = layered.setups.map(setup => ({
+    ...operation('op-' + setup.id, 'top-pocket', setup.id), kind: 'rough_surface' as const,
+  }))
+  resetStore(syncProjectSetups({ ...layered, operations }))
+  const state = useProjectStore.getState
+  const h = makeCountingService({ project: state().project, documentKey: 1 })
+  const refresh = async () => {
+    const ctx = { project: state().project, documentKey: 1 }
+    h.setContext(ctx)
+    h.service.setAutomaticDemand(ctx, selectNeededOperationIds(ctx.project, null), false)
+    for (let i = 0; i < 6; i++) await h.settle()
+  }
+  const [upper, lower, reverse] = layered.setups
+  await refresh()
+  assert(h.calls() === 4, 'one initial generation per layer and face')
+  for (const setup of [lower, reverse, upper, lower]) {
+    state().setActiveSetup(setup.id)
+    await refresh()
+    assert(h.calls() === 4, 'changing the visible blank or face preserves all four paths')
+  }
+  state().updateTab('hold', { w: 8 })
+  await refresh()
+  assert(h.calls() === 6 && [lower, reverse].every(s => h.order.slice(4).includes('op-' + s.id)),
+    'editing a tab regenerates only the two faces of its own blank')
+  h.service.dispose()
 }

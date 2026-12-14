@@ -308,6 +308,6 @@ Generators and rest calculations resolve tools through `src/toolPolicy.ts` so mi
 
 - `plasmaSetupIsTop` in `plasma.ts` checks the authoritative setup before the #946 dispatch transforms a Bottom project; both direct plasma generation and dispatch refuse non-Top plasma.
 
-- `bandFrame.ts` — temporary band machining frame and canonical toolpath restoration.
+- `bandFrame.ts` — local blank coordinates for simulation and viewport clipping, model projection for machining and Verify, and canonical toolpath restoration.
 
-- `layerProjection.ts` — projects the clipped mesh of each separate blank, preserving disjoint contours and the original assembly definitions.
+- `layerProjection.ts` — caches each transformed mesh projection by blank height, preserving disjoint contours and the original assembly definitions.

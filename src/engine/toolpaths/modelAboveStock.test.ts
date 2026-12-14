@@ -22,6 +22,9 @@
  * Run with: npx tsx src/engine/toolpaths/modelAboveStock.test.ts
  */
 
+import { layerPieces } from './layerProjection'
+import { loadSTLTransformedGeometry } from '../csg'
+import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { setupHeaderLines } from '../gcode/setupPrograms'
 import { pinRotaryAxis } from '../gcode/types'
 import { machineToProjectPoint, projectToMachinePoint } from '../gcode/utils'
@@ -336,6 +339,16 @@ for (const operation of operations) {
   }
 }
 
+// A self-touching projected contour can split off a rounding sliver
+// during union. It must not request tabs or report a false narrow gap.
+{
+  const local = makeProject(15)
+  const stl = local.featureDefinitions[local.features[0].definitionId].stl!
+  stl.silhouettePaths = [[[20, 20], [19.99, 20], [20, 19.9999], [20, 20], [80, 20], [80, 60], [20, 60]]
+    .map(([x, y]) => ({ x, y }))]
+  equal(layerPieces(local, [rough]).length, 1)
+}
+
 // Both shoulders rise above the split, with a lower web between them.
 function neckMesh() {
   const section = [[20, 0], [80, 0], [80, 15], [72, 15], [60, 4], [36, 4], [28, 12], [20, 12]]
@@ -407,7 +420,7 @@ function neckMesh() {
     }
   }
   equal(project.tabs.length, 0, 'CAM alone places no tabs')
-  const tabs = suggestLayerTabs(project, edge)
+  const { tabs } = suggestLayerTabs(project, topRough)
   ok(tabs.length >= 2 && tabs.every(t => t.z_bottom === 7))
   const held = { ...project, tabs, bands: { ...project.bands!, layerTabs: [[], tabs] } }
   const merge = { action: 'apply' as const, layers: [{ ...layerRows(held)[0], sources: [0, 1] }],
@@ -436,7 +449,7 @@ function neckMesh() {
   const checked = assessLayer(held, 1, generated(held))!
   equal(checked.released.size, 0, 'tabs connect both pieces')
   equal(checked.liveTabs.size, tabs.length)
-  deepStrictEqual(suggestLayerTabs(held, edge), [], 'preserve existing support')
+  deepStrictEqual(suggestLayerTabs(held, edge), { tabs: [], supported: true }, 'preserve existing support')
   const reverse = { ...edge, id: 'reverse', setupId: project.setups[3].id }
   const empty = { ...cuts[1].toolpath, moves: [] }
   const safeReturn = { operation: reverse, toolpath: { ...empty, moves: [{
@@ -484,7 +497,19 @@ function neckMesh() {
   const stamp = captureCacheInputs(project, lowerRough)
   const moved = editBands(project, { action: 'split', splits: [8] })!
   equal(cacheInputsValid(stamp, lowerRough, moved), false)
-  equal(cacheInputsValid(stamp, lowerRough, { ...project, operations: [lowerRough] }), false)
+  equal(cacheInputsValid(stamp, lowerRough, { ...project, operations: [lowerRough] }), false, 'target ownership changed')
+  equal(cacheInputsValid(stamp, lowerRough, { ...project, operations: [{ ...topRough, feed: 100 }, lowerRough] }), true)
+  equal(cacheInputsValid(stamp, { ...lowerRough, setupId: upper.id }, project), false)
+  const meshFor = (source: Project) => {
+    const local = localBandProject(source, lower, source)
+    return loadSTLTransformedGeometry(resolvedProjectFeatures(local)[0], local)
+  }
+  const mesh = meshFor(project)
+  ok(mesh && mesh === meshFor(project), 'share projection across passes')
+  ok(meshFor(moved) !== mesh, 'split changes the projection ceiling')
+  equal(cacheInputsValid(stamp, { ...lowerRough, feed: lowerRough.feed + 1 }, project), false)
+  equal(cacheInputsValid(stamp, lowerRough, { ...project, bands: { ...project.bands!,
+    datum: project.bands!.datum === 'surface' ? 'table' : 'surface' } }), false)
   equal(moved.features, base.features)
   const blocked = computeOperationToolpath(project, { ...lowerRough, kind: 'drilling' })
   equal(blocked?.result.warnings[0]?.code, 'bandBlocked')

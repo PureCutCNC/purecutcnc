@@ -485,6 +485,10 @@ export function CAMPanel({
     text: string
   } | null>(null)
   const [selectionUpdateConfirm, setSelectionUpdateConfirm] = useState<string | null>(null)
+  const tabCheck = useRef<AbortController | null>(null)
+  const [placement, setPlacement] = useState<{
+    project: Project; id: string; status: 'busy' | 'supported' | 'unavailable' | 'failed'
+  } | null>(null)
   const [operationActionMessage, setOperationActionMessage] = useState<{
     operationId: string
     text: string
@@ -992,14 +996,33 @@ export function CAMPanel({
     }, 2000)
   }
 
-  function handleAutoPlaceTabs() {
+  useEffect(() => () => {
+    tabCheck.current?.abort()
+    tabCheck.current = null
+    setPlacement(null)
+  }, [project, selectedOperationId])
+
+  const tabStatus = placement?.project === project && placement.id === selectedOperationId ? placement.status : null
+  async function handleAutoPlaceTabs() {
     if (!selectedOperation || (!project.bands && selectedOperation.kind !== 'edge_route_inside' && selectedOperation.kind !== 'edge_route_outside')) {
       return
     }
 
-    autoPlaceTabsForOperation(selectedOperation.id)
-    if (project.bands) setOperationActionMessage(useProjectStore.getState().project.tabs.length > project.tabs.length
-      ? null : { operationId: selectedOperation.id, text: camT('cam.bands.noTabs') })
+    const id = selectedOperation.id
+    const controller = new AbortController()
+    tabCheck.current = controller
+    if (project.bands) setPlacement({ project, id, status: 'busy' })
+    try {
+      const outcome = await autoPlaceTabsForOperation(id, controller.signal)
+      if (!controller.signal.aborted && project.bands) {
+        setPlacement(outcome === 'placed' ? null : { project, id, status: outcome })
+      }
+    } catch (error) {
+      console.error(error)
+      if (!controller.signal.aborted) setPlacement({ project, id, status: 'failed' })
+    } finally {
+      if (tabCheck.current === controller) tabCheck.current = null
+    }
   }
 
   const bookletBusy = exportingBookletOperationId !== null && exportingBookletOperationId === selectedOperation?.id
@@ -1262,9 +1285,6 @@ export function CAMPanel({
           {isTrochoidalRoughEdge ? (
             <span className="cam-field-message">{camT('cam.operation.restTrochoidalUnavailable')}</span>
           ) : null}
-          {project.bands && ['rough_surface', 'finish_surface', 'finish_surface_cleanup'].includes(operation.kind) && (
-            <button type="button" className="feat-btn" onClick={handleAutoPlaceTabs}>{camT('cam.operation.autoPlaceTabs')}</button>
-          )}
           {operationActionMessage?.operationId === operation.id ? (
             <span className="cam-field-message">{operationActionMessage.text}</span>
           ) : null}
@@ -1276,9 +1296,14 @@ export function CAMPanel({
       tabs: () => showsMillingAuthoring(machine) ? (
         <div className="properties-field">
           <span>{camT('cam.operation.tabs')}</span>
-          <button className="feat-btn" type="button" onClick={handleAutoPlaceTabs}>
-            {camT('cam.operation.autoPlaceTabs')}
+          <button className="feat-btn" type="button" onClick={handleAutoPlaceTabs} disabled={tabStatus === 'busy'}>
+            {camT(tabStatus === 'busy' ? 'cam.setup.checkingPasses' : 'cam.operation.autoPlaceTabs')}
           </button>
+          {tabStatus && tabStatus !== 'busy' && (
+            <span className="cam-field-message" role="status">
+              {camT(tabStatus === 'supported' ? 'cam.bands.supported' : tabStatus === 'failed' ? 'cam.bands.tabCheckFailed' : 'cam.bands.noTabs')}
+            </span>
+          )}
         </div>
       ) : null,
       tool: () => (
@@ -2160,7 +2185,7 @@ export function CAMPanel({
             <GeneratedRestRegions key={operation.id} regions={generatedRestRegions} units={project.meta.units} />
           ) : null}
           {OPERATION_FIELD_GROUPS.map((group) => {
-            const fields = operationFieldsForGroup(group.id, operation, selectedOperationTool)
+            const fields = operationFieldsForGroup(group.id, operation, selectedOperationTool, !!project.bands)
               .filter((field) => !(operation.chainLink || flatBottomPass)
                 || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
               .filter((field) => !flatBottomPass || !['stockToLeaveRadial', 'stockToLeaveAxial', 'machiningOrder', 'arcFittingEnabled'].includes(field.id))

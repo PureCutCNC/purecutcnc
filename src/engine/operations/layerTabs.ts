@@ -27,15 +27,16 @@ import { tabRectsAt } from './autoTabs'
 
 /** Called only by the explicit Auto place tabs action. Recompute the physical
  * sequence with the proposed tabs because a tab changes the actual motion. */
-export function suggestLayerTabs(project: Project, selected: Operation): Tab[] {
+export function suggestLayerTabs(project: Project, selected: Operation): { tabs: Tab[]; supported: boolean } {
+  const unavailable = { tabs: [], supported: false }
   const setup = project.setups.find(s => s.id === selected.setupId)
   const bands = project.bands
-  if (!bands || !setup || setup.id !== project.activeSetupId) return []
+  if (!bands || !setup || setup.id !== project.activeSetupId) return unavailable
   const { index, low, height, tabs, name } = bandFrame(project, setup)
   const ids = new Set(project.setups.filter(s => s.band === index).map(s => s.id))
   const work = project.operations.filter(op => op.enabled && op.setupId && ids.has(op.setupId))
   const tool = findOperationTool(project, selected)
-  if (!tool || !work.length) return []
+  if (!tool || !work.length) return unavailable
   const diameter = normalizeToolForProject(tool, project).diameter
   const size = Math.max(convertLength(3, 'mm', project.meta.units), diameter * 1.5)
   const check = (extra: Tab[]) => {
@@ -48,10 +49,11 @@ export function suggestLayerTabs(project: Project, selected: Operation): Tab[] {
       if (!path || path.warnings.some(w => warningSeverity(w.code) === 'error')) return null
       cuts.push({ operation, toolpath: path })
     }
-    return assessLayer(trial, index, cuts)
+    return cuts.some(c => c.toolpath.moves.length) ? assessLayer(trial, index, cuts) : null
   }
   const before = check([])
-  if (!before?.released.size) return []
+  if (!before) return unavailable
+  if (!before.released.size) return { tabs: [], supported: true }
   const proposed: Tab[] = []
   const owners = new Map<string, number>()
   for (const part of before.released.keys()) {
@@ -74,10 +76,10 @@ export function suggestLayerTabs(project: Project, selected: Operation): Tab[] {
   let candidates = proposed
   while (candidates.length) {
     const after = check(candidates)
-    if (!after) return []
+    if (!after) return unavailable
     const viable = candidates.filter(t => after.liveTabs.has(t.id) && !after.released.has(owners.get(t.id)!))
-    if (viable.length === candidates.length) return viable
+    if (viable.length === candidates.length) return { tabs: viable, supported: false }
     candidates = viable
   }
-  return []
+  return unavailable
 }

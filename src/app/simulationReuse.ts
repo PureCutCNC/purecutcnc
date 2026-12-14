@@ -111,10 +111,21 @@ export function simulationReplayEntries(
   return entries
 }
 
+// Selecting a layer creates a project wrapper and switches the tab list
+// shown in the tree. The authoritative per-blank tabs remain in bands.
+// Compare just the top-level references so a real edit still ends reuse.
+function sameReplayProject(a: Project, b: Project): boolean {
+  if (a === b) return true
+  if (!a.bands || a.bands !== b.bands) return false
+  const keys = Object.keys(a) as (keyof Project)[]
+  return keys.length === Object.keys(b).length && keys.every(key =>
+    key === 'activeSetupId' || key === 'tabs' || a[key] === b[key])
+}
+
 /** Same project, setup, detail and the same paths in the same order. */
 export function sameSimulationReplayKey(a: SimulationReplayKey, b: SimulationReplayKey): boolean {
   if (a === b) return true
-  if (a.project !== b.project || a.setup !== b.setup || a.detailCells !== b.detailCells) return false
+  if (!sameReplayProject(a.project, b.project) || a.setup !== b.setup || a.detailCells !== b.detailCells) return false
   if (a.items.length !== b.items.length) return false
   for (let index = 0; index < a.items.length; index += 1) {
     const left = a.items[index]
@@ -156,7 +167,7 @@ export class SimulationReplayCache {
 
   remember(key: SimulationReplayKey, result: SimulationResult): void {
     for (let index = this.entries.length - 1; index >= 0; index -= 1) {
-      if (this.entries[index].key.project !== key.project) this.entries.splice(index, 1)
+      if (!sameReplayProject(this.entries[index].key.project, key.project)) this.entries.splice(index, 1)
     }
     for (let index = this.entries.length - 1; index >= 0; index -= 1) {
       if (sameSimulationReplayKey(this.entries[index].key, key)) this.entries.splice(index, 1)

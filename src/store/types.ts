@@ -517,7 +517,7 @@ export interface ProjectStore {
   startAddTabPlacement: () => void
   startMoveTab: (tabId: string) => void
   startCopyTab: (tabId: string) => void
-  autoPlaceTabsForOperation: (operationId: string) => void
+  autoPlaceTabsForOperation: (operationId: string, signal?: AbortSignal) => Promise<'placed' | 'supported' | 'unavailable'>
 
   addTool: () => string
   importTools: (tools: Array<Omit<Tool, 'id'>>) => string[]

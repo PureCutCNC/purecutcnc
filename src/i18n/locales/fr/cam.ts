@@ -35,6 +35,8 @@ export const camFr: Record<keyof typeof camEn, string> = {
   'cam.bands.isolate': 'Isoler',
   'cam.bands.up': 'Avancer',
   'cam.bands.down': 'Reculer',
+  'cam.bands.tabCheckFailed': 'Impossible de vérifier la position des attaches. Réessayez.',
+  'cam.bands.supported': 'La simulation montre que toutes les pièces restent liées au brut. Aucune attache ajoutée.',
   'cam.bands.noTabs': 'Vérifier le maintien des pièces. Aucune autre attache sûre trouvée.',
   'cam.plasma.title': 'Découpe traversante plasma',
   'cam.plasma.closedOnly': 'Le plasma exige des contours fermés Ajouter, Soustraire ou Ligne. Les tracés ouverts ne sont pas encore pris en charge.',

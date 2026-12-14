@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { bandClearance } from '../../engine/toolpaths/geometry'
 import type { ModelPlacement3DRequest } from '../../app/useModelPlacementCommands'
 import { ModelRotateTool } from './ModelRotateTool'
 import { ModelLiftTool } from './ModelLiftTool'
@@ -31,7 +32,7 @@ import type { ToolpathMove, ToolpathMoveKind, ToolpathResult } from '../../engin
 import { useProjectStore } from '../../store/projectStore'
 import { modelFeatures } from '../../store/helpers/featureRoles'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
-import { applyClampHighlight, applyFeatureHighlights, applyTabHighlight, buildOriginTriad, buildScene, layerMeshes } from '../../engine/csg'
+import { applyClampHighlight, applyFeatureHighlights, applyTabHighlight, buildOriginTriad, buildScene } from '../../engine/csg'
 import { getStockBounds, rectProfile } from '../../types/project'
 import { getFeaturesWorldBounds } from '../canvas/scenePrimitives'
 import { getFeatureGeometryProfiles } from '../../text'
@@ -56,7 +57,7 @@ import type { FlatFace, SetupFace } from '../../types/project'
 import { activeFace, activeSetup } from '../../store/helpers/activeFace'
 import { useLayerDraft } from '../feature-tree/layerDraft'
 import { bandFrame } from '../../engine/zBands'
-import { localBandProject, translatePathZ } from '../../engine/toolpaths/bandFrame'
+import { localBandFrame, translatePathZ } from '../../engine/toolpaths/bandFrame'
 import { setupFrame, setupOriginInCanonical } from '../../engine/setupOrientation'
 import { projectInSetupFrame, toolpathInSetupFrame } from '../../engine/setupFrameProject'
 import { mutedToolpathOperationIds } from '../toolpathSetupMuting'
@@ -561,7 +562,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
     const frame = setupFrame(setup.orientation, project.stock)
     const slab = bandFrame(project, setup)
     const origin = setupOriginInCanonical({ ...project.origin, z: slab.zero }, frame)
-    const scene = isolated ? localBandProject(project, setup, projectInSetupFrame(project, frame)) : null
+    const scene = isolated ? localBandFrame(project, setup, projectInSetupFrame(project, frame)) : null
     return { setup, frame, slab, origin, scene }
   }, [project, isolated])
   const toolpaths = useMemo(() => layer?.scene ? suppliedPaths.filter(p =>
@@ -936,8 +937,8 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
 
         // Limit only model geometry to the isolated blank. The table,
         // fixtures, origin and safe transfers can extend above its surface.
-        if (rendererRef.current) rendererRef.current.localClippingEnabled = layerMeshes in sceneProject
-        if (layerMeshes in sceneProject) {
+        if (rendererRef.current) rendererRef.current.localClippingEnabled = bandClearance in sceneProject
+        if (bandClearance in sceneProject) {
           const planes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
             new THREE.Plane(new THREE.Vector3(0, -1, 0), sceneProject.stock.thickness)]
           const clip = (object: THREE.Object3D) => {

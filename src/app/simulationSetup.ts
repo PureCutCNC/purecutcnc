@@ -38,7 +38,7 @@
  * (issue #1049), so the simulation draws a bar rather than a block.
  */
 
-import { localBandProject, translatePathZ } from '../engine/toolpaths/bandFrame'
+import { localBandFrame, translatePathZ } from '../engine/toolpaths/bandFrame'
 import { bandFrame } from '../engine/zBands'
 import { withStartingStock } from '../engine/simulation/combinedStock'
 import type { BarStock, Clamp, MachineOrigin, MachiningSetup, Operation, Project, RoundStock } from '../types/project'
@@ -299,7 +299,7 @@ export function buildSimulationSetupInput(
     : undefined
 
   return {
-    project: project.bands ? localBandProject(project, setup, localProject) : localProject,
+    project: project.bands ? localBandFrame(project, setup, localProject) : localProject,
     operations,
     toolpaths: localToolpaths,
     ...(bar ? { bar } : {}),

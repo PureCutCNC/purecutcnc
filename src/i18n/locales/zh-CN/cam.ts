@@ -41,6 +41,8 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
   'cam.bands.isolate': '单独显示',
   'cam.bands.up': '提前',
   'cam.bands.down': '推后',
+  'cam.bands.tabCheckFailed': '无法检查连接桥位置，请重试。',
+  'cam.bands.supported': '模拟显示所有部件仍与毛坯相连。未添加连接桥。',
   'cam.bands.noTabs': '请检查各部件的支撑。未找到其他安全的连接桥位置。',
   'cam.plasma.title': '等离子贯穿切割',
   'cam.plasma.closedOnly': '等离子贯穿切割需要闭合的添加、减去或线条轮廓。暂不支持开放路径。',

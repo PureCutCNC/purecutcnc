@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { significantSilhouettePaths } from './silhouette'
 import { appendAll } from './appendAll'
 import { ShapeUtils, Vector2 } from 'three'
 import { findOperationTool } from '../../toolPolicy'
@@ -30,9 +31,15 @@ export function layerPieces(local: Project, ops: Operation[]): Point[][] {
   const targets = new Set(ops.flatMap(op => op.target.source === 'features' ? op.target.featureIds : []))
   const paths = resolvedProjectFeatures(local).flatMap(f => {
     if (!targets.has(f.id) || f.operation === 'subtract') return []
-    return featureFootprintPaths(f).map(path => toClipperPath(normalizeWinding(fromClipperPath(path), false)))
+    const rings = featureFootprintPaths(f).map(path => toClipperPath(normalizeWinding(fromClipperPath(path), false)))
+    return rings.length ? [rings] : []
   })
-  return unionClipperPaths(paths).map(path => fromClipperPath(path)).filter(path => !isClockwise(path))
+  // Union can split a self-touching silhouette into one-cell slivers. Apply
+  // the same silhouette tolerance after union, separately for each model so
+  // a large neighbour cannot erase an independently targeted small part.
+  const outer = (rings: ClipperPath[]) => unionClipperPaths(rings).map(path => fromClipperPath(path)).filter(path => !isClockwise(path))
+  const pieces = paths.flatMap(rings => significantSilhouettePaths(outer(rings)))
+  return paths.length < 2 ? pieces : outer(pieces.map(p => toClipperPath(p)))
 }
 
 // Offset each finished footprint by the required cutter-center clearance.
@@ -124,6 +131,22 @@ export function projectLayerMesh(mesh: STLTransformedData, height: number) {
   return { paths, geometry }
 }
 
+// The transformed mesh cache already distinguishes placement, orientation,
+// asset content and the layer-relative Z shift. Remember one ceiling per
+// mesh, so dragging a split cannot accumulate old projections.
+const projections = new WeakMap<STLTransformedData, {
+  height: number
+  projection: ReturnType<typeof projectLayerMesh>
+}>()
+
+function cachedProjection(mesh: STLTransformedData, height: number) {
+  const entry = projections.get(mesh)
+  if (entry?.height === height) return entry.projection
+  const projection = projectLayerMesh(mesh, height)
+  projections.set(mesh, { height, projection })
+  return projection
+}
+
 /** Instance-specific outlines must not rewrite a shared saved definition. */
 export function projectedLayer(project: Project): Project {
   const meshes = new Map<string, STLTransformedData | null>()
@@ -133,7 +156,7 @@ export function projectedLayer(project: Project): Project {
     if (feature.operation !== 'model' || !feature.stl) continue
     const mesh = loadSTLTransformedGeometry(feature, project)
     if (!mesh) continue
-    const { paths, geometry } = projectLayerMesh(mesh, project.stock.thickness)
+    const { paths, geometry } = cachedProjection(mesh, project.stock.thickness)
     meshes.set(feature.id, geometry)
     if (!geometry) continue
     const inverse = invertMatrix(feature.transform)
