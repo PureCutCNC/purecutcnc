@@ -28,7 +28,8 @@ import { createElement } from 'react'
 import { parseHTML } from 'linkedom'
 import type { ToolpathResult } from '../../engine/toolpaths/types'
 import { syncProjectSetups } from '../../store/helpers/setups'
-import { defaultTool, newProject, rectProfile, type Operation, type Project } from '../../types/project'
+import { projectWithFeatures } from '../../test/projectFixtures'
+import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature } from '../../types/project'
 import { useVerifyModel, type VerifyModel } from './useVerifyModel'
 
 const { window, document } = parseHTML('<!doctype html><html><body></body></html>')
@@ -73,7 +74,8 @@ function path(operationId: string): ToolpathResult {
 const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 0) })
 
 async function waitFor(condition: () => boolean, what: string): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
+  const deadline = Date.now() + 30_000
+  while (Date.now() < deadline) {
     if (condition()) return
     await settle()
   }
@@ -156,6 +158,75 @@ release()
 await settle()
 await settle()
 assert(model().status === 'idle' && model().result === before, 'the cancelled run installs nothing')
+
+// ── Cancelling or leaving Verify while model comparison is in-flight ────────
+function feature(id: string, op: SketchFeature['operation'], x: number, y: number, w: number, h: number, zBottom: number): SketchFeature {
+  return {
+    id, name: id, kind: 'rect', folderId: null,
+    sketch: { profile: rectProfile(x, y, w, h), origin: { x: 0, y: 0 }, orientationAngle: 0, dimensions: [], constraints: [] },
+    operation: op, z_top: 10, z_bottom: zBottom, authoringFace: 'top', visible: true, locked: false,
+  }
+}
+
+function densePath(operationId: string): ToolpathResult {
+  const moves: ToolpathResult['moves'] = [{ kind: 'plunge', from: { x: 12, y: 8, z: 12 }, to: { x: 12, y: 8, z: 6 } }]
+  for (let i = 0; i < 2000; i += 1) {
+    const y = 8 + (i % 14)
+    moves.push({ kind: 'cut', from: { x: 12, y, z: 6 }, to: { x: 28, y, z: 6 } })
+  }
+  return { operationId, moves, warnings: [], bounds: null }
+}
+
+const modelBase = project()
+const modelProj = syncProjectSetups(projectWithFeatures({ ...modelBase, operations: [{ ...modelBase.operations[0], target: { source: 'features', featureIds: ['pocket'] } }] }, [
+  feature('base', 'add', 0, 0, 40, 30, 0),
+  feature('pocket', 'subtract', 10, 6, 20, 18, 6),
+]))
+gate = Promise.resolve()
+
+function ProbeDense({ value, selected }: { value: Project; selected: string | null }) {
+  // eslint-disable-next-line react-hooks/globals
+  captured = useVerifyModel({
+    project: value,
+    selectedOperationId: selected,
+    detailCells: 240,
+    requestToolpath: async (operationId) => densePath(operationId),
+  })
+  return null
+}
+
+flushSync(() => root.render(createElement(ProbeDense, { value: modelProj, selected: 'a' })))
+flushSync(() => model().setActive(true))
+
+// 1) Cancel mid-comparison (after toolpath acquisition has completed).
+const beforeMidCancel = model().result
+flushSync(() => model().run())
+await settle()
+await settle()
+assert(model().status === 'running', 'model comparison is running across macrotasks')
+flushSync(() => model().cancel())
+assert(model().status === 'idle', 'cancel resets status to idle')
+for (let i = 0; i < 20; i += 1) await settle()
+assert(model().status === 'idle' && model().result === beforeMidCancel, 'late comparison result is discarded after cancel')
+
+// 2) Leave Verify mid-comparison, then wait for any in-flight tasks to settle.
+flushSync(() => model().run())
+await settle()
+await settle()
+assert(model().status === 'running', 'model comparison is running before leaving Verify')
+flushSync(() => model().setActive(false))
+assert(!model().active && model().status === 'idle', 'leaving Verify cancels the in-flight comparison')
+for (let i = 0; i < 20; i += 1) await settle()
+assert(!model().active && model().status === 'idle' && model().result === beforeMidCancel, 'no late result after leaving Verify')
+
+// 3) Restart immediately after cancelling: the stale run does not clobber the new run.
+flushSync(() => model().setActive(true))
+flushSync(() => model().run())
+await settle()
+flushSync(() => model().cancel())
+flushSync(() => model().run())
+await waitFor(() => model().status === 'done', 'restarted run completes')
+assert(model().result !== null && model().staleness === 'current', 'restarted run installs its own result')
 
 flushSync(() => root.unmount())
 host.remove()

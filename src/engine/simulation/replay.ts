@@ -1707,6 +1707,8 @@ export interface SimulationChunkOptions {
   signal?: AbortSignal
   yieldToPaint?: () => Promise<void>
   sliceMs?: number
+  /** Optional deterministic move cap per slice alongside `sliceMs` (used by Verify). */
+  movesPerSlice?: number
 }
 
 const DEFAULT_SLICE_MS = 16
@@ -1735,8 +1737,10 @@ export async function replayItemsIntoGridChunked(
 ): Promise<ChunkedReplay | null> {
   const yieldToPaint = options.yieldToPaint ?? yieldMacrotask
   const sliceMs = options.sliceMs ?? DEFAULT_SLICE_MS
+  const movesPerSlice = options.movesPerSlice
   const warnings: ToolpathWarning[] = []
   let processedMoveCount = 0
+  let sinceYield = 0
   let sliceStart = Date.now()
 
   // The first yield is what lets the tab and its loading state commit before a
@@ -1758,9 +1762,11 @@ export async function replayItemsIntoGridChunked(
         if (options.signal?.aborted) return null
         applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move), item.bowlTray)
         processedMoveCount += 1
-        if (Date.now() - sliceStart >= sliceMs) {
+        sinceYield += 1
+        if ((movesPerSlice !== undefined && sinceYield >= movesPerSlice) || Date.now() - sliceStart >= sliceMs) {
           await yieldToPaint()
           if (options.signal?.aborted) return null
+          sinceYield = 0
           sliceStart = Date.now()
         }
       }
@@ -1773,17 +1779,21 @@ export async function replayItemsIntoGridChunked(
   if (crossings) {
     const finalizer = new CrossingFinalizer(grid, crossings)
     let sinceClock = 0
+    let sinceFinalizerYield = 0
     for (const item of items) {
       for (const move of item.toolpath.moves) {
         if (!moveIsMaterialRemoving(move)) continue
+        if (options.signal?.aborted) return null
         finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle, item.bowlTray)
+        sinceFinalizerYield += 1
         // Most moves cost a few compares here; reading the clock every move
         // would cost more than they do.
         if (++sinceClock < 256) continue
         sinceClock = 0
-        if (Date.now() - sliceStart >= sliceMs) {
+        if ((movesPerSlice !== undefined && sinceFinalizerYield >= movesPerSlice * 8) || Date.now() - sliceStart >= sliceMs) {
           await yieldToPaint()
           if (options.signal?.aborted) return null
+          sinceFinalizerYield = 0
           sliceStart = Date.now()
         }
       }

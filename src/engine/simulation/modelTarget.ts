@@ -144,6 +144,85 @@ export function modelTessellationTolerances(project: Project): { lateral: number
   return { lateral: Math.max(lateral, vertical), vertical }
 }
 
+export interface ModelTargetYieldOptions {
+  signal?: AbortSignal
+  yieldNow?: () => Promise<void>
+}
+
+const RASTER_TRIANGLES_PER_YIELD = 1_024
+const RASTER_CELL_TESTS_PER_YIELD = 1_500_000
+const RASTER_CLAMP_CELLS_PER_YIELD = 65_536
+const RASTER_SLICE_MS = 8
+
+function defaultYieldMacrotask(): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, 0) })
+}
+
+interface PreparedTriangle {
+  x0: number
+  y0: number
+  z0: number
+  x1: number
+  y1: number
+  z1: number
+  x2: number
+  y2: number
+  z2: number
+  inv: number
+  colStart: number
+  colEnd: number
+  rowStart: number
+  rowEnd: number
+}
+
+function prepareTriangle(
+  grid: Pick<SimulationGrid, 'originX' | 'originY' | 'cellSize' | 'cols' | 'rows'>,
+  positions: ArrayLike<number>,
+  stride: number,
+  index: ArrayLike<number>,
+  t: number,
+): PreparedTriangle | null {
+  const { originX, originY, cellSize, cols, rows } = grid
+  const a = index[t] * stride
+  const b = index[t + 1] * stride
+  const c = index[t + 2] * stride
+  const x0 = positions[a], y0 = positions[a + 1], z0 = positions[a + 2]
+  const x1 = positions[b], y1 = positions[b + 1], z1 = positions[b + 2]
+  const x2 = positions[c], y2 = positions[c + 1], z2 = positions[c + 2]
+  const area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+  // A vertical facet covers no cell centre; its neighbours carry the height.
+  if (Math.abs(area) <= 1e-12) return null
+  const colStart = Math.max(0, Math.ceil((Math.min(x0, x1, x2) - originX) / cellSize - 0.5))
+  const colEnd = Math.min(cols - 1, Math.floor((Math.max(x0, x1, x2) - originX) / cellSize - 0.5))
+  if (colStart > colEnd) return null
+  const rowStart = Math.max(0, Math.ceil((Math.min(y0, y1, y2) - originY) / cellSize - 0.5))
+  const rowEnd = Math.min(rows - 1, Math.floor((Math.max(y0, y1, y2) - originY) / cellSize - 0.5))
+  if (rowStart > rowEnd) return null
+  return { x0, y0, z0, x1, y1, z1, x2, y2, z2, inv: 1 / area, colStart, colEnd, rowStart, rowEnd }
+}
+
+function rasterTriangleRow(
+  heights: Float32Array,
+  grid: Pick<SimulationGrid, 'originX' | 'originY' | 'cellSize' | 'cols'>,
+  tri: PreparedTriangle,
+  row: number,
+): void {
+  const { originX, originY, cellSize, cols } = grid
+  const { x0, y0, z0, x1, y1, z1, x2, y2, z2, inv, colStart, colEnd } = tri
+  const eps = 1e-9
+  const py = originY + (row + 0.5) * cellSize
+  for (let col = colStart; col <= colEnd; col += 1) {
+    const px = originX + (col + 0.5) * cellSize
+    const w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) * inv
+    const w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) * inv
+    const w2 = 1 - w0 - w1
+    if (w0 < -eps || w1 < -eps || w2 < -eps) continue
+    const z = w0 * z0 + w1 * z1 + w2 * z2
+    const cell = row * cols + col
+    if (z > heights[cell]) heights[cell] = z
+  }
+}
+
 /**
  * Raise `heights` to every triangle's height at each cell centre it covers.
  * `stride` is the number of floats per vertex in `positions`.
@@ -155,37 +234,53 @@ function rasterTriangles(
   stride: number,
   index: ArrayLike<number>,
 ): void {
-  const { originX, originY, cellSize, cols, rows } = grid
   for (let t = 0; t + 2 < index.length; t += 3) {
-    const a = index[t] * stride
-    const b = index[t + 1] * stride
-    const c = index[t + 2] * stride
-    const x0 = positions[a], y0 = positions[a + 1], z0 = positions[a + 2]
-    const x1 = positions[b], y1 = positions[b + 1], z1 = positions[b + 2]
-    const x2 = positions[c], y2 = positions[c + 1], z2 = positions[c + 2]
-    const area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
-    // A vertical facet covers no cell centre; its neighbours carry the height.
-    if (Math.abs(area) <= 1e-12) continue
-    const inv = 1 / area
-    const eps = 1e-9
-    const colStart = Math.max(0, Math.ceil((Math.min(x0, x1, x2) - originX) / cellSize - 0.5))
-    const colEnd = Math.min(cols - 1, Math.floor((Math.max(x0, x1, x2) - originX) / cellSize - 0.5))
-    const rowStart = Math.max(0, Math.ceil((Math.min(y0, y1, y2) - originY) / cellSize - 0.5))
-    const rowEnd = Math.min(rows - 1, Math.floor((Math.max(y0, y1, y2) - originY) / cellSize - 0.5))
-    for (let row = rowStart; row <= rowEnd; row += 1) {
-      const py = originY + (row + 0.5) * cellSize
-      for (let col = colStart; col <= colEnd; col += 1) {
-        const px = originX + (col + 0.5) * cellSize
-        const w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) * inv
-        const w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) * inv
-        const w2 = 1 - w0 - w1
-        if (w0 < -eps || w1 < -eps || w2 < -eps) continue
-        const z = w0 * z0 + w1 * z1 + w2 * z2
-        const cell = row * cols + col
-        if (z > heights[cell]) heights[cell] = z
-      }
+    const tri = prepareTriangle(grid, positions, stride, index, t)
+    if (!tri) continue
+    for (let row = tri.rowStart; row <= tri.rowEnd; row += 1) {
+      rasterTriangleRow(heights, grid, tri, row)
     }
   }
+}
+
+async function rasterTrianglesChunked(
+  heights: Float32Array,
+  grid: Pick<SimulationGrid, 'originX' | 'originY' | 'cellSize' | 'cols' | 'rows'>,
+  positions: ArrayLike<number>,
+  stride: number,
+  index: ArrayLike<number>,
+  yieldNow: () => Promise<void>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  let triOps = 0
+  let cellOps = 0
+  let sliceStart = Date.now()
+  for (let t = 0; t + 2 < index.length; t += 3) {
+    triOps += 1
+    const tri = prepareTriangle(grid, positions, stride, index, t)
+    if (tri) {
+      const rowWidth = tri.colEnd - tri.colStart + 1
+      for (let row = tri.rowStart; row <= tri.rowEnd; row += 1) {
+        rasterTriangleRow(heights, grid, tri, row)
+        cellOps += rowWidth
+        if (cellOps >= RASTER_CELL_TESTS_PER_YIELD || Date.now() - sliceStart >= RASTER_SLICE_MS) {
+          await yieldNow()
+          if (signal?.aborted) return false
+          triOps = 0
+          cellOps = 0
+          sliceStart = Date.now()
+        }
+      }
+    }
+    if (triOps >= RASTER_TRIANGLES_PER_YIELD || Date.now() - sliceStart >= RASTER_SLICE_MS) {
+      await yieldNow()
+      if (signal?.aborted) return false
+      triOps = 0
+      cellOps = 0
+      sliceStart = Date.now()
+    }
+  }
+  return !signal?.aborted
 }
 
 /**
@@ -245,6 +340,75 @@ export function rasterModelTargetHeights(
 }
 
 /**
+ * Yielding, cancellable counterpart to {@link rasterModelTargetHeights}
+ * (issue #1355). `buildCombinedModelSolid` stays a single Manifold boolean
+ * call; yielding occurs around it and in the rasterization and clamping loops.
+ * Returns `null` when the project has no model or when `options.signal` aborts.
+ */
+export async function rasterModelTargetHeightsChunked(
+  module: ManifoldToplevel,
+  grid: SimulationGrid,
+  project: Project,
+  setup?: Pick<MachiningSetup, 'orientation' | 'kind'>,
+  options: ModelTargetYieldOptions = {},
+): Promise<Float32Array | null> {
+  const yieldNow = options.yieldNow ?? defaultYieldMacrotask
+  const signal = options.signal
+  if (signal?.aborted) return null
+
+  const view = modelSetupView(project, setup)
+  const modelProject = withoutUnreachableSubtracts(view.localProject, view.face)
+  const heights = new Float32Array(grid.cols * grid.rows).fill(Number.NEGATIVE_INFINITY)
+  let rastered = false
+
+  const barModel = barSeedsModel(modelProject) && isBarStock(modelProject.stock)
+  await yieldNow()
+  if (signal?.aborted) return null
+
+  let solid: ManifoldSolid | null = buildCombinedModelSolid(module, modelProject, { includeHidden: true })
+  if (!solid && barModel && isBarStock(modelProject.stock)) solid = barStockSolid(module, modelProject.stock)
+  if (solid) {
+    try {
+      const mesh = solid.getMesh()
+      await yieldNow()
+      if (signal?.aborted) return null
+      if (!(await rasterTrianglesChunked(heights, grid, mesh.vertProperties, mesh.numProp, mesh.triVerts, yieldNow, signal))) {
+        return null
+      }
+      rastered = true
+    } finally {
+      solid.delete()
+    }
+  }
+
+  if (!barModel) {
+    const features = modelFeatures(resolvedProjectFeatures(modelProject))
+    for (const feature of features) {
+      if (signal?.aborted) return null
+      if (feature.kind !== 'stl' || feature.operation !== 'model') continue
+      const data = loadSTLTransformedGeometry(feature, modelProject)
+      if (!data) continue
+      await yieldNow()
+      if (signal?.aborted) return null
+      if (!(await rasterTrianglesChunked(heights, grid, data.positions, 3, data.index, yieldNow, signal))) {
+        return null
+      }
+      rastered = true
+    }
+  }
+
+  if (!rastered) return null
+  for (let cell = 0; cell < heights.length; cell += 1) {
+    if (cell !== 0 && cell % RASTER_CLAMP_CELLS_PER_YIELD === 0) {
+      await yieldNow()
+      if (signal?.aborted) return null
+    }
+    if (heights[cell] < grid.stockBottomZ) heights[cell] = grid.stockBottomZ
+  }
+  return heights
+}
+
+/**
  * {@link rasterModelTargetHeights} with the Manifold module loaded first, so
  * it can run in a worker or a test without a viewport having loaded it.
  */
@@ -252,7 +416,12 @@ export async function buildModelTargetHeights(
   grid: SimulationGrid,
   project: Project,
   setup?: Pick<MachiningSetup, 'orientation' | 'kind'>,
+  options?: ModelTargetYieldOptions,
 ): Promise<Float32Array | null> {
   const module = await getManifoldModule()
+  if (options?.signal?.aborted) return null
+  if (options?.signal || options?.yieldNow) {
+    return rasterModelTargetHeightsChunked(module, grid, project, setup, options)
+  }
   return rasterModelTargetHeights(module, grid, project, setup)
 }

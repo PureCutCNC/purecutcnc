@@ -51,6 +51,7 @@ import {
   modelWallReach,
   releaseScrap,
   replayItemsWithRemovalAttribution,
+  replayItemsWithRemovalAttributionChunked,
   verifyAgainstModel,
   type ModelCellAllowances,
   type ModelVerificationResult,
@@ -760,6 +761,81 @@ function testSlopedSurfacePassLeavesNoPhantomLeftover(): void {
   }
 }
 
+async function testCancellationWithYieldStub(): Promise<void> {
+  console.log('Testing verifyAgainstModel cancels mid-comparison when yieldNow aborts on its k-th call...')
+  const project = blockProject()
+  // Enough moves to exercise multiple mid-replay yields as well as rasterization/classification yields.
+  const denseMoves = rasterMoves(POCKET.minX + 2, POCKET.minY + 2, POCKET.maxX - 2, POCKET.maxY - 2, POCKET.floor, 0.02)
+  assert(denseMoves.length > 1100, `expected > 1100 moves for multi-slice replay, got ${denseMoves.length}`)
+  const dense = item('finish', 2, denseMoves)
+
+  let totalYields = 0
+  const baselineRaw = await verifyAgainstModel(
+    { project, items: [roughItem(), dense], detailCells: 240 },
+    { yieldNow: async () => { totalYields += 1 } },
+  )
+  assert(baselineRaw !== null, 'expected uncancelled verification result')
+  const baseline = verified(baselineRaw)
+  assert(totalYields >= 5, `expected multiple comparison yields, got ${totalYields}`)
+
+  for (const abortAtCall of [1, 2, 4, Math.max(5, Math.floor(totalYields / 2))]) {
+    const controller = new AbortController()
+    let calls = 0
+    const cancelled = await verifyAgainstModel(
+      { project, items: [roughItem(), dense], detailCells: 240 },
+      {
+        signal: controller.signal,
+        yieldNow: async () => {
+          calls += 1
+          if (calls === abortAtCall) controller.abort()
+        },
+      },
+    )
+    assert(cancelled === null, `aborting on yield #${abortAtCall} must return null`)
+    assert(calls === abortAtCall, `aborting on yield #${abortAtCall} must stop immediately, ran ${calls} yields`)
+  }
+
+  // Also test cancelling mid-replay in replayItemsWithRemovalAttributionChunked directly.
+  const replayGrid = createSimulationGrid(project, {})
+  const replayController = new AbortController()
+  let replayYields = 0
+  const cancelledReplay = await replayItemsWithRemovalAttributionChunked(
+    replayGrid,
+    [roughItem(), dense],
+    {
+      signal: replayController.signal,
+      yieldNow: async () => {
+        replayYields += 1
+        if (replayYields === 2) replayController.abort()
+      },
+    },
+  )
+  assert(cancelledReplay === null && replayYields === 2, 'attribution replay stops mid-replay when aborted')
+
+  // Verify chunked attribution matches synchronous attribution byte-for-byte across multiple move slices.
+  const syncGrid = createSimulationGrid(project, {})
+  const syncAttr = replayItemsWithRemovalAttribution(syncGrid, [roughItem(), dense])
+  const chunkGrid = createSimulationGrid(project, {})
+  let chunkYields = 0
+  const chunkAttr = await replayItemsWithRemovalAttributionChunked(
+    chunkGrid,
+    [roughItem(), dense],
+    { yieldNow: async () => { chunkYields += 1 } },
+  )
+  assert(chunkAttr !== null && chunkYields >= 2, 'chunked attribution yields across slices and completes')
+  assert(Buffer.from(chunkGrid.topZ.buffer).equals(Buffer.from(syncGrid.topZ.buffer)), 'chunked topZ matches sync byte-for-byte')
+  assert(Buffer.from(chunkAttr.lastItem.buffer).equals(Buffer.from(syncAttr.lastItem.buffer)), 'chunked lastItem matches sync byte-for-byte')
+  assert(chunkGrid.edgeCrossings && syncGrid.edgeCrossings
+    && Buffer.from(chunkGrid.edgeCrossings).equals(Buffer.from(syncGrid.edgeCrossings)), 'chunked edgeCrossings match sync byte-for-byte')
+  assert(chunkAttr.processedMoveCount === syncAttr.processedMoveCount, 'chunked processedMoveCount matches sync')
+
+  // And verify macrotask-yielding verifyAgainstModel matches the stubbed run identically.
+  const macrotaskResult = verified(await verifyAgainstModel({ project, items: [roughItem(), dense], detailCells: 240 }))
+  assert(Buffer.from(macrotaskResult.cellClasses).equals(Buffer.from(baseline.cellClasses)), 'macrotask cellClasses match')
+  assert(Buffer.from(macrotaskResult.deviation.buffer).equals(Buffer.from(baseline.deviation.buffer)), 'macrotask deviation matches')
+  assert(JSON.stringify(macrotaskResult.regions) === JSON.stringify(baseline.regions), 'macrotask regions match')
+}
+
 async function main(): Promise<void> {
   testSyntheticClasses()
   testSyntheticWalls()
@@ -781,6 +857,7 @@ async function main(): Promise<void> {
   await testHiddenFeaturesStayInTheModel()
   await testBottomSetup()
   await testUnverified()
+  await testCancellationWithYieldStub()
   console.log('modelDeviation tests passed')
 }
 

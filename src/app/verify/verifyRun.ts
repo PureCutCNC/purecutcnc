@@ -337,7 +337,7 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
     result = await internalStock(input, stage, view, yieldNow, cancelled)
     if (result && stockComparison) result.stockComparison = 'unavailable'
   } else {
-    result = await modelComparison(input, stage)
+    result = await modelComparison(input, stage, yieldNow, options.signal)
   }
   if (result) options.onProgress?.(total, total)
   return result
@@ -394,7 +394,12 @@ export function modelFindings(regions: readonly ModelDeviationRegion[]): VerifyF
   return [...findings, ...intended.values()]
 }
 
-async function modelComparison(input: VerifyRunInput, stage: Stage): Promise<VerifyRunResult> {
+async function modelComparison(
+  input: VerifyRunInput,
+  stage: Stage,
+  yieldNow: () => Promise<void>,
+  signal?: AbortSignal,
+): Promise<VerifyRunResult | null> {
   const { request, setup } = input
   if (stage.items.length === 0) return unverifiedRun(input, { code: 'noOperations' }, stage.reports)
   const model = await verifyAgainstModel({
@@ -403,7 +408,8 @@ async function modelComparison(input: VerifyRunInput, stage: Stage): Promise<Ver
     setup,
     detailCells: request.detailCells,
     ...(request.tolerance != null ? { tolerance: request.tolerance } : {}),
-  })
+  }, { signal, yieldNow })
+  if (!model || signal?.aborted) return null
   if (model.status === 'unverified') return unverifiedRun(input, { code: model.reason }, stage.reports)
 
   // Report the resulting part after the last included pass. For a linked
