@@ -308,7 +308,7 @@ export function createSimulationGrid(
     ...crossingsFor(spec, options),
     ...winnersFor(spec, options, topZ),
   }
-  if (seedBlank in project && typeof project[seedBlank] === 'function') project[seedBlank](grid)
+  if (!options.freshStock && seedBlank in project && typeof project[seedBlank] === 'function') project[seedBlank](grid)
   return grid
 }
 

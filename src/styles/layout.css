@@ -1226,17 +1226,20 @@
 .simulation-mode-toggle {
   box-sizing: border-box;
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 2px;
   margin-right: 0;
   padding: 2px;
-  height: var(--control-hit-target);
+  min-height: var(--control-hit-target);
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--surface-translucent);
 }
 
 .simulation-mode-toggle__btn {
+  white-space: nowrap;
   box-sizing: border-box;
   height: 34px;
   min-height: 34px;

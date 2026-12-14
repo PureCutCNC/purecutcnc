@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { isCombined, precedingOperations } from '../engine/simulation/combinedStock'
+import { precedingOperations } from '../engine/simulation/combinedStock'
 import { missingOperationChainPass, operationChainPrefix } from '../engine/operations/operationChains'
 import type { ToolpathWarning } from '../engine/toolpaths/warningCodes'
 import { findOperationTool } from '../toolPolicy'
@@ -30,8 +30,8 @@ import {
   computeSimulationResultAsync,
   priorReplayResult,
   simulationBuildOptions,
-  selectedPrefix,
-  visibleReplayOperations,
+  simulationOperations,
+  type SimulationMode,
   type SimulationResultInput,
 } from './simulationCompute'
 import {
@@ -59,7 +59,7 @@ import {
 // this hook is where every simulation consumer and its test already look for
 // it.
 export { computeSimulationResult } from './simulationCompute'
-export type { SimulationResultInput } from './simulationCompute'
+export type { SimulationMode, SimulationResultInput } from './simulationCompute'
 
 /** Stable empty set, so "nothing to acquire" does not churn the memos below. */
 const NO_PATHS: ReadonlyMap<string, ToolpathResult> = new Map()
@@ -91,7 +91,7 @@ function scopedOperations(project: Project, setup: Parameters<typeof setupOperat
 interface UseSimulationModelArgs {
   project: Project
   centerTab: 'sketch' | 'preview3d' | 'simulation'
-  simulationMode: 'selected' | 'visible'
+  simulationMode: SimulationMode
   simulationDetailCells: number
   selectedOperation: Operation | null
   selectedToolpath: ToolpathResult | null
@@ -176,49 +176,40 @@ export function useSimulationModel({
    */
   const [acquired, setAcquired] = useState<{ project: Project; requiredKey: string; paths: Map<string, ToolpathResult> } | null>(null)
 
-  // Every operation simulation may need: the visible set for 'visible' mode,
-  // and the prior operations for 'selected' playback's starting stock.
-  //
-  // `visibleOperations` is also the list the visible replay *cuts*, so it is
-  // what the panel's replay key names (review P2): a hidden selection keeps its
-  // preview path in `canonicalPaths` for the selected mode, and naming it in
-  // the visible key made the two modes share a cached result.
-  const visibleOperations = useMemo(
-    () => visibleReplayOperations(project, setupScopedOperations),
-    [project, setupScopedOperations],
+  // One ordered list drives the preview, path requests and replay cache.
+  // Only Through selected and Visible inherit earlier setups on this blank.
+  const operations = useMemo(
+    () => simulationOperations(project, setupScopedOperations, selectedInSetup, simulationMode),
+    [project, setupScopedOperations, selectedInSetup, simulationMode],
   )
+  const preceding = useMemo(() => (
+    simulationMode === 'visible' || (simulationMode === 'through' && selectedInSetup)
+      ? precedingOperations(project, simulationSetup) : []
+  ), [project, simulationSetup, simulationMode, selectedInSetup])
   const chainWarning = useMemo<ToolpathWarning | null>(() => {
     if (centerTab !== 'simulation') return null
-    const requested = simulationMode === 'visible' ? visibleOperations : selectedInSetup ? [selectedInSetup] : []
-    const visible = new Set(visibleOperations.map((operation) => operation.id))
-    for (const operation of requested) {
+    const included = new Set(operations.map(operation => operation.id))
+    for (const operation of operations) {
       if (!operation.chainLink) continue
       if (operationChainPrefix(project.operations, operation) === null) return { code: 'restChainInvalidLink' }
-      const missing = missingOperationChainPass(project.operations, visible, operation)
+      // Selected is an isolated preview of one pass, independent of the eyes.
+      if (simulationMode === 'selected') continue
+      const missing = missingOperationChainPass(project.operations, included, operation)
       if (missing) return {
         code: 'restChainMissingPrerequisite',
         params: { operation: operation.name, prerequisite: missing.name },
       }
     }
     return null
-  }, [centerTab, project, selectedInSetup, simulationMode, visibleOperations])
+  }, [centerTab, project, operations, simulationMode])
 
-  const preceding = useMemo(() => precedingOperations(project, simulationSetup), [project, simulationSetup])
-  const requiredOperationIds = useMemo(() => {
-    if (centerTab !== 'simulation' || chainWarning) return []
-    const earlier = preceding.map(op => op.id)
-    if (simulationMode === 'visible') {
-      return earlier.concat(visibleOperations.map((operation) => operation.id))
-    }
-    if (!selectedInSetup) return earlier
-    const selectedIndex = setupScopedOperations.findIndex((operation) => operation.id === selectedInSetup.id)
-    const prior = selectedIndex >= 0 ? setupScopedOperations.slice(0, selectedIndex) : []
-    // The prior replay drops exactly what the visible replay drops
-    // (`buildPriorReplayItems` filters the same way), so both use one predicate.
-    const before = isCombined(project) ? selectedPrefix(project, setupScopedOperations, selectedInSetup) : visibleReplayOperations(project, prior)
-    return earlier.concat(before.map(operation => operation.id))
-  }, [centerTab, chainWarning, preceding, project, selectedInSetup, setupScopedOperations, simulationMode, visibleOperations])
-
+  // The preview already owns the selected path. Only Visible acquires it
+  // independently because it can run without a selection.
+  const requested = useMemo(() => [
+    ...preceding,
+    ...operations.filter(op => simulationMode === 'visible' || op.id !== selectedInSetup?.id),
+  ], [operations, preceding, selectedInSetup, simulationMode])
+  const requiredOperationIds = centerTab === 'simulation' && !chainWarning ? requested.map(op => op.id) : []
   const requiredKey = requiredOperationIds.join(',')
 
   useEffect(() => {
@@ -289,8 +280,8 @@ export function useSimulationModel({
 
   /**
    * The finished replays this panel may show again (issue #1112 rt2-h). Opening
-   * the tab replays the selected operation, and the playback starting stock
-   * replays the operations before it — neither answer depends on the tab being
+   * the tab replays the requested operations. Through selected also needs the
+   * earlier cuts for playback. Neither answer depends on the tab being
    * open, so returning to the same operation, or pressing play on the operation
    * whose stock the previous replay already produced, reuses it. On Frank's
    * `turn-shape-test-01` that is 86 ms per rough switch and 61 ms per finish
@@ -298,27 +289,12 @@ export function useSimulationModel({
    */
   const [replayCache] = useState(() => new SimulationReplayCache())
 
-  /**
-   * The paths this panel replays: the selection alone, or the whole setup in cut
-   * order. `null` while the set cannot be known yet — the visible mode replays
-   * everything it acquired, so it has nothing to key until the acquisition
-   * lands. The selected mode's result reads only the selected path, so it is
-   * keyable (and reusable) even while the prior operations are still arriving.
-   *
-   * Both branches name exactly the items their mode's replay reads, because a
-   * key that names anything else is not a cache key for that result (review
-   * P2). The visible branch passes `visibleOperations`, the same eligibility
-   * `visibleReplayItems` applies; the selected branch passes the selection,
-   * which the selected replay does not filter.
-   */
-  const shownEntries = useMemo<SimulationPathEntry[] | null>(() => {
-    if (centerTab !== 'simulation') return null
-    if (simulationMode === 'visible') {
-      return paths === null ? null : simulationReplayEntries([...preceding, ...visibleOperations], canonicalPaths)
-    }
-    const prefix = selectedPrefix(project, setupScopedOperations, selectedInSetup)
-    return simulationReplayEntries(selectedInSetup ? [...preceding, ...prefix, selectedInSetup] : preceding, canonicalPaths)
-  }, [centerTab, canonicalPaths, paths, preceding, project, selectedInSetup, setupScopedOperations, simulationMode, visibleOperations])
+  // Never cache a partial prefix while an earlier path is still in flight.
+  const shownEntries = useMemo<SimulationPathEntry[] | null>(() => (
+    centerTab === 'simulation' && !chainWarning && paths !== null
+      ? simulationReplayEntries([...preceding, ...operations], canonicalPaths)
+      : null
+  ), [centerTab, canonicalPaths, chainWarning, operations, paths, preceding])
 
   const shownKey = useMemo<SimulationReplayKey | null>(() => (
     centerTab === 'simulation' && shownEntries !== null
@@ -400,18 +376,17 @@ export function useSimulationModel({
   // are both waits; the panel shows one spinner for either.
   const simulationInputPending = centerTab === 'simulation' && !chainWarning && simulationResult === null
 
-  const simulationOperationCount = useMemo(() => {
-    if (simulationMode === 'selected') {
-      return selectedInSetup && selectedCanonicalToolpath ? 1 : 0
-    }
-
-    return setupScopedOperations.filter((operation) => operation.enabled && operation.showToolpath).length
-  }, [selectedCanonicalToolpath, selectedInSetup, setupScopedOperations, simulationMode])
+  const simulationOperationCount = simulationMode === 'through'
+    ? (shownEntries?.length ?? 0)
+    : simulationMode === 'selected'
+      ? (selectedInSetup && selectedCanonicalToolpath ? 1 : 0)
+      : setupScopedOperations.filter(operation => operation.enabled && operation.showToolpath).length
 
   const simulationPlaybackInput = useMemo<SimulationPlaybackInput | null>(() => {
-    if (centerTab !== 'simulation' || simulationMode !== 'selected' || !setupInput) {
+    if (centerTab !== 'simulation' || simulationMode === 'visible' || !setupInput) {
       return null
     }
+    if (simulationMode === 'through' && !selectedInSetup?.enabled) return null
     const localProject = setupInput.project
     const selectedLocalToolpath = selectedInSetup ? setupInput.toolpaths.get(selectedInSetup.id) ?? null : null
     if (!selectedInSetup || !selectedLocalToolpath || !findOperationTool(localProject, selectedInSetup)) {
@@ -431,30 +406,13 @@ export function useSimulationModel({
 
     const normalizedSelectedTool = normalizeToolForProject(toolRecord, localProject)
 
-    // The physical blank begins with prior setups. Add only earlier
-    // operations in this program to obtain the selected pass's starting state.
-    // The replay is deferred until the viewport actually starts playback
-    // (`lazyOnce`): while the simulation tab is open this memo re-runs on every
-    // project change, and eagerly replaying prior operations each time made
-    // ordinary edits pay for a full heightfield replay. Every stock shape,
-    // square included, replays through this same deferred in-thread path
-    // (issue #1016 C2).
-    //
-    // It goes through the panel's replay cache (issue #1112 rt2-h): replaying
-    // the operations before the selection is exactly the work a selected cut of
-    // the last of them is, so a finish opened after its rough reuses that rough
-    // heightfield (89 ms on Frank's `turn-shape-test-01`) instead of building
-    // the same cells again. The grid is only read — the controller clones it.
-    const selectedIndex = setupScopedOperations.findIndex((operation) => operation.id === selectedInSetup.id)
-    const priorOperations = selectedIndex > 0 ? setupScopedOperations.slice(0, selectedIndex) : []
-    const prefix = isCombined(project) ? selectedPrefix(project, setupScopedOperations, selectedInSetup) : visibleReplayOperations(project, priorOperations)
+    // Play only the selected pass. Through selected reuses the stock left
+    // by the earlier cuts. Selected always begins on the uncut blank.
     const baseKey: SimulationReplayKey = {
       project,
       setup: simulationSetup,
       detailCells: simulationDetailCells,
-      // The operations `buildPriorReplayItems` replays, not the whole slice: the
-      // key names what the replay cuts (review P2).
-      items: simulationReplayEntries([...preceding, ...prefix], canonicalPaths),
+      items: simulationReplayEntries(requested, canonicalPaths),
     }
     const getBaseGrid: () => SimulationGrid = lazyOnce((): SimulationGrid => rememberedReplay(
       replayCache,
@@ -464,7 +422,7 @@ export function useSimulationModel({
         setupInput.operations,
         setupInput.toolpaths,
         selectedInSetup.id,
-        simulationBuildOptions(setupInput, simulationDetailCells),
+        simulationBuildOptions(setupInput, simulationDetailCells, simulationMode === 'selected'),
       ),
     ).grid)
 
@@ -511,13 +469,12 @@ export function useSimulationModel({
   }, [
     canonicalPaths,
     centerTab,
-    preceding,
+    requested,
     paths,
     project,
     replayCache,
     selectedInSetup,
     setupInput,
-    setupScopedOperations,
     simulationDetailCells,
     simulationMode,
     simulationSetup,

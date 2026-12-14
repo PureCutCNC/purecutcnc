@@ -24,6 +24,7 @@ import { updateHeightfieldTexture, uploadHeightfieldRegion } from '../../engine/
 import type { OutlineCorners } from '../../engine/simulation/outlineCorners'
 import type { WinnerShading } from '../../engine/simulation/winnerShading'
 import { buildSimulationStockScene } from '../../engine/simulation/simulationScene'
+import type { SimulationMode } from '../../app/simulationCompute'
 import type { SimulationBar } from '../../app/simulationSetup'
 import type { AroundFrame } from '../../engine/aroundFrame'
 import { barReadout, createBarTurnGroup, aroundFrameKey, simulationBarAngle, simulationToolPoint, turnSimulationBar } from './aroundView'
@@ -108,8 +109,8 @@ interface SimulationViewportProps {
   simulation: SimulationResult | null
   detailCells: number
   onDetailCellsChange: (cells: number) => void
-  mode: 'selected' | 'visible'
-  onModeChange: (mode: 'selected' | 'visible') => void
+  mode: SimulationMode
+  onModeChange: (mode: SimulationMode) => void
   operationCount: number
   clamps: Clamp[]
   selectedClampId: string | null
@@ -1214,7 +1215,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   }, [playbackEnabled, toReadoutPose, syncPlaybackStats])
 
   useEffect(() => {
-    if (playbackEnabled && (mode !== 'selected' || !playbackInput)) {
+    if (playbackEnabled && (mode === 'visible' || !playbackInput)) {
       setPlaybackEnabled(false)
     }
   }, [mode, playbackEnabled, playbackInput])
@@ -1406,7 +1407,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   // The fresh-stock explanation is an info button at the end of the toolbar
   // (issue #1112 F3), not a full-width line under it.
   const setupNote = setup?.freshStockNote
-    ? t(setup.combined ? 'viewport.sim.combinedStockNote' : 'viewport.sim.freshStockNote', { setup: setup.name })
+    ? t(setup.combined && (verifyActive || mode !== 'selected') ? 'viewport.sim.combinedStockNote' : 'viewport.sim.freshStockNote', { setup: setup.name })
     : null
 
   return (
@@ -1430,9 +1431,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       // blank or Around setup leaves this unset.
       data-simulation-lower-half={staticLowerHalfMounted ? 'round-bar' : undefined}
       data-simulation-playback-lower-half={playbackLowerHalfMounted ? 'round-bar' : undefined}
-      // Playback evidence read by the square playback smoke test: progress 0 on
-      // an operation is its prior operation's material, not virgin stock, and
-      // the end of the path has removed more.
+      // The square playback test compares fresh and previously cut stock at progress zero.
       data-simulation-playback-progress={playbackEnabled ? playbackProgress.toFixed(6) : undefined}
       data-simulation-playback-removed-cells={
         playbackEnabled && playbackStats !== null ? playbackStats.removedCells : undefined
@@ -1498,75 +1497,73 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
         </div>
       )}
       <div className="viewport-presets" ref={presetsRef}>
-        <div className="viewport-presets__group viewport-presets__group--status">
-          {chainWarning && !verifyActive ? (
-            <div className="cam-field-message" role="alert">{toolpathWarningText(chainWarning)}</div>
-          ) : null}
-          <div className="simulation-mode-toggle" role="tablist" aria-label={t('viewport.sim.modeLabel')}>
+        {chainWarning && !verifyActive ? (
+          <div className="cam-field-message" role="alert">{toolpathWarningText(chainWarning)}</div>
+        ) : null}
+        <div className="simulation-mode-toggle" role="group" aria-label={t('viewport.sim.modeLabel')}>
+          {([
+            ['selected', 'viewport.sim.modeSelected', 'viewport.sim.selectedHint'],
+            ['through', 'viewport.sim.modeThrough', 'viewport.sim.throughHint'],
+            ['visible', 'viewport.sim.modeVisible', 'viewport.sim.visibleHint'],
+          ] as const).map(([value, label, hint]) => (
             <button
-              className={`simulation-mode-toggle__btn ${mode === 'selected' && !verifyActive ? 'simulation-mode-toggle__btn--active' : ''}`}
+              key={value}
+              className={`simulation-mode-toggle__btn ${mode === value && !verifyActive ? 'simulation-mode-toggle__btn--active' : ''}`}
               type="button"
+              data-simulation-mode={value}
+              aria-pressed={mode === value && !verifyActive}
+              title={t(hint)}
               onClick={() => {
                 verify?.setActive(false)
-                onModeChange('selected')
+                onModeChange(value)
               }}
             >
-              {t('viewport.sim.modeSelected')}
+              {t(label)}
             </button>
+          ))}
+          {verify && (
             <button
-              className={`simulation-mode-toggle__btn ${mode === 'visible' && !verifyActive ? 'simulation-mode-toggle__btn--active' : ''}`}
+              className={`simulation-mode-toggle__btn ${verifyActive ? 'simulation-mode-toggle__btn--active' : ''}`}
               type="button"
+              data-simulation-mode="verify"
+              aria-pressed={verifyActive}
+              title={t('verify.modeTitle')}
               onClick={() => {
-                verify?.setActive(false)
-                onModeChange('visible')
+                if (playbackEnabled) handlePlaybackToggle()
+                verify.setActive(true)
               }}
             >
-              {t('viewport.sim.modeVisible')}
+              {t('verify.mode')}
             </button>
-            {verify && (
-              <button
-                className={`simulation-mode-toggle__btn ${verifyActive ? 'simulation-mode-toggle__btn--active' : ''}`}
-                type="button"
-                data-simulation-mode="verify"
-                aria-pressed={verifyActive}
-                title={t('verify.modeTitle')}
-                onClick={() => {
-                  if (playbackEnabled) handlePlaybackToggle()
-                  verify.setActive(true)
-                }}
-              >
-                {t('verify.mode')}
-              </button>
-            )}
-          </div>
-          <label className="simulation-detail-control" title={t('viewport.sim.detailTitle')}>
-            <span className="simulation-detail-control__label">{t('viewport.sim.detailLabel')}</span>
-            <input
-              className="simulation-detail-control__slider"
-              type="range"
-              min={SIMULATION_DETAIL_MIN}
-              max={SIMULATION_DETAIL_MAX}
-              step={SIMULATION_DETAIL_STEP}
-              value={detailCells}
-              onChange={(event) => onDetailCellsChange(Number(event.target.value))}
-            />
-            <span className="simulation-detail-control__value">{detailCells}</span>
-          </label>
-          <LightControl />
-          <button
-            className={`simulation-mode-toggle__btn simulation-playback-toggle ${playbackEnabled ? 'simulation-mode-toggle__btn--active' : ''}`}
-            type="button"
-            onClick={handlePlaybackToggle}
-            disabled={verifyActive || mode !== 'selected' || !playbackInput || webglStatus === 'unavailable'}
-            title={mode !== 'selected'
-              ? t('viewport.sim.playToolDisabledMode')
-              : !playbackInput
-                ? t('viewport.sim.playToolDisabledNoOp')
-                : t('viewport.sim.playToolToggle')}
-          >
-            {t('viewport.sim.playTool')}
-          </button>
+          )}
         </div>
+        <label className="simulation-detail-control" title={t('viewport.sim.detailTitle')}>
+          <span className="simulation-detail-control__label">{t('viewport.sim.detailLabel')}</span>
+          <input
+            className="simulation-detail-control__slider"
+            type="range"
+            min={SIMULATION_DETAIL_MIN}
+            max={SIMULATION_DETAIL_MAX}
+            step={SIMULATION_DETAIL_STEP}
+            value={detailCells}
+            onChange={(event) => onDetailCellsChange(Number(event.target.value))}
+          />
+          <span className="simulation-detail-control__value">{detailCells}</span>
+        </label>
+        <LightControl />
+        <button
+          className={`simulation-mode-toggle__btn simulation-playback-toggle ${playbackEnabled ? 'simulation-mode-toggle__btn--active' : ''}`}
+          type="button"
+          onClick={handlePlaybackToggle}
+          disabled={verifyActive || mode === 'visible' || !playbackInput || webglStatus === 'unavailable'}
+          title={mode === 'visible'
+            ? t('viewport.sim.playToolDisabledMode')
+            : !playbackInput
+              ? t('viewport.sim.playToolDisabledNoOp')
+              : t('viewport.sim.playToolToggle')}
+        >
+          {t('viewport.sim.playTool')}
+        </button>
         <div className="viewport-presets__group viewport-presets__group--views">
           <ViewPresetMenu
             activePreset={activePreset}

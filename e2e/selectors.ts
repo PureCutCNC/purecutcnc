@@ -937,6 +937,7 @@ export const simSetup = {
   /** The sentence the button opens on a tap (a `title` alone never shows on touch). */
   note: (page: Page) => page.locator('#workspace-panel-simulation .simulation-setup-info__text'),
   modeSelected: (page: Page) => page.locator('#workspace-panel-simulation').getByRole('button', { name: 'Selected', exact: true }),
+  modeThrough: (page: Page) => page.locator('#workspace-panel-simulation').getByRole('button', { name: 'Through selected', exact: true }),
   modeVisible: (page: Page) => page.locator('#workspace-panel-simulation').getByRole('button', { name: 'Visible', exact: true }),
   playTool: (page: Page) => page.locator('#workspace-panel-simulation').getByRole('button', { name: 'Play tool', exact: true }),
   /** Detail slider: the grid resolution both the app and its witness build at. */

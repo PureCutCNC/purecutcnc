@@ -19,7 +19,7 @@
  *
  * Every setup's toolpaths stay in canonical stock space and draw together,
  * the active setup's at full strength and the other's muted; simulation runs
- * one setup at a time in its own frame, on fresh stock, and says so.
+ * in the current setup frame with fresh or previously cut stock.
  */
 
 import type { Locator, Page } from '@playwright/test'
@@ -132,7 +132,7 @@ test('simulation follows the face in view, cuts Bottom from the top of the flipp
   const project = await seedTwoSetups(page)
   const topId = project.setups[0].id
   const viewport = ui.simSetup.viewport(page)
-  const bottomNote = 'Bottom · Flat milling retains cuts from earlier setups on this blank. Separate blanks start fresh.'
+  const bottomNote = 'Bottom is simulated on fresh stock: material removed by other setups is not shown.'
 
   // The Bottom operation is selected from Top, without switching faces first:
   // its row is a clickable ghost row, and that click is what turns the
@@ -160,13 +160,18 @@ test('simulation follows the face in view, cuts Bottom from the top of the flipp
   expect(bottom.setup).toBe('setup-bottom')
   expect(Math.abs(bottom.minZ - (THICKNESS - BOTTOM_DEPTH))).toBeLessThan(0.05)
   await expect(ui.simSetup.playTool(page)).toBeEnabled()
+  await expect(ui.simSetup.modeSelected(page)).toHaveAttribute('aria-pressed', 'true')
+  await ui.simSetup.modeThrough(page).click()
+  await expect(ui.simSetup.info(page)).toHaveAttribute('aria-label', 'Bottom · Flat milling retains cuts from earlier setups on this blank. Separate blanks start fresh.')
+  await expect(ui.simSetup.playTool(page)).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath('bottom-simulation.png') })
+  await ui.simSetup.modeSelected(page).click()
 
   // Switching the header face to Top keeps the Bottom operation off Top's
   // stock in selected mode: the selection does not follow the stock over…
   await ui.face.switchTo(page, 'Top')
   await expect(viewport).toHaveAttribute('data-simulation-setup', topId)
-  await expect(ui.simSetup.info(page)).toHaveAttribute('aria-label', 'Top · Flat milling retains cuts from earlier setups on this blank. Separate blanks start fresh.')
+  await expect(ui.simSetup.info(page)).toHaveAttribute('aria-label', 'Top is simulated on fresh stock: material removed by other setups is not shown.')
   await expect.poll(async () => (await simStats(page)).removed).toBe(0)
   await expect(ui.simSetup.playTool(page)).toBeDisabled()
 
@@ -214,6 +219,68 @@ test('switching the workspace face waits for the new setup\'s acquisition before
   expect(steps.backAcquired).toMatchObject({ setup: 'setup-bottom', pending: false, playback: true })
   expect(steps.backAcquired.baseCutCells).toBe(steps.acquired.baseCutCells)
 })
+
+test('Through selected includes a hidden prior pocket, skips disabled cuts and stops before later work', async ({ app, ui }) => {
+  const { page } = app
+  const project = await seedTwoSetups(page, false)
+  const first = project.operations[0]
+  const pocket = project.features.find(feature => feature.id === 'blind')!
+  for (const [id, x, floor] of [['disabled', 1.9, 0.25], ['finish', 3.2, 1.5], ['later', 4.6, 0.5]] as const) {
+    project.features.push({
+      ...pocket, id, name: id, z_bottom: floor, transform: { ...pocket.transform, e: x },
+    })
+    project.operations.push({
+      ...first, id, name: id + ' pass', enabled: id !== 'disabled',
+      target: { source: 'features', featureIds: [id] },
+    })
+  }
+  first.showToolpath = false
+  project.setups[0].operationIds = project.operations.map(op => op.id)
+  await seedProject(page, JSON.stringify(project))
+  await ui.operations.rowByName(page, 'finish pass').click()
+  await ui.viewMenu.tabSimulation(page).click()
+  const viewport = ui.simSetup.viewport(page)
+  await expect(ui.simSetup.modeSelected(page)).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(async () => (await simStats(page)).minZ).toBeCloseTo(1.5)
+  const finish = await simStats(page)
+  await ui.simSetup.playTool(page).click()
+  await expect(viewport).toHaveAttribute('data-simulation-playback-removed-cells', '0')
+  await ui.simSetup.playTool(page).click()
+  await ui.simSetup.modeThrough(page).click()
+  await expect.poll(async () => (await simStats(page)).minZ).toBeCloseTo(TOP_FLOOR)
+  const through = await simStats(page)
+  expect(through.removed).toBeGreaterThan(finish.removed)
+  await ui.simSetup.playTool(page).click()
+  await expect.poll(async () => Number(await viewport.getAttribute('data-simulation-playback-removed-cells')))
+    .toBe(through.removed - finish.removed)
+  await ui.simSetup.modeVisible(page).click()
+  await expect(ui.simSetup.playTool(page)).toBeDisabled()
+  await expect.poll(async () => (await simStats(page)).minZ).toBeCloseTo(0.5)
+  await ui.simSetup.modeSelected(page).click()
+  await expect.poll(() => simStats(page)).toEqual(finish)
+  const saved = await getProject(page) as unknown as Project
+  expect(saved.operations.map(op => op.showToolpath)).toEqual([false, true, true, true])
+})
+
+for (const width of [1024, 860]) {
+  test.describe('touch simulation at ' + width, () => {
+    test.use({ hasTouch: true, viewport: { width, height: width === 860 ? 600 : 768 } })
+    test('all three modes fit and respond to touch without a selection', async ({ app, ui }) => {
+      const { page } = app
+      await seedTwoSetups(page, false)
+      await page.getByRole('button', { name: 'Sim', exact: true }).tap()
+      const modes = page.getByRole('group', { name: 'Simulation mode' })
+      await expect(modes).toBeInViewport({ ratio: 1 })
+      for (const button of [ui.simSetup.modeThrough(page), ui.simSetup.modeVisible(page), ui.simSetup.modeSelected(page)]) {
+        await button.tap()
+        await expect(button).toHaveAttribute('aria-pressed', 'true')
+        const box = await button.boundingBox()
+        expect(Math.round(Math.min(box!.width, box!.height) * 10) / 10).toBeGreaterThanOrEqual(44)
+        await expect(ui.simSetup.playTool(page)).toBeDisabled()
+      }
+    })
+  })
+}
 
 test('a single-setup project simulates as before, with no info button and no note', async ({ app, ui }) => {
   const { page } = app

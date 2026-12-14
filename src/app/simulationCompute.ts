@@ -28,12 +28,9 @@
  * replay the playback starting stock is built from.
  */
 
-import { isCombined } from '../engine/simulation/combinedStock'
 import { findOperationTool } from '../toolPolicy'
 import { createSimulationGrid } from '../engine/simulation/grid'
 import {
-  simulateOperationHeightfield,
-  simulateOperationHeightfieldChunked,
   simulateReplayItemsHeightfield,
   simulateReplayItemsHeightfieldChunked,
   type SimulationChunkOptions,
@@ -60,12 +57,13 @@ const NO_PATHS: ReadonlyMap<string, ToolpathResult> = new Map()
  * round bar's profile (issue #1049) rides here with the same contract as the
  * square blank's.
  */
-export function simulationBuildOptions(setupInput: SimulationSetupInput | null, detailCells: number): SimulationBuildOptions {
+export function simulationBuildOptions(setupInput: SimulationSetupInput | null, detailCells: number, freshStock = false): SimulationBuildOptions {
   const bar = setupInput?.bar
   const squareBar = setupInput?.squareBar
   const flatRoundBar = setupInput?.flatRoundBar
   return {
     targetLongAxisCells: detailCells,
+    freshStock,
     ...(bar
       ? { wrap: { axis: bar.frame.axis === 'x' ? 'y' as const : 'x' as const, period: bar.frame.circumference } }
       : {}),
@@ -96,8 +94,10 @@ function emptySimulationStats(grid: SimulationGrid): SimulationResult['stats'] {
   return { removedCellCount: 0, minTopZ, maxRemovedDepth: 0, processedMoveCount: 0 }
 }
 
+export type SimulationMode = 'selected' | 'through' | 'visible'
+
 /**
- * One simulation result in the selected or visible mode (issue #1016 C2-R2V
+ * One simulation result in any mode (issue #1016 C2-R2V
  * keeps this the single place the result modes are dispatched, so every mode
  * receives the same square initialization input and periodic sheet). Exported
  * from here and re-exported by `useSimulationModel.ts` for the focused wiring
@@ -107,7 +107,7 @@ function emptySimulationStats(grid: SimulationGrid): SimulationResult['stats'] {
 export interface SimulationResultInput {
   setupInput: SimulationSetupInput | null
   project: Project
-  simulationMode: 'selected' | 'visible'
+  simulationMode: SimulationMode
   simulationDetailCells: number
   selectedInSetup: Operation | null
   /** `null` while the acquired paths are still pending. */
@@ -126,15 +126,13 @@ interface SimulationContext {
  * grid is the most expensive thing a build allocates (issue #1112 rt2-e). It is
  * built on demand by {@link emptySimulationResult}.
  */
-function simulationContext(
-  setupInput: SimulationSetupInput | null,
-  project: Project,
-  simulationDetailCells: number,
-): SimulationContext {
+function simulationContext(input: SimulationResultInput): SimulationContext {
+  const { setupInput, project, simulationDetailCells, simulationMode, selectedInSetup } = input
+  const freshStock = simulationMode === 'selected' || (simulationMode === 'through' && !selectedInSetup)
   return {
     localProject: setupInput?.project ?? project,
     localPaths: setupInput?.toolpaths ?? NO_PATHS,
-    options: simulationBuildOptions(setupInput, simulationDetailCells),
+    options: simulationBuildOptions(setupInput, simulationDetailCells, freshStock),
   }
 }
 
@@ -152,83 +150,56 @@ function emptySimulationResult(context: SimulationContext): SimulationResult {
   }
 }
 
-export function selectedPrefix(project: Project, operations: readonly Operation[], selected: Operation | null): Operation[] {
-  if (!selected || !isCombined(project)) return []
-  const index = operations.findIndex(op => op.id === selected.id)
-  return index <= 0 ? [] : operations.slice(0, index).filter(op => op.enabled && op.toolRef)
-}
-
-/** One selected-operation replay item, or null when it cannot be drawn. */
-function selectedReplayItem(
-  context: SimulationContext,
-  selectedInSetup: Operation | null,
-): SimulationReplayItem | null {
-  const selectedLocalToolpath = selectedInSetup ? context.localPaths.get(selectedInSetup.id) ?? null : null
-  if (!selectedInSetup || !selectedLocalToolpath) return null
-  const toolRecord = findOperationTool(context.localProject, selectedInSetup)
-  if (!toolRecord) return null
-  const normalizedTool = normalizeToolForProject(toolRecord, context.localProject)
-  return {
-    operationId: selectedInSetup.id,
-    operationName: selectedInSetup.name,
-    toolRef: toolRecord.id,
-    toolType: toolRecord.type,
-    toolRadius: normalizedTool.radius,
-    vBitAngle: normalizedTool.vBitAngle,
-    ...(normalizedTool.bowlTray ? { bowlTray: normalizedTool.bowlTray } : {}),
-    toolpath: selectedLocalToolpath,
-  }
-}
-
 /**
- * The operations a visible replay cuts, in cut order: enabled, its toolpath
- * shown, and a tool that can cut its kind (issue #1112 rt2-h review P2).
- *
- * Exported because the panel's replay key must name exactly this list. A key
- * built from every setup operation instead names a hidden selection's preview
- * path, which the visible replay drops — and that let the visible key equal the
- * selected key, so one mode served the other's heightfield.
+ * The exact active-setup sequence for acquisition, replay and cache keys.
+ * Through uses machining order even when a path's eye is off. A disabled
+ * endpoint still sets the stopping position, but contributes no cut.
  */
-export function visibleReplayOperations(
+export function simulationOperations(
   project: Project,
   operations: readonly Operation[],
+  selected: Operation | null,
+  mode: SimulationMode,
 ): Operation[] {
-  return operations.filter((operation) =>
-    operation.enabled
-    && operation.showToolpath
-    && operation.toolRef
-    && findOperationTool(project, operation) !== null,
+  if (mode === 'selected') return selected ? [selected] : []
+  if (mode === 'through' && !selected) return []
+  const end = mode === 'visible' ? operations.length : operations.findIndex(op => op.id === selected?.id) + 1
+  return operations.slice(0, end).filter(op =>
+    op.enabled && (mode === 'through' || op.showToolpath) && op.toolRef && findOperationTool(project, op) !== null,
   )
 }
 
-/** The visible mode's replay items, in cut order, skipping anything unbuildable. */
-function visibleReplayItems(
-  context: SimulationContext,
-  setupInput: SimulationSetupInput | null,
-  paths: ReadonlyMap<string, ToolpathResult> | null,
+export function visibleReplayOperations(project: Project, operations: readonly Operation[]): Operation[] {
+  return simulationOperations(project, operations, null, 'visible')
+}
+
+function replayItems(
+  project: Project,
+  operations: readonly Operation[],
+  paths: ReadonlyMap<string, ToolpathResult>,
 ): SimulationReplayItem[] {
-  return visibleReplayOperations(context.localProject, setupInput?.operations ?? [])
-    .map((operation) => {
-      const toolpath = paths === null ? null : context.localPaths.get(operation.id) ?? null
-      const toolRecord = findOperationTool(context.localProject, operation)
+  return operations.flatMap((operation): SimulationReplayItem[] => {
+    const toolpath = paths.get(operation.id)
+    const tool = findOperationTool(project, operation)
+    if (!toolpath || !tool) return []
+    const normalized = normalizeToolForProject(tool, project)
+    return [{
+      operationId: operation.id,
+      operationName: operation.name,
+      toolRef: tool.id,
+      toolType: tool.type,
+      toolRadius: normalized.radius,
+      vBitAngle: normalized.vBitAngle,
+      ...(normalized.bowlTray ? { bowlTray: normalized.bowlTray } : {}),
+      toolpath,
+    }]
+  })
+}
 
-      if (!toolpath || !toolRecord) {
-        return null
-      }
-
-      const normalizedTool = normalizeToolForProject(toolRecord, context.localProject)
-      return {
-        operationId: operation.id,
-        operationName: operation.name,
-        toolRef: toolRecord.id,
-        toolType: toolRecord.type,
-        toolRadius: normalizedTool.radius,
-        vBitAngle: normalizedTool.vBitAngle,
-        ...(normalizedTool.bowlTray ? { bowlTray: normalizedTool.bowlTray } : {}),
-        toolpath,
-      }
-    })
-    .filter((item) => item !== null)
+function simulationItems(input: SimulationResultInput, context: SimulationContext): SimulationReplayItem[] {
+  if (input.simulationMode === 'visible' && input.paths === null) return []
+  const operations = simulationOperations(input.project, input.setupInput?.operations ?? [], input.selectedInSetup, input.simulationMode)
+  return replayItems(context.localProject, operations, context.localPaths)
 }
 
 /**
@@ -237,32 +208,11 @@ function visibleReplayItems(
  * `computeSimulationResultAsync` so the render that switches tabs is never the
  * one that replays a heavy selected operation (issue #1112 review P1).
  */
-export function computeSimulationResult({
-  setupInput,
-  project,
-  simulationMode,
-  simulationDetailCells,
-  selectedInSetup,
-  paths,
-}: SimulationResultInput): SimulationResult {
-  const context = simulationContext(setupInput, project, simulationDetailCells)
-
-  if (simulationMode === 'selected') {
-    const item = selectedReplayItem(context, selectedInSetup)
-    if (!item) return emptySimulationResult(context)
-    if (selectedInSetup && setupInput && isCombined(project)) {
-      const prior = buildPriorReplayItems(context.localProject, setupInput.operations, context.localPaths, selectedInSetup.id)
-      return simulateReplayItemsHeightfield(context.localProject, [...prior, item], context.options)
-    }
-    return simulateOperationHeightfield(context.localProject, selectedInSetup!, item.toolpath, context.options)
-  }
-
-  const replayItems = visibleReplayItems(context, setupInput, paths)
-  if (replayItems.length === 0) {
-    return emptySimulationResult(context)
-  }
-
-  return simulateReplayItemsHeightfield(context.localProject, replayItems, context.options)
+export function computeSimulationResult(input: SimulationResultInput): SimulationResult {
+  const context = simulationContext(input)
+  const items = simulationItems(input, context)
+  return items.length === 0 ? emptySimulationResult(context)
+    : simulateReplayItemsHeightfield(context.localProject, items, context.options)
 }
 
 /**
@@ -272,86 +222,25 @@ export function computeSimulationResult({
  * result the current selection no longer describes.
  */
 export async function computeSimulationResultAsync(
-  {
-    setupInput,
-    project,
-    simulationMode,
-    simulationDetailCells,
-    selectedInSetup,
-    paths,
-  }: SimulationResultInput,
+  input: SimulationResultInput,
   chunk: SimulationChunkOptions = {},
 ): Promise<SimulationResult | null> {
-  const context = simulationContext(setupInput, project, simulationDetailCells)
-
-  if (simulationMode === 'selected') {
-    const item = selectedReplayItem(context, selectedInSetup)
-    if (!item) return emptySimulationResult(context)
-    if (selectedInSetup && setupInput && isCombined(project)) {
-      const prior = buildPriorReplayItems(context.localProject, setupInput.operations, context.localPaths, selectedInSetup.id)
-      return simulateReplayItemsHeightfieldChunked(context.localProject, [...prior, item], context.options, chunk)
-    }
-    return simulateOperationHeightfieldChunked(
-      context.localProject,
-      selectedInSetup!,
-      item.toolpath,
-      context.options,
-      chunk,
-    )
-  }
-
-  const replayItems = visibleReplayItems(context, setupInput, paths)
-  if (replayItems.length === 0) {
-    return emptySimulationResult(context)
-  }
-
-  return simulateReplayItemsHeightfieldChunked(context.localProject, replayItems, context.options, chunk)
+  const context = simulationContext(input)
+  const items = simulationItems(input, context)
+  return items.length === 0 ? emptySimulationResult(context)
+    : simulateReplayItemsHeightfieldChunked(context.localProject, items, context.options, chunk)
 }
 
-/**
- * The items playback starts from: the simulated setup's operations BEFORE the
- * selected one, in cut order.
- *
- * Operations listed after the selection have not run yet at this point in the
- * cycle, so their cuts must not appear, and another setup's never do (fresh
- * stock, issue #947). Read, never generate: a path the caller did not acquire
- * stays missing, because the playback supplier must never start work of its
- * own — the thing acquiring the paths up front exists to prevent.
- */
+/** Through selected playback starts immediately before the selected cut. */
 export function buildPriorReplayItems(
   project: Project,
   operations: readonly Operation[],
   paths: ReadonlyMap<string, ToolpathResult>,
   selectedOperationId: string,
 ): SimulationReplayItem[] {
-  const selectedIndex = operations.findIndex((operation) => operation.id === selectedOperationId)
-  const priorOperations = selectedIndex >= 0 ? operations.slice(0, selectedIndex) : []
-
-  return priorOperations
-    .filter((operation) =>
-      operation.enabled
-      && (isCombined(project) || operation.showToolpath)
-      && operation.toolRef,
-    )
-    .map((operation): SimulationReplayItem | null => {
-      const toolpath = paths.get(operation.id) ?? null
-      const operationTool = findOperationTool(project, operation)
-      if (!toolpath || !operationTool) {
-        return null
-      }
-      const normalizedTool = normalizeToolForProject(operationTool, project)
-      return {
-        operationId: operation.id,
-        operationName: operation.name,
-        toolRef: operationTool.id,
-        toolType: operationTool.type,
-        toolRadius: normalizedTool.radius,
-        vBitAngle: normalizedTool.vBitAngle,
-        ...(normalizedTool.bowlTray ? { bowlTray: normalizedTool.bowlTray } : {}),
-        toolpath,
-      }
-    })
-    .filter((item): item is SimulationReplayItem => item !== null)
+  const selected = operations.find(op => op.id === selectedOperationId) ?? null
+  const before = simulationOperations(project, operations, selected, 'through').filter(op => op.id !== selectedOperationId)
+  return replayItems(project, before, paths)
 }
 
 /**
@@ -373,7 +262,7 @@ export function priorReplayResult(
 ): SimulationResult {
   return simulateReplayItemsHeightfield(
     project,
-    buildPriorReplayItems(project, operations, paths, selectedOperationId),
+    options.freshStock ? [] : buildPriorReplayItems(project, operations, paths, selectedOperationId),
     options,
   )
 }

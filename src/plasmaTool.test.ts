@@ -479,7 +479,7 @@ function assertPlaybackLookupBoundary(boundary: 'selected' | 'prior', source: Pr
       const { useSimulationModel } = await import(pathToFileURL(hookPath).href)
       let result
       function Probe() {
-        result = useSimulationModel({ project, centerTab: 'simulation', simulationMode: 'selected',
+        result = useSimulationModel({ project, centerTab: 'simulation', simulationMode: boundary === 'prior' ? 'through' : 'selected',
           simulationDetailCells: 30, selectedOperation: selected, selectedToolpath: cachedPath,
           requestToolpath: async () => { throw new Error('deferred playback must not generate paths') } })
         return null

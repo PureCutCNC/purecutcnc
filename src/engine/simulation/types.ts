@@ -124,6 +124,8 @@ export interface DirtyRegion {
 }
 
 export interface SimulationBuildOptions {
+  /** Start on the physical blank without replaying cuts from other setups. */
+  freshStock?: boolean
   wrap?: SimulationGrid['wrap']
   targetLongAxisCells?: number
   /**

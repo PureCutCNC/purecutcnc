@@ -18,7 +18,7 @@
  * The simulation panel's setup wiring (issue #947; one face control since
  * issue #1112 F3): which setup is simulated, and that `useSimulationModel`
  * hands the unchanged heightfield engine that setup's operations in its own
- * frame, on fresh stock.
+ * frame, with a fresh or previously cut blank according to the mode.
  *
  * There is one setup choice now — the workspace face control — so the
  * simulation shows the setup of the face in view, and selecting an operation
@@ -125,8 +125,7 @@ function makeProject(): Project {
     ...withFeatures,
     operations: [
       operation('opTop', 'top-pocket', topId),
-      // A second Bottom-face operation listed after Top, so a playback that
-      // replayed every prior operation would carry Top's cut into Bottom.
+      // Through selected carries Top's cut into Bottom. Selected starts fresh.
       operation('opBottom', 'bottom-pocket', topId),
     ],
   })
@@ -151,14 +150,14 @@ function builtResult(project: Project): SimulationResultInput['setupInput'] {
   return buildSimulationSetupInput(project, activeSetup(project), paths)
 }
 
-async function selectedResult(project: Project, selectedId: string) {
+async function selectedResult(project: Project, selectedId: string, simulationMode: 'selected' | 'through' = 'selected') {
   const selected = project.operations.find((entry) => entry.id === selectedId)
   assert(selected, `fixture: ${selectedId} exists`)
   const setupInput = builtResult(project)
   const result = await computeSimulationResultAsync({
     setupInput,
     project,
-    simulationMode: 'selected',
+    simulationMode,
     simulationDetailCells: 240,
     selectedInSetup: selected,
     paths: new Map(),
@@ -382,8 +381,14 @@ async function testBottomSimulatesLocally(): Promise<void> {
     `the clamp sits where the turned stock puts it (got ${JSON.stringify(clamp)})`,
   )
 
-  // A first render cannot offer playback until it acquires Top's paths.
-  assert(!result.simulationPlaybackInput, 'Bottom playback waits for the preceding program')
+  assert(!grid.bottomZ, 'Selected starts with a fresh underside even when all paths are available')
+  assert(result.simulationPlaybackInput, 'Selected does not wait on another program')
+  assert(!result.simulationPlaybackInput.getBaseGrid().bottomZ, 'Selected playback also starts fresh')
+  const cumulative = render({ ...selectedArgs(project, 'opBottom', bottomPath), simulationMode: 'through' })
+  assert(!cumulative.simulationPlaybackInput, 'Through selected playback waits for the preceding program')
+  const combined = (await selectedResult(project, 'opBottom', 'through')).grid
+  assert(combined.bottomZ && topZAt({ ...combined, topZ: combined.bottomZ }, topLocal.x, topLocal.y) === DEPTH,
+    'Through selected retains the cut on the previous face')
   const input = builtResult(project)!
   const playback = input.toolpaths.get('opBottom')!
   assert(playback.moves.every((move) => move.to.z <= STOCK.t + 8 + 1e-9), 'playback moves are setup-local, above the bed')
@@ -422,8 +427,6 @@ await testBottomSimulatesLocally()
 await testTopIsUnchanged()
 testSingleSetupHasNoNote()
 
-console.log('simulation setup model tests passed')
-
 for (const axis of ['x', 'y'] as const) {
   const project = onBottom(makeProject())
   project.setups[1].orientation.axis = axis
@@ -442,6 +445,41 @@ for (const axis of ['x', 'y'] as const) {
   const blank = createSimulationGrid(fresh.project, { targetLongAxisCells: 240 })
   assert(blank.stockBottomZ === 0 && blank.stockTopZ === 10, 'individual Bottom blank has its own interval')
   assert(!blank.bottomZ && topZAt(blank, flipped.x, flipped.y) === 10, 'no cuts from another blank')
+}
+
+// The two Top programs precede Bottom. Only the matching blank's hidden
+// pocket may appear on its underside, even with all three paths in hand.
+{
+  const project = makeProject()
+  const split = editBands(project, { action: 'split', splits: [10] })!
+  const [upper, lower, reverse] = split.setups
+  assert(upper.band !== lower.band && lower.band === reverse.band, 'fixture has two blanks and a flip')
+  const operations = [upper, lower, reverse].map((setup, i) => ({
+    ...operation('layer-' + i, 'top-pocket', setup.id), kind: 'rough_surface' as const, showToolpath: false,
+  }))
+  const layered = syncProjectSetups({ ...split, operations, activeSetupId: reverse.id })
+  const source = generate(project, 'opTop')
+  const paths = new Map(operations.map((op, i) => {
+    const x = 25 + 30 * i
+    const top = i === 0 ? 20 : 10
+    const from = { x, y: 25, z: i === 2 ? 0 : top }
+    const to = { ...from, z: i === 2 ? 2 : top - 2 }
+    return [op.id, { ...source, operationId: op.id, moves: [{ kind: 'plunge' as const, from, to }] }]
+  }))
+  const setupInput = buildSimulationSetupInput(layered, reverse, paths)!
+  const run = (simulationMode: SimulationResultInput['simulationMode']) => computeSimulationResultAsync({
+    project: layered, setupInput, simulationMode, paths, simulationDetailCells: 240, selectedInSetup: operations[2],
+  })
+  const selected = await run('selected')
+  const through = await run('through')
+  const visible = await run('visible')
+  assert(selected && through && visible, 'all three builds complete')
+  assert(!selected.grid.bottomZ && selected.stats.processedMoveCount === 1, 'Selected cuts one pass on a fresh layer')
+  assert(through.grid.bottomZ && through.stats.processedMoveCount === 1, 'Through selected also carries the first face')
+  assert(visible.stats.processedMoveCount === 0, 'Visible omits the hidden current pass')
+  const underside = { ...through.grid, topZ: through.grid.bottomZ }
+  assert(underside.stockTopZ === 10 && topZAt(underside, 55, flipY({ x: 55, y: 25 }).y) === 2, 'matching Top cut is retained')
+  assert(topZAt(underside, 25, flipY({ x: 25, y: 25 }).y) === 0, 'the other layer does not contribute cuts')
 }
 
 const shared = makeProject()
@@ -500,3 +538,5 @@ shared.tabs = [{ id: 'hold', x: 5, y: 5, w: 10, h: 2, z_top: 2, z_bottom: 0, vis
     'editing a tab regenerates only the two faces of its own blank')
   h.service.dispose()
 }
+
+console.log('simulation setup model tests passed')
