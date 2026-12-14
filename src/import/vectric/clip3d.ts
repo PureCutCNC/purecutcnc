@@ -230,8 +230,10 @@ export function readClip3dUtf16String(bytes: Uint8Array, offset: number): { valu
     })
   }
   const raw = new TextDecoder('utf-16le').decode(bytes.subarray(start, start + byteLen))
+  const nulIndex = raw.indexOf('\0')
+  const value = (nulIndex >= 0 ? raw.slice(0, nulIndex) : raw).trim()
   return {
-    value: raw.replace(/\0+$/g, '').trim(),
+    value,
     nextOffset: start + byteLen,
   }
 }

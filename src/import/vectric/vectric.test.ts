@@ -26,6 +26,7 @@ import {
   decodeClip3dComponentGrid,
   inspectClip3dBuffer,
   parseDecompressedReliefBytes,
+  readClip3dUtf16String,
   validateReliefGridDimensions,
   type DecodedReliefGrid,
 } from './clip3d'
@@ -36,7 +37,7 @@ import {
   sampleReliefBilinear,
 } from './compositor'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid } from './heightfieldMesh'
+import { triangulateReliefGrid, type RawMeshBuffers } from './heightfieldMesh'
 import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
 import { tessellateClip3dFile } from './vectricImportClient'
 
@@ -282,4 +283,211 @@ test('Sentinel exclusion in bilinear relief sampling and combine modes', () => {
   assert.equal(combineHeights(0.4, 0.25, 'merge-high'), 0.4)
   assert.ok(Math.abs(combineHeights(0.4, 0.25, 'multiply') - 0.1) < 1e-6)
   assert.equal(combineHeights(TRANSPARENT_RELIEF_SENTINEL, 0.25, 'multiply'), TRANSPARENT_RELIEF_SENTINEL)
+})
+
+function assertWatertightManifold(mesh: RawMeshBuffers): void {
+  const { index, triangleCount, vertexCount } = mesh
+  assert.equal(index.length, triangleCount * 3)
+  assert.ok(triangleCount >= 4)
+  // Pack directed half-edge `(a, b)` into a BigInt key for exact 2-manifold pairing
+  const directed = new Map<bigint, number>()
+  const stride = BigInt(vertexCount)
+  for (let t = 0; t < triangleCount; t += 1) {
+    const i0 = index[t * 3]
+    const i1 = index[t * 3 + 1]
+    const i2 = index[t * 3 + 2]
+    assert.ok(i0 !== i1 && i1 !== i2 && i2 !== i0, `degenerate triangle ${t}`)
+    const edges: [number, number][] = [
+      [i0, i1],
+      [i1, i2],
+      [i2, i0],
+    ]
+    for (const [a, b] of edges) {
+      const key = BigInt(a) * stride + BigInt(b)
+      const prev = directed.get(key) ?? 0
+      assert.equal(prev, 0, `duplicate directed half-edge (${a} -> ${b})`)
+      directed.set(key, 1)
+    }
+  }
+  for (const key of directed.keys()) {
+    const a = key / stride
+    const b = key % stride
+    const rev = b * stride + a
+    assert.equal(directed.get(rev), 1, `unpaired boundary half-edge (${a} -> ${b})`)
+  }
+}
+
+function measureMaxVerticalDeviation(grid: DecodedReliefGrid, mesh: RawMeshBuffers): number {
+  const { nx, ny, heights, xMin, yMin, xMax, yMax, ox, oy } = grid
+  const { positions, index, triangleCount } = mesh
+  const stepX = (xMax - xMin) / (nx - 1)
+  const stepY = (yMax - yMin) / (ny - 1)
+  const x0Origin = ox + xMin
+  const y0Origin = oy + yMin
+
+  let maxDev = 0
+  let checkedSamples = 0
+
+  for (let t = 0; t < triangleCount; t += 1) {
+    const i0 = index[t * 3] * 3
+    const i1 = index[t * 3 + 1] * 3
+    const i2 = index[t * 3 + 2] * 3
+    const ax = positions[i0]
+    const ay = positions[i0 + 1]
+    const az = positions[i0 + 2]
+    const bx = positions[i1]
+    const by = positions[i1 + 1]
+    const bz = positions[i1 + 2]
+    const cx = positions[i2]
+    const cy = positions[i2 + 1]
+    const cz = positions[i2 + 2]
+
+    // Top-surface triangles have strictly positive +Z cross product
+    const area2 = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+    if (area2 <= 1e-12) continue
+
+    const gx0 = Math.max(0, Math.floor((Math.min(ax, bx, cx) - x0Origin) / stepX - 1e-4))
+    const gx1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx, cx) - x0Origin) / stepX + 1e-4))
+    const gy0 = Math.max(0, Math.floor((Math.min(ay, by, cy) - y0Origin) / stepY - 1e-4))
+    const gy1 = Math.min(ny - 1, Math.ceil((Math.max(ay, by, cy) - y0Origin) / stepY + 1e-4))
+
+    for (let iy = gy0; iy <= gy1; iy += 1) {
+      const py = y0Origin + iy * stepY
+      const row = iy * nx
+      for (let ix = gx0; ix <= gx1; ix += 1) {
+        const zRaw = heights[row + ix]
+        if (!Number.isFinite(zRaw) || zRaw >= 1e6) continue
+        const px = x0Origin + ix * stepX
+        const w1 = ((px - ax) * (cy - ay) - (cx - ax) * (py - ay)) / area2
+        const w2 = ((bx - ax) * (py - ay) - (px - ax) * (by - ay)) / area2
+        const w0 = 1 - w1 - w2
+        if (w0 < -1e-5 || w1 < -1e-5 || w2 < -1e-5) continue
+        const zMesh = az + w1 * (bz - az) + w2 * (cz - az)
+        const dev = Math.abs(zMesh - zRaw)
+        if (dev > maxDev) maxDev = dev
+        checkedSamples += 1
+      }
+    }
+  }
+
+  assert.ok(checkedSamples > 0, 'expected to check at least one heightfield sample')
+  return maxDev
+}
+
+test('Adaptive quadtree mesher stays within surfaceTolerance and 2-manifold on real .3dClip fixture', () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const [surface] = materializeClip3dReliefs({ fileBytes: clipBytes, inspection })
+  const grid = surface.grid
+
+  const fineTol = 0.0005
+  const medTol = 0.005
+  const coarseTol = 0.02
+
+  const fineMesh = triangulateReliefGrid(grid, { surfaceTolerance: fineTol })
+  const medMesh = triangulateReliefGrid(grid, { surfaceTolerance: medTol })
+  const coarseMesh = triangulateReliefGrid(grid, { surfaceTolerance: coarseTol })
+
+  assertWatertightManifold(fineMesh)
+  assertWatertightManifold(medMesh)
+  assertWatertightManifold(coarseMesh)
+
+  assert.ok(
+    fineMesh.triangleCount < 2_000_000,
+    `expected fine mesh < 2M triangles, got ${fineMesh.triangleCount}`,
+  )
+  assert.ok(
+    medMesh.triangleCount < fineMesh.triangleCount,
+    `expected med (${medMesh.triangleCount}) < fine (${fineMesh.triangleCount})`,
+  )
+  assert.ok(
+    coarseMesh.triangleCount < medMesh.triangleCount,
+    `expected coarse (${coarseMesh.triangleCount}) < med (${medMesh.triangleCount})`,
+  )
+
+  const fineDev = measureMaxVerticalDeviation(grid, fineMesh)
+  const medDev = measureMaxVerticalDeviation(grid, medMesh)
+  const coarseDev = measureMaxVerticalDeviation(grid, coarseMesh)
+
+  assert.ok(fineDev <= fineTol + 1e-5, `fine max deviation ${fineDev} exceeded ${fineTol}`)
+  assert.ok(medDev <= medTol + 1e-5, `med max deviation ${medDev} exceeded ${medTol}`)
+  assert.ok(coarseDev <= coarseTol + 1e-5, `coarse max deviation ${coarseDev} exceeded ${coarseTol}`)
+})
+
+test('Adaptive quadtree mesher handles dense 2920x1074 multi-scale relief under 2M triangles at 0.0005 in', () => {
+  const nx = 2920
+  const ny = 1074
+  const width = 8.76
+  const height = 3.22
+  const heights = new Float32Array(nx * ny)
+  heights.fill(TRANSPARENT_RELIEF_SENTINEL)
+
+  // Smooth elliptical body with localized high-frequency fin ridges and spots
+  const cx = (nx - 1) * 0.5
+  const cy = (ny - 1) * 0.5
+  const rx = nx * 0.44
+  const ry = ny * 0.42
+  for (let iy = 0; iy < ny; iy += 1) {
+    const dy = (iy - cy) / ry
+    const dy2 = dy * dy
+    const row = iy * nx
+    for (let ix = 0; ix < nx; ix += 1) {
+      const dx = (ix - cx) / rx
+      const r2 = dx * dx + dy2
+      if (r2 > 1) continue
+      let z = 0.65 * Math.sqrt(Math.max(0, 1 - r2))
+      // Localized fin-ridge patch on the dorsal region
+      if (dx > -0.25 && dx < 0.25 && dy > 0.45 && dy < 0.85) {
+        z += 0.025 * Math.sin(ix * 0.45) * Math.sin(iy * 0.2)
+      }
+      // Small localized spots
+      if (dx > -0.1 && dx < 0.35 && dy > -0.2 && dy < 0.25) {
+        const sx = Math.sin(ix * 0.18)
+        const sy = Math.sin(iy * 0.18)
+        if (sx * sy > 0.85) z += 0.015
+      }
+      heights[row + ix] = z
+    }
+  }
+
+  const denseGrid: DecodedReliefGrid = {
+    version: 2,
+    units: 'inch',
+    nx,
+    ny,
+    xMin: 0,
+    yMin: 0,
+    xMax: width,
+    yMax: height,
+    dx: width / nx,
+    dy: height / ny,
+    ox: 0,
+    oy: 0,
+    zMin: 0,
+    zMax: 0.675,
+    heights,
+  }
+
+  const tol = 0.0005
+  const mesh = triangulateReliefGrid(denseGrid, { surfaceTolerance: tol })
+  assert.ok(
+    mesh.triangleCount < 1_000_000,
+    `expected dense 2920x1074 relief comfortably under 2M limit, got ${mesh.triangleCount}`,
+  )
+  assertWatertightManifold(mesh)
+  const maxDev = measureMaxVerticalDeviation(denseGrid, mesh)
+  assert.ok(maxDev <= tol + 1e-5, `dense grid max deviation ${maxDev} exceeded ${tol}`)
+})
+
+test('readClip3dUtf16String stops at the first embedded NUL before trailing junk bytes', () => {
+  const payloadStr = 'Aspire\0\0\ud3e2\u2b6e\u5f00\u8000'
+  const buf = new Uint8Array(3 + payloadStr.length * 2)
+  buf[0] = 0x01
+  new DataView(buf.buffer).setUint16(1, payloadStr.length, true)
+  for (let i = 0; i < payloadStr.length; i += 1) {
+    new DataView(buf.buffer).setUint16(3 + i * 2, payloadStr.charCodeAt(i), true)
+  }
+  const decoded = readClip3dUtf16String(buf, 0)
+  assert.equal(decoded.value, 'Aspire')
+  assert.equal(decoded.nextOffset, buf.byteLength)
 })
