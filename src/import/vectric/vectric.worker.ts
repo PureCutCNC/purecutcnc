@@ -28,7 +28,7 @@ import { inspectClip3dBuffer } from './clip3d'
 import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
 import { parseCrv3dArchive, summarizeCrv3dDocument } from './crv3d'
 import { toVectricImportErrorPayload } from './errors'
-import { triangulateReliefGrid, triangulateReliefGridIslands } from './heightfieldMesh'
+import { triangulateReliefGrid, triangulateSheetReliefSurfaces } from './heightfieldMesh'
 import type {
   VectricMeshBodyTransfer,
   VectricProgressCode,
@@ -137,41 +137,37 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
   const bodies: VectricMeshBodyTransfer[] = []
   const transfer: Transferable[] = []
 
-  for (let i = 0; i < surfaces.length; i += 1) {
-    const surface = surfaces[i]
-    postProgress('triangulating-relief', 68 + Math.round(((i + 1) / surfaces.length) * 27), 'triangulating-relief', {
-      name: surface.name,
+  if (surfaces.length > 0) {
+    postProgress('triangulating-relief', 85, 'triangulating-relief', {
+      name: surfaces[0].name,
     })
-    const islands = triangulateReliefGridIslands(surface.grid, {
-      surfaceTolerance: request.surfaceToleranceIn,
-      maxTriangles: request.maxTriangles,
-      autoRelaxTolerance: true,
-      worldShiftX: -sheet.x0 + request.sheetOffsetXIn,
-      worldShiftY: -sheet.y1,
-      stockThicknessInGridUnits: sheet.thickness,
-      baseFloorZ: surface.planeOffsetZ,
-      minSpeckSpanInGridUnits: 0.5 / 25.4,
-      maxIslands: 64,
+  }
+  const islands = triangulateSheetReliefSurfaces(surfaces, {
+    surfaceTolerance: request.surfaceToleranceIn,
+    maxTriangles: request.maxTriangles,
+    autoRelaxTolerance: true,
+    worldShiftX: -sheet.x0 + request.sheetOffsetXIn,
+    worldShiftY: -sheet.y1,
+    stockThicknessInGridUnits: sheet.thickness,
+    minSpeckSpanInGridUnits: 0.5 / 25.4,
+    maxIslands: 64,
+  })
+  for (const island of islands) {
+    bodies.push({
+      name: island.name,
+      face: island.face,
+      positions: island.positions,
+      index: island.index,
+      appliedToleranceIn: island.appliedTolerance,
+      ...(island.resampledStepIn !== undefined ? { resampledStepIn: island.resampledStepIn } : {}),
+      silhouetteLoops: island.silhouetteLoops,
+      topViewRgba: island.topViewRgba,
+      topViewWidth: island.topViewWidth,
+      topViewHeight: island.topViewHeight,
     })
-    for (let idx = 0; idx < islands.length; idx += 1) {
-      const island = islands[idx]
-      const name = islands.length > 1 ? `${surface.name} ${idx + 1}` : surface.name
-      bodies.push({
-        name,
-        face: surface.face,
-        positions: island.positions,
-        index: island.index,
-        appliedToleranceIn: island.appliedTolerance,
-        ...(surface.resampledStepIn !== undefined ? { resampledStepIn: surface.resampledStepIn } : {}),
-        silhouetteLoops: island.silhouetteLoops,
-        topViewRgba: island.topViewRgba,
-        topViewWidth: island.topViewWidth,
-        topViewHeight: island.topViewHeight,
-      })
-      transfer.push(island.positions.buffer, island.index.buffer, island.topViewRgba.buffer)
-      for (const loop of island.silhouetteLoops) {
-        transfer.push(loop.buffer)
-      }
+    transfer.push(island.positions.buffer, island.index.buffer, island.topViewRgba.buffer)
+    for (const loop of island.silhouetteLoops) {
+      transfer.push(loop.buffer)
     }
   }
 

@@ -57,7 +57,12 @@ import {
   type VectricSceneNode,
 } from './crv3d'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid, triangulateReliefGridIslands, type RawMeshBuffers } from './heightfieldMesh'
+import {
+  triangulateReliefGrid,
+  triangulateReliefGridIslands,
+  triangulateSheetReliefSurfaces,
+  type RawMeshBuffers,
+} from './heightfieldMesh'
 import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
 import { importCrv3dSheetProject } from './buildCrv3dProjects'
 import { convertVectricContourToProfile } from './vectorsAndTabs'
@@ -1749,4 +1754,61 @@ test('crv_test.crv imports both sheets end-to-end as Vectric Aspire (.crv)', asy
   assert.ok(defs2.every((d) => d.operation === 'line'))
   assert.equal(res2.project.tabs.length, 0)
   assert.ok(res2.report.findings.some((f) => f.code === 'other-sheets-omitted'))
+})
+
+test('triangulateSheetReliefSurfaces and triangulateReliefGridIslands enforce sheet-wide triangle cap across islands', () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const [surface] = materializeClip3dReliefs({ fileBytes: clipBytes, inspection })
+  const singleTris = triangulateReliefGrid(surface.grid, { surfaceTolerance: 0.0005 }).triangleCount
+  const cap = Math.floor(singleTris * 1.5)
+
+  const twoSurfaces = [
+    { name: 'Top Relief', face: 'top' as const, grid: surface.grid, planeOffsetZ: 0 },
+    { name: 'Bottom Relief', face: 'bottom' as const, grid: surface.grid, planeOffsetZ: 0 },
+  ]
+  assert.throws(
+    () => triangulateSheetReliefSurfaces(twoSurfaces, {
+      surfaceTolerance: 0.0005,
+      maxTriangles: cap,
+      autoRelaxTolerance: false,
+    }),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'too-many-triangles',
+  )
+
+  const relaxed = triangulateSheetReliefSurfaces(twoSurfaces, {
+    surfaceTolerance: 0.0005,
+    maxTriangles: cap,
+    autoRelaxTolerance: true,
+  })
+  assert.equal(relaxed.length, 2)
+  const totalTris = relaxed.reduce((sum, b) => sum + b.triangleCount, 0)
+  assert.ok(totalTris <= cap, `expected sheet total ${totalTris} <= ${cap}`)
+  assert.ok(relaxed.every((b) => b.appliedTolerance > 0.0005))
+
+  // Verify single-surface multi-island cap enforcement as well
+  const g = surface.grid
+  const gap = 4
+  const wideNx = g.nx * 2 + gap
+  const wideHeights = new Float32Array(wideNx * g.ny)
+  wideHeights.fill(TRANSPARENT_RELIEF_SENTINEL)
+  for (let y = 0; y < g.ny; y += 1) {
+    wideHeights.set(g.heights.subarray(y * g.nx, (y + 1) * g.nx), y * wideNx)
+    wideHeights.set(g.heights.subarray(y * g.nx, (y + 1) * g.nx), y * wideNx + g.nx + gap)
+  }
+  const wideGrid: DecodedReliefGrid = {
+    ...g,
+    nx: wideNx,
+    xMax: g.xMin + (wideNx - 1) * g.dx,
+    heights: wideHeights,
+  }
+  const islandsRelaxed = triangulateReliefGridIslands(wideGrid, {
+    surfaceTolerance: 0.0005,
+    maxTriangles: cap,
+    autoRelaxTolerance: true,
+  })
+  assert.equal(islandsRelaxed.length, 2)
+  const islandsTotal = islandsRelaxed.reduce((sum, b) => sum + b.triangleCount, 0)
+  assert.ok(islandsTotal <= cap, `expected multi-island total ${islandsTotal} <= ${cap}`)
+  assert.ok(islandsRelaxed.every((b) => b.appliedTolerance > 0.0005))
 })

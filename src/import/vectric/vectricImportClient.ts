@@ -32,7 +32,7 @@ import { inspectClip3dBuffer } from './clip3d'
 import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
 import { parseCrv3dArchive, summarizeCrv3dDocument, type Crv3dInspection, type VectricCadSheet } from './crv3d'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid, triangulateReliefGridIslands } from './heightfieldMesh'
+import { triangulateReliefGrid, triangulateSheetReliefSurfaces } from './heightfieldMesh'
 import type {
   VectricProgressEvent,
   VectricWorkerRequest,
@@ -278,39 +278,31 @@ export async function tessellateCrv3dSheetReliefs(
       surfaceToleranceIn: options.surfaceToleranceIn,
     })
     poolCache.clear()
-    const bodies: VectricMeshBody[] = []
-    for (const surface of surfaces) {
-      const islands = triangulateReliefGridIslands(surface.grid, {
-        surfaceTolerance: options.surfaceToleranceIn,
-        maxTriangles,
-        autoRelaxTolerance: true,
-        worldShiftX: -sheet.x0 + options.sheetOffsetXIn,
-        worldShiftY: -sheet.y1,
-        stockThicknessInGridUnits: sheet.thickness,
-        baseFloorZ: surface.planeOffsetZ,
-        minSpeckSpanInGridUnits: 0.5 / 25.4,
-        maxIslands: 64,
-      })
-      for (let idx = 0; idx < islands.length; idx += 1) {
-        const island = islands[idx]
-        bodies.push({
-          name: islands.length > 1 ? `${surface.name} ${idx + 1}` : surface.name,
-          face: surface.face,
-          mesh: {
-            positions: island.positions,
-            index: island.index,
-            bounds: computeMeshBounds(island.positions),
-          },
-          appliedToleranceIn: island.appliedTolerance,
-          ...(surface.resampledStepIn !== undefined ? { resampledStepIn: surface.resampledStepIn } : {}),
-          silhouetteLoops: island.silhouetteLoops,
-          topViewRgba: island.topViewRgba,
-          topViewWidth: island.topViewWidth,
-          topViewHeight: island.topViewHeight,
-        })
-      }
-    }
-    return bodies
+    const islands = triangulateSheetReliefSurfaces(surfaces, {
+      surfaceTolerance: options.surfaceToleranceIn,
+      maxTriangles,
+      autoRelaxTolerance: true,
+      worldShiftX: -sheet.x0 + options.sheetOffsetXIn,
+      worldShiftY: -sheet.y1,
+      stockThicknessInGridUnits: sheet.thickness,
+      minSpeckSpanInGridUnits: 0.5 / 25.4,
+      maxIslands: 64,
+    })
+    return islands.map((island) => ({
+      name: island.name,
+      face: island.face,
+      mesh: {
+        positions: island.positions,
+        index: island.index,
+        bounds: computeMeshBounds(island.positions),
+      },
+      appliedToleranceIn: island.appliedTolerance,
+      ...(island.resampledStepIn !== undefined ? { resampledStepIn: island.resampledStepIn } : {}),
+      silhouetteLoops: island.silhouetteLoops,
+      topViewRgba: island.topViewRgba,
+      topViewWidth: island.topViewWidth,
+      topViewHeight: island.topViewHeight,
+    }))
   }
 
   return runVectricWorker(
