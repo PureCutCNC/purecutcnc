@@ -687,6 +687,7 @@ export const dialogsEn = {
   'dialogs.importProject.finding.stockImported': 'Imported sheet "{sheetName}" stock ({width} × {height} × {thickness} {unit}).',
   'dialogs.importProject.finding.vectorsConverted': 'Converted {count} 2D vector contour(s) with analytic lines, arcs, and cubic curves.',
   'dialogs.importProject.finding.reliefsTessellated': 'Tessellated {count} composited 3D relief surface(s) (tolerance {tolerance} {unit}).',
+  'dialogs.importProject.finding.reliefToleranceRelaxed': 'Surface tolerance was relaxed from {requested} {unit} to {applied} {unit} to stay within the {limit}-triangle limit.',
   'dialogs.importProject.finding.toolpathsSkipped': 'Vectric toolpaths ({size}) are not imported; create PureCutCNC operations for your machine.',
   'dialogs.importProject.finding.tabsConverted': 'Converted {count} contour holding tab(s) (3D ramp tabs map to PureCutCNC smooth tabs). Verify tab width, height, and placement before cutting.',
   'dialogs.importProject.finding.tabsRotaryUnsupported': 'Contour holding tabs are not supported on rotary sheets and were omitted.',

@@ -639,6 +639,7 @@ export const dialogsEs: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.finding.stockImported': 'Material de la hoja "{sheetName}" importado ({width} × {height} × {thickness} {unit}).',
   'dialogs.importProject.finding.vectorsConverted': 'Se convirtieron {count} contorno(s) vectorial(es) 2D con líneas, arcos y curvas Bézier cúbicas analíticas.',
   'dialogs.importProject.finding.reliefsTessellated': 'Se teselaron {count} superficie(s) de relieve 3D compuesta(s) (tolerancia {tolerance} {unit}).',
+  'dialogs.importProject.finding.reliefToleranceRelaxed': 'La tolerancia de superficie se amplió de {requested} {unit} a {applied} {unit} para mantenerse dentro del límite de {limit} triángulos.',
   'dialogs.importProject.finding.toolpathsSkipped': 'Las trayectorias de Vectric ({size}) no se importan; cree operaciones en PureCutCNC para su máquina.',
   'dialogs.importProject.finding.tabsConverted': 'Se convirtieron {count} pestaña(s) de sujeción (las pestañas en rampa 3D se convierten en pestañas suaves de PureCutCNC). Verifique el ancho, la altura y la ubicación antes de cortar.',
   'dialogs.importProject.finding.tabsRotaryUnsupported': 'Las pestañas de sujeción de contorno no son compatibles con hojas rotativas y se omitieron.',

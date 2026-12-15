@@ -683,6 +683,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.finding.stockImported': 'Rohteil von Blatt „{sheetName}“ importiert ({width} × {height} × {thickness} {unit}).',
   'dialogs.importProject.finding.vectorsConverted': '{count} 2D-Vektorkontur(en) mit analytischen Linien, Bögen und kubischen Bézierkurven konvertiert.',
   'dialogs.importProject.finding.reliefsTessellated': '{count} zusammengesetzte 3D-Reliefoberfläche(n) trianguliert (Toleranz {tolerance} {unit}).',
+  'dialogs.importProject.finding.reliefToleranceRelaxed': 'Die Oberflächentoleranz wurde von {requested} {unit} auf {applied} {unit} gelockert, um das Limit von {limit} Dreiecken einzuhalten.',
   'dialogs.importProject.finding.toolpathsSkipped': 'Vectric-Werkzeugwege ({size}) werden nicht importiert; erstellen Sie Operationen in PureCutCNC für Ihre Maschine.',
   'dialogs.importProject.finding.tabsConverted': '{count} Kontur-Haltesteg(e) konvertiert (3D-Rampenstege werden als weiche PureCutCNC-Haltestege abgebildet). Prüfen Sie Breite, Höhe und Position vor dem Fräsen.',
   'dialogs.importProject.finding.tabsRotaryUnsupported': 'Kontur-Haltestege werden auf Rotationsblättern nicht unterstützt und wurden ausgelassen.',

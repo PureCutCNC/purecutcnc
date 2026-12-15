@@ -31,6 +31,7 @@ import {
   normalizeImportedMeshForStorage,
   serializeImportedMesh,
   splitMeshByConnectedComponents,
+  type ImportedTriangleMesh,
 } from '../../engine/importedMesh'
 import { orientationForFace } from '../../engine/setupOrientation'
 import { pruneUnusedModelAssets } from '../../store/helpers/modelAssets'
@@ -43,15 +44,18 @@ import {
   defaultTopSetup,
   newProject,
   normalizeRoundStock,
+  polygonProfile,
   rectProfile,
   type FeatureFolder,
   type MachiningSetup,
   type MachineOrigin,
+  type Point,
   type Project,
   type SketchFeature,
   type Stock,
 } from '../../types/project'
 import { convertLength, type Units } from '../../utils/units'
+import { MAX_STEP_TRIANGLES } from '../stepImportClient'
 import type {
   ProjectConversionFinding,
   ProjectConversionReport,
@@ -166,6 +170,47 @@ function buildStockForSingleSheet(sheet: VectricCadSheet, targetUnits: Units, un
   }
 }
 
+function topViewRgbaToDataUrl(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  flipHorizontal: boolean,
+  flipVertical: boolean,
+): string | undefined {
+  if (typeof document === 'undefined' || width <= 0 || height <= 0) return undefined
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return undefined
+    const imageData = ctx.createImageData(width, height)
+    if (!flipHorizontal && !flipVertical) {
+      imageData.data.set(rgba)
+    } else {
+      const dst = imageData.data
+      for (let py = 0; py < height; py += 1) {
+        const sy = flipVertical ? height - 1 - py : py
+        const srcRow = sy * width
+        const dstRow = py * width
+        for (let px = 0; px < width; px += 1) {
+          const sx = flipHorizontal ? width - 1 - px : px
+          const si = (srcRow + sx) * 4
+          const di = (dstRow + px) * 4
+          dst[di] = rgba[si]
+          dst[di + 1] = rgba[si + 1]
+          dst[di + 2] = rgba[si + 2]
+          dst[di + 3] = rgba[si + 3]
+        }
+      }
+    }
+    ctx.putImageData(imageData, 0, 0)
+    return canvas.toDataURL('image/png')
+  } catch {
+    return undefined
+  }
+}
+
 async function materializeReliefFeaturesForSheet(params: {
   file: Blob
   sheet: VectricCadSheet
@@ -179,7 +224,7 @@ async function materializeReliefFeaturesForSheet(params: {
     file: Blob,
     opts: Parameters<typeof tessellateCrv3dSheetReliefs>[1],
   ) => Promise<VectricMeshBody[]>
-}): Promise<{ features: SketchFeature[]; hasBottomModels: boolean }> {
+}): Promise<{ features: SketchFeature[]; hasBottomModels: boolean; appliedToleranceIn: number }> {
   const {
     file,
     sheet,
@@ -196,17 +241,70 @@ async function materializeReliefFeaturesForSheet(params: {
     sheetUuid: sheet.sheetUuid,
     sheetOffsetXIn: 0,
     surfaceToleranceIn,
+    sheet,
     signal,
     onProgress,
   })
-  if (bodies.length === 0) return { features: [], hasBottomModels: false }
+  if (bodies.length === 0) {
+    return { features: [], hasBottomModels: false, appliedToleranceIn: surfaceToleranceIn }
+  }
 
   const features: SketchFeature[] = []
   let hasBottomModels = false
+  let maxAppliedToleranceIn = surfaceToleranceIn
+
+  const stockW = Math.max(0.001, (sheet.x1 - sheet.x0) * unitScale)
+  const stockH = Math.max(0.001, (sheet.y1 - sheet.y0) * unitScale)
+  const stockT = Math.max(0.001, sheet.thickness * unitScale)
+
+  const pushReliefFeature = (
+    name: string,
+    face: 'top' | 'bottom',
+    mesh: ImportedTriangleMesh,
+    artifacts: {
+      profile: SketchFeature['sketch']['profile']
+      silhouettePaths: Point[][]
+      topViewDataUrl?: string
+      zTop: number
+      zBottom: number
+    },
+  ): void => {
+    idCounters.featureSeq += 1
+    features.push({
+      id: `f${String(idCounters.featureSeq).padStart(4, '0')}`,
+      name,
+      kind: 'stl',
+      folderId: null,
+      authoringFace: face,
+      stl: {
+        format: 'crv3d',
+        mesh: serializeImportedMesh(mesh, 'crv3d'),
+        scale: 1,
+        axisSwap: 'none',
+        silhouettePaths: artifacts.silhouettePaths,
+        topViewDataUrl: artifacts.topViewDataUrl,
+      },
+      sketch: {
+        profile: artifacts.profile,
+        origin: { x: 0, y: 0 },
+        orientationAngle: 0,
+        dimensions: [],
+        constraints: [],
+      },
+      operation: 'model',
+      z_top: artifacts.zTop,
+      z_bottom: artifacts.zBottom,
+      visible: true,
+      locked: false,
+    })
+  }
 
   for (let i = 0; i < bodies.length; i += 1) {
     signal?.throwIfAborted()
     const body = bodies[i]
+    if (body.appliedToleranceIn !== undefined && body.appliedToleranceIn > maxAppliedToleranceIn) {
+      maxAppliedToleranceIn = body.appliedToleranceIn
+    }
     if (body.face === 'bottom') hasBottomModels = true
 
     // Convert Y-up world coordinates `(xs - x0, ys - y1, z)` into Y-down project coordinates `(X, Y, Z)`
@@ -216,9 +314,6 @@ async function materializeReliefFeaturesForSheet(params: {
     // Bottom-side reliefs live in the flipped Bottom setup frame; apply the exact half-turn
     // (`orientationForFace('bottom', sheet.bottomFlipAxis)`) into canonical stock space.
     if (body.face === 'bottom') {
-      const stockW = Math.max(0.001, (sheet.x1 - sheet.x0) * unitScale)
-      const stockH = Math.max(0.001, (sheet.y1 - sheet.y0) * unitScale)
-      const stockT = Math.max(0.001, sheet.thickness * unitScale)
       const pos = normalizedMesh.positions
       if (sheet.bottomFlipAxis === 'y') {
         for (let k = 0; k < pos.length; k += 3) {
@@ -232,6 +327,42 @@ async function materializeReliefFeaturesForSheet(params: {
         }
       }
       normalizedMesh.bounds = computeMeshBounds(pos)
+    }
+
+    if (body.silhouetteLoops && body.silhouetteLoops.length > 0) {
+      const silhouettePaths: Point[][] = body.silhouetteLoops.map((loop) => {
+        const pts: Point[] = []
+        for (let p = 0; p + 1 < loop.length; p += 2) {
+          let px = loop[p] * unitScale
+          let py = -loop[p + 1] * unitScale
+          if (body.face === 'bottom') {
+            if (sheet.bottomFlipAxis === 'y') px = stockW - px
+            else py = stockH - py
+          }
+          pts.push({ x: px, y: py })
+        }
+        return pts
+      }).filter((pts) => pts.length >= 3)
+
+      if (silhouettePaths.length > 0) {
+        const topViewDataUrl = body.topViewRgba && body.topViewWidth && body.topViewHeight
+          ? topViewRgbaToDataUrl(
+              body.topViewRgba,
+              body.topViewWidth,
+              body.topViewHeight,
+              body.face === 'bottom' && sheet.bottomFlipAxis === 'y',
+              body.face === 'bottom' && sheet.bottomFlipAxis !== 'y',
+            )
+          : undefined
+        pushReliefFeature(body.name, body.face, normalizedMesh, {
+          profile: polygonProfile(silhouettePaths[0]),
+          silhouettePaths,
+          topViewDataUrl,
+          zTop: normalizedMesh.bounds.maxZ,
+          zBottom: normalizedMesh.bounds.minZ,
+        })
+        continue
+      }
     }
 
     const MAX_RELIEF_ISLANDS = 64
@@ -270,41 +401,17 @@ async function materializeReliefFeaturesForSheet(params: {
       })
       if (!artifacts) continue
 
-      idCounters.featureSeq += 1
-      const featureId = `f${String(idCounters.featureSeq).padStart(4, '0')}`
-      const persistedMesh = serializeImportedMesh(partMesh, 'crv3d')
-
-      features.push({
-        id: featureId,
-        name: partName,
-        kind: 'stl',
-        folderId: null,
-        authoringFace: body.face,
-        stl: {
-          format: 'crv3d',
-          mesh: persistedMesh,
-          scale: 1,
-          axisSwap: 'none',
-          silhouettePaths: artifacts.silhouettePaths,
-          topViewDataUrl: artifacts.topViewDataUrl,
-        },
-        sketch: {
-          profile: artifacts.profile,
-          origin: { x: 0, y: 0 },
-          orientationAngle: 0,
-          dimensions: [],
-          constraints: [],
-        },
-        operation: 'model',
-        z_top: artifacts.meshZTop,
-        z_bottom: artifacts.meshZBottom,
-        visible: true,
-        locked: false,
+      pushReliefFeature(partName, body.face, partMesh, {
+        profile: artifacts.profile,
+        silhouettePaths: artifacts.silhouettePaths,
+        topViewDataUrl: artifacts.topViewDataUrl,
+        zTop: artifacts.meshZTop,
+        zBottom: artifacts.meshZBottom,
       })
     }
   }
 
-  return { features, hasBottomModels }
+  return { features, hasBottomModels, appliedToleranceIn: maxAppliedToleranceIn }
 }
 
 function createSetupsForFaces(
@@ -335,11 +442,16 @@ function createSetupsForFaces(
   }
 }
 
+function formatToleranceValue(value: number): string {
+  return Number(value.toFixed(4)).toString()
+}
+
 function buildConversionReport(params: {
   doc: Crv3dDocumentData
   sheet: VectricCadSheet
   sourceName: string
   options: Crv3dImportOptions
+  appliedToleranceIn: number
   vectorCount: number
   tabCount: number
   reliefFeatureCount: number
@@ -352,6 +464,7 @@ function buildConversionReport(params: {
     sheet,
     sourceName,
     options,
+    appliedToleranceIn,
     vectorCount,
     tabCount,
     reliefFeatureCount,
@@ -392,16 +505,39 @@ function buildConversionReport(params: {
   }
 
   if (reliefFeatureCount > 0) {
+    const appliedTolerance = options.targetUnits === 'inch'
+      ? appliedToleranceIn
+      : appliedToleranceIn * 25.4
+    const requestedToleranceIn = options.targetUnits === 'inch'
+      ? options.surfaceTolerance
+      : options.surfaceTolerance / 25.4
+    const relaxed = appliedToleranceIn > requestedToleranceIn * 1.001
+    const appliedStr = relaxed ? formatToleranceValue(appliedTolerance) : String(options.surfaceTolerance)
+
     findings.push({
       status: 'mapped',
       category: 'reliefs',
       code: 'reliefs-tessellated',
       params: {
         count: reliefFeatureCount,
-        tolerance: options.surfaceTolerance,
+        tolerance: appliedStr,
         unit: unitSuffix,
       },
     })
+
+    if (relaxed) {
+      findings.push({
+        status: 'conflicting',
+        category: 'reliefs',
+        code: 'relief-tolerance-relaxed',
+        params: {
+          requested: options.surfaceTolerance,
+          applied: appliedStr,
+          unit: unitSuffix,
+          limit: MAX_STEP_TRIANGLES,
+        },
+      })
+    }
   }
 
   if (doc.skippedToolpathBytes > 0) {
@@ -515,7 +651,7 @@ export async function importCrv3dSheetProject(
       targetUnits: options.targetUnits,
       stockThickness: stock.thickness,
     },
-    geometryMode: 'auto',
+    geometryMode: 'paths',
     importTabs: !isRotary,
     folderPrefix: null,
     idCounters,
@@ -576,6 +712,7 @@ export async function importCrv3dSheetProject(
     sheet,
     sourceName: options.baseProjectName,
     options,
+    appliedToleranceIn: reliefRes.appliedToleranceIn,
     vectorCount: vecResult.features.length,
     tabCount: vecResult.tabs.length,
     reliefFeatureCount,

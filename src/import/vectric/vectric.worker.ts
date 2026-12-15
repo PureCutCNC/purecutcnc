@@ -28,7 +28,7 @@ import { inspectClip3dBuffer } from './clip3d'
 import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
 import { parseCrv3dArchive, summarizeCrv3dDocument } from './crv3d'
 import { toVectricImportErrorPayload } from './errors'
-import { triangulateReliefGrid } from './heightfieldMesh'
+import { triangulateReliefGrid, triangulateReliefGridIslands } from './heightfieldMesh'
 import type {
   VectricMeshBodyTransfer,
   VectricProgressCode,
@@ -109,15 +109,18 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
   // `crv3d-sheet-reliefs`
   postProgress('opening-archive', 8, 'opening-archive')
   const cfb = await CfbArchive.open(byteSliceSourceFromBlob(request.file))
-  const doc = await parseCrv3dArchive(cfb)
-  const sheet = doc.sheets.find((s) => s.sheetUuid === request.sheetUuid)
+  const doc = await parseCrv3dArchive(
+    cfb,
+    request.sheet ? { skip2d: { sheet: request.sheet } } : undefined,
+  )
+  const sheet = request.sheet ?? doc.sheets.find((s) => s.sheetUuid === request.sheetUuid)
   if (!sheet || !cfb.getStreamInfo('ModelObjects/ObjectData')) {
     workerScope.postMessage({ kind: 'meshes', bodies: [], sourceUnits: 'inch' })
     return
   }
 
   const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
-  const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 4, sheet.sourceUnits)
+  const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 16, sheet.sourceUnits)
 
   postProgress('compositing-reliefs', 30, 'compositing-reliefs', { name: sheet.name })
   const surfaces = await materializeCrv3dSheetReliefs({
@@ -139,21 +142,36 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
     postProgress('triangulating-relief', 68 + Math.round(((i + 1) / surfaces.length) * 27), 'triangulating-relief', {
       name: surface.name,
     })
-    const mesh = triangulateReliefGrid(surface.grid, {
+    const islands = triangulateReliefGridIslands(surface.grid, {
       surfaceTolerance: request.surfaceToleranceIn,
       maxTriangles: request.maxTriangles,
+      autoRelaxTolerance: true,
       worldShiftX: -sheet.x0 + request.sheetOffsetXIn,
       worldShiftY: -sheet.y1,
       stockThicknessInGridUnits: sheet.thickness,
       baseFloorZ: surface.planeOffsetZ,
+      minSpeckSpanInGridUnits: 0.5 / 25.4,
+      maxIslands: 64,
     })
-    bodies.push({
-      name: surface.name,
-      face: surface.face,
-      positions: mesh.positions,
-      index: mesh.index,
-    })
-    transfer.push(mesh.positions.buffer, mesh.index.buffer)
+    for (let idx = 0; idx < islands.length; idx += 1) {
+      const island = islands[idx]
+      const name = islands.length > 1 ? `${surface.name} ${idx + 1}` : surface.name
+      bodies.push({
+        name,
+        face: surface.face,
+        positions: island.positions,
+        index: island.index,
+        appliedToleranceIn: island.appliedTolerance,
+        silhouetteLoops: island.silhouetteLoops,
+        topViewRgba: island.topViewRgba,
+        topViewWidth: island.topViewWidth,
+        topViewHeight: island.topViewHeight,
+      })
+      transfer.push(island.positions.buffer, island.index.buffer, island.topViewRgba.buffer)
+      for (const loop of island.silhouetteLoops) {
+        transfer.push(loop.buffer)
+      }
+    }
   }
 
   workerScope.postMessage({ kind: 'meshes', bodies, sourceUnits: 'inch' }, transfer)

@@ -19,6 +19,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { getManifoldModule, buildCombinedModelSolid } from '../../engine/csg'
 import { loadPersistedTriangleMesh } from '../../engine/importedMesh'
 import { decodeProjectFormat } from '../../store/helpers/projectFormat'
 import { useProjectStore } from '../../store/projectStore'
@@ -50,7 +51,7 @@ import {
   type VectricPoolEntryDescriptor,
 } from './crv3d'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid, type RawMeshBuffers } from './heightfieldMesh'
+import { triangulateReliefGrid, triangulateReliefGridIslands, type RawMeshBuffers } from './heightfieldMesh'
 import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
 import { importCrv3dSheetProject } from './buildCrv3dProjects'
 import { convertVectricContourToProfile } from './vectorsAndTabs'
@@ -178,6 +179,10 @@ test('Real .crv3d fixture parses lazily (skipping Toolpaths/ToolpathData) and co
   )
   // 29 vector contours (17 plain contours + 12 outlined glyphs across 2 txtBlocks) + 3 split 3D relief islands = 32 features
   assert.equal(compRes.project.features.length, 32)
+  for (const feat of compRes.project.features) {
+    const def = compRes.project.featureDefinitions[feat.definitionId]
+    assert.equal(def.operation, def.kind === 'stl' ? 'model' : 'line')
+  }
   const assetIds = Object.keys(compRes.project.modelAssets)
   assert.equal(assetIds.length, 3)
   const reliefMeshes = assetIds.map((id) => loadPersistedTriangleMesh(compRes.project.modelAssets[id]))
@@ -680,6 +685,7 @@ test('Real metric multi-sheet .crv3d fixture preserves sheet names, datum offset
   assert.equal(Object.keys(resSheet2Mm.project.modelAssets).length, 0)
   const nonagonDef = resSheet2Mm.project.featureDefinitions[resSheet2Mm.project.features[0].definitionId]
   assert.equal(nonagonDef.kind, 'polygon')
+  assert.equal(nonagonDef.operation, 'line')
   assert.ok(nonagonDef.profile?.closed)
   assert.equal(nonagonDef.profile.segments.length, 9)
   const nonagonBoundsMm = getProfileBounds(nonagonDef.profile)
@@ -697,6 +703,7 @@ test('Real metric multi-sheet .crv3d fixture preserves sheet names, datum offset
   assert.equal(resSheet1Mm.project.features.length, 2)
   const starDefMm = resSheet1Mm.project.featureDefinitions[resSheet1Mm.project.features[0].definitionId]
   assert.equal(starDefMm.kind, 'polygon')
+  assert.equal(starDefMm.operation, 'line')
   assert.ok(starDefMm.profile?.closed)
   assert.equal(starDefMm.profile.segments.length, 14)
   const starBoundsMm = getProfileBounds(starDefMm.profile)
@@ -1317,4 +1324,109 @@ test('Aspire 6.5–8.0 3D ObjectData (scene-first, cmNode ver=11/12, modelVer=2/
     assert.equal(scene.sides[0].modelingPlaneZ, mpZ)
     assert.equal(scene.sides[0].root.children.length, 1)
   }
+})
+
+test('PoolReliefCache.getHeader decodes dimensions without populating full heightfield cache', async () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const desc = inspection.components[0].stream
+  const guid = '11223344556677889900aabbccddeeff'
+  const entries = new Map<string, VectricPoolEntryDescriptor>([
+    [
+      guid,
+      {
+        modelGuidHex: guid,
+        name: 'Header Only',
+        reliefClass: 'rlfModelRelief',
+        stlHint: null,
+        streamOffset: desc.compressedOffset,
+        compressedLength: desc.compressedLength,
+        uncompressedLength: desc.uncompressedLength,
+        lzmaProps: desc.lzmaProps,
+      },
+    ],
+  ])
+  const cache = new PoolReliefCache(byteSliceSourceFromBytes(clipBytes), entries, 4, 'inch')
+  const header = await cache.getHeader(guid)
+  assert.ok(header)
+  assert.equal(header.nx, 421)
+  assert.equal(header.ny, 421)
+  assert.equal((cache as unknown as { cache: Map<string, unknown> }).cache.size, 0)
+  const full = await cache.get(guid)
+  assert.ok(full)
+  assert.equal(full.nx, header.nx)
+  assert.equal((cache as unknown as { cache: Map<string, unknown> }).cache.size, 1)
+})
+
+test('triangulateReliefGrid autoRelaxTolerance fits tight maxTriangles while default throws', () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const [surface] = materializeClip3dReliefs({ fileBytes: clipBytes, inspection })
+
+  assert.throws(
+    () => triangulateReliefGrid(surface.grid, { surfaceTolerance: 0.0005, maxTriangles: 100_000 }),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'too-many-triangles',
+  )
+
+  const relaxed = triangulateReliefGrid(surface.grid, {
+    surfaceTolerance: 0.0005,
+    maxTriangles: 100_000,
+    autoRelaxTolerance: true,
+  })
+  assert.ok(relaxed.triangleCount <= 100_000)
+  assert.ok(relaxed.appliedTolerance > 0.0005)
+})
+
+test('triangulateReliefGridIslands splits disjoint islands with simplified silhouettes and top-view RGBA', () => {
+  const nx = 40
+  const ny = 20
+  const heights = new Float32Array(nx * ny)
+  heights.fill(TRANSPARENT_RELIEF_SENTINEL)
+  for (let y = 2; y <= 8; y += 1) {
+    for (let x = 2; x <= 8; x += 1) heights[y * nx + x] = 0.25
+    for (let x = 28; x <= 36; x += 1) heights[y * nx + x] = 0.35
+  }
+  const grid: DecodedReliefGrid = {
+    version: 5,
+    units: 'inch',
+    nx,
+    ny,
+    xMin: 0,
+    yMin: 0,
+    xMax: 4,
+    yMax: 2,
+    dx: 0.1,
+    dy: 0.1,
+    ox: 0,
+    oy: 0,
+    zMin: 0.25,
+    zMax: 0.35,
+    heights,
+  }
+  const islands = triangulateReliefGridIslands(grid, {
+    surfaceTolerance: 0.005,
+    minSpeckSpanInGridUnits: 0.1,
+  })
+  assert.equal(islands.length, 2)
+  for (const isl of islands) {
+    assert.ok(isl.silhouetteLoops.length >= 1)
+    assert.ok(isl.silhouetteLoops[0].length >= 6)
+    assert.equal(isl.topViewRgba.length, isl.topViewWidth * isl.topViewHeight * 4)
+  }
+})
+
+test('buildCombinedModelSolid skips model/line features without building solids', async () => {
+  const crvBytes = readFixture('torture_test.crv3d')
+  const blob = new Blob([crvBytes.slice().buffer])
+  const cfb = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const doc = await parseCrv3dArchive(cfb)
+  const res = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'skip_test',
+    targetUnits: 'inch',
+    sheetUuid: doc.sheets[0].sheetUuid,
+    surfaceTolerance: 0.005,
+  })
+  const mod = await getManifoldModule()
+  const solid = buildCombinedModelSolid(mod, res.project)
+  assert.equal(solid, null)
 })

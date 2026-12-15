@@ -637,6 +637,7 @@ export const dialogsFr: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.finding.stockImported': 'Brut de la feuille « {sheetName} » importé ({width} × {height} × {thickness} {unit}).',
   'dialogs.importProject.finding.vectorsConverted': '{count} contour(s) vectoriel(s) 2D converti(s) avec lignes, arcs et courbes de Bézier cubiques analytiques.',
   'dialogs.importProject.finding.reliefsTessellated': '{count} surface(s) de relief 3D composée(s) triangulée(s) (tolérance {tolerance} {unit}).',
+  'dialogs.importProject.finding.reliefToleranceRelaxed': 'La tolérance de surface a été assouplie de {requested} {unit} à {applied} {unit} pour rester sous la limite de {limit} triangles.',
   'dialogs.importProject.finding.toolpathsSkipped': 'Les parcours d’outil Vectric ({size}) ne sont pas importés ; créez des opérations dans PureCutCNC pour votre machine.',
   'dialogs.importProject.finding.tabsConverted': '{count} attache(s) de contour convertie(s) (les attaches en rampe 3D deviennent des attaches douces PureCutCNC). Vérifiez la largeur, la hauteur et le placement avant l’usinage.',
   'dialogs.importProject.finding.tabsRotaryUnsupported': 'Les attaches de contour ne sont pas prises en charge sur les feuilles rotatives et ont été omises.',

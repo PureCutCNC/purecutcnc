@@ -30,9 +30,9 @@ import { MAX_STEP_TRIANGLES } from '../stepImportClient'
 import { CfbArchive, byteSliceSourceFromBlob } from './cfb'
 import { inspectClip3dBuffer } from './clip3d'
 import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
-import { parseCrv3dArchive, summarizeCrv3dDocument, type Crv3dInspection } from './crv3d'
+import { parseCrv3dArchive, summarizeCrv3dDocument, type Crv3dInspection, type VectricCadSheet } from './crv3d'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid } from './heightfieldMesh'
+import { triangulateReliefGrid, triangulateReliefGridIslands } from './heightfieldMesh'
 import type {
   VectricProgressEvent,
   VectricWorkerRequest,
@@ -43,6 +43,11 @@ export interface VectricMeshBody {
   name: string
   face: FlatFace
   mesh: ImportedTriangleMesh
+  appliedToleranceIn?: number
+  silhouetteLoops?: Float32Array[]
+  topViewRgba?: Uint8ClampedArray
+  topViewWidth?: number
+  topViewHeight?: number
 }
 
 export interface VectricWorkerHandle {
@@ -238,6 +243,7 @@ export interface TessellateCrv3dSheetOptions {
   sheetOffsetXIn: number
   surfaceToleranceIn: number
   maxTriangles?: number
+  sheet?: VectricCadSheet
   signal?: AbortSignal
   onProgress?: (event: VectricProgressEvent) => void
   createWorker?: () => VectricWorkerHandle
@@ -255,11 +261,14 @@ export async function tessellateCrv3dSheetReliefs(
   if (!options.createWorker && !hasBrowserWorkerSupport()) {
     options.signal?.throwIfAborted()
     const cfb = await CfbArchive.open(byteSliceSourceFromBlob(file))
-    const doc = await parseCrv3dArchive(cfb)
-    const sheet = doc.sheets.find((s) => s.sheetUuid === options.sheetUuid)
+    const doc = await parseCrv3dArchive(
+      cfb,
+      options.sheet ? { skip2d: { sheet: options.sheet } } : undefined,
+    )
+    const sheet = options.sheet ?? doc.sheets.find((s) => s.sheetUuid === options.sheetUuid)
     if (!sheet || !cfb.getStreamInfo('ModelObjects/ObjectData')) return []
     const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
-    const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 4, sheet.sourceUnits)
+    const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 16, sheet.sourceUnits)
     const surfaces = await materializeCrv3dSheetReliefs({
       doc,
       sheet,
@@ -267,25 +276,38 @@ export async function tessellateCrv3dSheetReliefs(
       surfaceToleranceIn: options.surfaceToleranceIn,
     })
     poolCache.clear()
-    return surfaces.map((surface) => {
-      const raw = triangulateReliefGrid(surface.grid, {
+    const bodies: VectricMeshBody[] = []
+    for (const surface of surfaces) {
+      const islands = triangulateReliefGridIslands(surface.grid, {
         surfaceTolerance: options.surfaceToleranceIn,
         maxTriangles,
+        autoRelaxTolerance: true,
         worldShiftX: -sheet.x0 + options.sheetOffsetXIn,
         worldShiftY: -sheet.y1,
         stockThicknessInGridUnits: sheet.thickness,
         baseFloorZ: surface.planeOffsetZ,
+        minSpeckSpanInGridUnits: 0.5 / 25.4,
+        maxIslands: 64,
       })
-      return {
-        name: surface.name,
-        face: surface.face,
-        mesh: {
-          positions: raw.positions,
-          index: raw.index,
-          bounds: computeMeshBounds(raw.positions),
-        },
+      for (let idx = 0; idx < islands.length; idx += 1) {
+        const island = islands[idx]
+        bodies.push({
+          name: islands.length > 1 ? `${surface.name} ${idx + 1}` : surface.name,
+          face: surface.face,
+          mesh: {
+            positions: island.positions,
+            index: island.index,
+            bounds: computeMeshBounds(island.positions),
+          },
+          appliedToleranceIn: island.appliedTolerance,
+          silhouetteLoops: island.silhouetteLoops,
+          topViewRgba: island.topViewRgba,
+          topViewWidth: island.topViewWidth,
+          topViewHeight: island.topViewHeight,
+        })
       }
-    })
+    }
+    return bodies
   }
 
   return runVectricWorker(
@@ -296,6 +318,7 @@ export async function tessellateCrv3dSheetReliefs(
       sheetOffsetXIn: options.sheetOffsetXIn,
       surfaceToleranceIn: options.surfaceToleranceIn,
       maxTriangles,
+      ...(options.sheet ? { sheet: options.sheet } : {}),
     },
     [],
     (res) => {
@@ -308,6 +331,11 @@ export async function tessellateCrv3dSheetReliefs(
           index: b.index,
           bounds: computeMeshBounds(b.positions),
         },
+        appliedToleranceIn: b.appliedToleranceIn,
+        silhouetteLoops: b.silhouetteLoops,
+        topViewRgba: b.topViewRgba,
+        topViewWidth: b.topViewWidth,
+        topViewHeight: b.topViewHeight,
       }))
     },
     {

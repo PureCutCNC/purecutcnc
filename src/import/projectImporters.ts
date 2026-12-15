@@ -37,6 +37,7 @@ export type ProjectConversionFindingCode =
   | 'stock-imported'
   | 'vectors-converted'
   | 'reliefs-tessellated'
+  | 'relief-tolerance-relaxed'
   | 'toolpaths-skipped'
   | 'tabs-converted'
   | 'tabs-rotary-unsupported'

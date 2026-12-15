@@ -258,12 +258,27 @@ function mirrorCombineModeFromCode(code: number): VectricCombineMode {
   return combineModeFromCode(code)
 }
 
+export interface PoolReliefHeader {
+  nx: number
+  ny: number
+  xMin: number
+  yMin: number
+  xMax: number
+  yMax: number
+  dx: number
+  dy: number
+  ox: number
+  oy: number
+  units: Units
+}
+
 /**
  * Bounded-memory LRU cache that decompresses `ModelObjects/ObjectData` LZMA pool
  * slices on demand from the underlying MS-CFB `ByteSliceSource`.
  */
 export class PoolReliefCache {
   private readonly cache = new Map<string, DecodedReliefGrid>()
+  private readonly headerCache = new Map<string, PoolReliefHeader>()
   private readonly source: ByteSliceSource
   private readonly descriptors: ReadonlyMap<string, VectricPoolEntryDescriptor>
   private readonly maxEntries: number
@@ -281,14 +296,7 @@ export class PoolReliefCache {
     this.sourceUnits = sourceUnits
   }
 
-  async get(modelGuidHex: string): Promise<DecodedReliefGrid | null> {
-    const existing = this.cache.get(modelGuidHex)
-    if (existing) {
-      this.cache.delete(modelGuidHex)
-      this.cache.set(modelGuidHex, existing)
-      return existing
-    }
-
+  private resolveDescriptor(modelGuidHex: string): VectricPoolEntryDescriptor | null {
     const desc = this.descriptors.get(modelGuidHex)
     if (
       !desc
@@ -304,6 +312,83 @@ export class PoolReliefCache {
         detail: `Relief pool stream uncompressed length ${desc.uncompressedLength} exceeds ${MAX_LZMA_UNCOMPRESSED_BYTES}-byte limit`,
       })
     }
+    return desc
+  }
+
+  async getHeader(modelGuidHex: string): Promise<PoolReliefHeader | null> {
+    const existing = this.cache.get(modelGuidHex)
+    if (existing) return existing
+    const cachedHeader = this.headerCache.get(modelGuidHex)
+    if (cachedHeader) return cachedHeader
+
+    const desc = this.resolveDescriptor(modelGuidHex)
+    if (!desc) return null
+
+    const peekLen = Math.min(desc.compressedLength, 4096)
+    let header64: Uint8Array
+    try {
+      const peekSlice = await this.source.readSlice(desc.streamOffset, peekLen)
+      header64 = decodeLzmaRaw(desc.lzmaProps, peekSlice, 64)
+    } catch (err) {
+      if (
+        peekLen < desc.compressedLength
+        && err instanceof VectricImportError
+        && err.code === 'lzma-failed'
+      ) {
+        const fullSlice = await this.source.readSlice(desc.streamOffset, desc.compressedLength)
+        header64 = decodeLzmaRaw(desc.lzmaProps, fullSlice, 64)
+      } else {
+        throw err
+      }
+    }
+
+    const view = new DataView(header64.buffer, header64.byteOffset, 64)
+    const unitsFlag = view.getUint32(4, true)
+    const nx = view.getUint32(8, true)
+    const ny = view.getUint32(12, true)
+    validateReliefGridDimensions(nx, ny, desc.uncompressedLength)
+
+    const xMin = view.getFloat32(16, true)
+    const yMin = view.getFloat32(20, true)
+    const xMax = view.getFloat32(24, true)
+    const yMax = view.getFloat32(28, true)
+    const dxHeader = view.getFloat32(32, true)
+    const dyHeader = view.getFloat32(36, true)
+    const rawOx = view.getFloat32(40, true)
+    const rawOy = view.getFloat32(44, true)
+    const ox = Number.isFinite(rawOx) ? rawOx : 0
+    const oy = Number.isFinite(rawOy) ? rawOy : 0
+    const dx = dxHeader > 0 ? dxHeader : (xMax - xMin) / nx
+    const dy = dyHeader > 0 ? dyHeader : (yMax - yMin) / ny
+
+    const factor = this.sourceUnits === 'mm' || unitsFlag !== 1 ? 1 / 25.4 : 1
+    const header: PoolReliefHeader = {
+      nx,
+      ny,
+      xMin: xMin * factor,
+      yMin: yMin * factor,
+      xMax: xMax * factor,
+      yMax: yMax * factor,
+      dx: dx * factor,
+      dy: dy * factor,
+      ox: ox * factor,
+      oy: oy * factor,
+      units: 'inch',
+    }
+    this.headerCache.set(modelGuidHex, header)
+    return header
+  }
+
+  async get(modelGuidHex: string): Promise<DecodedReliefGrid | null> {
+    const existing = this.cache.get(modelGuidHex)
+    if (existing) {
+      this.cache.delete(modelGuidHex)
+      this.cache.set(modelGuidHex, existing)
+      return existing
+    }
+
+    const desc = this.resolveDescriptor(modelGuidHex)
+    if (!desc) return null
 
     const compressed = await this.source.readSlice(desc.streamOffset, desc.compressedLength)
     // Peek and validate the 64-byte relief header before allocating the full buffer.
@@ -334,6 +419,7 @@ export class PoolReliefCache {
 
   clear(): void {
     this.cache.clear()
+    this.headerCache.clear()
   }
 }
 
@@ -468,6 +554,53 @@ export function chooseOutputGridDimensions(
   }
 }
 
+async function compositeInstanceIntoBuffer(
+  node: VectricSceneNode,
+  worldMat: Mat3RowMajor,
+  poolCache: PoolReliefCache,
+  gridDomain: { xMin: number; yMin: number; xMax: number; yMax: number; nx: number; ny: number; dx: number; dy: number },
+  acc: Float32Array,
+  combineMode: VectricCombineMode,
+): Promise<boolean> {
+  if (!node.refPoolGuidHex) return false
+  const invWorld = invertMat3(worldMat)
+  if (!invWorld) return false
+  const poolGrid = await poolCache.get(node.refPoolGuidHex)
+  if (!poolGrid) return false
+
+  const { xMin, yMin, nx, ny, dx, dy } = gridDomain
+  const placedBounds = transformedBoxBounds(
+    worldMat,
+    poolGrid.ox + poolGrid.xMin,
+    poolGrid.oy + poolGrid.yMin,
+    poolGrid.ox + poolGrid.xMax,
+    poolGrid.oy + poolGrid.yMax,
+  )
+  const ixStart = Math.max(0, Math.floor((placedBounds.minX - xMin) / dx - 1))
+  const ixEnd = Math.min(nx - 1, Math.ceil((placedBounds.maxX - xMin) / dx + 1))
+  const iyStart = Math.max(0, Math.floor((placedBounds.minY - yMin) / dy - 1))
+  const iyEnd = Math.min(ny - 1, Math.ceil((placedBounds.maxY - yMin) / dy + 1))
+  if (ixStart > ixEnd || iyStart > iyEnd) return false
+
+  let hasValid = false
+  for (let iy = iyStart; iy <= iyEnd; iy += 1) {
+    const ys = yMin + iy * dy
+    const rowOffset = iy * nx
+    for (let ix = ixStart; ix <= ixEnd; ix += 1) {
+      const xs = xMin + ix * dx
+      const xl = invWorld[0] * xs + invWorld[1] * ys + invWorld[2]
+      const yl = invWorld[3] * xs + invWorld[4] * ys + invWorld[5]
+      const sampled = sampleReliefBilinear(poolGrid, xl, yl)
+      if (!isTransparentHeight(sampled)) {
+        const modified = applyNodeHeightModifiers(node, sampled, xl, yl)
+        acc[rowOffset + ix] = combineHeights(acc[rowOffset + ix], modified, combineMode)
+        hasValid = true
+      }
+    }
+  }
+  return hasValid
+}
+
 async function evaluateNodeOntoGrid(
   node: VectricSceneNode,
   parentMat: Mat3RowMajor,
@@ -481,63 +614,47 @@ async function evaluateNodeOntoGrid(
   const total = nx * ny
 
   if (node.className === 'cmInstanceNode') {
-    if (!node.refPoolGuidHex) return null
-    const invWorld = invertMat3(worldMat)
-    if (!invWorld) return null
-    const poolGrid = await poolCache.get(node.refPoolGuidHex)
-    if (!poolGrid) return null
-
-    const placedBounds = transformedBoxBounds(
-      worldMat,
-      poolGrid.ox + poolGrid.xMin,
-      poolGrid.oy + poolGrid.yMin,
-      poolGrid.ox + poolGrid.xMax,
-      poolGrid.oy + poolGrid.yMax,
-    )
-    const ixStart = Math.max(0, Math.floor((placedBounds.minX - xMin) / dx - 1))
-    const ixEnd = Math.min(nx - 1, Math.ceil((placedBounds.maxX - xMin) / dx + 1))
-    const iyStart = Math.max(0, Math.floor((placedBounds.minY - yMin) / dy - 1))
-    const iyEnd = Math.min(ny - 1, Math.ceil((placedBounds.maxY - yMin) / dy + 1))
-    if (ixStart > ixEnd || iyStart > iyEnd) return null
-
     const buf = new Float32Array(total)
     buf.fill(TRANSPARENT_RELIEF_SENTINEL)
-    let hasValid = false
-
-    for (let iy = iyStart; iy <= iyEnd; iy += 1) {
-      const ys = yMin + iy * dy
-      const rowOffset = iy * nx
-      for (let ix = ixStart; ix <= ixEnd; ix += 1) {
-        const xs = xMin + ix * dx
-        const xl = invWorld[0] * xs + invWorld[1] * ys + invWorld[2]
-        const yl = invWorld[3] * xs + invWorld[4] * ys + invWorld[5]
-        const sampled = sampleReliefBilinear(poolGrid, xl, yl)
-        if (!isTransparentHeight(sampled)) {
-          buf[rowOffset + ix] = applyNodeHeightModifiers(node, sampled, xl, yl)
-          hasValid = true
-        }
-      }
-    }
+    const hasValid = await compositeInstanceIntoBuffer(node, worldMat, poolCache, gridDomain, buf, 'add')
     return hasValid ? buf : null
   }
 
   // Container node (`VectricModelManager`, `cmRootNode`, `cmLevelNode`, `cmGroupNode`)
   let acc: Float32Array | null = null
+  let anyValid = false
   for (const child of node.children) {
     if (!child.visible) continue
+    if (child.className === 'cmInstanceNode') {
+      if (!acc) {
+        acc = new Float32Array(total)
+        acc.fill(TRANSPARENT_RELIEF_SENTINEL)
+      }
+      const childWorld = multiplyMat3(worldMat, child.m1)
+      if (await compositeInstanceIntoBuffer(child, childWorld, poolCache, gridDomain, acc, child.combineMode)) {
+        anyValid = true
+      }
+      continue
+    }
+
     const childBuf = await evaluateNodeOntoGrid(child, worldMat, poolCache, sheet, gridDomain)
     if (!childBuf) continue
+    anyValid = true
+    const mode = child.combineMode
     if (!acc) {
+      if (mode === 'add' || mode === 'merge-high' || mode === 'merge-low') {
+        acc = childBuf
+        continue
+      }
       acc = new Float32Array(total)
       acc.fill(TRANSPARENT_RELIEF_SENTINEL)
     }
-    const mode = child.combineMode
     for (let i = 0; i < total; i += 1) {
       acc[i] = combineHeights(acc[i], childBuf[i], mode)
     }
   }
 
-  if (!acc) return null
+  if (!acc || !anyValid) return null
 
   // Post-level effects (`LevelEffectMirror` across sheet centerline)
   for (const effect of node.levelEffects) {
@@ -642,14 +759,14 @@ export async function materializeCrv3dSheetReliefs(params: {
     let finestStep = Infinity
 
     for (const inst of placed) {
-      const poolGrid = await poolCache.get(inst.poolEntry.modelGuidHex)
-      if (!poolGrid) continue
+      const poolHeader = await poolCache.getHeader(inst.poolEntry.modelGuidHex)
+      if (!poolHeader) continue
       const b = transformedBoxBounds(
         inst.worldMat,
-        poolGrid.ox + poolGrid.xMin,
-        poolGrid.oy + poolGrid.yMin,
-        poolGrid.ox + poolGrid.xMax,
-        poolGrid.oy + poolGrid.yMax,
+        poolHeader.ox + poolHeader.xMin,
+        poolHeader.oy + poolHeader.yMin,
+        poolHeader.ox + poolHeader.xMax,
+        poolHeader.oy + poolHeader.yMax,
       )
       if (b.minX < minX) minX = b.minX
       if (b.minY < minY) minY = b.minY
@@ -658,7 +775,7 @@ export async function materializeCrv3dSheetReliefs(params: {
 
       const sx = Math.hypot(inst.worldMat[0], inst.worldMat[3])
       const sy = Math.hypot(inst.worldMat[1], inst.worldMat[4])
-      const stepCandidate = Math.min(poolGrid.dx * Math.max(1e-3, sx), poolGrid.dy * Math.max(1e-3, sy))
+      const stepCandidate = Math.min(poolHeader.dx * Math.max(1e-3, sx), poolHeader.dy * Math.max(1e-3, sy))
       if (stepCandidate < finestStep) finestStep = stepCandidate
     }
 

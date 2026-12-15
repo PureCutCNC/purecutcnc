@@ -689,6 +689,7 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.finding.stockImported': '已导入板材“{sheetName}”的毛坯（{width} × {height} × {thickness} {unit}）。',
   'dialogs.importProject.finding.vectorsConverted': '已转换 {count} 条 2D 矢量轮廓（保留解析直线、圆弧和三次贝塞尔曲线）。',
   'dialogs.importProject.finding.reliefsTessellated': '已三角化 {count} 个合成 3D 浮雕曲面（公差 {tolerance} {unit}）。',
+  'dialogs.importProject.finding.reliefToleranceRelaxed': '已将曲面公差从 {requested} {unit} 放宽至 {applied} {unit}，以控制在 {limit} 个三角形上限内。',
   'dialogs.importProject.finding.toolpathsSkipped': '未导入 Vectric 刀具路径（{size}）；请在 PureCutCNC 中为您的机床创建加工操作。',
   'dialogs.importProject.finding.tabsConverted': '已转换 {count} 个轮廓桥接（3D 斜坡桥接映射为 PureCutCNC 平滑桥接）。切削前请检查桥接宽度、高度和位置。',
   'dialogs.importProject.finding.tabsRotaryUnsupported': '旋转轴板材不支持轮廓桥接，已省略。',

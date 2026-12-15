@@ -21,7 +21,7 @@
 
 import type { FlatFace } from '../../types/project'
 import type { Units } from '../../utils/units'
-import type { Crv3dInspection } from './crv3d'
+import type { Crv3dInspection, VectricCadSheet } from './crv3d'
 import type { VectricImportErrorPayload } from './errors'
 
 export interface VectricMeshBodyTransfer {
@@ -29,6 +29,11 @@ export interface VectricMeshBodyTransfer {
   face: FlatFace
   positions: Float32Array
   index: Uint32Array
+  appliedToleranceIn?: number
+  silhouetteLoops?: Float32Array[]
+  topViewRgba?: Uint8ClampedArray
+  topViewWidth?: number
+  topViewHeight?: number
 }
 
 export interface Clip3dWorkerRequest {
@@ -52,6 +57,8 @@ export interface Crv3dSheetReliefWorkerRequest {
   /** Surface tolerance in Vectric native inches (`> 0`). */
   surfaceToleranceIn: number
   maxTriangles: number
+  /** Pre-parsed sheet metadata from main thread so the worker can skip `2dDataV2`. */
+  sheet?: VectricCadSheet
 }
 
 export type VectricWorkerRequest =

@@ -100,6 +100,7 @@ export function projectConversionCategoryLabel(
 export function projectConversionFindingMessage(
   finding: ProjectConversionFinding,
   td: DialogTranslateFn,
+  languageTag?: string,
 ): string {
   const p = finding.params ?? {}
   switch (finding.code) {
@@ -118,6 +119,13 @@ export function projectConversionFindingMessage(
         count: p.count ?? 0,
         tolerance: p.tolerance ?? '',
         unit: p.unit ?? '',
+      })
+    case 'relief-tolerance-relaxed':
+      return td('dialogs.importProject.finding.reliefToleranceRelaxed', {
+        requested: p.requested ?? '',
+        applied: p.applied ?? '',
+        unit: p.unit ?? '',
+        limit: Number(p.limit ?? 2_000_000).toLocaleString(languageTag),
       })
     case 'toolpaths-skipped':
       return td('dialogs.importProject.finding.toolpathsSkipped', {

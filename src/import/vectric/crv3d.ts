@@ -3106,7 +3106,10 @@ function parseMaterialSizeStream(bytes: Uint8Array): MaterialSizeInfo | null {
  * All returned sheet bounds, 2D vectors, tabs, and 3D scene-node transforms
  * are normalized into canonical inches so downstream consumers stay unit-safe.
  */
-export async function parseCrv3dArchive(cfb: CfbArchive): Promise<Crv3dDocumentData> {
+export async function parseCrv3dArchive(
+  cfb: CfbArchive,
+  options?: { skip2d?: { sheet: VectricCadSheet } },
+): Promise<Crv3dDocumentData> {
   const versionEntry = cfb.getStreamInfo('VersionData/Version')
   const { productName, versionLabel } = versionEntry
     ? parseVersionStream(await cfb.readStream('VersionData/Version'))
@@ -3118,34 +3121,45 @@ export async function parseCrv3dArchive(cfb: CfbArchive): Promise<Crv3dDocumentD
   const materialSizeUnits = materialSizeInfo?.units ?? null
 
   let previewDataUrl: string | null = null
-  if (cfb.getStreamInfo('PreviewData/Preview3D_PNG')) {
-    const png = await cfb.readStream('PreviewData/Preview3D_PNG')
-    if (png.byteLength > 0) previewDataUrl = bytesToBase64DataUrl(png, 'image/png')
-  } else if (cfb.getStreamInfo('PreviewData/Preview2D_GIF')) {
-    const gif = await cfb.readStream('PreviewData/Preview2D_GIF')
-    if (gif.byteLength > 0) previewDataUrl = bytesToBase64DataUrl(gif, 'image/gif')
+  if (!options?.skip2d) {
+    if (cfb.getStreamInfo('PreviewData/Preview3D_PNG')) {
+      const png = await cfb.readStream('PreviewData/Preview3D_PNG')
+      if (png.byteLength > 0) previewDataUrl = bytesToBase64DataUrl(png, 'image/png')
+    } else if (cfb.getStreamInfo('PreviewData/Preview2D_GIF')) {
+      const gif = await cfb.readStream('PreviewData/Preview2D_GIF')
+      if (gif.byteLength > 0) previewDataUrl = bytesToBase64DataUrl(gif, 'image/gif')
+    }
   }
 
   const sidesInfo = cfb.getStreamInfo('SideData/Sides')
     ? await parseSidesStream(await cfb.readStream('SideData/Sides'))
     : { topUuid: '00000000-0000-0000-0000-000000000001', bottomUuid: null }
 
-  if (!cfb.getStreamInfo('VectorData/2dDataV2')) {
-    throw new VectricImportError({
-      code: 'invalid-container',
-      detail: 'MS-CFB archive does not contain a Vectric "VectorData/2dDataV2" stream',
-    })
-  }
-  const vecData = await parse2dDataV2Stream(
-    cfb.createStreamSliceSource('VectorData/2dDataV2'),
-    materialSizeInfo,
-    sidesInfo.topUuid,
-  )
-  if (vecData.sheets.length === 0) {
-    throw new VectricImportError({
-      code: 'no-geometry',
-      detail: 'Vectric project contains no sheets in VectorData/2dDataV2',
-    })
+  let vecData: { layers: VectricCadLayer[]; sheets: VectricCadSheet[]; activeSheetUuid: string }
+  if (options?.skip2d) {
+    vecData = {
+      layers: [],
+      sheets: [options.skip2d.sheet],
+      activeSheetUuid: options.skip2d.sheet.sheetUuid,
+    }
+  } else {
+    if (!cfb.getStreamInfo('VectorData/2dDataV2')) {
+      throw new VectricImportError({
+        code: 'invalid-container',
+        detail: 'MS-CFB archive does not contain a Vectric "VectorData/2dDataV2" stream',
+      })
+    }
+    vecData = await parse2dDataV2Stream(
+      cfb.createStreamSliceSource('VectorData/2dDataV2'),
+      materialSizeInfo,
+      sidesInfo.topUuid,
+    )
+    if (vecData.sheets.length === 0) {
+      throw new VectricImportError({
+        code: 'no-geometry',
+        detail: 'Vectric project contains no sheets in VectorData/2dDataV2',
+      })
+    }
   }
 
   const activeSheetUuid = vecData.activeSheetUuid || vecData.sheets[0].sheetUuid

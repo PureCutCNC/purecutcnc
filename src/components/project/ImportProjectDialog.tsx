@@ -372,7 +372,7 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
                       <span className="vectric-report__cat">
                         {projectConversionCategoryLabel(finding.category, td)}:
                       </span>{' '}
-                      <span>{projectConversionFindingMessage(finding, td)}</span>
+                      <span>{projectConversionFindingMessage(finding, td, languageTag)}</span>
                     </li>
                   ))}
                 </ul>
