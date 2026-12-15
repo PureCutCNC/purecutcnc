@@ -27,6 +27,7 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.bands.merge': 'Mit nächster verbinden',
   'cam.bands.single': 'Ein Rohling',
   'cam.bands.frame': 'Tisch 0 · Oberfläche {height} {units} · Werkstücknullpunkt {zero} {units} über Tisch (Montage Z {assembly} {units})',
+  'cam.bands.allLayersZero': 'Z0 für alle Schichten',
   'cam.bands.surface': 'Oberfläche',
   'cam.bands.table': 'Tisch',
   'cam.bands.references': 'Referenzen',

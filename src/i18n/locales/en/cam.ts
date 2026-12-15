@@ -31,6 +31,7 @@ export const camEn = {
   'cam.bands.merge': 'Merge with next',
   'cam.bands.single': 'Return to one blank',
   'cam.bands.frame': 'Table 0 · surface {height} {units} · work zero {zero} {units} above table (assembly Z {assembly} {units})',
+  'cam.bands.allLayersZero': 'Z0 for all layers',
   'cam.bands.surface': 'Facing surface',
   'cam.bands.table': 'Table',
   'cam.bands.references': 'references',

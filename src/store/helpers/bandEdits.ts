@@ -27,6 +27,7 @@ export interface LayerRow {
 export type BandEdit =
   | { action: 'split'; splits: number[] }
   | { action: 'apply'; splits: number[]; layers: LayerRow[]; datum: 'surface' | 'table'; confirmed: boolean }
+  | { action: 'datum'; datum: 'surface' | 'table' }
   | { action: 'order'; id: string; direction: 1 | -1 }
 
 export function layerRows(project: Project): LayerRow[] {
@@ -39,6 +40,10 @@ function occupied(project: Project, setup: MachiningSetup) {
 }
 
 export function editBands(project: Project, edit: BandEdit): Project | null {
+  if (edit.action === 'datum') {
+    if (!project.bands || project.bands.datum === edit.datum) return null
+    return { ...project, bands: { ...project.bands, datum: edit.datum } }
+  }
   if (edit.action === 'order') {
     const setups = project.setups.slice()
     const i = setups.findIndex(s => s.id === edit.id)

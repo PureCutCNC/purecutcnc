@@ -27,6 +27,7 @@ export const camEs: Record<keyof typeof camEn, string> = {
   'cam.bands.merge': 'Unir con siguiente',
   'cam.bands.single': 'Volver a un bloque',
   'cam.bands.frame': 'Mesa 0 · Superficie {height} {units} · Origen a {zero} {units} de la mesa (conjunto Z {assembly} {units})',
+  'cam.bands.allLayersZero': 'Z0 de todas las capas',
   'cam.bands.surface': 'Cara superior',
   'cam.bands.table': 'Mesa',
   'cam.bands.references': 'referencias',

@@ -27,6 +27,7 @@ export const camFr: Record<keyof typeof camEn, string> = {
   'cam.bands.merge': 'Fusionner avec la suivante',
   'cam.bands.single': 'Revenir à un brut',
   'cam.bands.frame': 'Table 0 · Surface {height} {units} · Origine à {zero} {units} de la table (assemblage Z {assembly} {units})',
+  'cam.bands.allLayersZero': 'Z0 de toutes les couches',
   'cam.bands.surface': 'Face exposée',
   'cam.bands.table': 'Table',
   'cam.bands.references': 'références',

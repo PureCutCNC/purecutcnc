@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { StockLayers } from './StockLayers'
+import { LayerOrigin, StockLayers } from './StockLayers'
 import { ModelPlacementButton } from './ModelPlacementButton'
 import { memo, useCallback, useContext, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
@@ -883,6 +883,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
 
   if (selection.selectedNode?.type === 'origin') {
     const bounds = getStockBounds(project.stock)
+    const placePreset = (x: number, y: number, z: number) =>
+      setOrigin({ ...project.origin, x, y, z: project.bands ? project.origin.z : z })
 
     return (
       <div className="properties-panel">
@@ -895,15 +897,17 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               onCommit={(next) => setOrigin({ ...project.origin, name: next })}
             />
           </label>
-          <label className="properties-field">
-            <span>{t("featureTree.properties.z")}</span>
-            <DraftNumberInput
-              key={`origin-z-${project.origin.z}`}
-              value={project.origin.z}
-              units={units}
-              onCommit={(next) => setOrigin({ ...project.origin, z: next })}
-            />
-          </label>
+          {project.bands ? <LayerOrigin /> : (
+            <label className="properties-field">
+              <span>{t("featureTree.properties.z")}</span>
+              <DraftNumberInput
+                key={`origin-z-${project.origin.z}`}
+                value={project.origin.z}
+                units={units}
+                onCommit={(next) => setOrigin({ ...project.origin, z: next })}
+              />
+            </label>
+          )}
           <label className="properties-check">
             <input
               type="checkbox"
@@ -921,26 +925,26 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
         </div>
 
         <div className="properties-group">
-          <span className="dialog-section-title" style={{ fontSize: '11px', marginBottom: '4px', display: 'block' }}>{t('featureTree.properties.origin.presets')}</span>
+          <span className="dialog-section-title" style={{ fontSize: '11px', marginBottom: '4px', display: 'block' }}>{project.bands && 'XY · '}{t('featureTree.properties.origin.presets')}</span>
           <div className="properties-actions">
             <button 
               className="feat-btn" 
               type="button"
-              onClick={() => setOrigin({ ...project.origin, x: bounds.minX, y: bounds.minY, z: project.stock.thickness })}
+              onClick={() => placePreset(bounds.minX, bounds.minY, project.stock.thickness)}
             >
               {t('featureTree.properties.origin.topLeft')}
             </button>
             <button 
               className="feat-btn" 
               type="button"
-              onClick={() => setOrigin({ ...project.origin, x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2, z: project.stock.thickness })}
+              onClick={() => placePreset((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, project.stock.thickness)}
             >
               {t('featureTree.properties.origin.centerTop')}
             </button>
             <button 
               className="feat-btn" 
               type="button"
-              onClick={() => setOrigin({ ...project.origin, x: bounds.minX, y: bounds.maxY, z: 0 })}
+              onClick={() => placePreset(bounds.minX, bounds.maxY, 0)}
             >
               {t('featureTree.properties.origin.bottomLeft')}
             </button>

@@ -447,6 +447,27 @@ for (const axis of ['x', 'y'] as const) {
   assert(!blank.bottomZ && topZAt(blank, flipped.x, flipped.y) === 10, 'no cuts from another blank')
 }
 
+// A layered simulation is always in the blank's frame, including on Bottom.
+// Use unequal blanks so a stale origin from the previous setup cannot pass.
+{
+  const project = makeProject()
+  const source = generate(project, 'opTop')
+  const layered = editBands(project, { action: 'split', splits: [7] })!
+  for (const datum of ['surface', 'table'] as const) {
+    const bands = { ...layered.bands!, datum }
+    for (const setup of layered.setups) {
+      const current = { ...layered, bands, activeSetupId: setup.id }
+      const { simulationStock, simulationOrigin } = render(selectedArgs(current, 'opTop', source))
+      const height = setup.band === 0 ? 7 : 13
+      assert(simulationStock.thickness === height, 'stock matches the active blank')
+      assert(simulationOrigin.z === (datum === 'surface' ? height : 0), 'work zero follows the layer on either face')
+      assert(simulationOrigin.x === project.origin.x && simulationOrigin.y === project.origin.y, 'XY stays shared')
+    }
+  }
+  assert(layered.origin.z === STOCK.t, 'viewing a layer does not move the project origin')
+  assert(render(selectedArgs(project, 'opTop', source)).simulationOrigin.z === STOCK.t, 'one blank retains project zero')
+}
+
 // The two Top programs precede Bottom. Only the matching blank's hidden
 // pocket may appear on its underside, even with all three paths in hand.
 {

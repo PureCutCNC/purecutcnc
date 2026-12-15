@@ -131,6 +131,8 @@ export function useSimulationModel({
    * for it, through `simulationBar` (issue #395).
    */
   simulationStock: Stock
+  /** The marker and playback readout share the simulated blank's work zero. */
+  simulationOrigin: Project['origin']
   simulationBar?: SimulationBar
   /**
    * A flat Top/Bottom setup's round-bar profile (issue #1049). The viewport
@@ -493,10 +495,7 @@ export function useSimulationModel({
     () => (setupInput?.project ?? project).clamps.filter((clamp) => clamp.visible),
     [project, setupInput],
   )
-  const simulationStock = useMemo(
-    () => (setupInput?.project ?? project).stock,
-    [project, setupInput],
-  )
+  const simulatedProject = setupInput?.project ?? project
 
   return {
     simulationResult: chainWarning ? null : simulationResult,
@@ -506,7 +505,8 @@ export function useSimulationModel({
     simulationInputPending,
     simulationSetup: simulationSetupView,
     simulationClamps,
-    simulationStock,
+    simulationStock: simulatedProject.stock,
+    simulationOrigin: setupInput?.bar?.origin ?? simulatedProject.origin,
     simulationBar: setupInput?.bar,
     simulationFlatRoundBar: setupInput?.flatRoundBar,
   }

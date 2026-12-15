@@ -33,6 +33,7 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
   'cam.bands.merge': '与下一层合并',
   'cam.bands.single': '恢复为单块毛坯',
   'cam.bands.frame': '工作台 0 · 表面 {height} {units} · 工件零点距工作台 {zero} {units}（组装 Z {assembly} {units}）',
+  'cam.bands.allLayersZero': '所有层的 Z0',
   'cam.bands.surface': '朝上表面',
   'cam.bands.table': '工作台',
   'cam.bands.references': '定位参考',

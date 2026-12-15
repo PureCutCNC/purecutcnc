@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { bandFrame } from '../../engine/zBands'
 import { useLayerDraft, type Draft } from './layerDraft'
 import { useI18n } from '../../i18n/i18nContext'
 import { useProjectStore } from '../../store/projectStore'
@@ -22,6 +23,34 @@ import { editBands, layerRows } from '../../store/helpers/bandEdits'
 import { formatLength } from '../../utils/units'
 import { DraftNumberInput } from './DraftNumberInput'
 import { Select } from '../Select'
+
+type Datum = Draft['datum']
+
+function LayerZeroField({ datum, onChange }: { datum: Datum; onChange: (next: Datum) => void }) {
+  const { t } = useI18n()
+  return (
+    <label className="properties-field layer-zero">
+      <span>{t('cam.bands.allLayersZero')}</span>
+      <Select<Datum> value={datum} options={[
+        { value: 'surface', label: t('cam.bands.surface') },
+        { value: 'table', label: t('cam.bands.table') },
+      ]} onChange={onChange} />
+    </label>
+  )
+}
+
+/** Origin edits the same zero as Stock, without rebuilding layers or touching the single-blank Z. */
+export function LayerOrigin() {
+  const project = useProjectStore(s => s.project)
+  const edit = useProjectStore(s => s.editBands)
+  if (!project.bands) return null
+  const { name, datum } = bandFrame(project, activeSetup(project))
+  const { units } = project.meta
+  return <>
+    <LayerZeroField datum={project.bands.datum} onChange={next => edit({ action: 'datum', datum: next })} />
+    <span className="properties-hint">{name} · Z0 = {formatLength(datum, units)} {units}</span>
+  </>
+}
 
 export function StockLayers() {
   const { t } = useI18n()
@@ -91,11 +120,7 @@ export function StockLayers() {
             onCommit={v => set({ ...draft, splits: splits.map((z, j) => i === j ? v : z) })} />
         </label>}
       </div>)}
-      {splits.length > 0 && <label className="properties-field"><span>Z0</span>
-        <Select value={datum} options={[{ value: 'surface', label: t('cam.bands.surface') },
-          { value: 'table', label: t('cam.bands.table') }]}
-          onChange={v => set({ ...draft, datum: v === 'table' ? 'table' : 'surface' })} />
-      </label>}
+      {splits.length > 0 && <LayerZeroField datum={datum} onChange={next => set({ ...draft, datum: next })} />}
       {bands && splits.length > 0 && <button type="button" className="feat-btn" onClick={() => merge(0, layers.length)}>
         {t('cam.bands.single')}</button>}
       {combining && <>

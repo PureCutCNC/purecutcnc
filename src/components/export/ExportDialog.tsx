@@ -347,9 +347,11 @@ export function ExportDialog({ onClose, service, contextRef, initialOperationIds
             <div className="dialog-section-group">
               <label className="dialog-section-title">{td('dialogs.export.origin')}</label>
               <div style={{ fontSize: '13px', color: 'var(--text)', display: 'grid', gap: '6px' }}>
-                <div>{td('dialogs.export.originDescription')}</div>
+                <div>{project.bands
+                  ? td(project.bands.datum === 'table' ? 'dialogs.export.layerTableZero' : 'dialogs.export.layerSurfaceZero')
+                  : td('dialogs.export.originDescription')}</div>
                 <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>
-                  {td('dialogs.export.originNote')}
+                  {td(project.bands ? 'dialogs.export.layerOriginNote' : 'dialogs.export.originNote')}
                 </div>
               </div>
             </div>

@@ -710,6 +710,7 @@
   cursor: pointer;
 }
 
+.properties-field.layer-zero { display: flex; flex-direction: column; align-items: stretch; min-width: 0; }
 .stock-layers, .stock-layer { display: grid; gap: 6px; min-width: 0; }
 .stock-layers { padding-top: 10px; border-top: 1px solid var(--line); }
 .stock-layer { text-align: left; padding: 6px 0; }

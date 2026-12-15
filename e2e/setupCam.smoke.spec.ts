@@ -608,6 +608,11 @@ test('layer controls and setup names fit a landscape tablet', async ({ app, ui }
   const tabs = page.locator('.tree-row--tabs:visible .tree-label')
   await expect(tabs).toHaveText('Tabs · Upper')
   expect(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.locator('.tree-row--origin:visible').tap()
+  const zero = page.locator('.layer-zero:visible')
+  await zero.getByRole('button').tap()
+  await zero.getByRole('option', { name: 'Table', exact: true }).tap()
+  await expect(page.getByText('Upper · Z0 = 0 inch', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Close project panel' }).tap()
   await page.getByRole('button', { name: 'Open operations panel' }).tap()
   const card = page.locator('.cam-setup-group:visible')
@@ -668,6 +673,66 @@ test('Auto place tabs uses the full model on ordinary stock and preserves the la
   await page.keyboard.press('ControlOrMeta+z')
   await expect.poll(async () => (await getProject(page) as unknown as Project).tabs.length).toBe(0)
 })
+
+for (const datum of ['surface', 'table'] as const) {
+  test('layer playback and export use the same ' + datum + ' zero', async ({ app, ui }, testInfo) => {
+    const { page } = app
+    const source = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8')) as Project
+    await seedGcodeExportProject(page, { machineId: 'grbl' })
+    const { meta } = await getProject(page) as unknown as Project
+    source.meta.machineDefinitions = meta.machineDefinitions
+    source.meta.selectedMachineId = meta.selectedMachineId
+    source.operations = source.operations.slice(0, 1)
+    await seedProject(page, JSON.stringify(source))
+    await page.evaluate(async () => {
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+      useProjectStore.getState().editBands({ action: 'split', splits: [0.25] })
+    })
+    await page.locator('.tree-row--origin').click()
+    const field = page.locator('.properties-field').filter({ hasText: 'Z0 for all layers' })
+    await expect(field).toContainText('Facing surface')
+    await expect(page.getByText('Layer 2 · Z0 = 0.5 inch', { exact: true })).toBeVisible()
+    expect(await field.locator('.ui-select__label').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath('origin-properties.png') })
+    if (datum === 'table') {
+      const chooseTable = async () => {
+        await field.getByRole('button').click()
+        await field.getByRole('option', { name: 'Table', exact: true }).click()
+      }
+      await chooseTable()
+      await expect(page.getByText('Layer 2 · Z0 = 0 inch', { exact: true })).toBeVisible()
+      await page.keyboard.press(modKey + '+z')
+      await expect(field).toContainText('Facing surface')
+      await chooseTable()
+    }
+    await ui.tree.stockRow(page).click()
+    const layers = page.locator('.stock-layers:visible')
+    await layers.getByRole('button', { name: /Layer 1/ }).click()
+    await page.locator('.tree-row--origin').click()
+    await expect(page.getByText(datum === 'table' ? 'Layer 1 · Z0 = 0 inch' : 'Layer 1 · Z0 = 0.25 inch', { exact: true })).toBeVisible()
+    await ui.tree.stockRow(page).click()
+    await layers.getByRole('button', { name: /Layer 2/ }).click()
+    await layers.getByRole('button', { name: 'Edit layers' }).click()
+    await expect(layers.locator('.ui-select__trigger')).toHaveText(datum === 'table' ? 'Table' : 'Facing surface')
+    await layers.getByRole('button', { name: 'Cancel' }).click()
+    await ui.operations.rowByName(page, source.operations[0].name).click()
+    await ui.viewMenu.tabSimulation(page).click()
+    await expect(ui.simSetup.playTool(page)).toBeEnabled({ timeout: 30_000 })
+    await ui.simSetup.playTool(page).click()
+    // Upper blank is 0.5 in thick, with 0.2 in clearance. Assembly Z is 0.95.
+    const z = page.locator('.simulation-playback-bar__coord-value').nth(2)
+    await expect(z).toHaveText(datum === 'surface' ? '0.200' : '0.700')
+    await page.screenshot({ path: testInfo.outputPath('simulation-origin.png') })
+    await ui.operations.headerExportButton(page).click()
+    await expect(ui.exportDialog.root(page)).toContainText(datum === 'surface'
+      ? 'Z0 is on the face of the blank being machined.' : 'Z0 is on the table under the blank.')
+    const preview = ui.exportPreview.body(page)
+    await expect(preview).toContainText(datum === 'surface' ? /local Z0 = 0\.5 / : /local Z0 = 0 /)
+    const firstRapidZ = (await preview.innerText()).match(/^G0+\s+[^\n]*?Z(-?[\d.]+)/m)
+    expect(Number(firstRapidZ?.[1])).toBe(Number(await z.innerText()))
+    expect((await getProject(page) as unknown as Project).origin.z).toBe(0.75)
+  })
+}
 
 test('Verify reports a disconnected layer tab independently of placement', async ({ app, ui }) => {
   const { page } = app
