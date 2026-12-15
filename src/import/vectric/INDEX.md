@@ -23,5 +23,5 @@ Vectric Aspire (`.crv3d`), VCarve / Cut2D (`.crv`), and 3D clipart (`.3dClip`) b
 - `__fixtures__/example.3dClip` — self-created real multi-component `.3dClip` fixture
 - `__fixtures__/torture_test.crv3d` — self-created real `.crv3d` fixture with multi-layer 2D vectors, straight/curved text, and multi-level 3D reliefs
 - `__fixtures__/metric_test.crv3d` — self-created real metric 2-sheet `.crv3d` fixture (`first sheet` + `Sheet 2`) with XY datum offset, closed polygon vectors, and a 10 mm 3D relief
-- `__fixtures__/crv_test.crv` — self-created real 2-sheet imperial `.crv` fixture (`6" × 4" × 0.75"`) with multi-layer 2D vectors, holding tabs, and skipped toolpaths
+- `__fixtures__/crv_test.crv` — sanitized self-created real VCarve Pro 2-sheet imperial `.crv` fixture (`6" × 4" × 0.75"`) with an embedded `cmMeshModel` 3D component, multi-layer 2D vectors, holding tabs, and skipped toolpaths
 - `vectric.test.ts` — unit tests against all four real fixtures covering LZMA1 decompression, zero-read `Toolpaths/ToolpathData` skipping, `.3dClip` TLV + scene-instance placement, sentinel exclusion + combine modes, `.crv3d` and `.crv` single-sheet/multi-sheet project conversion (imperial and metric), unsaved dirty-state import, `ProjectConversionReport` output, explicit cap enforcement, and negative tests (truncated streams, oversized headers, corrupt CFB/LZMA)
