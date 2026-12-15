@@ -468,7 +468,6 @@ function inspectSheetSceneFindings(
   }
 
   return { unsupportedReliefModelCount, hasLevelCropEffect }
->>>>>>> cb5d3498 (feat(import): add Vectric .crv project import and cmMeshModel decoding (#1334))
 }
 
 function createSetupsForFaces(

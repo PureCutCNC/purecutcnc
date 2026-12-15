@@ -43,15 +43,12 @@ export interface VectricMeshBody {
   name: string
   face: FlatFace
   mesh: ImportedTriangleMesh
-<<<<<<< HEAD
   appliedToleranceIn?: number
+  resampledStepIn?: number
   silhouetteLoops?: Float32Array[]
   topViewRgba?: Uint8ClampedArray
   topViewWidth?: number
   topViewHeight?: number
-=======
-  resampledStepIn?: number
->>>>>>> cb5d3498 (feat(import): add Vectric .crv project import and cmMeshModel decoding (#1334))
 }
 
 export interface VectricWorkerHandle {
