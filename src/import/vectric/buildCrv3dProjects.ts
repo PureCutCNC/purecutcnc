@@ -506,6 +506,7 @@ function buildConversionReport(params: {
   doc: Crv3dDocumentData
   sheet: VectricCadSheet
   sourceName: string
+  fileName?: string
   options: Crv3dImportOptions
   appliedToleranceIn: number
   vectorCount: number
@@ -522,6 +523,7 @@ function buildConversionReport(params: {
     doc,
     sheet,
     sourceName,
+    fileName,
     options,
     appliedToleranceIn,
     vectorCount,
@@ -682,9 +684,15 @@ function buildConversionReport(params: {
   }
 
   const productTrimmed = doc.productName.trim() || 'Vectric'
-  const format = /^aspire$/i.test(productTrimmed)
-    ? 'Vectric Aspire (.crv3d)'
-    : `Vectric ${productTrimmed} (.crv)`
+  const trimmedFileName = fileName?.trim() ?? ''
+  const extLabel = /\.crv$/i.test(trimmedFileName)
+    ? '.crv'
+    : /\.crv3d$/i.test(trimmedFileName)
+      ? '.crv3d'
+      : /^aspire$/i.test(productTrimmed)
+        ? '.crv3d'
+        : '.crv'
+  const format = `Vectric ${productTrimmed} (${extLabel})`
 
   return {
     format,
@@ -804,10 +812,14 @@ export async function importCrv3dSheetProject(
   const project = normalizeProject(rawInput)
   const serializedCamj = serializeProjectAsCamj(project)
   const sceneFindings = inspectSheetSceneFindings(doc, sheet.sheetUuid)
+  const fileName = 'name' in file && typeof (file as { name?: unknown }).name === 'string'
+    ? (file as { name: string }).name
+    : undefined
   const report = buildConversionReport({
     doc,
     sheet,
     sourceName: options.baseProjectName,
+    fileName,
     options,
     appliedToleranceIn: reliefRes.appliedToleranceIn,
     vectorCount: vecResult.features.length,

@@ -1686,3 +1686,67 @@ test('parseVdContour handles legacy V7.0 base vdSpan (subSpanVer=5) without 4-by
   assert.equal(contour.tabs.length, 0)
   assert.equal(reader.remaining, 0)
 })
+
+test('crv_test.crv imports both sheets end-to-end as Vectric Aspire (.crv)', async () => {
+  const crvBytes = readFixture('crv_test.crv')
+  const cfb = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const doc = await parseCrv3dArchive(cfb)
+  const summary = summarizeCrv3dDocument(doc)
+
+  assert.equal(doc.sheets.length, 2)
+  assert.ok(doc.skippedToolpathBytes > 0)
+
+  const sheet1 = summary.sheets[0]
+  assert.equal(sheet1.widthIn, 6)
+  assert.equal(sheet1.heightIn, 4)
+  assert.equal(sheet1.thicknessIn, 0.75)
+  assert.equal(sheet1.vectorCount, 17)
+  assert.equal(sheet1.tabCount, 2)
+  assert.ok(sheet1.layerNames.includes('Layer 1'))
+  assert.ok(sheet1.layerNames.includes('Layer 2'))
+
+  const sheet2 = summary.sheets[1]
+  assert.equal(sheet2.widthIn, 6)
+  assert.equal(sheet2.heightIn, 4)
+  assert.equal(sheet2.thicknessIn, 0.75)
+  assert.equal(sheet2.vectorCount, 2)
+  assert.equal(sheet2.tabCount, 0)
+
+  const file = new File([crvBytes.slice().buffer], 'crv_test.crv')
+  const res1 = await importCrv3dSheetProject(file, {
+    baseProjectName: 'crv_test',
+    targetUnits: 'inch',
+    sheetUuid: sheet1.sheetUuid,
+    surfaceTolerance: 0.0005,
+  })
+  assert.equal(res1.report.format, 'Vectric Aspire (.crv)')
+  const defs1 = Object.values(res1.project.featureDefinitions ?? {})
+  assert.equal(defs1.length, 17)
+  assert.ok(defs1.every((d) => d.operation === 'line'))
+  assert.equal(res1.project.tabs.length, 2)
+  const codes1 = new Set(res1.report.findings.map((f) => f.code))
+  for (const expected of [
+    'stock-imported',
+    'vectors-converted',
+    'toolpaths-skipped',
+    'tabs-converted',
+    'other-sheets-omitted',
+  ] as const) {
+    assert.ok(codes1.has(expected), `expected finding ${expected}`)
+  }
+
+  const mod = await getManifoldModule()
+  assert.equal(buildCombinedModelSolid(mod, res1.project), null)
+
+  const res2 = await importCrv3dSheetProject(file, {
+    baseProjectName: 'crv_test',
+    targetUnits: 'inch',
+    sheetUuid: sheet2.sheetUuid,
+    surfaceTolerance: 0.0005,
+  })
+  const defs2 = Object.values(res2.project.featureDefinitions ?? {})
+  assert.equal(defs2.length, 2)
+  assert.ok(defs2.every((d) => d.operation === 'line'))
+  assert.equal(res2.project.tabs.length, 0)
+  assert.ok(res2.report.findings.some((f) => f.code === 'other-sheets-omitted'))
+})
