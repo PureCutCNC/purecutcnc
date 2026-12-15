@@ -17,7 +17,7 @@
 import { test, expect } from './fixtures'
 import { readFile } from 'node:fs/promises'
 import { getProject, seedProject, seedProjectType, openRowContextMenu, rowByName, clickMenuItem } from './helpers'
-import { seedCamQuickOperationProject } from './camOperations.helpers'
+import { seedCamQuickOperationProject, withShallowMachinableAdd } from './camOperations.helpers'
 import { defaultTool, IDENTITY_MATRIX, newProject, rectProfile, type Project, type Tool } from '../src/types/project'
 import { defaultPlasmaTool } from '../src/toolPolicy'
 import type { ToolLibraryFile } from '../src/toolLibrary'
@@ -768,7 +768,7 @@ test('applies presets on selection and returns to the cutter defaults', async ({
   await seedCamQuickOperationProject(page)
   const base = await getProject(page)
   const tool = { ...defaultTool('mm'), name: '6 mm endmill', diameter: 6 }
-  await seedProject(page, JSON.stringify({ ...base, tools: [tool] }))
+  await seedProject(page, JSON.stringify({ ...withShallowMachinableAdd(base), tools: [tool] }))
   await page.getByRole('tab', { name: 'Tools' }).click()
   const editor = page.getByRole('region', { name: 'Material presets' })
 
@@ -840,11 +840,7 @@ test('applies a cutter preset to a CAM Plan draft before creating the operation'
     ...defaultTool('inch'), name: 'Shop plan mill', diameter: 0.25,
     presets: [{ name: 'Aluminium', feed: 19, plungeFeed: 8, rpm: 9300, stepdown: 0.02, stepover: 0.29 }],
   }
-  await seedProject(page, JSON.stringify({
-    ...base,
-    features: base.features.filter((feature: { id: string }) => feature.id === 'f-machinable-add'),
-    tools: [tool],
-  }))
+  await seedProject(page, JSON.stringify({ ...withShallowMachinableAdd(base), tools: [tool] }))
   await page.getByRole('tab', { name: 'Operations' }).click()
   await page.getByRole('button', { name: 'Plan', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'CAM Plan' })
