@@ -25,6 +25,7 @@ import { decodeProjectFormat } from '../../store/helpers/projectFormat'
 import { useProjectStore } from '../../store/projectStore'
 import { getProfileBounds, getStockBounds } from '../../types/project'
 import { CfbArchive, byteSliceSourceFromBytes } from './cfb'
+import { AsyncArchiveReader } from './carchive'
 import {
   MAX_RELIEF_GRID_CELLS,
   TRANSPARENT_RELIEF_SENTINEL,
@@ -47,6 +48,7 @@ import {
 import {
   IDENTITY_MAT3,
   parseCrv3dArchive,
+  parseVdContour,
   summarizeCrv3dDocument,
   type Crv3dDocumentData,
   type VectricCadContourEntity,
@@ -1475,6 +1477,7 @@ test('Multi-component mixed-resolution sheet reliefs resample to budget and repo
     x1: 12,
     y1: 12,
     thickness: 1,
+    bottomFlipAxis: 'y',
     rotary: null,
   }
 
@@ -1593,4 +1596,42 @@ test('Multi-component mixed-resolution sheet reliefs resample to budget and repo
     surfaces[0].resampledStepIn !== undefined && surfaces[0].resampledStepIn > 0,
     'expected resampledStepIn to be populated when multi-component union exceeds maxCompositeCells',
   )
+})
+
+test('parseVdContour skips V13 <u16 1> + 16-byte aux GUID before tabCount', async () => {
+  const bytes: number[] = []
+  const pushU16 = (v: number): void => {
+    bytes.push(v & 0xff, (v >> 8) & 0xff)
+  }
+  const pushU32 = (v: number): void => {
+    bytes.push(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff)
+  }
+  const pushF64 = (v: number): void => {
+    const b = new Uint8Array(8)
+    new DataView(b.buffer).setFloat64(0, v, true)
+    bytes.push(...b)
+  }
+
+  pushU16(0xffff)
+  pushU16(1)
+  pushU16(9)
+  for (const ch of 'vdContour') bytes.push(ch.charCodeAt(0))
+  pushU32(7) // contourVer = 7
+  pushU32(0) // i32
+  pushF64(0.001) // tolerance
+  bytes.push(0) // closed = false
+  for (let i = 0; i < 9; i += 1) bytes.push(0) // 9-byte contour header padding
+  pushU32(0) // spanCount = 0
+  for (let i = 0; i < 16; i += 1) bytes.push(i + 1) // contour GUID
+  pushU32(0) // i32
+  pushU16(1) // V13 aux GUID flag
+  for (let i = 0; i < 16; i += 1) bytes.push(0xaa)
+  pushU32(0) // tabCount = 0
+
+  const reader = new AsyncArchiveReader(byteSliceSourceFromBytes(new Uint8Array(bytes)), 1024, 'test-v13-contour')
+  const contour = await parseVdContour(reader)
+  assert.equal(contour.closed, false)
+  assert.equal(contour.spans.length, 0)
+  assert.equal(contour.tabs.length, 0)
+  assert.equal(reader.remaining, 0)
 })

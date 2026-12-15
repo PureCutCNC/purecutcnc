@@ -664,7 +664,7 @@ async function pushVdSpanFromEndpoints(
   }
 }
 
-async function parseVdContour(
+export async function parseVdContour(
   reader: AsyncArchiveReader,
   options?: { hasTabs?: boolean },
 ): Promise<{
@@ -807,8 +807,12 @@ async function parseVdContour(
   await reader.skip(16) // contour GUID
   await reader.readI32()
   if (ver >= 4) {
-    if ((await reader.peekU16()) === 0x0000) {
+    const auxFlag = await reader.peekU16()
+    if (auxFlag === 0x0000) {
       await reader.skip(2)
+    } else if (auxFlag === 0x0001) {
+      // Cut2D/VCarve V13 writes `<u16 1>` + 16-byte GUID before `tabCount`
+      await reader.skip(18)
     } else {
       const auxTag = await reader.readObjectTag({ fallbackClassPrefix: 'vdContourAux' })
       if (auxTag.kind === 'new') reader.registerObject(auxTag.objSlot, {})
@@ -1233,7 +1237,7 @@ async function isCursorAlignedAfterEntity(
     const u2 = view.getUint32(19, true)
     const sheetCnt = view.getUint32(23, true)
     const sheetTag = view.getUint16(27, true)
-    return u2 === 2 && sheetCnt >= 1 && sheetCnt <= 1000 && sheetTag === 0xffff
+    return (u2 === 2 || u2 === 3) && sheetCnt >= 1 && sheetCnt <= 1000 && sheetTag === 0xffff
   }
 
   return true
@@ -1361,12 +1365,15 @@ async function parseCadEntity(
       isDynamicContour = true
     } else if (baseVer <= 7 && subVer === 4 && cadParams.has('_txtAL_Version')) {
       isDynamicTxt = true
-    } else if (baseVer <= 7 && subVer === 1 && reader.remaining >= 12) {
+    } else if (subVer === 1 && reader.remaining >= 12) {
       const pk = await reader.peekBytes(12)
       const pkv = new DataView(pk.buffer, pk.byteOffset, 12)
       const cnt = pkv.getUint32(0, true)
       const w = pkv.getUint16(4, true)
-      if (cnt > 0 && cnt < 10_000 && (w === 0xffff || ((w & 0x8000) !== 0 && pkv.getUint32(6, true) === baseVer))) {
+      if (
+        (cnt === 0 && (w === 0x0000 || w === 0xffff || (w & 0x8000) !== 0))
+        || (cnt > 0 && cnt < 10_000 && (w === 0xffff || w === 0x7fff || ((w & 0x8000) !== 0 && pkv.getUint32(6, true) === baseVer)))
+      ) {
         isDynamicGroup = true
       }
     } else if (subVer >= 2 && subVer <= 10 && reader.remaining >= 18) {
@@ -1431,10 +1438,7 @@ async function parseCadEntity(
     return entity
   }
 
-  const isGroupClass =
-    tag.className === 'vcCadObjectGroup'
-    || isDynamicGroup
-    || (baseVer >= 8 && tag.className.startsWith('vcCadDynamic#') && subVer === 1)
+  const isGroupClass = tag.className === 'vcCadObjectGroup' || isDynamicGroup
 
   if (isGroupClass) {
     const group: VectricCadGroupEntity = {
@@ -1473,7 +1477,15 @@ async function parseCadEntity(
       cadParams,
     })
     reader.registerObject(tag.objSlot, textGroup)
-    if (baseVer <= 7 || textGroup === null || !(await isCursorAlignedAfterEntity(reader, scope))) {
+    let hasTxtTrailer = false
+    if (reader.remaining >= 4 && (await reader.peekU16()) === 0x0000) {
+      const peek4 = await reader.peekBytes(4)
+      const w2 = peek4[2] | (peek4[3] << 8)
+      if (w2 !== 0xffff && w2 !== 0x7fff && (w2 & 0x8000) === 0) {
+        hasTxtTrailer = true
+      }
+    }
+    if (baseVer <= 7 || textGroup === null || hasTxtTrailer || !(await isCursorAlignedAfterEntity(reader, scope))) {
       await resyncAfterCadEntity(
         reader,
         textGroup === null ? payloadStartOffset : reader.offset,

@@ -134,7 +134,7 @@ Class-specific suffixes:
 - **`VectorData/2dDataV2`**:
   - `<III>` (`2, 5, layer_cnt`) -> `layer_cnt` × `vcCadLayer` (`guid`, `CStringW name`, `9B`, `u8 visible`, `ent_cnt` × `vcCadObject`, `3B`).
   - `vcCadObject` (`ver=10`): `ent_guid`, `layer_guid`, `24B`, `utParameterList*`, `side_uuid`, `bb4`, `mat3` (`3x3` `f64`), `sheet_uuid`, `sub_ver`, followed by class-specific payload:
-    - `vcCadPolyline` (`sub_ver=2`) / `vcCadContour` (`sub_ver=2`, or V13 `sub_ver=5`): `vdContour` (`ver=7`, `<id>` + `u8 closed` + `9B` + `span_cnt` spans: `0`=line, `1`=bulge arc, `2`=cubic bezier, `baseSpanVer=2` or V13 `baseSpanVer=3` with +8B header field, plus `16B` GUID + `<iH>` + `tab_cnt` `vcToolpathTab`s). Span coordinates are already stored in sheet space.
+    - `vcCadPolyline` (`sub_ver=2`) / `vcCadContour` (`sub_ver=2`, or V13 `sub_ver=5`): `vdContour` (`ver=7`, `<id>` + `u8 closed` + `9B` + `span_cnt` spans: `0`=line, `1`=bulge arc, `2`=cubic bezier, `baseSpanVer=2` or V13 `baseSpanVer=3` with +8B header field, plus `16B` GUID + `<iH>` — or V13 `<u16 1>` + `16B` aux GUID — + `tab_cnt` `vcToolpathTab`s). Span coordinates are already stored in sheet space.
     - `vcCadObjectGroup` (`sub_ver=1`): `child_cnt` nested `vcCadObject`s.
     - `txtBlock` (`sub_ver=6`): `txtLine` -> `txtWord` -> `txtChar` (`vdContourGroup` glyph outlines + advance/origin/kerning metrics) + `txtBaseCurve` (`vdContour` baseline or curve guide), placed with `utParameterList` (`_txtblk*`) and `vcCadObject.mat3`.
     - `vcCadModelPreview` (`sub_ver=6`) / `vcCadToolpathPreview` (`sub_ver=4`): preview proxy bitmaps/contours (excluded from 2D CAD design vectors).
