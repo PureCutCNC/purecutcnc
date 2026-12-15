@@ -219,6 +219,19 @@ export async function seedCamQuickOperationProjectWithLowTab(page: Page): Promis
  * pocket on the full 40 x 8 in target is ~283k moves and ~42 s of synchronous
  * generation (#908); this size still generates real seeded toolpaths in ~1 s.
  */
+/**
+ * A seeded quick-operation project reduced to Machinable Add, 0.25 in tall.
+ * An outside route ramps in from clearance on every depth pass, so a fine
+ * preset stepdown on the full 5 in feature is ~822k moves, and drawing that on
+ * a 2-vCPU runner blocked the page past the test timeout (#1418).
+ */
+export function withShallowMachinableAdd<T extends { features: Array<{ id: string }> }>(project: T): T {
+  const features = project.features
+    .filter((feature) => feature.id === 'f-machinable-add')
+    .map((feature) => ({ ...feature, z_top: 0.25, z_bottom: 0 }))
+  return { ...project, features }
+}
+
 export async function seedCamQuickOperationProjectWithSmallCarveTarget(page: Page): Promise<void> {
   const project = JSON.parse(CAM_QUICK_OPERATION_FIXTURE_JSON) as {
     featureDefinitions: Record<string, { profile: unknown }>
