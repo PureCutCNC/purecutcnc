@@ -754,6 +754,9 @@ test('layer cards activate, expand, reorder and move work independently', async 
 })
 
 test('Stock layers share draft splits, named setups and a reversible table view', async ({ app, ui }) => {
+  // Keep the 3D viewport live across split, flip, merge and undo. On CI the
+  // full sequence can reach the default timeout at the final undo (#1406).
+  test.setTimeout(120_000)
   const { page } = app
   await seed(page)
   await ui.tree.stockRow(page).click()
