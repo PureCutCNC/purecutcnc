@@ -728,6 +728,15 @@ export async function parseVdContour(
           detail: `Unsupported legacy vdSpan base version ${baseSpanVer} in ${reader.streamName}@0x${(reader.offset - 8).toString(16)}`,
         })
       }
+      if (subSpanVer === 5) {
+        // Base `vdSpan` (e.g. VCarve 7.0 degenerate/point span) writes only 6×f64 endpoints (48B),
+        // omitting the 4-byte subclass `spanFlags` and subclass payload.
+        const endPts = await reader.readF64Array(6)
+        if (Math.hypot(endPts[3] - endPts[0], endPts[4] - endPts[1]) > 1e-9) {
+          await pushVdSpanFromEndpoints(reader, spans, 'line', endPts)
+        }
+        continue
+      }
       const kind = legacySpanKindBySubVer[subSpanVer]
       if (!kind) {
         throw new VectricImportError({

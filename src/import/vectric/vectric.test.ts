@@ -1635,3 +1635,54 @@ test('parseVdContour skips V13 <u16 1> + 16-byte aux GUID before tabCount', asyn
   assert.equal(contour.tabs.length, 0)
   assert.equal(reader.remaining, 0)
 })
+
+test('parseVdContour handles legacy V7.0 base vdSpan (subSpanVer=5) without 4-byte spanFlags', async () => {
+  const bytes: number[] = []
+  const pushU16 = (v: number): void => {
+    bytes.push(v & 0xff, (v >> 8) & 0xff)
+  }
+  const pushU32 = (v: number): void => {
+    bytes.push(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff)
+  }
+  const pushF64 = (v: number): void => {
+    const b = new Uint8Array(8)
+    new DataView(b.buffer).setFloat64(0, v, true)
+    bytes.push(...b)
+  }
+
+  pushU16(0xffff)
+  pushU16(1)
+  pushU16(9)
+  for (const ch of 'vdContour') bytes.push(ch.charCodeAt(0))
+  pushU32(3) // contourVer = 3 (omits 2B aux before tabCount)
+  pushU32(0) // i32
+  pushF64(0.001) // tolerance
+  bytes.push(0) // closed = false
+  for (let i = 0; i < 9; i += 1) bytes.push(0) // 9-byte contour header padding
+  pushU32(1) // spanCount = 1
+
+  // CArchive new class vdSpan (baseSpanVer=2, subSpanVer=5) with degenerate p0 === p1
+  pushU16(0xffff)
+  pushU16(1)
+  pushU16(6)
+  for (const ch of 'vdSpan') bytes.push(ch.charCodeAt(0))
+  pushU32(2) // baseSpanVer = 2
+  pushU32(5) // subSpanVer = 5
+  pushF64(0.799)
+  pushF64(6.589)
+  pushF64(0)
+  pushF64(0.799)
+  pushF64(6.589)
+  pushF64(0)
+
+  for (let i = 0; i < 16; i += 1) bytes.push(i + 1) // contour GUID
+  pushU32(0xffffffff) // i32 -1
+  pushU32(0) // tabCount = 0
+
+  const reader = new AsyncArchiveReader(byteSliceSourceFromBytes(new Uint8Array(bytes)), 1024, 'test-v7-vdspan')
+  const contour = await parseVdContour(reader)
+  assert.equal(contour.closed, false)
+  assert.equal(contour.spans.length, 0)
+  assert.equal(contour.tabs.length, 0)
+  assert.equal(reader.remaining, 0)
+})
