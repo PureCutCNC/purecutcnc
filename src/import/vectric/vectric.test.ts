@@ -761,11 +761,11 @@ test('PoolReliefCache decodes cmMeshModel pool entries identically to rlfModelRe
   assert.equal(grid.ny, 421)
 })
 
-test('Pre-Aspire 9.0 2dDataV2 schema (u1 < 4) is rejected with unsupported-version instead of corrupt-archive', async () => {
+test('Pre-Aspire 6.5 2dDataV2 schema (u1 < 2) is rejected with unsupported-version instead of corrupt-archive', async () => {
   const legacy2d = new Uint8Array(12)
   const dv = new DataView(legacy2d.buffer)
   dv.setUint32(0, 1, true)
-  dv.setUint32(4, 3, true) // Aspire 7/8 schema
+  dv.setUint32(4, 1, true) // pre-Aspire 6.5 schema
   dv.setUint32(8, 0, true)
   const stubCfb = {
     getStreamInfo: (path: string) => (path === 'VectorData/2dDataV2' ? { path, size: legacy2d.byteLength } : undefined),
@@ -887,4 +887,434 @@ test('Multi-island bottom relief splits into per-island features, half-turns int
   const bottomSetup = res.project.setups.find((s) => s.name === 'Bottom')
   assert.ok(bottomSetup)
   assert.equal(bottomSetup.orientation.axis, sheet.bottomFlipAxis)
+})
+
+class ByteBuilder {
+  private readonly chunks: Uint8Array[] = []
+  private total = 0
+
+  pushBytes(b: Uint8Array): void {
+    this.chunks.push(b)
+    this.total += b.byteLength
+  }
+
+  u8(v: number): void {
+    this.pushBytes(new Uint8Array([v & 0xff]))
+  }
+
+  u16(v: number): void {
+    const b = new Uint8Array(2)
+    new DataView(b.buffer).setUint16(0, v, true)
+    this.pushBytes(b)
+  }
+
+  u32(v: number): void {
+    const b = new Uint8Array(4)
+    new DataView(b.buffer).setUint32(0, v >>> 0, true)
+    this.pushBytes(b)
+  }
+
+  i32(v: number): void {
+    const b = new Uint8Array(4)
+    new DataView(b.buffer).setInt32(0, v | 0, true)
+    this.pushBytes(b)
+  }
+
+  f32(v: number): void {
+    const b = new Uint8Array(4)
+    new DataView(b.buffer).setFloat32(0, v, true)
+    this.pushBytes(b)
+  }
+
+  f64(v: number): void {
+    const b = new Uint8Array(8)
+    new DataView(b.buffer).setFloat64(0, v, true)
+    this.pushBytes(b)
+  }
+
+  zeros(n: number): void {
+    this.pushBytes(new Uint8Array(n))
+  }
+
+  newClass(name: string, schema = 1): void {
+    this.u16(0xffff)
+    this.u16(schema)
+    this.u16(name.length)
+    this.pushBytes(new TextEncoder().encode(name))
+  }
+
+  cstrW(s: string): void {
+    this.pushBytes(new Uint8Array([0xff, 0xfe, 0xff, s.length]))
+    const b = new Uint8Array(s.length * 2)
+    const dv = new DataView(b.buffer)
+    for (let i = 0; i < s.length; i += 1) dv.setUint16(i * 2, s.charCodeAt(i), true)
+    this.pushBytes(b)
+  }
+
+  guid(seed: number): void {
+    const b = new Uint8Array(16)
+    for (let i = 0; i < 16; i += 1) b[i] = (seed + i * 17) & 0xff
+    b[0] = seed || 1
+    this.pushBytes(b)
+  }
+
+  mat3Identity(): void {
+    for (const v of [1, 0, 0, 0, 1, 0, 0, 0, 1]) this.f64(v)
+  }
+
+  toUint8Array(): Uint8Array {
+    const out = new Uint8Array(this.total)
+    let off = 0
+    for (const c of this.chunks) {
+      out.set(c, off)
+      off += c.byteLength
+    }
+    return out
+  }
+}
+
+function buildStubMaterialSize(w = 10, h = 8, t = 0.75): Uint8Array {
+  const b = new ByteBuilder()
+  b.u32(5)
+  b.u8(0) // inch
+  b.u8(1)
+  b.f64(0)
+  b.f64(0)
+  b.f64(-t)
+  b.f64(w)
+  b.f64(h)
+  b.f64(0)
+  b.zeros(8)
+  return b.toUint8Array()
+}
+
+test('Aspire 6.5–8.0 2D (baseVer=5/6/7, MFC vdContour ver=3/4, charVer=3 txtBlock, preview resync) parses cleanly', async () => {
+  const buildLegacy2d = (u1: number, baseVer: number, contourVer: number): Uint8Array => {
+    const b = new ByteBuilder()
+    b.u32(1)
+    b.u32(u1)
+    b.u32(1) // layerCount
+
+    b.newClass('vcCadLayer')
+    b.u32(4)
+    b.guid(0x11)
+    b.cstrW('Layer 1')
+    b.zeros(9)
+    b.u8(1) // visible
+    b.u32(3) // preview + txtBlock + contour
+
+    // 1. vcCadModelPreview with internal helper layerGuid=0 (must be skipped by resync)
+    b.newClass('vcCadModelPreview')
+    b.u32(baseVer)
+    b.guid(0x22)
+    b.guid(0x11)
+    b.zeros(8)
+    b.u32(0x80)
+    b.u32(0x2a)
+    b.u32(0)
+    b.u32(0xffffffff)
+    b.u16(0) // null utParameterList
+    b.zeros(baseVer === 5 ? 4 : baseVer === 6 ? 24 : 28)
+    b.u32(1) // subVer
+    b.newClass('vcCadContour')
+    b.u32(baseVer)
+    b.guid(0x23)
+    b.zeros(16) // internal helper layerGuid=0
+    b.zeros(8)
+    b.u32(0x82)
+    b.u32(0x2a)
+    b.u32(0)
+    b.u32(0xffffffff)
+    b.zeros(16)
+
+    // 2. txtBlock with charVer=3 (73B tail) and lineVer=1 (32B line tail + 20B pre-baseCurve)
+    b.newClass('txtBlock')
+    b.u32(baseVer)
+    b.guid(0x33)
+    b.guid(0x11)
+    b.zeros(8)
+    b.u32(0x82)
+    b.u32(0x2a)
+    b.u32(0)
+    b.u32(0xffffffff)
+    b.u16(0) // null params
+    if (baseVer === 5) b.zeros(4)
+    else if (baseVer === 6) {
+      b.zeros(4)
+      b.u32(1)
+      b.f64(0)
+      b.f64(0)
+    } else {
+      b.zeros(4)
+      b.u32(1)
+      b.f64(0)
+      b.f64(0)
+      b.zeros(4)
+    }
+    b.u32(4) // subVer
+    b.u32(1) // lineCount
+    b.newClass('txtLine')
+    b.u32(1) // lineVer=1
+    b.u32(1) // wordCount
+    b.newClass('txtWord')
+    b.u32(1)
+    b.u32(1) // charCount
+    b.newClass('txtChar')
+    b.u32(3) // charVer=3 -> 73B tail
+    b.u32(0x41)
+    b.cstrW('Arial')
+    b.f64(0.5)
+    b.newClass('vdContourGroup')
+    b.u32(3)
+    b.u32(1)
+    b.newClass('vdContour')
+    b.u32(contourVer)
+    b.i32(0)
+    b.f64(0.001)
+    b.u8(1)
+    b.zeros(9)
+    b.u32(1)
+    b.newClass('vdLineSpan')
+    b.u32(2)
+    b.u32(1)
+    for (const v of [0, 0, 0, 1, 0, 0]) b.f64(v)
+    b.u32(0)
+    b.guid(0x44)
+    b.i32(0)
+    if (contourVer >= 4) b.u16(0)
+    b.zeros(73) // charVer=3 tail
+    b.f64(0) // lineOffsetY
+    b.cstrW('Arial')
+    b.zeros(32) // legacy line tail
+    b.zeros(20) // legacy pre-baseCurve
+    b.u16(0) // null txtBaseCurve
+    b.zeros(12) // trailing txtBlock bytes skipped by resync
+
+    // 3. vcCadPolyline with vdLineSpan + vdArcSpan + vdBezierSpan + vcToolpathTab
+    b.newClass('vcCadPolyline')
+    b.u32(baseVer)
+    b.guid(0x55)
+    b.guid(0x11)
+    b.zeros(8)
+    b.u32(0x82)
+    b.u32(0x2a)
+    b.u32(0)
+    b.u32(0xffffffff)
+    b.u16(0)
+    if (baseVer === 5) b.zeros(4)
+    else if (baseVer === 6) {
+      b.zeros(4)
+      b.u32(1)
+      b.f64(0)
+      b.f64(0)
+    } else {
+      b.zeros(4)
+      b.u32(1)
+      b.f64(0)
+      b.f64(0)
+      b.zeros(4)
+    }
+    b.u32(2) // subVer
+    b.newClass('vdContour')
+    b.u32(contourVer)
+    b.i32(0)
+    b.f64(0.001)
+    b.u8(1)
+    b.zeros(9)
+    b.u32(3) // 3 spans
+    // Line (0,0)->(2,0)
+    b.newClass('vdLineSpan')
+    b.u32(2)
+    b.u32(1)
+    for (const v of [0, 0, 0, 2, 0, 0]) b.f64(v)
+    b.u32(0)
+    // Arc (2,0)->(2,2) bulge=0.5
+    b.newClass('vdArcSpan')
+    b.u32(2)
+    b.u32(0)
+    for (const v of [2, 0, 0, 2, 2, 0]) b.f64(v)
+    b.u32(0)
+    b.f64(0.5)
+    // Bezier (2,2)->(0,0)
+    b.newClass('vdBezierSpan')
+    b.u32(2)
+    b.u32(6)
+    for (const v of [2, 2, 0, 0, 0, 0]) b.f64(v)
+    b.u32(0)
+    for (const v of [1, 2, 0, 1]) b.f64(v)
+
+    b.guid(0x66)
+    b.i32(0)
+    if (contourVer >= 4) b.u16(0)
+    b.u32(1) // tabCount
+    b.newClass('vcToolpathTab')
+    b.u32(1)
+    b.u32(0)
+    b.f64(0.5)
+    b.u32(1)
+    b.u32(1) // polylineVer
+
+    b.zeros(3) // layer trailer
+    b.zeros(116) // legacy pre-sheet block
+    b.u32(1) // sheetCount
+    b.newClass('vcCadSheet')
+    b.u32(2) // sheetVer=2
+    b.zeros(16)
+    return b.toUint8Array()
+  }
+
+  for (const [u1, baseVer, contourVer] of [
+    [2, 5, 3],
+    [3, 6, 4],
+    [3, 7, 4],
+  ] as const) {
+    const d2 = buildLegacy2d(u1, baseVer, contourVer)
+    const mat = buildStubMaterialSize()
+    const stubCfb = {
+      getStreamInfo: (p: string) =>
+        p === 'VectorData/2dDataV2'
+          ? { path: p, size: d2.byteLength }
+          : p === 'VectorData/MaterialSize'
+            ? { path: p, size: mat.byteLength }
+            : undefined,
+      readStream: async (p: string) => (p === 'VectorData/MaterialSize' ? mat : d2),
+      createStreamSliceSource: (p: string) => byteSliceSourceFromBytes(p === 'VectorData/MaterialSize' ? mat : d2),
+      listStreams: () => [],
+    } as unknown as CfbArchive
+
+    const doc = await parseCrv3dArchive(stubCfb)
+    assert.equal(doc.sheets.length, 1)
+    assert.equal(doc.layers[0].entities.length, 2, `u1=${u1} baseVer=${baseVer}: expected txtBlock + polyline`)
+    const polyline = doc.layers[0].entities[1]
+    assert.equal(polyline.kind, 'contour')
+    assert.equal(polyline.spans.length, 3)
+    assert.equal(polyline.tabs.length, 1)
+  }
+})
+
+test('Aspire 6.5–8.0 3D ObjectData (scene-first, cmNode ver=11/12, modelVer=2/3, modelingPlaneZ footer) parses cleanly', async () => {
+  const writeCmCommon = (
+    b: ByteBuilder,
+    ver: number,
+    guidSeed: number,
+    cmode: number,
+    name: string,
+    writeParent: () => void,
+  ): void => {
+    b.u32(ver)
+    b.guid(guidSeed)
+    b.u8(1)
+    b.u32(cmode)
+    b.mat3Identity()
+    b.mat3Identity()
+    writeParent()
+    b.zeros(64) // bb1 + bb2
+    b.f32(1) // fScale1
+    b.f32(0) // fBaseZ
+    b.u16(0) // null utParameterList
+    b.zeros(94) // tail94
+    b.cstrW(name)
+    const postLen = ver === 11 ? 29 : 45
+    const post = new Uint8Array(postLen)
+    post[0] = 1 // visible
+    b.pushBytes(post)
+  }
+
+  const buildLegacyObjectData = (cmVer: number, vmmVer: number, modelVer: number, mpZ: number): Uint8Array => {
+    const b = new ByteBuilder()
+    b.u32(2) // headVer
+    b.newClass('VectricModelManager') // class 1, obj 2
+    b.u32(vmmVer)
+    writeCmCommon(b, cmVer, 0x01, 0, 'Root', () => b.u16(0))
+    b.u32(3) // verGrp=3
+    b.u32(1) // childCount
+    if (vmmVer >= 3) {
+      b.newClass('cmLevelNode') // class 3, obj 4
+      writeCmCommon(b, cmVer, 0x02, 0, 'Level 1', () => {
+        b.newClass('cmRootNode') // class 5, obj 6
+        writeCmCommon(b, cmVer, 0x03, 0, 'Root', () => b.u16(0))
+        b.u32(3)
+        b.u32(1)
+        b.u16(4) // OB_REF back-pointer to Level 1
+        b.zeros(1 + 4) // verGrp=3 trailer + rootVer
+      })
+      b.u32(3)
+      b.u32(1)
+      b.newClass('cmInstanceNode')
+      writeCmCommon(b, cmVer, 0x04, 2, 'Relief Inst', () => b.u16(4))
+      b.u32(5)
+      b.guid(0x77)
+      b.zeros(5)
+      b.zeros(1) // level verGrp=3 trailer
+      b.u32(1) // levelVer=1
+      b.u8(0) // level trailing byte
+    } else {
+      b.newClass('cmInstanceNode')
+      writeCmCommon(b, cmVer, 0x04, 2, 'Relief Inst', () => b.u16(2))
+      b.u32(5)
+      b.guid(0x77)
+      b.zeros(5)
+    }
+    b.zeros(vmmVer >= 3 ? 5 : 1) // VMM trailer
+
+    b.u32(1) // poolCount
+    b.newClass('vmmObjectNode')
+    b.u32(1)
+    b.u32(1)
+    b.newClass('cmModelNode')
+    writeCmCommon(b, cmVer, 0x77, 0, 'Pool Relief', () => b.u16(0))
+    b.u32(modelVer)
+    b.zeros(9)
+    b.u32(64) // uncomp
+    b.u32(5) // propsLen
+    b.pushBytes(new Uint8Array([0x5d, 0, 0, 0x10, 0]))
+    b.u32(4) // compLen
+    b.zeros(4) // fake LZMA payload
+    b.zeros(modelVer >= 3 ? 45 : 3)
+    b.pushBytes(new Uint8Array([0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x00]))
+    b.f64(mpZ)
+    b.cstrW('Canadian Maple')
+    return b.toUint8Array()
+  }
+
+  for (const [cmVer, vmmVer, modelVer, mpZ] of [
+    [11, 2, 2, -0.5],
+    [12, 3, 3, -0.25],
+  ] as const) {
+    const objBytes = buildLegacyObjectData(cmVer, vmmVer, modelVer, mpZ)
+    const d2Stub = new ByteBuilder()
+    d2Stub.u32(1)
+    d2Stub.u32(vmmVer >= 3 ? 3 : 2)
+    d2Stub.u32(0)
+    d2Stub.zeros(116)
+    d2Stub.u32(1)
+    d2Stub.newClass('vcCadSheet')
+    d2Stub.u32(2)
+    d2Stub.zeros(16)
+    const mat = buildStubMaterialSize()
+    const d2Bytes = d2Stub.toUint8Array()
+
+    const stubCfb = {
+      getStreamInfo: (p: string) =>
+        p === 'VectorData/2dDataV2'
+          ? { path: p, size: d2Bytes.byteLength }
+          : p === 'VectorData/MaterialSize'
+            ? { path: p, size: mat.byteLength }
+            : p === 'ModelObjects/ObjectData'
+              ? { path: p, size: objBytes.byteLength }
+              : undefined,
+      readStream: async (p: string) =>
+        p === 'VectorData/MaterialSize' ? mat : p === 'ModelObjects/ObjectData' ? objBytes : d2Bytes,
+      createStreamSliceSource: (p: string) =>
+        byteSliceSourceFromBytes(p === 'VectorData/MaterialSize' ? mat : p === 'ModelObjects/ObjectData' ? objBytes : d2Bytes),
+      listStreams: () => [],
+    } as unknown as CfbArchive
+
+    const doc = await parseCrv3dArchive(stubCfb)
+    assert.equal(doc.poolEntries.size, 1)
+    const scene = doc.sheetScenes.get(doc.activeSheetUuid)
+    assert.ok(scene)
+    assert.equal(scene.sides[0].modelingPlaneZ, mpZ)
+    assert.equal(scene.sides[0].root.children.length, 1)
+  }
 })
