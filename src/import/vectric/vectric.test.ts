@@ -19,6 +19,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { getManifoldModule, buildCombinedModelSolid } from '../../engine/csg'
+import { loadPersistedTriangleMesh } from '../../engine/importedMesh'
+import { decodeProjectFormat } from '../../store/helpers/projectFormat'
+import { useProjectStore } from '../../store/projectStore'
+import { getProfileBounds, getStockBounds } from '../../types/project'
+import { CfbArchive, byteSliceSourceFromBytes } from './cfb'
 import {
   MAX_RELIEF_GRID_CELLS,
   TRANSPARENT_RELIEF_SENTINEL,
@@ -31,14 +37,24 @@ import {
   type DecodedReliefGrid,
 } from './clip3d'
 import {
+  PoolReliefCache,
   chooseOutputGridDimensions,
   combineHeights,
   materializeClip3dReliefs,
   sampleReliefBilinear,
 } from './compositor'
+import {
+  IDENTITY_MAT3,
+  parseCrv3dArchive,
+  summarizeCrv3dDocument,
+  type VectricCadContourEntity,
+  type VectricPoolEntryDescriptor,
+} from './crv3d'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid, type RawMeshBuffers } from './heightfieldMesh'
+import { triangulateReliefGrid, triangulateReliefGridIslands, type RawMeshBuffers } from './heightfieldMesh'
 import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
+import { importCrv3dSheetProject } from './buildCrv3dProjects'
+import { convertVectricContourToProfile } from './vectorsAndTabs'
 import { tessellateClip3dFile } from './vectricImportClient'
 
 const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__')
@@ -65,7 +81,6 @@ test('Real .3dClip fixture decodes TLV metadata, EOS-less LZMA1 heightfields, an
   assert.equal(inspection.estimatedGrid.nx, 421)
   assert.equal(inspection.estimatedGrid.ny, 421)
 
-  // Verify LZMA properties and partial 64-byte header peek on real compressed stream
   const desc0 = inspection.components[0].stream
   const parsedProps = parseLzmaProperties(desc0.lzmaProps)
   assert.equal(parsedProps.lc, 3)
@@ -78,7 +93,6 @@ test('Real .3dClip fixture decodes TLV metadata, EOS-less LZMA1 heightfields, an
   )
   assert.equal(header64.byteLength, 64)
 
-  // Decode both component grids and verify finite non-sentinel Z ranges
   const grid1 = decodeClip3dComponentGrid(clipBytes, inspection.components[0].stream)
   const grid2 = decodeClip3dComponentGrid(clipBytes, inspection.components[1].stream)
   assert.equal(grid1.nx, 421)
@@ -120,6 +134,81 @@ test('Real .3dClip fixture decodes TLV metadata, EOS-less LZMA1 heightfields, an
   assert.ok(compositedRes.bodies[0].mesh.index.length >= 6)
 })
 
+test('Real .crv3d fixture parses lazily (skipping Toolpaths/ToolpathData) and converts cleanly as an unsaved project', async () => {
+  const crvBytes = readFixture('torture_test.crv3d')
+
+  const probe = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const tpInfo = probe.getStreamInfo('Toolpaths/ToolpathData')
+  assert.ok(tpInfo && tpInfo.size > 0, 'expected Toolpaths/ToolpathData stream in fixture')
+
+  const doc = await parseCrv3dArchive(probe)
+  const summary = summarizeCrv3dDocument(doc)
+  assert.equal(summary.productName, 'Aspire')
+  assert.equal(summary.versionLabel, '12.010')
+  assert.ok(summary.previewDataUrl?.startsWith('data:image/'))
+  assert.equal(summary.sheets.length, 1)
+  assert.equal(summary.totalLayers, 4)
+  assert.equal(summary.totalPoolModels, 4)
+
+  const sheet = summary.sheets[0]
+  assert.equal(sheet.name, 'Sheet 1')
+  assert.equal(sheet.widthIn, 10)
+  assert.equal(sheet.heightIn, 10)
+  assert.equal(sheet.thicknessIn, 1)
+  assert.equal(sheet.vectorCount, 29)
+  assert.equal(sheet.topComponentCount, 8)
+
+  const blob = new Blob([crvBytes.slice().buffer])
+  const compRes = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'torture_test',
+    targetUnits: 'inch',
+    sheetUuid: sheet.sheetUuid,
+    surfaceTolerance: 0.005,
+  })
+
+  const decoded = decodeProjectFormat(JSON.parse(compRes.serializedCamj))
+  assert.equal(decoded.convertedLegacy, false)
+
+  const stockBounds = getStockBounds(compRes.project.stock)
+  assert.equal(stockBounds.maxX - stockBounds.minX, 10)
+  assert.equal(stockBounds.maxY - stockBounds.minY, 10)
+  assert.equal(compRes.project.stock.thickness, 1)
+  assert.deepEqual(
+    compRes.project.featureFolders.map((f) => f.name),
+    ['Layer 1', 'Layer 2', 'Layer 3'],
+  )
+  // 29 vector contours (17 plain contours + 12 outlined glyphs across 2 txtBlocks) + 3 split 3D relief islands = 32 features
+  assert.equal(compRes.project.features.length, 32)
+  for (const feat of compRes.project.features) {
+    const def = compRes.project.featureDefinitions[feat.definitionId]
+    assert.equal(def.operation, def.kind === 'stl' ? 'model' : 'line')
+  }
+  const assetIds = Object.keys(compRes.project.modelAssets)
+  assert.equal(assetIds.length, 3)
+  const reliefMeshes = assetIds.map((id) => loadPersistedTriangleMesh(compRes.project.modelAssets[id]))
+  for (const reliefMesh of reliefMeshes) {
+    assert.ok(reliefMesh && reliefMesh.index.length >= 6)
+    assert.ok(reliefMesh.bounds.minX >= -1e-4, `expected sheet-clipped minX >= 0, got ${reliefMesh.bounds.minX}`)
+  }
+  const maxReliefZ = Math.max(...reliefMeshes.map((m) => m!.bounds.maxZ))
+  assert.ok(
+    maxReliefZ > 0.88 && maxReliefZ <= 0.91,
+    `expected composited maxZ ≈ 0.899, got ${maxReliefZ}`,
+  )
+
+  assert.equal(compRes.report.sheetName, 'Sheet 1')
+  assert.ok(compRes.report.findings.some((f) => f.category === 'stock' && f.code === 'stock-imported' && f.status === 'mapped'))
+  assert.ok(compRes.report.findings.some((f) => f.category === 'vectors' && f.code === 'vectors-converted' && f.status === 'mapped'))
+  assert.ok(compRes.report.findings.some((f) => f.category === 'reliefs' && f.code === 'reliefs-tessellated' && f.status === 'mapped'))
+  assert.ok(compRes.report.findings.some((f) => f.category === 'toolpaths' && f.code === 'toolpaths-skipped' && f.status === 'unsupported'))
+
+  // Loading an imported project into the store with `markDirty: true` leaves it unsaved with no file path.
+  useProjectStore.getState().openProjectFromText(compRes.serializedCamj, null, { markDirty: true })
+  const storeAfterImport = useProjectStore.getState()
+  assert.equal(storeAfterImport.filePath, null)
+  assert.equal(storeAfterImport.dirty, true)
+})
+
 test('Limits report VectricImportError rather than silently downsampling', () => {
   const clipBytes = readFixture('example.3dClip')
   const inspection = inspectClip3dBuffer(clipBytes)
@@ -153,7 +242,7 @@ test('Limits report VectricImportError rather than silently downsampling', () =>
   )
 })
 
-test('Negative inputs: truncated streams, oversized headers, and corrupt LZMA throw VectricImportError', async () => {
+test('Negative inputs: truncated streams, oversized headers, and corrupt CFB/LZMA throw VectricImportError', async () => {
   const clipBytes = readFixture('example.3dClip')
   const inspection = inspectClip3dBuffer(clipBytes)
   const desc0 = inspection.components[0].stream
@@ -245,6 +334,31 @@ test('Negative inputs: truncated streams, oversized headers, and corrupt LZMA th
   assert.throws(
     () => decodeLzmaRaw(desc0.lzmaProps, flippedPayload, desc0.uncompressedLength),
     (err: unknown) => err instanceof VectricImportError && err.code === 'lzma-failed',
+  )
+
+  // 5. Negative MS-CFB (.crv3d) tests: invalid magic, truncated header, oversized FAT sector claim
+  const crvBytes = readFixture('torture_test.crv3d')
+  await assert.rejects(
+    () => CfbArchive.open(byteSliceSourceFromBytes(crvBytes.subarray(0, 128))),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'invalid-container',
+  )
+  const badMagic = new Uint8Array(crvBytes.subarray(0, 1024))
+  badMagic[0] = 0x00
+  await assert.rejects(
+    () => CfbArchive.open(byteSliceSourceFromBytes(badMagic)),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'invalid-container',
+  )
+  const oversizedFat = new Uint8Array(crvBytes.subarray(0, 4096))
+  new DataView(oversizedFat.buffer).setUint32(0x2c, 0x0fffffff, true)
+  await assert.rejects(
+    () => CfbArchive.open(byteSliceSourceFromBytes(oversizedFat)),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'corrupt-archive',
+  )
+  const badMiniShift = new Uint8Array(crvBytes.subarray(0, 4096))
+  new DataView(badMiniShift.buffer).setUint16(0x20, 30, true)
+  await assert.rejects(
+    () => CfbArchive.open(byteSliceSourceFromBytes(badMiniShift)),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'unsupported-version',
   )
 })
 
@@ -490,4 +604,829 @@ test('readClip3dUtf16String stops at the first embedded NUL before trailing junk
   const decoded = readClip3dUtf16String(buf, 0)
   assert.equal(decoded.value, 'Aspire')
   assert.equal(decoded.nextOffset, buf.byteLength)
+})
+
+test('PoolReliefCache normalizes metric .crv3d reliefs to canonical inches even when header u32[1] === 1', async () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const desc = inspection.components[0].stream
+  const guid = '00112233445566778899aabbccddeeff'
+  const entries = new Map<string, VectricPoolEntryDescriptor>([
+    [
+      guid,
+      {
+        modelGuidHex: guid,
+        name: 'Metric Component',
+        reliefClass: 'rlfModelRelief',
+        stlHint: null,
+        streamOffset: desc.compressedOffset,
+        compressedLength: desc.compressedLength,
+        uncompressedLength: desc.uncompressedLength,
+        lzmaProps: desc.lzmaProps,
+      },
+    ],
+  ])
+
+  const src = byteSliceSourceFromBytes(clipBytes)
+  const inchGrid = await new PoolReliefCache(src, entries, 2, 'inch').get(guid)
+  const mmGrid = await new PoolReliefCache(src, entries, 2, 'mm').get(guid)
+  assert.ok(inchGrid && mmGrid)
+  assert.equal(mmGrid.units, 'inch')
+  assert.ok(Math.abs(mmGrid.xMax - inchGrid.xMax / 25.4) < 1e-6)
+  assert.ok(Math.abs(mmGrid.yMax - inchGrid.yMax / 25.4) < 1e-6)
+  assert.ok(Math.abs(mmGrid.dx - inchGrid.dx / 25.4) < 1e-7)
+  assert.ok(Math.abs(mmGrid.zMax - inchGrid.zMax / 25.4) < 1e-6)
+})
+
+test('Real metric multi-sheet .crv3d fixture preserves sheet names, datum offset, vectors, and 3D relief in mm and inches', async () => {
+  const crvBytes = readFixture('metric_test.crv3d')
+  const probe = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const doc = await parseCrv3dArchive(probe)
+  const summary = summarizeCrv3dDocument(doc)
+
+  assert.equal(summary.productName, 'Aspire')
+  assert.equal(summary.versionLabel, '12.010')
+  assert.equal(summary.sourceUnits, 'mm')
+  assert.equal(summary.sheets.length, 2)
+  assert.equal(summary.totalPoolModels, 1)
+
+  const sheet1 = summary.sheets.find((s) => s.name === 'first sheet')
+  const sheet2 = summary.sheets.find((s) => s.name === 'Sheet 2')
+  assert.ok(sheet1, 'expected sheet named "first sheet"')
+  assert.ok(sheet2, 'expected sheet named "Sheet 2"')
+
+  for (const s of [sheet1, sheet2]) {
+    assert.equal(s.sourceUnits, 'mm')
+    assert.ok(Math.abs(s.widthIn - 200 / 25.4) < 1e-6)
+    assert.ok(Math.abs(s.heightIn - 200 / 25.4) < 1e-6)
+    assert.ok(Math.abs(s.thicknessIn - 18 / 25.4) < 1e-6)
+  }
+  assert.equal(sheet1.vectorCount, 1)
+  assert.equal(sheet1.topComponentCount, 1)
+  assert.equal(sheet2.vectorCount, 1)
+  assert.equal(sheet2.topComponentCount, 0)
+
+  const blob = new Blob([crvBytes.slice().buffer])
+
+  // Sheet 2 in mm: closed 9-segment nonagon, no 3D reliefs, 200×200×18 mm stock with (-10, +10) mm datum offset
+  const resSheet2Mm = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'metric_test',
+    targetUnits: 'mm',
+    sheetUuid: sheet2.sheetUuid,
+    surfaceTolerance: 0.05,
+  })
+  const stock2Mm = getStockBounds(resSheet2Mm.project.stock)
+  assert.ok(Math.abs(stock2Mm.maxX - stock2Mm.minX - 200) < 1e-4)
+  assert.ok(Math.abs(stock2Mm.maxY - stock2Mm.minY - 200) < 1e-4)
+  assert.ok(Math.abs(resSheet2Mm.project.stock.thickness - 18) < 1e-4)
+  assert.ok(Math.abs(resSheet2Mm.project.origin.x - 10) < 1e-4)
+  assert.ok(Math.abs(resSheet2Mm.project.origin.y - 210) < 1e-4)
+  assert.equal(resSheet2Mm.project.features.length, 1)
+  assert.equal(Object.keys(resSheet2Mm.project.modelAssets).length, 0)
+  const nonagonDef = resSheet2Mm.project.featureDefinitions[resSheet2Mm.project.features[0].definitionId]
+  assert.equal(nonagonDef.kind, 'polygon')
+  assert.equal(nonagonDef.operation, 'line')
+  assert.ok(nonagonDef.profile?.closed)
+  assert.equal(nonagonDef.profile.segments.length, 9)
+  const nonagonBoundsMm = getProfileBounds(nonagonDef.profile)
+  assert.ok(nonagonBoundsMm.minX > 22 && nonagonBoundsMm.maxX < 112)
+  assert.ok(nonagonBoundsMm.minY > 32 && nonagonBoundsMm.maxY < 121)
+  assert.ok(resSheet2Mm.report.findings.some((f) => f.category === 'otherSheets' && f.code === 'other-sheets-omitted'))
+
+  // Sheet 1 ("first sheet") in mm: closed 14-segment 7-pointed star + 10 mm tall composited 3D relief
+  const resSheet1Mm = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'metric_test',
+    targetUnits: 'mm',
+    sheetUuid: sheet1.sheetUuid,
+    surfaceTolerance: 0.05,
+  })
+  assert.equal(resSheet1Mm.project.features.length, 2)
+  const starDefMm = resSheet1Mm.project.featureDefinitions[resSheet1Mm.project.features[0].definitionId]
+  assert.equal(starDefMm.kind, 'polygon')
+  assert.equal(starDefMm.operation, 'line')
+  assert.ok(starDefMm.profile?.closed)
+  assert.equal(starDefMm.profile.segments.length, 14)
+  const starBoundsMm = getProfileBounds(starDefMm.profile)
+  assert.ok(starBoundsMm.minX > 99 && starBoundsMm.maxX < 159)
+  assert.ok(starBoundsMm.minY > 28 && starBoundsMm.maxY < 86)
+
+  const assetIdsMm = Object.keys(resSheet1Mm.project.modelAssets)
+  assert.equal(assetIdsMm.length, 1)
+  const reliefMeshMm = loadPersistedTriangleMesh(resSheet1Mm.project.modelAssets[assetIdsMm[0]])
+  assert.ok(reliefMeshMm && reliefMeshMm.index.length >= 6)
+  assert.ok(Math.abs(reliefMeshMm.bounds.minX - 23.6) < 0.25)
+  assert.ok(Math.abs(reliefMeshMm.bounds.maxX - 102.1) < 0.25)
+  assert.ok(Math.abs(reliefMeshMm.bounds.minY - 24.7) < 0.25)
+  assert.ok(Math.abs(reliefMeshMm.bounds.maxY - 92.6) < 0.25)
+  assert.ok(Math.abs(reliefMeshMm.bounds.minZ) < 1e-3)
+  assert.ok(Math.abs(reliefMeshMm.bounds.maxZ - 10) < 0.05)
+
+  // Converting the same metric sheet into an inch project scales stock, vectors, and relief by 1/25.4
+  const resSheet1In = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'metric_test',
+    targetUnits: 'inch',
+    sheetUuid: sheet1.sheetUuid,
+    surfaceTolerance: 0.002,
+  })
+  const stock1In = getStockBounds(resSheet1In.project.stock)
+  assert.ok(Math.abs(stock1In.maxX - stock1In.minX - 200 / 25.4) < 1e-4)
+  assert.ok(Math.abs(resSheet1In.project.stock.thickness - 18 / 25.4) < 1e-4)
+  const starDefIn = resSheet1In.project.featureDefinitions[resSheet1In.project.features[0].definitionId]
+  assert.ok(starDefIn.profile)
+  const starBoundsIn = getProfileBounds(starDefIn.profile)
+  assert.ok(Math.abs(starBoundsIn.minX - starBoundsMm.minX / 25.4) < 1e-4)
+  assert.ok(Math.abs(starBoundsIn.maxX - starBoundsMm.maxX / 25.4) < 1e-4)
+  const reliefMeshIn = loadPersistedTriangleMesh(Object.values(resSheet1In.project.modelAssets)[0])
+  assert.ok(reliefMeshIn)
+  assert.ok(Math.abs(reliefMeshIn.bounds.maxZ - 10 / 25.4) < 0.002)
+})
+
+test('PoolReliefCache decodes cmMeshModel pool entries identically to rlfModelRelief', async () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const desc = inspection.components[0].stream
+  const guid = 'aabbccddeeff00112233445566778899'
+  const entries = new Map<string, VectricPoolEntryDescriptor>([
+    [
+      guid,
+      {
+        modelGuidHex: guid,
+        name: 'Baked Mesh Model',
+        reliefClass: 'cmMeshModel',
+        stlHint: null,
+        streamOffset: desc.compressedOffset,
+        compressedLength: desc.compressedLength,
+        uncompressedLength: desc.uncompressedLength,
+        lzmaProps: desc.lzmaProps,
+      },
+    ],
+  ])
+
+  const grid = await new PoolReliefCache(byteSliceSourceFromBytes(clipBytes), entries, 2, 'inch').get(guid)
+  assert.ok(grid)
+  assert.equal(grid.nx, 421)
+  assert.equal(grid.ny, 421)
+})
+
+test('Pre-Aspire 6.5 2dDataV2 schema (u1 < 2) is rejected with unsupported-version instead of corrupt-archive', async () => {
+  const legacy2d = new Uint8Array(12)
+  const dv = new DataView(legacy2d.buffer)
+  dv.setUint32(0, 1, true)
+  dv.setUint32(4, 1, true) // pre-Aspire 6.5 schema
+  dv.setUint32(8, 0, true)
+  const stubCfb = {
+    getStreamInfo: (path: string) => (path === 'VectorData/2dDataV2' ? { path, size: legacy2d.byteLength } : undefined),
+    readStream: async () => legacy2d,
+    createStreamSliceSource: () => byteSliceSourceFromBytes(legacy2d),
+    listStreams: () => [],
+  } as unknown as CfbArchive
+  await assert.rejects(
+    () => parseCrv3dArchive(stubCfb),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'unsupported-version',
+  )
+})
+
+test('Bottom-face contours un-mirror along bottomFlipAxis and reverse arc/circle winding', () => {
+  const contour: VectricCadContourEntity = {
+    kind: 'contour',
+    entityGuidHex: '01',
+    layerGuidHex: '02',
+    sideUuid: 'bottom',
+    sheetUuid: 'sheet-1',
+    mat3: IDENTITY_MAT3,
+    closed: true,
+    spans: [
+      { type: 'arc', x0: 2, y0: 5, x1: 4, y1: 5, bulge: 1 },
+      { type: 'arc', x0: 4, y0: 5, x1: 2, y1: 5, bulge: 1 },
+    ],
+    tabs: [],
+  }
+  const placement = {
+    sheetX0In: 0,
+    sheetX1In: 10,
+    sheetY0In: 0,
+    sheetY1In: 20,
+    bottomFlipAxis: 'y' as const,
+    sheetOffsetXIn: 0,
+    unitScale: 1,
+    targetUnits: 'inch' as const,
+    stockThickness: 1,
+  }
+  const topProfile = convertVectricContourToProfile(contour, IDENTITY_MAT3, placement, 'top')
+  const bottomProfile = convertVectricContourToProfile(contour, IDENTITY_MAT3, placement, 'bottom')
+  assert.ok(topProfile && bottomProfile)
+  // Top circle centered at X=3, Y=(20-5)=15 (start at rightmost X=4); bottom un-mirrored across X=[0,10] centers at X=7, Y=15 (start at X=8) with flipped winding
+  assert.ok(Math.abs(topProfile.start.x - 4) < 1e-6)
+  assert.ok(Math.abs(bottomProfile.start.x - 8) < 1e-6)
+  assert.ok(Math.abs(bottomProfile.start.y - 15) < 1e-6)
+  const topSeg = topProfile.segments[0]
+  const botSeg = bottomProfile.segments[0]
+  assert.equal(topSeg.type, 'circle')
+  assert.equal(botSeg.type, 'circle')
+  assert.notEqual(topSeg.clockwise, botSeg.clockwise)
+})
+
+test('Multi-island bottom relief splits into per-island features, half-turns into stock space, and matches flip axis', async () => {
+  const crvBytes = readFixture('metric_test.crv3d')
+  const blob = new Blob([crvBytes.slice().buffer])
+  const cfbProbe = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const doc = await parseCrv3dArchive(cfbProbe)
+  const sheet = doc.sheets[0]
+
+  // Two disjoint boxes in setup-local Y-down mm coordinates: [10..30, 10..30, 10..16] and [140..170, 120..150, 10..15]
+  const makeBox = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => ({
+    positions: new Float32Array([
+      x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0,
+      x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
+    ]),
+    index: new Uint32Array([
+      0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
+      0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5,
+      2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+    ]),
+    bounds: { minX: x0, minY: y0, minZ: z0, maxX: x1, maxY: y1, maxZ: z1 },
+  })
+  // Two disjoint boxes in setup-local Y-up inch coordinates (normalized by 25.4 into [10..30] and [140..170] mm)
+  const s = 1 / 25.4
+  const b1 = makeBox(10 * s, -30 * s, 10 * s, 30 * s, -10 * s, 16 * s)
+  const b2 = makeBox(140 * s, -150 * s, 10 * s, 170 * s, -120 * s, 15 * s)
+  const combinedPositions = new Float32Array(b1.positions.length + b2.positions.length)
+  combinedPositions.set(b1.positions, 0)
+  combinedPositions.set(b2.positions, b1.positions.length)
+  const combinedIndex = new Uint32Array(b1.index.length + b2.index.length)
+  combinedIndex.set(b1.index, 0)
+  for (let i = 0; i < b2.index.length; i += 1) combinedIndex[b1.index.length + i] = b2.index[i] + 8
+
+  const res = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'island_test',
+    targetUnits: 'mm',
+    sheetUuid: sheet.sheetUuid,
+    surfaceTolerance: 0.05,
+    tessellateSheet: async () => [
+      {
+        name: 'Sheet 1 Relief (Bottom)',
+        face: 'bottom',
+        mesh: {
+          positions: combinedPositions,
+          index: combinedIndex,
+          bounds: { minX: 10 * s, minY: -150 * s, minZ: 10 * s, maxX: 170 * s, maxY: -10 * s, maxZ: 16 * s },
+        },
+      },
+    ],
+  })
+
+  const reliefFeatures = res.project.features.filter((f) => res.project.featureDefinitions[f.definitionId].kind === 'stl')
+  assert.equal(reliefFeatures.length, 2)
+  assert.equal(reliefFeatures[0].authoringFace, 'bottom')
+  assert.equal(reliefFeatures[1].authoringFace, 'bottom')
+  // Default bottomFlipAxis on metric_test is 'x': Y mirrors across 200mm and Z mirrors across 18mm
+  const def0 = res.project.featureDefinitions[reliefFeatures[0].definitionId]
+  const def1 = res.project.featureDefinitions[reliefFeatures[1].definitionId]
+  const pb0 = getProfileBounds(def0.profile!)
+  const pb1 = getProfileBounds(def1.profile!)
+  assert.ok(pb0.maxX - pb0.minX < 35 && pb1.maxX - pb1.minX < 35, 'each island gets its own tight profile')
+  assert.ok(Math.abs(pb0.minY - 170) < 1 && Math.abs(pb0.maxY - 190) < 1)
+  assert.ok(Math.abs(pb1.minY - 50) < 1 && Math.abs(pb1.maxY - 80) < 1)
+  assert.ok(
+    Math.abs(Number(reliefFeatures[0].z_bottom) - 2) < 1e-4
+    && Math.abs(Number(reliefFeatures[0].z_top) - 8) < 1e-4,
+  )
+  const bottomSetup = res.project.setups.find((s) => s.name === 'Bottom')
+  assert.ok(bottomSetup)
+  assert.equal(bottomSetup.orientation.axis, sheet.bottomFlipAxis)
+})
+
+class ByteBuilder {
+  private readonly chunks: Uint8Array[] = []
+  private total = 0
+
+  pushBytes(b: Uint8Array): void {
+    this.chunks.push(b)
+    this.total += b.byteLength
+  }
+
+  u8(v: number): void {
+    this.pushBytes(new Uint8Array([v & 0xff]))
+  }
+
+  u16(v: number): void {
+    const b = new Uint8Array(2)
+    new DataView(b.buffer).setUint16(0, v, true)
+    this.pushBytes(b)
+  }
+
+  u32(v: number): void {
+    const b = new Uint8Array(4)
+    new DataView(b.buffer).setUint32(0, v >>> 0, true)
+    this.pushBytes(b)
+  }
+
+  i32(v: number): void {
+    const b = new Uint8Array(4)
+    new DataView(b.buffer).setInt32(0, v | 0, true)
+    this.pushBytes(b)
+  }
+
+  f32(v: number): void {
+    const b = new Uint8Array(4)
+    new DataView(b.buffer).setFloat32(0, v, true)
+    this.pushBytes(b)
+  }
+
+  f64(v: number): void {
+    const b = new Uint8Array(8)
+    new DataView(b.buffer).setFloat64(0, v, true)
+    this.pushBytes(b)
+  }
+
+  zeros(n: number): void {
+    this.pushBytes(new Uint8Array(n))
+  }
+
+  newClass(name: string, schema = 1): void {
+    this.u16(0xffff)
+    this.u16(schema)
+    this.u16(name.length)
+    this.pushBytes(new TextEncoder().encode(name))
+  }
+
+  cstrW(s: string): void {
+    this.pushBytes(new Uint8Array([0xff, 0xfe, 0xff, s.length]))
+    const b = new Uint8Array(s.length * 2)
+    const dv = new DataView(b.buffer)
+    for (let i = 0; i < s.length; i += 1) dv.setUint16(i * 2, s.charCodeAt(i), true)
+    this.pushBytes(b)
+  }
+
+  guid(seed: number): void {
+    const b = new Uint8Array(16)
+    for (let i = 0; i < 16; i += 1) b[i] = (seed + i * 17) & 0xff
+    b[0] = seed || 1
+    this.pushBytes(b)
+  }
+
+  mat3Identity(): void {
+    for (const v of [1, 0, 0, 0, 1, 0, 0, 0, 1]) this.f64(v)
+  }
+
+  toUint8Array(): Uint8Array {
+    const out = new Uint8Array(this.total)
+    let off = 0
+    for (const c of this.chunks) {
+      out.set(c, off)
+      off += c.byteLength
+    }
+    return out
+  }
+}
+
+function buildStubMaterialSize(w = 10, h = 8, t = 0.75): Uint8Array {
+  const b = new ByteBuilder()
+  b.u32(5)
+  b.u8(0) // inch
+  b.u8(1)
+  b.f64(0)
+  b.f64(0)
+  b.f64(-t)
+  b.f64(w)
+  b.f64(h)
+  b.f64(0)
+  b.zeros(8)
+  return b.toUint8Array()
+}
+
+test('Aspire 6.5–8.0 2D (baseVer=5/6/7, MFC vdContour ver=3/4, charVer=3 txtBlock, preview resync) parses cleanly', async () => {
+  const buildLegacy2d = (u1: number, baseVer: number, contourVer: number): Uint8Array => {
+    const b = new ByteBuilder()
+    b.u32(1)
+    b.u32(u1)
+    b.u32(1) // layerCount
+
+    b.newClass('vcCadLayer')
+    b.u32(4)
+    b.guid(0x11)
+    b.cstrW('Layer 1')
+    b.zeros(9)
+    b.u8(1) // visible
+    b.u32(3) // preview + txtBlock + contour
+
+    // 1. vcCadModelPreview with internal helper layerGuid=0 (must be skipped by resync)
+    b.newClass('vcCadModelPreview')
+    b.u32(baseVer)
+    b.guid(0x22)
+    b.guid(0x11)
+    b.zeros(8)
+    b.u32(0x80)
+    b.u32(0x2a)
+    b.u32(0)
+    b.u32(0xffffffff)
+    b.u16(0) // null utParameterList
+    b.zeros(baseVer === 5 ? 4 : baseVer === 6 ? 24 : 28)
+    b.u32(1) // subVer
+    b.newClass('vcCadContour')
+    b.u32(baseVer)
+    b.guid(0x23)
+    b.zeros(16) // internal helper layerGuid=0
+    b.zeros(8)
+    b.u32(0x82)
+    b.u32(0x2a)
+    b.u32(0)
+    b.u32(0xffffffff)
+    b.zeros(16)
+
+    // 2. txtBlock with charVer=3 (73B tail) and lineVer=1 (32B line tail + 20B pre-baseCurve)
+    b.newClass('txtBlock')
+    b.u32(baseVer)
+    b.guid(0x33)
+    b.guid(0x11)
+    b.zeros(8)
+    b.u32(0x82)
+    b.u32(0x2a)
+    b.u32(0)
+    b.u32(0xffffffff)
+    b.u16(0) // null params
+    if (baseVer === 5) b.zeros(4)
+    else if (baseVer === 6) {
+      b.zeros(4)
+      b.u32(1)
+      b.f64(0)
+      b.f64(0)
+    } else {
+      b.zeros(4)
+      b.u32(1)
+      b.f64(0)
+      b.f64(0)
+      b.zeros(4)
+    }
+    b.u32(4) // subVer
+    b.u32(1) // lineCount
+    b.newClass('txtLine')
+    b.u32(1) // lineVer=1
+    b.u32(1) // wordCount
+    b.newClass('txtWord')
+    b.u32(1)
+    b.u32(1) // charCount
+    b.newClass('txtChar')
+    b.u32(3) // charVer=3 -> 73B tail
+    b.u32(0x41)
+    b.cstrW('Arial')
+    b.f64(0.5)
+    b.newClass('vdContourGroup')
+    b.u32(3)
+    b.u32(1)
+    b.newClass('vdContour')
+    b.u32(contourVer)
+    b.i32(0)
+    b.f64(0.001)
+    b.u8(1)
+    b.zeros(9)
+    b.u32(1)
+    b.newClass('vdLineSpan')
+    b.u32(2)
+    b.u32(1)
+    for (const v of [0, 0, 0, 1, 0, 0]) b.f64(v)
+    b.u32(0)
+    b.guid(0x44)
+    b.i32(0)
+    if (contourVer >= 4) b.u16(0)
+    b.zeros(73) // charVer=3 tail
+    b.f64(0) // lineOffsetY
+    b.cstrW('Arial')
+    b.zeros(32) // legacy line tail
+    b.zeros(20) // legacy pre-baseCurve
+    b.u16(0) // null txtBaseCurve
+    b.zeros(12) // trailing txtBlock bytes skipped by resync
+
+    // 3. vcCadPolyline with vdLineSpan + vdArcSpan + vdBezierSpan + vcToolpathTab
+    b.newClass('vcCadPolyline')
+    b.u32(baseVer)
+    b.guid(0x55)
+    b.guid(0x11)
+    b.zeros(8)
+    b.u32(0x82)
+    b.u32(0x2a)
+    b.u32(0)
+    b.u32(0xffffffff)
+    b.u16(0)
+    if (baseVer === 5) b.zeros(4)
+    else if (baseVer === 6) {
+      b.zeros(4)
+      b.u32(1)
+      b.f64(0)
+      b.f64(0)
+    } else {
+      b.zeros(4)
+      b.u32(1)
+      b.f64(0)
+      b.f64(0)
+      b.zeros(4)
+    }
+    b.u32(2) // subVer
+    b.newClass('vdContour')
+    b.u32(contourVer)
+    b.i32(0)
+    b.f64(0.001)
+    b.u8(1)
+    b.zeros(9)
+    b.u32(3) // 3 spans
+    // Line (0,0)->(2,0)
+    b.newClass('vdLineSpan')
+    b.u32(2)
+    b.u32(1)
+    for (const v of [0, 0, 0, 2, 0, 0]) b.f64(v)
+    b.u32(0)
+    // Arc (2,0)->(2,2) bulge=0.5
+    b.newClass('vdArcSpan')
+    b.u32(2)
+    b.u32(0)
+    for (const v of [2, 0, 0, 2, 2, 0]) b.f64(v)
+    b.u32(0)
+    b.f64(0.5)
+    // Bezier (2,2)->(0,0)
+    b.newClass('vdBezierSpan')
+    b.u32(2)
+    b.u32(6)
+    for (const v of [2, 2, 0, 0, 0, 0]) b.f64(v)
+    b.u32(0)
+    for (const v of [1, 2, 0, 1]) b.f64(v)
+
+    b.guid(0x66)
+    b.i32(0)
+    if (contourVer >= 4) b.u16(0)
+    b.u32(1) // tabCount
+    b.newClass('vcToolpathTab')
+    b.u32(1)
+    b.u32(0)
+    b.f64(0.5)
+    b.u32(1)
+    b.u32(1) // polylineVer
+
+    b.zeros(3) // layer trailer
+    b.zeros(116) // legacy pre-sheet block
+    b.u32(1) // sheetCount
+    b.newClass('vcCadSheet')
+    b.u32(2) // sheetVer=2
+    b.zeros(16)
+    return b.toUint8Array()
+  }
+
+  for (const [u1, baseVer, contourVer] of [
+    [2, 5, 3],
+    [3, 6, 4],
+    [3, 7, 4],
+  ] as const) {
+    const d2 = buildLegacy2d(u1, baseVer, contourVer)
+    const mat = buildStubMaterialSize()
+    const stubCfb = {
+      getStreamInfo: (p: string) =>
+        p === 'VectorData/2dDataV2'
+          ? { path: p, size: d2.byteLength }
+          : p === 'VectorData/MaterialSize'
+            ? { path: p, size: mat.byteLength }
+            : undefined,
+      readStream: async (p: string) => (p === 'VectorData/MaterialSize' ? mat : d2),
+      createStreamSliceSource: (p: string) => byteSliceSourceFromBytes(p === 'VectorData/MaterialSize' ? mat : d2),
+      listStreams: () => [],
+    } as unknown as CfbArchive
+
+    const doc = await parseCrv3dArchive(stubCfb)
+    assert.equal(doc.sheets.length, 1)
+    assert.equal(doc.layers[0].entities.length, 2, `u1=${u1} baseVer=${baseVer}: expected txtBlock + polyline`)
+    const polyline = doc.layers[0].entities[1]
+    assert.equal(polyline.kind, 'contour')
+    assert.equal(polyline.spans.length, 3)
+    assert.equal(polyline.tabs.length, 1)
+  }
+})
+
+test('Aspire 6.5–8.0 3D ObjectData (scene-first, cmNode ver=11/12, modelVer=2/3, modelingPlaneZ footer) parses cleanly', async () => {
+  const writeCmCommon = (
+    b: ByteBuilder,
+    ver: number,
+    guidSeed: number,
+    cmode: number,
+    name: string,
+    writeParent: () => void,
+  ): void => {
+    b.u32(ver)
+    b.guid(guidSeed)
+    b.u8(1)
+    b.u32(cmode)
+    b.mat3Identity()
+    b.mat3Identity()
+    writeParent()
+    b.zeros(64) // bb1 + bb2
+    b.f32(1) // fScale1
+    b.f32(0) // fBaseZ
+    b.u16(0) // null utParameterList
+    b.zeros(94) // tail94
+    b.cstrW(name)
+    const postLen = ver === 11 ? 29 : 45
+    const post = new Uint8Array(postLen)
+    post[0] = 1 // visible
+    b.pushBytes(post)
+  }
+
+  const buildLegacyObjectData = (cmVer: number, vmmVer: number, modelVer: number, mpZ: number): Uint8Array => {
+    const b = new ByteBuilder()
+    b.u32(2) // headVer
+    b.newClass('VectricModelManager') // class 1, obj 2
+    b.u32(vmmVer)
+    writeCmCommon(b, cmVer, 0x01, 0, 'Root', () => b.u16(0))
+    b.u32(3) // verGrp=3
+    b.u32(1) // childCount
+    if (vmmVer >= 3) {
+      b.newClass('cmLevelNode') // class 3, obj 4
+      writeCmCommon(b, cmVer, 0x02, 0, 'Level 1', () => {
+        b.newClass('cmRootNode') // class 5, obj 6
+        writeCmCommon(b, cmVer, 0x03, 0, 'Root', () => b.u16(0))
+        b.u32(3)
+        b.u32(1)
+        b.u16(4) // OB_REF back-pointer to Level 1
+        b.zeros(1 + 4) // verGrp=3 trailer + rootVer
+      })
+      b.u32(3)
+      b.u32(1)
+      b.newClass('cmInstanceNode')
+      writeCmCommon(b, cmVer, 0x04, 2, 'Relief Inst', () => b.u16(4))
+      b.u32(5)
+      b.guid(0x77)
+      b.zeros(5)
+      b.zeros(1) // level verGrp=3 trailer
+      b.u32(1) // levelVer=1
+      b.u8(0) // level trailing byte
+    } else {
+      b.newClass('cmInstanceNode')
+      writeCmCommon(b, cmVer, 0x04, 2, 'Relief Inst', () => b.u16(2))
+      b.u32(5)
+      b.guid(0x77)
+      b.zeros(5)
+    }
+    b.zeros(vmmVer >= 3 ? 5 : 1) // VMM trailer
+
+    b.u32(1) // poolCount
+    b.newClass('vmmObjectNode')
+    b.u32(1)
+    b.u32(1)
+    b.newClass('cmModelNode')
+    writeCmCommon(b, cmVer, 0x77, 0, 'Pool Relief', () => b.u16(0))
+    b.u32(modelVer)
+    b.zeros(9)
+    b.u32(64) // uncomp
+    b.u32(5) // propsLen
+    b.pushBytes(new Uint8Array([0x5d, 0, 0, 0x10, 0]))
+    b.u32(4) // compLen
+    b.zeros(4) // fake LZMA payload
+    b.zeros(modelVer >= 3 ? 45 : 3)
+    b.pushBytes(new Uint8Array([0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x00]))
+    b.f64(mpZ)
+    b.cstrW('Canadian Maple')
+    return b.toUint8Array()
+  }
+
+  for (const [cmVer, vmmVer, modelVer, mpZ] of [
+    [11, 2, 2, -0.5],
+    [12, 3, 3, -0.25],
+  ] as const) {
+    const objBytes = buildLegacyObjectData(cmVer, vmmVer, modelVer, mpZ)
+    const d2Stub = new ByteBuilder()
+    d2Stub.u32(1)
+    d2Stub.u32(vmmVer >= 3 ? 3 : 2)
+    d2Stub.u32(0)
+    d2Stub.zeros(116)
+    d2Stub.u32(1)
+    d2Stub.newClass('vcCadSheet')
+    d2Stub.u32(2)
+    d2Stub.zeros(16)
+    const mat = buildStubMaterialSize()
+    const d2Bytes = d2Stub.toUint8Array()
+
+    const stubCfb = {
+      getStreamInfo: (p: string) =>
+        p === 'VectorData/2dDataV2'
+          ? { path: p, size: d2Bytes.byteLength }
+          : p === 'VectorData/MaterialSize'
+            ? { path: p, size: mat.byteLength }
+            : p === 'ModelObjects/ObjectData'
+              ? { path: p, size: objBytes.byteLength }
+              : undefined,
+      readStream: async (p: string) =>
+        p === 'VectorData/MaterialSize' ? mat : p === 'ModelObjects/ObjectData' ? objBytes : d2Bytes,
+      createStreamSliceSource: (p: string) =>
+        byteSliceSourceFromBytes(p === 'VectorData/MaterialSize' ? mat : p === 'ModelObjects/ObjectData' ? objBytes : d2Bytes),
+      listStreams: () => [],
+    } as unknown as CfbArchive
+
+    const doc = await parseCrv3dArchive(stubCfb)
+    assert.equal(doc.poolEntries.size, 1)
+    const scene = doc.sheetScenes.get(doc.activeSheetUuid)
+    assert.ok(scene)
+    assert.equal(scene.sides[0].modelingPlaneZ, mpZ)
+    assert.equal(scene.sides[0].root.children.length, 1)
+  }
+})
+
+test('PoolReliefCache.getHeader decodes dimensions without populating full heightfield cache', async () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const desc = inspection.components[0].stream
+  const guid = '11223344556677889900aabbccddeeff'
+  const entries = new Map<string, VectricPoolEntryDescriptor>([
+    [
+      guid,
+      {
+        modelGuidHex: guid,
+        name: 'Header Only',
+        reliefClass: 'rlfModelRelief',
+        stlHint: null,
+        streamOffset: desc.compressedOffset,
+        compressedLength: desc.compressedLength,
+        uncompressedLength: desc.uncompressedLength,
+        lzmaProps: desc.lzmaProps,
+      },
+    ],
+  ])
+  const cache = new PoolReliefCache(byteSliceSourceFromBytes(clipBytes), entries, 4, 'inch')
+  const header = await cache.getHeader(guid)
+  assert.ok(header)
+  assert.equal(header.nx, 421)
+  assert.equal(header.ny, 421)
+  assert.equal((cache as unknown as { cache: Map<string, unknown> }).cache.size, 0)
+  const full = await cache.get(guid)
+  assert.ok(full)
+  assert.equal(full.nx, header.nx)
+  assert.equal((cache as unknown as { cache: Map<string, unknown> }).cache.size, 1)
+})
+
+test('triangulateReliefGrid autoRelaxTolerance fits tight maxTriangles while default throws', () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const [surface] = materializeClip3dReliefs({ fileBytes: clipBytes, inspection })
+
+  assert.throws(
+    () => triangulateReliefGrid(surface.grid, { surfaceTolerance: 0.0005, maxTriangles: 100_000 }),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'too-many-triangles',
+  )
+
+  const relaxed = triangulateReliefGrid(surface.grid, {
+    surfaceTolerance: 0.0005,
+    maxTriangles: 100_000,
+    autoRelaxTolerance: true,
+  })
+  assert.ok(relaxed.triangleCount <= 100_000)
+  assert.ok(relaxed.appliedTolerance > 0.0005)
+})
+
+test('triangulateReliefGridIslands splits disjoint islands with simplified silhouettes and top-view RGBA', () => {
+  const nx = 40
+  const ny = 20
+  const heights = new Float32Array(nx * ny)
+  heights.fill(TRANSPARENT_RELIEF_SENTINEL)
+  for (let y = 2; y <= 8; y += 1) {
+    for (let x = 2; x <= 8; x += 1) heights[y * nx + x] = 0.25
+    for (let x = 28; x <= 36; x += 1) heights[y * nx + x] = 0.35
+  }
+  const grid: DecodedReliefGrid = {
+    version: 5,
+    units: 'inch',
+    nx,
+    ny,
+    xMin: 0,
+    yMin: 0,
+    xMax: 4,
+    yMax: 2,
+    dx: 0.1,
+    dy: 0.1,
+    ox: 0,
+    oy: 0,
+    zMin: 0.25,
+    zMax: 0.35,
+    heights,
+  }
+  const islands = triangulateReliefGridIslands(grid, {
+    surfaceTolerance: 0.005,
+    minSpeckSpanInGridUnits: 0.1,
+  })
+  assert.equal(islands.length, 2)
+  for (const isl of islands) {
+    assert.ok(isl.silhouetteLoops.length >= 1)
+    assert.ok(isl.silhouetteLoops[0].length >= 6)
+    assert.equal(isl.topViewRgba.length, isl.topViewWidth * isl.topViewHeight * 4)
+  }
+})
+
+test('buildCombinedModelSolid skips model/line features without building solids', async () => {
+  const crvBytes = readFixture('torture_test.crv3d')
+  const blob = new Blob([crvBytes.slice().buffer])
+  const cfb = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const doc = await parseCrv3dArchive(cfb)
+  const res = await importCrv3dSheetProject(blob, {
+    baseProjectName: 'skip_test',
+    targetUnits: 'inch',
+    sheetUuid: doc.sheets[0].sheetUuid,
+    surfaceTolerance: 0.005,
+  })
+  const mod = await getManifoldModule()
+  const solid = buildCombinedModelSolid(mod, res.project)
+  assert.equal(solid, null)
 })

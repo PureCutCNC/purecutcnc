@@ -3,7 +3,7 @@
 Geometry file importers: SVG, DXF, STL, OBJ, STEP, .3dClip, and .camj.
 
 ## Subfolders
-- [vectric/](vectric/INDEX.md) — Vectric 3D clipart (`.3dClip`) binary parser, EOS-less LZMA1 decoder, relief compositor, and adaptive heightfield worker mesher
+- [vectric/](vectric/INDEX.md) — Vectric `.3dClip` and `.crv3d` binary parsers, EOS-less LZMA1 decoder, relief compositor, 2D contour/tab translator, worker mesher, and single-sheet `.camj` builder
 
 ## Files
 - `types.ts` — import types: `ImportedShape`, `ImportContext`, `ImportGeometryMode`, `ClassificationResult`, `ClassifiedShape`; the accepted extensions (`.stp` detects as `step`, `.3dclip` detects as `3dclip`)
@@ -18,6 +18,7 @@ Geometry file importers: SVG, DXF, STL, OBJ, STEP, .3dClip, and .camj.
 - `dxf.ts` — DXF parser: entity extraction, INSERT expansion, polyline/spline/lwpolyline profiles, open-profile stitching, deduplication
 - `stl.ts` — STL/OBJ mesh silhouette extraction
 - `camj.ts` — .camj inspection and folder/stock merge through the shared strict format decoder, including legacy-source conversion, attached plasma-start ID remapping and incompatible operation/tool-reference repair. Around content has two separate admissions since #1016 C2-U1: hand-drawn sheet **features** stay round-bar only (never re-axed), while an Around setup's `rotary_rough`/`rotary_finish` **operations** also come onto a matching-axis square blank, but only when every target is an ordinary Top-authored STL model (the C2-B generated pair); anything else is left out with a warning that names the square blank rather than the old round-bar requirement, and no geometry is ever transposed
+- `projectImporters.ts` — minimal extensible `Import Project…` adapter contract (`ProjectImportAdapter`, `ProjectConversionReport`, `detectProjectImportAdapter`)
 - `index.ts` — barrel re-exports
 
 ## Tests

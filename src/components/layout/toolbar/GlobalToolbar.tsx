@@ -56,6 +56,7 @@ export function GlobalToolbar({
           historyLengthFuture={toolbar.historyLengthFuture}
           onNew={toolbar.fileCommands.newProject.onActivate}
           onOpen={toolbar.fileCommands.openProject.onActivate}
+          onImportProject={toolbar.fileCommands.importProject.onActivate}
           onImport={toolbar.fileCommands.importGeometry.onActivate}
           onExportModel={toolbar.fileCommands.exportModel.onActivate}
           onPrintDesign={toolbar.fileCommands.printDesign.onActivate}
@@ -95,6 +96,7 @@ export function GlobalToolbar({
       </div>
       <ToolbarDialog
         showNewProjectDialog={toolbar.showNewProjectDialog}
+        showImportProjectDialog={toolbar.showImportProjectDialog}
         showImportDialog={toolbar.showImportDialog}
         showTextDialog={toolbar.showTextDialog}
         onCloseNewProject={() => {
@@ -102,6 +104,7 @@ export function GlobalToolbar({
           toolbar.setEditingName(false)
           toolbar.setShowNewProjectDialog(false)
         }}
+        onCloseImportProject={() => toolbar.setShowImportProjectDialog(false)}
         onCloseImport={() => toolbar.setShowImportDialog(false)}
         onCloseText={() => toolbar.setShowTextDialog(false)}
         onConfirmText={toolbar.confirmTextTool}
