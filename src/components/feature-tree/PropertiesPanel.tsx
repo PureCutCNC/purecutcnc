@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { LayerOrigin, StockLayers } from './StockLayers'
+import { LayerOrigin, StockLayers, StockThicknessField } from './StockLayers'
 import { ModelPlacementButton } from './ModelPlacementButton'
 import { memo, useCallback, useContext, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
@@ -606,6 +606,11 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
       setStockAndOrigin(next, originAfterStockEdit(project.origin, project.stock, next))
     }
 
+    const thicknessField = <StockThicknessField
+      key={`stock-thickness-${width}-${height}-${project.stock.thickness}`}
+      project={project} minimum={minimumLength}
+      onCommit={next => setStock({ ...project.stock, thickness: next })} />
+
     if (isFeatureStock) {
       const sourceFeature = project.stock.sourceFeature!
       return (
@@ -619,18 +624,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               <span>{t("featureTree.properties.sourceFeature")}</span>
               <DraftTextInput value={sourceFeature.name} disabled />
             </label>
-            <label className="properties-field">
-              <span>{t("featureTree.properties.thickness")}</span>
-              <DraftNumberInput
-                key={`stock-thickness-${project.stock.thickness}`}
-                value={project.stock.thickness}
-                units={units}
-                min={minimumLength}
-                onCommit={(next) => {
-                  setStock({ ...project.stock, thickness: next })
-                }}
-              />
-            </label>
+            {thicknessField}
             <label className="properties-field">
               <span>{t("featureTree.properties.color")}</span>
               <input
@@ -841,18 +835,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                   }}
                 />
               </label>
-              <label className="properties-field">
-                <span>{t("featureTree.properties.thickness")}</span>
-                <DraftNumberInput
-                  key={`stock-thickness-${width}-${height}-${project.stock.thickness}`}
-                  value={project.stock.thickness}
-                  units={units}
-                  min={minimumLength}
-                  onCommit={(next) => {
-                    setStock({ ...project.stock, thickness: next })
-                  }}
-                />
-              </label>
+              {thicknessField}
               <label className="properties-field">
                 <span>{t("featureTree.properties.color")}</span>
                 <input

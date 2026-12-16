@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { isBarStock } from '../../types/barStock'
 import { translatePathZ } from '../toolpaths/bandFrame'
 import type { MachiningSetup, Project } from '../../types/project'
 import { findOperationTool } from '../../toolPolicy'
@@ -26,10 +25,6 @@ import { bandFrame, priorSetups } from '../zBands'
 import { replayItemsIntoGrid } from './replay'
 import { seedBlank } from './grid'
 import type { SimulationGrid, SimulationReplayItem } from './types'
-
-export function isCombined(project: Project): boolean {
-  return !!project.bands || (project.meta.projectType === 'milling' && (project.setups?.length ?? 0) > 1 && !isBarStock(project.stock))
-}
 
 export function precedingOperations(project: Project, setup: MachiningSetup) {
   return priorSetups(project, setup).flatMap(previous =>

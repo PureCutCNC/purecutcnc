@@ -67,14 +67,15 @@ export function CamSetupSectionView({ section, grouped, projectType, selectedOpe
   if (!grouped) return <>{children}</>
   return <section className={`cam-setup-group cam-setup-group--${section.face}${section.active ? ' cam-setup-group--active' : ''}`} data-setup-face={section.face} data-active={section.active}>
     <div className="cam-setup-group__header">
-      {layer && <button className="tree-action-btn" type="button" aria-expanded={open} aria-label={header.ariaLabel}
+      {layer && <button className="tree-action-btn" type="button" aria-expanded={open}
+        aria-label={t(open ? 'cam.bands.collapse' : 'cam.bands.expand', { setup: header.ariaLabel })}
         onClick={() => setExpanded(!open)}><Icon id="chevron-down" className={open ? 'tree-chevron-icon' : 'tree-chevron-icon tree-chevron-icon--collapsed'} /></button>}
       <button
         type="button"
         className="cam-setup-group__toggle"
         aria-expanded={layer || header.empty ? undefined : open}
         aria-pressed={layer ? section.active : undefined}
-        aria-label={header.ariaLabel}
+        aria-label={layer ? t('cam.bands.activate', { setup: header.ariaLabel }) : header.ariaLabel}
         title={header.ariaLabel}
         onClick={layer ? activate : () => setExpanded(!open)}
       >

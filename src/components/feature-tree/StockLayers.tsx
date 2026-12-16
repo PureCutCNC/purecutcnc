@@ -14,13 +14,14 @@
  * limitations under the License.
  */
 
+import { useState } from 'react'
 import { bandFrame } from '../../engine/zBands'
 import { useLayerDraft, type Draft } from './layerDraft'
 import { useI18n } from '../../i18n/i18nContext'
 import { useProjectStore } from '../../store/projectStore'
 import { activeSetup, isFaceEditInProgress } from '../../store/helpers/activeFace'
 import { previewBandEdit, layerRows, type BandConflict } from '../../store/helpers/bandEdits'
-import type { Point, RegistrationTarget } from '../../types/project'
+import type { Point, Project, RegistrationTarget } from '../../types/project'
 import { formatLength } from '../../utils/units'
 import { DraftNumberInput } from './DraftNumberInput'
 import { Select } from '../Select'
@@ -53,11 +54,44 @@ export function LayerOrigin() {
   </>
 }
 
+export function StockThicknessField({ project, minimum, onCommit }: {
+  project: Project
+  minimum: number
+  onCommit: (next: number) => void
+}) {
+  const { t } = useI18n()
+  const { stock, bands, meta: { units } } = project
+  const highest = bands?.splits.at(-1)
+  const [rejected, setRejected] = useState<number | null>(null)
+  return <>
+    <label className="properties-field" onInput={() => setRejected(null)}>
+      <span>{t('featureTree.properties.thickness')}</span>
+      <DraftNumberInput value={stock.thickness} units={units}
+        validate={next => {
+          if (highest !== undefined && next <= highest) {
+            setRejected(highest)
+            return false
+          }
+          return next >= minimum
+        }}
+        onCommit={onCommit} />
+    </label>
+    {highest !== undefined && rejected === highest && (
+      <span role="alert" className="cam-field-message">{t('cam.bands.thicknessConflict', {
+        split: formatLength(highest, units), units,
+      })}</span>
+    )}
+  </>
+}
+
 function ConversionError({ problem }: { problem: BandConflict | null }) {
   const { t } = useI18n()
   function message() {
     switch (problem?.conflict) {
       case 'name': return t('cam.bands.nameConflict', { layer: problem.layer })
+      case 'sameFace': return t('cam.bands.sameFace', {
+        face: t(problem.bottom ? 'cam.setup.bottom' : 'cam.setup.top'), names: problem.names,
+      })
       case 'height': return t('cam.bands.heightConflict')
       case 'tabs': return t('cam.bands.tabConflict', { first: problem.first, second: problem.second })
       case 'setup': {

@@ -14,8 +14,9 @@ tolerance marks it out of date.
   vertical tolerance — null for the default), the
   staleness rule (`projectEdited` before `requestChanged`), and the operations
   a run covers (`verifyOperations`: visible operations up to the selection,
-  plus the selection itself when hidden but enabled and tooled). On a shared
-  flat blank, an isolated selection also includes earlier enabled cuts.
+  plus the selection itself when hidden but enabled and tooled). On a layer or when
+  earlier setups have enabled, tooled cuts on this blank, a selection also
+  includes hidden earlier cuts. Empty and later setups do not change coverage.
   Previous setups seed the grid with internal or posted paths for the
   corresponding comparison (#1406).
 - `verifyRequest.test.ts` — comparison list, covered operations, staleness.

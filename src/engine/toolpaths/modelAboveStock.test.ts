@@ -57,6 +57,7 @@ import { projectWithFeatures } from '../../test/projectFixtures'
 import { generateRoughSurfaceToolpath } from './roughSurface'
 import { generateFinishSurfaceToolpath } from './finishSurface'
 import { getOperationClearance, getOperationSafeZ, normalizeToolForProject } from './geometry'
+import type { ToolpathWarning } from './warningCodes'
 import type { ToolpathMove } from './types'
 
 function assert(condition: boolean, message: string): void {
@@ -616,8 +617,34 @@ function neckMesh() {
   equal(cacheInputsValid(stamp, lowerRough, { ...project, bands: { ...project.bands!,
     datum: project.bands!.datum === 'surface' ? 'table' : 'surface' } }), false)
   equal(moved.features, base.features)
-  const blocked = computeOperationToolpath(project, { ...lowerRough, kind: 'drilling' })
-  equal(blocked?.result.warnings[0]?.code, 'bandBlocked')
+  const unsupported = { ...lowerRough, kind: 'drilling' as const }
+  const blocked = computeOperationToolpath(project, unsupported)
+  ok(blocked)
+  equal(blocked.result.warnings[0]?.code, 'bandBlocked')
+  for (const machine of ['grbl', 'shopbot']) {
+    const refuse = (warnings: ToolpathWarning[]): ReturnType<typeof runPostProcessor> => runPostProcessor({
+      project: { ...project, operations: [unsupported] },
+      definition: BUNDLED_DEFINITIONS.find(d => d.id === machine)!,
+      operations: [{ operation: unsupported, tool: normalizeToolForProject(project.tools[0], project),
+        toolpath: { ...blocked.result, warnings } }],
+      options: { emitToolChanges: false, emitCoolant: false },
+    })
+    for (const warnings of [[], blocked.result.warnings]) {
+      const result = refuse(warnings)
+      equal(result.gcode, '')
+      deepStrictEqual(result.warnings, blocked.result.warnings, 'the same layer refusal is shown once')
+    }
+    const distinct: ToolpathWarning[] = [...blocked.result.warnings, { code: 'bandBlocked', params: { reason: 'Second reason' } }]
+    deepStrictEqual(refuse(distinct).warnings, distinct, 'different layer problems remain visible')
+  }
+}
+
+for (const angleDeg of [0, 180] as const) {
+  const project = makeProject(15)
+  project.setups = ['First', 'Second'].map(name => ({ ...project.setups[0], id: name, name, orientation: { axis: 'x', angleDeg } }))
+  const split = { action: 'split' as const, splits: [7] }
+  deepStrictEqual(previewBandEdit(project, split), { conflict: 'sameFace', bottom: angleDeg === 180, names: 'First, Second' })
+  equal(editBands(project, split), null, 'never combine setups implicitly')
 }
 
 for (const [type, version] of [['flat_endmill', '3.3'], ['bowl_tray', '3.4'], ['point_roundover', '3.5']] as const) {

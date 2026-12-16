@@ -23,6 +23,8 @@
  * Run with: npx tsx src/app/verify/verifyRequest.test.ts
  */
 
+import { editBands } from '../../store/helpers/bandEdits'
+import { simulationOperations } from '../simulationCompute'
 import { defaultTool, newProject, type Operation, type Project } from '../../types/project'
 import {
   comparisonUsesExport,
@@ -73,8 +75,26 @@ function testCoveredOperations(): void {
   assert(ids('hidden') === 'a,hidden', `a hidden selection is still verified, got ${ids('hidden')}`)
   assert(ids('off') === 'a', `a disabled selection is not, got ${ids('off')}`)
   assert(ids('elsewhere') === 'a,b,c', 'a selection outside the setup covers the whole setup')
-  const two = { ...p, setups: [...p.setups, { ...p.setups[0], id: 'reverse' }] }
-  assert(verifyOperations(two, p.operations, 'b').map(op => op.id).join() === 'a,hidden,b', 'combined playback includes hidden earlier cuts')
+  const top = p.setups[0]
+  const bottom = { ...top, id: 'reverse', orientation: { axis: 'x' as const, angleDeg: 180 as const } }
+  const two = { ...p, setups: [top, bottom] }
+  const onTop = p.operations.map(o => ({ ...o, setupId: top.id }))
+  const check = (project: Project) => verifyOperations(project, onTop, 'b').map(o => o.id).join()
+  const other = op('back', { setupId: bottom.id })
+  assert(check(two) === 'a,b', 'adding an empty Bottom must not reveal hidden Top cuts')
+  assert(check({ ...two, operations: [...onTop, other] }) === 'a,b', 'later work cannot change the first program')
+  const earlier = { ...two, setups: [bottom, top] }
+  assert(check(earlier) === 'a,b', 'an empty earlier setup changes nothing')
+  for (const skipped of [{ enabled: false }, { toolRef: null }, { toolRef: 'missing' }]) {
+    assert(check({ ...earlier, operations: [{ ...other, ...skipped }, ...onTop] }) === 'a,b', 'no usable prior cut')
+  }
+  assert(check({ ...earlier, operations: [other, ...onTop] }) === 'a,hidden,b', 'actual prior work seeds combined replay')
+  const layered = editBands({ ...p, operations: onTop }, { action: 'split', splits: [p.stock.thickness / 2] })!
+  assert(check(layered) === 'a,hidden,b', 'layer verification keeps its enabled prefix')
+  for (const mode of ['selected', 'through', 'visible'] as const) {
+    const simulated = (source: Project) => simulationOperations(source, onTop, onTop[3], mode).map(o => o.id).join()
+    assert(simulated(p) === simulated(two), mode + ' simulation is unchanged by an empty setup')
+  }
   assert(verifyUptoOperationId(p.operations, 'b') === 'b', 'the selection names the run')
   assert(verifyUptoOperationId(p.operations, 'elsewhere') === null, 'another setup\'s selection does not')
   assert(verifyUptoOperationId(p.operations, null) === null, 'no selection names nothing')

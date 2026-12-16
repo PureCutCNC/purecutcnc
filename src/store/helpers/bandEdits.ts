@@ -62,6 +62,7 @@ type SetupField = 'axis' | 'notes' | 'registration'
 export type BandConflict =
   | { conflict: 'name'; layer: number }
   | { conflict: 'height' }
+  | { conflict: 'sameFace'; bottom: boolean; names: string }
   | { conflict: 'tabs'; first: string; second: string }
   | { conflict: 'setup'; first: string; second: string; fields: SetupField[] }
 
@@ -80,6 +81,15 @@ export function previewBandEdit(project: Project, edit: Extract<BandEdit, { acti
     const names = rows.map(row => row.name.trim().toLowerCase())
     const invalid = names.findIndex((name, i) => !name || names.indexOf(name) !== i)
     if (invalid >= 0) return { conflict: 'name', layer: invalid + 1 }
+  }
+  // Each face has one setup per blank. Never collapse existing programs
+  // into one setup implicitly when first splitting the stock.
+  if (!old && last) {
+    for (const angle of [0, 180]) {
+      const sameFace = project.setups.filter(s => s.orientation.angleDeg === angle)
+      if (sameFace.length > 1) return { conflict: 'sameFace', bottom: angle === 180,
+        names: sameFace.map(s => s.name).join(', ') }
+    }
   }
   const sources = rows.flatMap(r => r.sources).sort((a, b) => a - b)
   if (sources.length !== (old?.layers.length ?? 1) || sources.some((v, i) => v !== i)) return null

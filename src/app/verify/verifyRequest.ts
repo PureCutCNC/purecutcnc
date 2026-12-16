@@ -25,7 +25,7 @@
  * the user runs it again.
  */
 
-import { isCombined } from '../../engine/simulation/combinedStock'
+import { precedingOperations } from '../../engine/simulation/combinedStock'
 import { findOperationTool } from '../../toolPolicy'
 import type { MachiningSetup, Operation, Project } from '../../types/project'
 import { visibleReplayOperations } from '../simulationCompute'
@@ -102,9 +102,14 @@ export function verifyOperations(
     ? -1
     : setupOperations.findIndex((operation) => operation.id === selectedOperationId)
   const covered = index >= 0 ? setupOperations.slice(0, index + 1) : setupOperations
-  // Hiding a preview cannot put stock back before an isolated cut.
-  if (isCombined(project) && index >= 0) {
-    return covered.filter(op => op.enabled && op.toolRef && findOperationTool(project, op) !== null)
+  // Only an actual prefix on this blank changes ordinary Verify coverage.
+  // Adding an empty setup or a later program must leave the first face alone.
+  if (index >= 0) {
+    const id = setupOperations[index].setupId
+    const setup = id === undefined ? project.setups[0] : project.setups.find(s => s.id === id)
+    if (project.bands || (setup && precedingOperations(project, setup).some(op => findOperationTool(project, op) !== null))) {
+      return covered.filter(op => op.enabled && op.toolRef && findOperationTool(project, op) !== null)
+    }
   }
   const operations = visibleReplayOperations(project, covered)
   if (index >= 0) {

@@ -675,7 +675,7 @@ for (const bottom of [0, 0.125]) {
     expect(placed.every(t => t.z_bottom === bottom)).toBe(true)
     if (!await auto.isVisible()) await row.click()
     await auto.click()
-    await expect(properties.getByRole('status').filter({ hasText: 'No additional tab positions' })).toBeVisible()
+    await expect(properties.getByRole('status').filter({ hasText: 'No tabs were added.' })).toBeVisible()
     expect((await getProject(page)).tabs).toEqual(placed)
     await page.keyboard.press('ControlOrMeta+z')
     await expect.poll(async () => (await getProject(page) as unknown as Project).tabs.length).toBe(0)
@@ -838,9 +838,13 @@ test('layer cards activate, expand, reorder and move work independently', async 
   const cards = page.locator('.cam-setup-group:visible')
   await expect(cards).toHaveCount(2)
   const upper = cards.filter({ hasText: 'Upper · Top' })
-  await upper.locator('button[aria-expanded]').first().click()
+  const activate = upper.getByRole('button', { name: 'Activate P01 · Upper · Top', exact: true })
+  await expect(activate).toHaveAttribute('aria-pressed', 'false')
+  await upper.getByRole('button', { name: 'Expand P01 · Upper · Top', exact: true }).click()
+  await expect(upper.getByRole('button', { name: 'Collapse P01 · Upper · Top', exact: true })).toHaveAttribute('aria-expanded', 'true')
   await expect(upper).toHaveAttribute('data-active', 'false')
-  await upper.locator('.cam-setup-group__toggle').click()
+  await activate.click()
+  await expect(activate).toHaveAttribute('aria-pressed', 'true')
   await expect(upper).toHaveAttribute('data-active', 'true')
   await expect(tabs).toHaveText('Tabs · Upper')
   expect((await project()).tabs).toEqual(tabbed.tabs)
@@ -858,6 +862,50 @@ test('layer cards activate, expand, reorder and move work independently', async 
   await expect(cards).toHaveCount(1)
   const after = await project()
   expect(after.operations.find(o => o.id === first.id)?.setupId).toBe(state.operations[1].setupId)
+})
+
+test('Stock thickness explains the highest split and accepts a corrected value', async ({ app, ui }) => {
+  const { page } = app
+  await seed(page)
+  await ui.tree.stockRow(page).click()
+  const layers = page.locator('.stock-layers:visible')
+  await layers.getByRole('button', { name: 'Split into layers' }).click()
+  await layers.getByRole('button', { name: 'Split', exact: true }).last().click()
+  await layers.getByRole('button', { name: 'Apply' }).click()
+  const thickness = page.getByRole('textbox', { name: 'Thickness', exact: true })
+  const message = page.getByRole('alert').filter({ hasText: 'highest split' })
+  for (const value of ['1.5', '1.25']) {
+    await thickness.fill(value)
+    await thickness.press('Enter')
+    await expect(message).toContainText('1.5 inch')
+    await expect(thickness).toHaveValue('2')
+    expect((await getProject(page) as unknown as Project).stock.thickness).toBe(2)
+  }
+  await thickness.fill('1.75')
+  await thickness.press('Enter')
+  await expect(message).toHaveCount(0)
+  const saved = await getProject(page) as unknown as Project
+  expect(saved.stock.thickness).toBe(1.75)
+  expect(saved.bands?.splits).toEqual([1, 1.5])
+})
+
+test('Split identifies same-face setups without combining them', async ({ app, ui }) => {
+  const { page } = app
+  await seed(page)
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    useProjectStore.getState().createSetup({ name: 'Second jig', orientation: { axis: 'x', angleDeg: 0 } })
+  })
+  await ui.tree.stockRow(page).click()
+  const layers = page.locator('.stock-layers:visible')
+  await layers.getByRole('button', { name: 'Split into layers' }).click()
+  await expect(layers.getByRole('alert')).toContainText('Only one Top setup')
+  await expect(layers.getByRole('alert')).toContainText('Top, Second jig')
+  await expect(layers.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  await layers.getByRole('button', { name: 'Cancel' }).click()
+  const saved = await getProject(page) as unknown as Project
+  expect(saved.setups.map(s => s.name)).toEqual(['Top', 'Second jig'])
+  expect(saved.bands).toBeUndefined()
 })
 
 test('Merge preview names the conflicting tabs and face settings before Apply', async ({ app, ui }) => {

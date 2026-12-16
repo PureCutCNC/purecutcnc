@@ -276,7 +276,17 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
     return resolved === operation ? row : { ...row, operation: resolved }
   })
   if (warnings.length > 0) {
-    return { gcode: '', warnings, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
+    // The generator and the independent posting guard can refuse the same
+    // layer. Keep every distinct reason, including path-only refusals.
+    const reasons = new Set<string>()
+    const errors = warnings.filter(w => {
+      if (w.code !== 'bandBlocked') return true
+      const reason = String(w.params?.reason ?? '')
+      if (reasons.has(reason)) return false
+      reasons.add(reason)
+      return true
+    })
+    return { gcode: '', warnings: errors, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
   }
   // A layered program must have exactly one physical blank and face before
   // we take its touch-off or give either emitter a chance to write motion.
