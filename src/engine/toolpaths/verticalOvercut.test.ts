@@ -31,6 +31,11 @@
 import assert from 'node:assert/strict'
 import { defaultTool, newProject, rectProfile, type Operation, type Project, type Tab } from '../../types/project'
 import { projectWithFeatures } from '../../test/projectFixtures'
+import { editBands } from '../../store/helpers/bandEdits'
+import { cutsOutsideBand, translatePathZ } from './bandFrame'
+import { bandFrame } from '../zBands'
+import { setupFrameForOperation } from '../setupOrientation'
+import { toolpathInSetupFrame } from '../setupFrameProject'
 import { computeOperationToolpath } from './generateOperation'
 import { generateEdgeRouteToolpath } from './edge'
 import { normalizeToolForProject } from './geometry'
@@ -432,6 +437,60 @@ test('the CAM field notice is a warning for a valid overcut and an error for a r
 
 // ── Export: warning, refusal and program comment ─────────────────────
 
+for (const kind of KINDS) {
+  test(kind + ' respects the individual blank floor and overcut limit on both faces', () => {
+    const original = project({ operation: featureOperationFor(kind), zBottom: 0, maxSpoilboardCutDepth: 1 })
+    const layered = editBands(original, { action: 'split', splits: [5] })!
+    for (const setup of layered.setups) {
+      // An additive outline must belong to the face being machined.
+      layered.features[0].authoringFace = bandFrame(layered, setup).bottom ? 'bottom' : 'top'
+      const operation = edgeOperation(kind, { verticalOvercut: 0.5, setupId: setup.id })
+      const result = toolpath(layered, operation)
+      const { base, height } = bandFrame(layered, setup)
+      const local = translatePathZ(toolpathInSetupFrame(result, setupFrameForOperation(layered, operation)), -base)
+      assert.equal(minCutZ(local), -0.5, setup.name + JSON.stringify(result.warnings))
+      assert.equal(codes(local).includes('edgeVerticalOvercut'), true)
+      assert.equal(cutsOutsideBand(local, height, 0.49), true, 'any excess depth is refused')
+      assert.equal(cutsOutsideBand(local, height), true, 'without permission the floor stays at zero')
+      const blocked = toolpath(layered, { ...operation, verticalOvercut: 1.1 })
+      assert.equal(blocked.moves.length, 0)
+      assert.ok(codes(blocked).includes('edgeVerticalOvercutInvalid'))
+      for (const machine of ['grbl', 'shopbot']) {
+        const posted = runPostProcessor({
+          project: { ...layered, operations: [operation] },
+          definition: BUNDLED_DEFINITIONS.find(d => d.id === machine)!,
+          operations: [{ operation, tool: normalizeToolForProject(layered.tools[0], layered), toolpath: result }],
+          options: { emitToolChanges: false, emitCoolant: false },
+        })
+        assert.ok(posted.gcode.length, JSON.stringify(posted.warnings))
+        assert.equal(posted.warnings.some(w => w.code === 'edgeVerticalOvercut'), true)
+        assert.equal(/vertical overcut 0\.5 mm/.test(posted.gcode), true)
+      }
+    }
+  })
+}
+
+test('a partial feature cuts through the upper blank but stops above the lower floor', () => {
+  const original = project({ operation: 'add', zBottom: 2, maxSpoilboardCutDepth: 1 })
+  const layered = editBands(original, { action: 'split', splits: [5] })!
+  for (const setup of layered.setups.filter(s => !bandFrame(layered, s).bottom)) {
+    const operation = edgeOperation('edge_route_outside', { verticalOvercut: 0.5, setupId: setup.id })
+    const result = toolpath(layered, operation)
+    assert.equal(minCutZ(result), setup.band === 1 ? 4.5 : 2)
+    assert.equal(codes(result).includes('edgeVerticalOvercut'), setup.band === 1)
+    assert.equal(post(layered, operation, 'grbl').warnings.some(w => w.code === 'edgeVerticalOvercut'), setup.band === 1)
+  }
+})
+
+test('a tab on an upper blank protects the overcut level', () => {
+  const p = editBands(project({ operation: 'add', maxSpoilboardCutDepth: 1 }), { action: 'split', splits: [5] })!
+  const tab: Tab = { id: 'hold', name: 'Tab', x: 46, y: 12, w: 8, h: 12, z_top: 8, z_bottom: 5, visible: true }
+  p.bands!.layerTabs[1] = [tab]
+  const path = toolpath(p, edgeOperation('edge_route_outside', { verticalOvercut: 0.5, setupId: p.activeSetupId }))
+  assert.equal(minCutZ(path), 4.5)
+  assert.ok(!cutMoves(path).some(m => Math.max(m.from.z, m.to.z) < 5 && segmentCrossesRect(m, tab)))
+})
+
 function post(projectValue: Project, operation: Operation, definitionId: string) {
   const definition = BUNDLED_DEFINITIONS.find((candidate) => candidate.id === definitionId)
   assert(definition, `${definitionId} is bundled`)
@@ -439,7 +498,7 @@ function post(projectValue: Project, operation: Operation, definitionId: string)
   const operationRow = { ...operation }
   return runPostProcessor({
     project: { ...projectValue, operations: [operationRow] },
-    operations: [{ operation: operationRow, tool, toolpath: generateEdgeRouteToolpath(projectValue, operationRow) }],
+    operations: [{ operation: operationRow, tool, toolpath: projectValue.bands ? toolpath(projectValue, operationRow) : generateEdgeRouteToolpath(projectValue, operationRow) }],
     definition,
     options: { emitToolChanges: true, emitCoolant: false },
   })

@@ -1061,7 +1061,9 @@ export function CAMPanel({
     const root = operation.chainLink ? project.operations.find((candidate) => candidate.id === operation.chainLink?.rootId) : null
     // The operation's own setup, not the workspace's face: a reference picture
     // describes where this operation cuts.
-    const operationFace = setupFace(setupForOperation(project, operation) ?? currentSetup)
+    const operationSetup = setupForOperation(project, operation) ?? currentSetup
+    const operationFace = setupFace(operationSetup)
+    const otherLayer = !!project.bands && operationSetup.band !== currentSetup.band
     const operationTool = selectedOperationTool
       ? normalizeToolForProject(selectedOperationTool, project)
       : null
@@ -1272,10 +1274,12 @@ export function CAMPanel({
       tabs: () => showsMillingAuthoring(machine) ? (
         <div className="properties-field">
           <span>{camT('cam.operation.tabs')}</span>
-          <button className="feat-btn" type="button" onClick={handleAutoPlaceTabs}>
+          <button className="feat-btn" type="button" disabled={otherLayer} onClick={handleAutoPlaceTabs}>
             {camT('cam.operation.autoPlaceTabs')}
           </button>
-          {noTabPlacement === operation.id && (
+          {otherLayer ? (
+            <span className="cam-field-message" role="status">{camT('cam.bands.activateForTabs', { setup: operationSetup.name })}</span>
+          ) : noTabPlacement === operation.id && (
             <span className="cam-field-message" role="status">{camT('cam.bands.noTabs')}</span>
           )}
         </div>

@@ -243,14 +243,17 @@ export async function prepareExport(
   // planned on that blank. Request those paths for workholding only, never
   // add them to the user's file selection or mix in another layer's cuts.
   const requested = new Set(cutOperationIds)
-  const supportIds: string[] = []
+  const supportLayers = new Map<string, number>()
+  const unverified = new Set<number>()
   token.project.bands?.layers.forEach((_, index) => {
     const ordered = token.project.setups.filter(s => s.band === index)
       .flatMap(s => token.project.operations.filter(o => o.setupId === s.id))
     let end = ordered.length
     while (end && !requested.has(ordered[end - 1].id)) end--
     for (const op of ordered.slice(0, end)) {
-      if (op.enabled && op.toolRef && !requested.has(op.id)) supportIds.push(op.id)
+      if (!op.enabled || requested.has(op.id)) continue
+      if (!op.toolRef || !token.project.tools.some(tool => tool.id === op.toolRef)) unverified.add(index)
+      else supportLayers.set(op.id, index)
     }
   })
 
@@ -259,7 +262,7 @@ export async function prepareExport(
   // rows below are put back into project order regardless, because the order
   // operations are posted in is the order they will be cut.
   const outcomes = await Promise.all(
-    [...cutOperationIds, ...supportIds].map(async (operationId) => ({
+    [...cutOperationIds, ...supportLayers.keys()].map(async (operationId) => ({
       operationId,
       outcome: await service.request(context, operationId, { purpose: 'export', signal }),
     })),
@@ -267,6 +270,14 @@ export async function prepareExport(
 
   const sequence: PreparedOperation[] = []
   for (const { operationId, outcome } of outcomes) {
+    // A missing support path makes the whole blank's support prediction
+    // incomplete. Never replay the remaining cuts as if that pass did nothing.
+    const layer = supportLayers.get(operationId)
+    if (layer !== undefined && (outcome.status === 'failed' ||
+      (outcome.status === 'completed' && outcome.result.warnings.some(w => warningSeverity(w.code) === 'error')))) {
+      unverified.add(layer)
+      continue
+    }
     if (outcome.status === 'failed') {
       return {
         status: 'blocked',
@@ -347,9 +358,13 @@ export async function prepareExport(
     }
   })
 
-  token.project.bands?.layers.forEach((_, index) => {
+  token.project.bands?.layers.forEach((layer, index) => {
     const last = programs.filter(p => token.project.setups.some(s => s.id === p.setupId && s.band === index)).at(-1)
     if (!last) return
+    if (unverified.has(index)) {
+      last.result.warnings.push({ code: 'layerSupportIncomplete', params: { layer: layer.name } })
+      return
+    }
     for (const { operationId, warning } of layerSupportWarnings(token.project, index, sequence)) {
       const program = programs.find(p => p.operations.some(row => row.operation.id === operationId)) ?? last
       program.result.warnings.push(warning)

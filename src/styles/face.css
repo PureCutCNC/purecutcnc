@@ -717,6 +717,9 @@
 .stock-layers button.stock-layer { height: auto; padding: 8px; justify-items: start; white-space: normal; overflow-wrap: anywhere; }
 .stock-layer[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
 .stock-layer > span { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.layer-preview { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.layer-preview__source { margin-top: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.layer-preview__face { margin-top: 6px; }
 .layer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .layer-actions button { flex: 1; }
 .band-view { position: absolute; bottom: 12px; left: 12px; background: var(--surface); border: 1px solid var(--line);

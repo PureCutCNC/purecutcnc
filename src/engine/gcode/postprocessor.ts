@@ -278,6 +278,11 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
   if (warnings.length > 0) {
     return { gcode: '', warnings, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
   }
+  // A layered program must have exactly one physical blank and face before
+  // we take its touch-off or give either emitter a chance to write motion.
+  if (input.project.bands && operations.some(row => row.operation.setupId !== operations[0].operation.setupId)) {
+    return { gcode: '', warnings: planProgramSetup(input).warnings, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
+  }
   const project = operations.length ? bandProgram(input.project, operations[0].operation) : input.project
   const result = runPostProcessorUnchecked({ ...input, project, operations })
   // Every Edge Route that overcuts into the spoilboard says so in the export,

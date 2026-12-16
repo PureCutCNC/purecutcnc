@@ -87,6 +87,14 @@ export type LegacyFeatureRow = SketchFeature & {
  */
 export type ProjectMetaFormatInput = Omit<ProjectMeta, 'projectType'> & { projectType?: ProjectType }
 
+/** The oldest project schema that represents every tool and layer in this file. */
+export function projectFormatVersion({ tools, bands }: Pick<Project, 'tools' | 'bands'>): Project['version'] {
+  if (bands) return LATEST_PROJECT_VERSION
+  if (tools.some(tool => tool.type === 'point_roundover')) return '3.5'
+  if (tools.some(tool => tool.type === 'bowl_tray')) return BOWL_TRAY_PROJECT_VERSION
+  return BASE_PROJECT_VERSION
+}
+
 /**
  * A project as a file or snapshot carries it. `setups` and `activeSetupId`
  * are optional here because every file saved before setups existed lacks
@@ -823,8 +831,7 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
 
   const authoritativeProject: Project = {
     ...input,
-    version: input.bands ? LATEST_PROJECT_VERSION : input.tools.some((tool) => tool.type === 'point_roundover') ? '3.5'
-      : input.tools.some((tool) => tool.type === 'bowl_tray') ? BOWL_TRAY_PROJECT_VERSION : BASE_PROJECT_VERSION,
+    version: projectFormatVersion(input),
     // A placeholder only: the type the project actually gets is resolved just
     // below from the normalized machine snapshot, and nothing between the two
     // points reads `meta.projectType` (issue #1028).

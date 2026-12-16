@@ -55,6 +55,8 @@ import type { RotaryBatchFactory } from './rotaryModel'
 import { generatePlasmaProfileToolpath, plasmaSetupIsTop } from './plasma'
 
 import { bandFrame, bandProblem } from '../zBands'
+import { resolveVerticalOvercut } from './verticalOvercut'
+import { edgeRouteOvercutApplies } from './verticalOvercutTargets'
 import { cutsOutsideBand, localBandProject, translatePathZ } from './bandFrame'
 import { applyClampWarnings } from './clamps'
 import { applyEdgeRouteTabs, applyTabsToEdgeRoute, applyTabWarnings } from './tabs'
@@ -402,7 +404,9 @@ export function computeOperationToolpath(
   }
   if (slab) {
     if (layerGapWarning(local, operation)) envelope.result.warnings.push({ code: 'layerGap' })
-    if (cutsOutsideBand(envelope.result, slab.height)) return {
+    const overcut = resolveVerticalOvercut(local, operation)
+    const allowance = overcut.kind === 'ok' && edgeRouteOvercutApplies(local, operation) ? overcut.amount : 0
+    if (cutsOutsideBand(envelope.result, slab.height, allowance)) return {
       result: { operationId: operation.id, moves: [], bounds: null,
         warnings: [{ code: 'bandBlocked', params: { reason: 'Cut or link crosses the Z split. Check entry, tabs and overcut.' } }] },
       raw: null,

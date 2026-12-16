@@ -475,6 +475,7 @@ export type ToolpathWarningCode =
   // clamps travel / postprocessor
   | 'layerGap'
   | 'layerReleased'
+  | 'layerSupportIncomplete'
   | 'layerTabLost'
   | 'bandBlocked'
   | 'modelTravelLimitExceeded'

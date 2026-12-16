@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { projectFormatVersion } from './projectFormat'
 import { validBandProject, validSplits } from '../../engine/zBands'
 import { defaultTopSetup, type Project, type MachiningSetup } from '../../types/project'
 
@@ -53,6 +54,20 @@ export function editBands(project: Project, edit: BandEdit): Project | null {
     setups.splice(j, 0, ...setups.splice(i, 1))
     return { ...project, setups }
   }
+  const result = previewBandEdit(project, edit)
+  return result && !('conflict' in result) ? result : null
+}
+
+type SetupField = 'axis' | 'notes' | 'registration'
+export type BandConflict =
+  | { conflict: 'name'; layer: number }
+  | { conflict: 'height' }
+  | { conflict: 'tabs'; first: string; second: string }
+  | { conflict: 'setup'; first: string; second: string; fields: SetupField[] }
+
+/** Preview and Apply run the same conversion. A blocked draft identifies
+ * the original blanks and settings to correct before retrying. */
+export function previewBandEdit(project: Project, edit: Extract<BandEdit, { action: 'apply' | 'split' }>): Project | BandConflict | null {
   const { splits } = edit
   const old = project.bands
   const rows = edit.action === 'apply' ? edit.layers : layerRows(project)
@@ -60,7 +75,12 @@ export function editBands(project: Project, edit: BandEdit): Project | null {
     for (let i = 1; i <= splits.length; i++) rows.push({ id: 'layer-' + (i + 1), name: 'Layer ' + (i + 1), sources: [] })
   }
   const last = splits.length
-  if (rows.length !== last + 1 || (last && !validSplits(project.stock.thickness, splits))) return null
+  if (rows.length !== last + 1 || (last && !validSplits(project.stock.thickness, splits))) return { conflict: 'height' }
+  if (last) {
+    const names = rows.map(row => row.name.trim().toLowerCase())
+    const invalid = names.findIndex((name, i) => !name || names.indexOf(name) !== i)
+    if (invalid >= 0) return { conflict: 'name', layer: invalid + 1 }
+  }
   const sources = rows.flatMap(r => r.sources).sort((a, b) => a - b)
   if (sources.length !== (old?.layers.length ?? 1) || sources.some((v, i) => v !== i)) return null
   const merging = rows.some(row => row.sources.length > 1)
@@ -72,13 +92,26 @@ export function editBands(project: Project, edit: BandEdit): Project | null {
     // When combining stock preserve the physical placement, including manual tabs.
     return delta && sources.length === 1 ? previous.map(t => ({ ...t, z_bottom: t.z_bottom + delta, z_top: t.z_top + delta })) : previous
   }))
+  // Compare only tabs from different source blanks. Touching at a
+  // boundary is allowed, intersecting in all three dimensions is not.
+  if (old && merging) {
+    for (const { sources } of rows) {
+      for (const [i, a] of sources.entries()) {
+        for (const b of sources.slice(i + 1)) {
+          for (const t of old.layerTabs[a]) {
+            const overlap = old.layerTabs[b].find(u => t.x < u.x + u.w && u.x < t.x + t.w
+              && t.y < u.y + u.h && u.y < t.y + t.h && t.z_bottom < u.z_top && u.z_bottom < t.z_top)
+            if (overlap) return { conflict: 'tabs', first: old.layers[a].name + ' · ' + t.name,
+              second: old.layers[b].name + ' · ' + overlap.name }
+          }
+        }
+      }
+    }
+  }
   if (layerTabs.some(tabs => new Set(tabs.map(tab => tab.id)).size !== tabs.length)) return null
-  // Coincident tabs from different blanks cannot both stand for one
-  // connection. Resolve them in the individual layers before combining.
-  if (old && rows.some(({ sources }) => sources.some((a, i) => sources.slice(i + 1).some(b =>
-    old.layerTabs[a].some(t => old.layerTabs[b].some(u =>
-      t.x < u.x + u.w && u.x < t.x + t.w && t.y < u.y + u.h && u.y < t.y + t.h
-      && t.z_bottom < u.z_top && u.z_bottom < t.z_top)))))) return null
+  // The retained setup ID may have been empty. Compare subsequent sources
+  // with the first occupied original, including when only operations use it.
+  const owners = new Map<string, MachiningSetup>()
   const setups: MachiningSetup[] = []
   const disabled = new Set<string>()
   const redirects = new Map<string, string>()
@@ -94,11 +127,22 @@ export function editBands(project: Project, edit: BandEdit): Project | null {
     if (row.sources.length > 1) {
       disabled.add(setup.id)
       const other = setups.find(s => s.band === next.band && s.orientation.angleDeg === setup.orientation.angleDeg)
+      const key = other?.id ?? setup.id
+      const owner = owners.get(key)
+      if (occupied(project, setup)) {
+        if (!owner) owners.set(key, setup)
+        else {
+          const fields: SetupField[] = []
+          if (owner.orientation.axis !== setup.orientation.axis) fields.push('axis')
+          if (owner.notes !== setup.notes) fields.push('notes')
+          if (JSON.stringify(owner.registration) !== JSON.stringify(setup.registration)) fields.push('registration')
+          if (fields.length) return { conflict: 'setup', first: owner.name, second: setup.name, fields }
+        }
+      }
       if (other) {
-        if (occupied(project, other) && occupied(project, setup)
-          && (other.orientation.axis !== setup.orientation.axis || other.notes !== setup.notes
-            || JSON.stringify(other.registration) !== JSON.stringify(setup.registration))) return null
-        if (!occupied(project, other)) Object.assign(other, { orientation: next.orientation, notes: next.notes, registration: next.registration })
+        if (!owner && occupied(project, setup)) {
+          Object.assign(other, { orientation: next.orientation, notes: next.notes, registration: next.registration })
+        }
         redirects.set(setup.id, other.id)
         continue
       }
@@ -114,8 +158,7 @@ export function editBands(project: Project, edit: BandEdit): Project | null {
     const keep = used.length ? used : [setups.find(s => s.id === active) ?? setups[0]]
     return { ...plain, activeSetupId: keep.some(s => s.id === active) ? active : keep[0].id,
       operations, tabs: layerTabs[0], setups: keep,
-      version: project.tools.some(t => t.type === 'point_roundover') ? '3.5'
-        : project.tools.some(t => t.type === 'bowl_tray') ? '3.4' : '3.3' }
+      version: projectFormatVersion(plain) }
   }
   for (let band = 0; band <= last; band++) {
     for (const angleDeg of [0, 180]) {
@@ -130,8 +173,9 @@ export function editBands(project: Project, edit: BandEdit): Project | null {
     || (a.orientation.angleDeg ? 1 : -1) * (a.band! - b.band!))
   const layers = rows.map(({ id, name }) => ({ id, name: name.trim() }))
   const datum = edit.action === 'apply' ? edit.datum : old?.datum ?? 'surface'
-  const next: Project = { ...project, setups, operations, activeSetupId: active, version: '3.6',
-    bands: { splits: [...splits], layers, layerTabs, datum } }
+  const bands = { splits: [...splits], layers, layerTabs, datum }
+  const next: Project = { ...project, setups, operations, activeSetupId: active, bands,
+    version: projectFormatVersion({ tools: project.tools, bands }) }
   return validBandProject(next) ? next : null
 }
 

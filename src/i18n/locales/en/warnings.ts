@@ -237,6 +237,7 @@ export const warningsEn = {
   'warnings.clampCrossedMany': 'Clamp "{name}" is crossed by {count} {moveKind} moves below required clearance (min Z {minZ}, required Z {requiredZ}).',
   'warnings.layerGap': 'The cutter and allowance may not fit between these pieces. Check the remaining stock or use a smaller tool.',
   'warnings.layerReleased': '{layer} · piece {piece} may come loose during {operation}. Check workholding and add tabs if needed.',
+  'warnings.layerSupportIncomplete': '{layer} · an earlier toolpath is unavailable. Check workholding manually before cutting this layer.',
   'warnings.layerTabLost': '{layer} · {tab} has no remaining connection to retained stock. Check tab contact on both faces.',
   'warnings.bandBlocked': '{reason}',
   'warnings.modelTravelLimitExceeded': 'Clearing the model requires Z {requiredZ}, above the project limit of {maxZ}. Check the model above stock setting in project properties.',

@@ -16,6 +16,9 @@
 
 import type { Operation, Point, Project, Tab } from '../../types/project'
 import { bandFrame } from '../zBands'
+import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
+import { loadSTLTransformedGeometry } from '../csg'
+import { getMeshSliceIndex } from '../toolpaths/meshSlicing'
 import { layerPieces } from '../toolpaths/layerProjection'
 import { buildOutlineTabs, nearestPerimeterPoint } from './autoTabs'
 
@@ -31,30 +34,65 @@ function touchesBase(tab: Tab, base: Point[][]) {
   })
 }
 
+// Group targets by their actual first contact in this blank. One model may
+// stand on the table while its neighbour starts higher in the same stock.
+function tabContacts(project: Project, operation: Operation, low: number, high: number) {
+  const groups = new Map<number, string[]>()
+  const target = operation.target
+  if (target.source !== 'features') return groups
+  for (const feature of resolvedProjectFeatures(project)) {
+    if (!target.featureIds.includes(feature.id) || feature.operation === 'subtract') continue
+    let z = low
+    if (feature.kind === 'stl') {
+      const mesh = loadSTLTransformedGeometry(feature, project)
+      if (!mesh) continue
+      const { minZ, maxZ } = getMeshSliceIndex(mesh)
+      z = Math.max(low, minZ)
+      if (z >= Math.min(maxZ, high)) continue
+    }
+    const ids = groups.get(z) ?? []
+    ids.push(feature.id)
+    groups.set(z, ids)
+  }
+  return groups
+}
+
 /** Author in assembly XY on either face. Cutting order and remaining stock
  * belong to the separate support check, never to the placement decision. */
 export function suggestLayerTabs(project: Project, selected: Operation): Tab[] {
-  const setup = project.setups.find(s => s.id === selected.setupId)
-  if (!setup || setup.id !== project.activeSetupId) return []
-  const { low, height, tabs, name } = bandFrame(project, setup)
-  const base = layerPieces(project, [selected], low)
-  const layout = (outlines: Point[][]) => {
-    const created: Tab[] = []
-    for (const points of outlines) {
-      const draft = buildOutlineTabs(points, name ?? selected.name, project, selected, [...tabs, ...created])
-      for (const tab of draft) {
-        if (tabs.some(t => overlaps(t, tab)) || created.some(t => overlaps(t, tab))) continue
-        created.push({ ...tab, z_bottom: low, z_top: low + Math.min(tab.z_top, height / 3) })
+  const setup = selected.setupId === undefined ? project.setups[0] : project.setups.find(s => s.id === selected.setupId)
+  if (!setup || selected.target.source !== 'features') return []
+  const { low, high, tabs, name } = bandFrame(project, setup)
+  const placed: Tab[] = []
+  for (const [bottom, featureIds] of tabContacts(project, selected, low, high)) {
+    const operation = { ...selected, target: { ...selected.target, featureIds } }
+    const base = layerPieces(project, [operation], bottom)
+    const layout = (outlines: Point[][]) => {
+      const created: Tab[] = []
+      for (const points of outlines) {
+        const existing = [...tabs, ...placed, ...created]
+        const draft = buildOutlineTabs(points, name ?? selected.name, project, selected, existing)
+        for (const tab of draft) {
+          if (existing.some(t => overlaps(t, tab))) continue
+          // A split blank supports a raised foot from its physical floor.
+          // The top must extend into the piece, even when its foot is higher.
+          created.push({ ...tab, z_bottom: project.bands ? low : bottom,
+            z_top: bottom + Math.min(tab.z_top, (high - bottom) / 3) })
+          existing.push(tab)
+        }
+      }
+      return created
+    }
+    if (!project.bands) {
+      // Use the silhouette only where it meets the model at the tab elevation.
+      const whole = layerPieces(project, [operation])
+      const draft = layout(whole)
+      if (whole.length === base.length && draft.length && draft.every(tab => touchesBase(tab, base))) {
+        placed.push(...draft)
+        continue
       }
     }
-    return created
+    placed.push(...layout(base))
   }
-  if (!project.bands) {
-    // An overhanging silhouette can put tabs in air. Use the actual foot
-    // instead when a tab would miss it or several feet share one silhouette.
-    const whole = layerPieces(project, [selected])
-    const draft = layout(whole)
-    if (whole.length === base.length && draft.every(tab => touchesBase(tab, base))) return draft
-  }
-  return layout(base)
+  return placed
 }

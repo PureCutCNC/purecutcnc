@@ -104,7 +104,7 @@ export function BandPlanes({ sceneRef, cameraRef, active, isolated, setIsolated 
   ) : null
   const commit = (i: number, z: number) => {
     const next = editing.splits.map((v, j) => j === i ? z : v)
-    if (validSplits(stock.thickness, next)) useLayerDraft.setState({ draft: { ...editing, splits: next } })
+    if (validSplits(stock.thickness, next)) useLayerDraft.setState({ draft: { ...editing, splits: next, confirmed: false } })
     setDraft(null)
   }
   return <>

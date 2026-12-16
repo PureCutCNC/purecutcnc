@@ -73,8 +73,8 @@ export function translatePathZ(path: ToolpathResult, delta: number): ToolpathRes
     bounds: bounds && { ...bounds, minZ: bounds.minZ + delta, maxZ: bounds.maxZ + delta } }
 }
 
-export function cutsOutsideBand(result: ToolpathResult, height: number): boolean {
+export function cutsOutsideBand(result: ToolpathResult, height: number, overcut = 0): boolean {
   return result.moves.some(m => m.kind !== 'rapid' && (
-    Math.min(m.from.z, m.to.z) < -1e-6 ||
+    Math.min(m.from.z, m.to.z) < -overcut - 1e-6 ||
     (m.kind === 'cut' && Math.max(m.from.z, m.to.z) > height + 1e-6)))
 }

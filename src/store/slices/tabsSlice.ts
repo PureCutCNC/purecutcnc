@@ -15,7 +15,7 @@
  */
 
 import type { StateCreator } from 'zustand'
-import { activeFace } from '../helpers/activeFace'
+import { activeFace, activeSetup } from '../helpers/activeFace'
 import { operationFace } from '../../engine/setupTargets'
 import type { Tab } from '../../types/project'
 import type { ProjectStore, SelectionState } from '../types'
@@ -263,6 +263,9 @@ export function createTabsSlice(
         const operation = s.project.operations.find((entry) => entry.id === operationId) ?? null
         if (activeFace(s.project) === 'around' || (operation && operationFace(s.project, operation) === 'around')) return {}
         if (!operation) return {}
+        // Both faces share one physical tab list. Never write another
+        // blank's suggestions into the active blank's editable projection.
+        if (s.project.bands && s.project.setups.find(setup => setup.id === operation.setupId)?.band !== activeSetup(s.project).band) return {}
         const createdTabs: Tab[] = []
         if (s.project.bands || ['rough_surface', 'finish_surface', 'finish_surface_cleanup'].includes(operation.kind)) {
           createdTabs.push(...suggestLayerTabs(s.project, operation))

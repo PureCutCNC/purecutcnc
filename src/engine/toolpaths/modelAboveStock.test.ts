@@ -36,7 +36,7 @@ import { internalReplayItem, runVerification } from '../../app/verify/verifyRun'
 import type { ToolpathResult } from './types'
 import { assessLayer } from '../simulation/layerSupport'
 import { localBandProject } from './bandFrame'
-import { editBands, layerRows } from '../../store/helpers/bandEdits'
+import { editBands, layerRows, previewBandEdit } from '../../store/helpers/bandEdits'
 import { bandFrame, bandProgram, bandProblem, validBandProject } from '../zBands'
 import { cacheInputsValid, captureCacheInputs } from '../../app/toolpathGeneration/cacheInputs'
 import { setupFrameForOperation } from '../setupOrientation'
@@ -373,6 +373,49 @@ for (const operation of operations) {
   ok(tabs.every(t => t.x + t.w > 32 && t.x < 68), 'an overhang cannot leave whole-model tabs in air')
 }
 
+{
+  const raised = makeProject(15)
+  raised.features[0].z_bottom = 4
+  const op = { ...rough, setupId: raised.activeSetupId }
+  const tabs = suggestLayerTabs(raised, op)
+  equal(tabs.length, 4)
+  ok(tabs.every(t => t.z_bottom === 4 && t.z_top > 4), 'tabs meet the raised model')
+  const edge = { ...op, kind: 'edge_route_outside' as const }
+  equal(suggestLayerTabs(raised, edge).length, 4)
+  deepStrictEqual(suggestLayerTabs({ ...raised, tabs }, edge), [], 'repeat placement on a raised model')
+  const split = editBands(raised, { action: 'split', splits: [3, 8] })!
+  const forLayer = (band: number, angleDeg: number) => suggestLayerTabs(split, {
+    ...op, setupId: split.setups.find(s => s.band === band && s.orientation.angleDeg === angleDeg)!.id,
+  })
+  equal(forLayer(0, 0).length, 0, 'a blank entirely below the mesh has no material to attach to')
+  for (const angle of [0, 180]) {
+    const middle = forLayer(1, angle)
+    equal(middle.length, 4)
+    ok(middle.every(t => t.z_bottom === 3 && t.z_top > 4 && t.z_top <= 8), 'reach the raised foot from the blank floor')
+    ok(forLayer(2, angle).every(t => t.z_bottom === 8), 'a section crossing the split uses the layer floor')
+  }
+}
+
+{
+  const p = editBands(makeProject(15), { action: 'split', splits: [7] })!
+  const [upper, lower, , flipped] = p.setups
+  for (const second of [lower, flipped]) {
+    const operations = [upper, second].map(s => ({ ...rough, id: s.id, setupId: s.id }))
+    const rows = operations.map(operation => ({
+      operation, tool: normalizeToolForProject(p.tools[0], p), toolpath: computeOperationToolpath(p, operation)!.result,
+    }))
+    for (const id of ['grbl', 'shopbot']) {
+      const refused = runPostProcessor({
+        project: { ...p, operations }, operations: rows, definition: BUNDLED_DEFINITIONS.find(d => d.id === id)!,
+        options: { emitToolChanges: false, emitCoolant: false },
+      })
+      equal(refused.gcode, '', 'a mixed program must contain no machine instructions')
+      equal(refused.stats.moveCount, 0)
+      ok(refused.warnings.some(w => w.code === 'postMixedSetups'))
+    }
+  }
+}
+
 // Both shoulders rise above the split, with a lower web between them.
 function neckMesh() {
   const section = [[20, 0], [80, 0], [80, 15], [72, 15], [60, 4], [36, 4], [28, 12], [20, 12]]
@@ -464,7 +507,23 @@ function neckMesh() {
   merge.confirmed = true
   const incompatible = { ...held, setups: held.setups.map(s => s === lower ? { ...s, notes: 'Other registration' } : s) }
   equal(editBands(incompatible, merge), null, 'cannot silently replace registration notes')
+  deepStrictEqual(previewBandEdit(incompatible, merge), {
+    conflict: 'setup', first: upper.name, second: lower.name, fields: ['notes'],
+  })
+  const bottomSetups = held.setups.filter(s => s.orientation.angleDeg === 180)
+  const registered = { ...held, setups: held.setups.map(s => !bottomSetups.includes(s) ? s : {
+    ...s, orientation: { ...s.orientation, axis: s === bottomSetups[0] ? 'x' as const : 'y' as const },
+    registration: [{ id: 'pin', kind: 'dowel' as const,
+      target: { type: 'point' as const, point: { x: s === bottomSetups[0] ? 5 : 10, y: 0 } } }],
+  }) }
+  deepStrictEqual(previewBandEdit(registered, merge), {
+    conflict: 'setup', first: bottomSetups[0].name, second: bottomSetups[1].name, fields: ['axis', 'registration'],
+  })
+  equal(editBands(registered, merge), null)
   const conflict = { ...held, bands: { ...held.bands, layerTabs: [[{ ...tabs[0], id: 'duplicate' }], tabs] } }
+  deepStrictEqual(previewBandEdit(conflict, merge), {
+    conflict: 'tabs', first: 'Layer 1 · ' + tabs[0].name, second: 'Layer 2 · ' + tabs[0].name,
+  })
   equal(editBands(conflict, merge), null, 'do not merge overlapping tabs')
   equal(validBandProject({ ...held, setups: held.setups.slice(0, -1) }), false)
   const combined = editBands(held, merge)!
@@ -474,6 +533,8 @@ function neckMesh() {
   const rows = layerRows(held)
   rows[1].name = '  LAYER 1 '
   const rename = { ...merge, splits: [8], layers: rows }
+  deepStrictEqual(previewBandEdit(held, rename), { conflict: 'name', layer: 2 })
+  deepStrictEqual(previewBandEdit(held, { ...rename, splits: [0] }), { conflict: 'height' })
   equal(editBands(held, rename), null)
   rows[1].name = 'Crown'
   const named = editBands(held, rename)!
@@ -557,6 +618,20 @@ function neckMesh() {
   equal(moved.features, base.features)
   const blocked = computeOperationToolpath(project, { ...lowerRough, kind: 'drilling' })
   equal(blocked?.result.warnings[0]?.code, 'bandBlocked')
+}
+
+for (const [type, version] of [['flat_endmill', '3.3'], ['bowl_tray', '3.4'], ['point_roundover', '3.5']] as const) {
+  const project = newProject('roundtrip', 'mm')
+  project.tools = [{ ...makeTool(), type, ...(type !== 'flat_endmill' && { cuttingLength: 6 }),
+    ...(type === 'bowl_tray' && { cornerRadius: 1 }) }]
+  const split = editBands(project, { action: 'split', splits: [project.stock.thickness / 2] })!
+  equal(split.version, '3.6')
+  const reopened = decodeProjectFormat(JSON.parse(JSON.stringify(split))).project
+  equal(reopened.version, split.version)
+  const merged = editBands(reopened, { action: 'apply', splits: [], datum: 'surface', confirmed: true,
+    layers: [{ ...layerRows(reopened)[0], sources: [0, 1] }] })!
+  equal(merged.version, version, type)
+  equal(decodeProjectFormat(JSON.parse(JSON.stringify(merged))).project.version, version)
 }
 
 // A separated head and shoulder share only material below the split.

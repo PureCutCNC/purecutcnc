@@ -218,6 +218,7 @@ export const warningsEs: Record<keyof typeof warningsEn, string> = {
   'warnings.clampCrossedMany': 'La mordaza "{name}" es atravesada por {count} movimientos {moveKind} por debajo de la holgura requerida (Z mínima {minZ}; Z requerida {requiredZ}).',
   'warnings.layerGap': 'Puede que no haya espacio para la fresa y el margen entre estas piezas. Revise el material restante o use una fresa menor.',
   'warnings.layerReleased': '{layer} · La pieza {piece} puede soltarse durante {operation}. Revise la sujeción y los puentes.',
+  'warnings.layerSupportIncomplete': '{layer} · Falta una trayectoria anterior. Compruebe la sujeción manualmente antes de mecanizar esta capa.',
   'warnings.layerTabLost': '{layer} · {tab} ya no conecta la pieza al bloque. Revise ambas caras.',
   'warnings.bandBlocked': '{reason}',
   'warnings.modelTravelLimitExceeded': 'Para pasar sobre el modelo se necesita Z {requiredZ}, por encima del límite del proyecto de {maxZ}. Revise «Modelo sobre el material» en las propiedades del proyecto.',
