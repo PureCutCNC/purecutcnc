@@ -23,12 +23,18 @@
  * passes `check:worker-production`.
  */
 
+import { chunkIndexedMeshBuffers, computeVertexNormalsArray } from '../../engine/meshChunking'
+import { serializeImportedMesh } from '../../engine/persistedMeshCodec'
 import { CfbArchive, byteSliceSourceFromBlob } from './cfb'
 import { inspectClip3dBuffer } from './clip3d'
 import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
 import { parseCrv3dArchive, summarizeCrv3dDocument } from './crv3d'
 import { toVectricImportErrorPayload } from './errors'
-import { triangulateReliefGrid, triangulateSheetReliefSurfaces } from './heightfieldMesh'
+import {
+  transformVectricReliefMeshInPlace,
+  triangulateReliefGrid,
+  triangulateSheetReliefSurfaces,
+} from './heightfieldMesh'
 import type {
   VectricMeshBodyTransfer,
   VectricProgressCode,
@@ -136,7 +142,10 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
   poolCache.clear()
 
   const bodies: VectricMeshBodyTransfer[] = []
-  const transfer: Transferable[] = []
+  const transferSet = new Set<ArrayBuffer>()
+  const addTransfer = (buffer: ArrayBufferLike): void => {
+    if (buffer instanceof ArrayBuffer) transferSet.add(buffer)
+  }
 
   let lastTriangulatePct = 65
   const islands = triangulateSheetReliefSurfaces(surfaces, {
@@ -157,26 +166,76 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
       postProgress('triangulating-relief', pct, 'triangulating-relief', { name })
     },
   })
+  surfaces.length = 0
+
+  const targetUnits = request.targetUnits
+  const unitScale = targetUnits === 'inch' ? 1 : 25.4
+  const stockW = Math.max(0.001, (sheet.x1 - sheet.x0) * unitScale)
+  const stockH = Math.max(0.001, (sheet.y1 - sheet.y0) * unitScale)
+  const stockT = Math.max(0.001, sheet.thickness * unitScale)
+
   for (const island of islands) {
-    bodies.push({
-      name: island.name,
-      face: island.face,
-      positions: island.positions,
-      index: island.index,
-      appliedToleranceIn: island.appliedTolerance,
-      ...(island.resampledStepIn !== undefined ? { resampledStepIn: island.resampledStepIn } : {}),
-      silhouetteLoops: island.silhouetteLoops,
-      topViewRgba: island.topViewRgba,
-      topViewWidth: island.topViewWidth,
-      topViewHeight: island.topViewHeight,
-    })
-    transfer.push(island.positions.buffer, island.index.buffer, island.topViewRgba.buffer)
+    let bodyTransfer: VectricMeshBodyTransfer
+    if (targetUnits) {
+      const bounds = transformVectricReliefMeshInPlace(island.positions, island.index, {
+        face: island.face,
+        unitScale,
+        bottomFlipAxis: sheet.bottomFlipAxis,
+        stockW,
+        stockH,
+        stockT,
+      })
+      const persistedMesh = serializeImportedMesh(
+        { positions: island.positions, index: island.index, bounds },
+        'crv3d',
+      )
+      const normals = computeVertexNormalsArray(island.positions, island.index)
+      const chunkBuffers = chunkIndexedMeshBuffers(island.positions, normals, island.index, true)
+      bodyTransfer = {
+        name: island.name,
+        face: island.face,
+        positions: island.positions,
+        index: island.index,
+        bounds,
+        persistedMesh,
+        chunkBuffers,
+        meshInProjectSpace: true,
+        appliedToleranceIn: island.appliedTolerance,
+        ...(island.resampledStepIn !== undefined ? { resampledStepIn: island.resampledStepIn } : {}),
+        silhouetteLoops: island.silhouetteLoops,
+        topViewRgba: island.topViewRgba,
+        topViewWidth: island.topViewWidth,
+        topViewHeight: island.topViewHeight,
+      }
+      for (const chunk of chunkBuffers) {
+        addTransfer(chunk.positions.buffer)
+        addTransfer(chunk.normals.buffer)
+        addTransfer(chunk.indices.buffer)
+      }
+    } else {
+      bodyTransfer = {
+        name: island.name,
+        face: island.face,
+        positions: island.positions,
+        index: island.index,
+        appliedToleranceIn: island.appliedTolerance,
+        ...(island.resampledStepIn !== undefined ? { resampledStepIn: island.resampledStepIn } : {}),
+        silhouetteLoops: island.silhouetteLoops,
+        topViewRgba: island.topViewRgba,
+        topViewWidth: island.topViewWidth,
+        topViewHeight: island.topViewHeight,
+      }
+    }
+    bodies.push(bodyTransfer)
+    addTransfer(island.positions.buffer)
+    addTransfer(island.index.buffer)
+    addTransfer(island.topViewRgba.buffer)
     for (const loop of island.silhouetteLoops) {
-      transfer.push(loop.buffer)
+      addTransfer(loop.buffer)
     }
   }
 
-  workerScope.postMessage({ kind: 'meshes', bodies, sourceUnits: 'inch' }, transfer)
+  workerScope.postMessage({ kind: 'meshes', bodies, sourceUnits: 'inch' }, Array.from(transferSet))
 }
 
 workerScope.onmessage = (event: MessageEvent<VectricWorkerRequest>) => {

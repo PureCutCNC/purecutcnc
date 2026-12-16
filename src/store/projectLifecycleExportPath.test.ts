@@ -104,6 +104,16 @@ function projectJson(project: Project): string {
 {
   resetStore()
   store().markExported(EXPORT_A)
+  store().loadProject(newProject('Imported project', 'mm'), { filePath: null, markDirty: true })
+  assert(store().lastExportPath === null, 'loadProject with options clears the export marker')
+  assert(store().filePath === null, 'loadProject with filePath: null clears filePath')
+  assert(store().dirty === true, 'loadProject with markDirty: true marks the project dirty')
+  assert(store().loadWarning === null, 'loadProject with options clears loadWarning when omitted')
+}
+
+{
+  resetStore()
+  store().markExported(EXPORT_A)
   const opened = newProject('Opened project', 'mm')
   store().openProjectFromText(projectJson(opened), OPENED_PROJECT)
   assert(store().lastExportPath === null, 'openProjectFromText clears the export marker')

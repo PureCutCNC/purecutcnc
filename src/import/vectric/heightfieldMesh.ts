@@ -26,6 +26,7 @@
  */
 
 import type { FlatFace } from '../../types/project'
+import type { ImportedMeshBounds } from '../../engine/persistedMeshCodec'
 import { TRANSPARENT_RELIEF_SENTINEL, type DecodedReliefGrid } from './clip3d'
 import { isTransparentHeight } from './compositor'
 import { VectricImportError } from './errors'
@@ -1507,4 +1508,68 @@ export function triangulateSheetReliefSurfaces(
     face: meta[idx].face,
     ...(meta[idx].resampledStepIn !== undefined ? { resampledStepIn: meta[idx].resampledStepIn } : {}),
   }))
+}
+
+/**
+ * Transform a Vectric relief island mesh from Y-up native inches into
+ * canonical Y-down project stock space in a single in-place pass (zero buffer
+ * copies) and return its Float32-rounded bounds.
+ */
+export function transformVectricReliefMeshInPlace(
+  positions: Float32Array,
+  index: Uint32Array,
+  params: {
+    face: FlatFace
+    unitScale: number
+    bottomFlipAxis: 'x' | 'y'
+    stockW: number
+    stockH: number
+    stockT: number
+  },
+): ImportedMeshBounds {
+  for (let i = 0; i + 2 < index.length; i += 3) {
+    const swap = index[i + 1]
+    index[i + 1] = index[i + 2]
+    index[i + 2] = swap
+  }
+
+  const { face, unitScale, bottomFlipAxis, stockW, stockH, stockT } = params
+  const isBottom = face === 'bottom'
+  const flipY = isBottom && bottomFlipAxis === 'y'
+  const flipX = isBottom && bottomFlipAxis !== 'y'
+
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+
+  for (let k = 0; k < positions.length; k += 3) {
+    let x = positions[k] * unitScale
+    let y = -positions[k + 1] * unitScale
+    let z = positions[k + 2] * unitScale
+    if (flipY) {
+      x = stockW - x
+      z = stockT - z
+    } else if (flipX) {
+      y = stockH - y
+      z = stockT - z
+    }
+    positions[k] = x
+    positions[k + 1] = y
+    positions[k + 2] = z
+
+    const fx = positions[k]
+    const fy = positions[k + 1]
+    const fz = positions[k + 2]
+    if (fx < minX) minX = fx
+    if (fx > maxX) maxX = fx
+    if (fy < minY) minY = fy
+    if (fy > maxY) maxY = fy
+    if (fz < minZ) minZ = fz
+    if (fz > maxZ) maxZ = fz
+  }
+
+  return { minX, maxX, minY, maxY, minZ, maxZ }
 }

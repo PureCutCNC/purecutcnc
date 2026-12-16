@@ -20,7 +20,16 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getManifoldModule, buildCombinedModelSolid } from '../../engine/csg'
-import { loadPersistedTriangleMesh } from '../../engine/importedMesh'
+import {
+  clearImportedModelCaches,
+  computeMeshBounds,
+  flipImportedMeshPlanY,
+  loadPersistedBufferGeometryChunks,
+  loadPersistedTriangleMesh,
+  normalizeImportedMeshForStorage,
+  serializeImportedMesh,
+} from '../../engine/importedMesh'
+import { chunkIndexedMeshBuffers, computeVertexNormalsArray } from '../../engine/meshChunking'
 import { decodeProjectFormat } from '../../store/helpers/projectFormat'
 import { useProjectStore } from '../../store/projectStore'
 import { getProfileBounds, getStockBounds } from '../../types/project'
@@ -61,10 +70,15 @@ import {
   triangulateReliefGrid,
   triangulateReliefGridIslands,
   triangulateSheetReliefSurfaces,
+  transformVectricReliefMeshInPlace,
   type RawMeshBuffers,
 } from './heightfieldMesh'
 import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
-import { importCrv3dSheetProject } from './buildCrv3dProjects'
+import {
+  importCrv3dSheetProject,
+  primeCrv3dImportCaches,
+  serializeProjectAsCamj,
+} from './buildCrv3dProjects'
 import { convertVectricContourToProfile } from './vectorsAndTabs'
 import { inspectCrv3dFile, tessellateClip3dFile, type VectricWorkerHandle } from './vectricImportClient'
 import type { VectricProgressEvent, VectricWorkerRequest, VectricWorkerResponse } from './vectricProtocol'
@@ -178,7 +192,8 @@ test('Real .crv3d fixture parses lazily (skipping Toolpaths/ToolpathData) and co
     surfaceTolerance: 0.005,
   })
 
-  const decoded = decodeProjectFormat(JSON.parse(compRes.serializedCamj))
+  const serializedCamj = serializeProjectAsCamj(compRes.project)
+  const decoded = decodeProjectFormat(JSON.parse(serializedCamj))
   assert.equal(decoded.convertedLegacy, false)
 
   const stockBounds = getStockBounds(compRes.project.stock)
@@ -214,11 +229,23 @@ test('Real .crv3d fixture parses lazily (skipping Toolpaths/ToolpathData) and co
   assert.ok(compRes.report.findings.some((f) => f.category === 'reliefs' && f.code === 'reliefs-tessellated' && f.status === 'mapped'))
   assert.ok(compRes.report.findings.some((f) => f.category === 'toolpaths' && f.code === 'toolpaths-skipped' && f.status === 'unsupported'))
 
-  // Loading an imported project into the store with `markDirty: true` leaves it unsaved with no file path.
-  useProjectStore.getState().openProjectFromText(compRes.serializedCamj, null, { markDirty: true })
+  // Loading an imported project directly into the store with `markDirty: true` leaves it unsaved with no file path,
+  // primes the mesh/chunk caches, and still round-trips identically through `saveProject()` -> `openProjectFromText()`.
+  useProjectStore.getState().loadProject(compRes.project, { filePath: null, markDirty: true })
+  primeCrv3dImportCaches(compRes)
   const storeAfterImport = useProjectStore.getState()
   assert.equal(storeAfterImport.filePath, null)
   assert.equal(storeAfterImport.dirty, true)
+  assert.equal(storeAfterImport.loadWarning, null)
+  for (const id of assetIds) {
+    const chunks = loadPersistedBufferGeometryChunks(storeAfterImport.project.modelAssets[id], false)
+    assert.ok(chunks && chunks.length >= 1)
+    for (const c of chunks) c.dispose()
+  }
+  const savedAfterImport = storeAfterImport.saveProject()
+  useProjectStore.getState().openProjectFromText(savedAfterImport, null, { markDirty: true })
+  assert.equal(Object.keys(useProjectStore.getState().project.modelAssets).length, assetIds.length)
+  clearImportedModelCaches()
 })
 
 test('Limits report VectricImportError rather than silently downsampling', () => {
@@ -1823,7 +1850,7 @@ test('triangulateSheetReliefSurfaces and triangulateReliefGridIslands enforce sh
   })
   assert.equal(islandsRelaxed.length, 2)
   const islandsTotal = islandsRelaxed.reduce((sum, b) => sum + b.triangleCount, 0)
-  assert.ok(islandsTotal <= cap, `expected multi-island total ${islandsTotal} <= ${cap}`)
+  assert.equal(islandsTotal <= cap, true, `expected multi-island total ${islandsTotal} <= ${cap}`)
   assert.ok(islandsRelaxed.every((b) => b.appliedTolerance > 0.0005))
 })
 
@@ -2451,4 +2478,52 @@ test('baseVer=10 dynamic subVer=1 entities distinguish vcCadObjectGroup from non
   assert.equal(grp.children.length, 1)
   assert.equal(grp.children[0].kind, 'contour')
   assert.equal(grp.children[0].spans.length, 1)
+})
+
+test('transformVectricReliefMeshInPlace matches fallback plan-Y, scale, Bottom flip, and chunk normals', () => {
+  const basePositions = new Float32Array([
+    0.1, 0.2, 0.0,
+    1.1, 0.2, 0.0,
+    1.1, 1.2, 0.5,
+    0.1, 1.2, 0.25,
+  ])
+  const baseIndex = new Uint32Array([0, 1, 2, 0, 2, 3])
+
+  for (const cfg of [
+    { face: 'top' as const, unitScale: 1, bottomFlipAxis: 'x' as const, stockW: 10, stockH: 8, stockT: 1 },
+    { face: 'bottom' as const, unitScale: 25.4, bottomFlipAxis: 'x' as const, stockW: 254, stockH: 203.2, stockT: 25.4 },
+    { face: 'bottom' as const, unitScale: 25.4, bottomFlipAxis: 'y' as const, stockW: 254, stockH: 203.2, stockT: 25.4 },
+  ]) {
+    const posCopy = new Float32Array(basePositions)
+    const idxCopy = new Uint32Array(baseIndex)
+    const inPlaceBounds = transformVectricReliefMeshInPlace(posCopy, idxCopy, cfg)
+
+    const flipped = flipImportedMeshPlanY(
+      { positions: new Float32Array(basePositions), index: new Uint32Array(baseIndex), bounds: computeMeshBounds(basePositions) },
+      'none',
+    )
+    const normalized = normalizeImportedMeshForStorage(flipped, cfg.unitScale)
+    if (cfg.face === 'bottom') {
+      const p = normalized.positions
+      for (let k = 0; k < p.length; k += 3) {
+        if (cfg.bottomFlipAxis === 'y') p[k] = cfg.stockW - p[k]
+        else p[k + 1] = cfg.stockH - p[k + 1]
+        p[k + 2] = cfg.stockT - p[k + 2]
+      }
+      normalized.bounds = computeMeshBounds(p)
+    }
+
+    assert.deepEqual(Array.from(idxCopy), Array.from(normalized.index))
+    assert.deepEqual(Array.from(posCopy), Array.from(normalized.positions))
+    assert.deepEqual(inPlaceBounds, normalized.bounds)
+
+    const workerPersisted = serializeImportedMesh({ positions: posCopy, index: idxCopy, bounds: inPlaceBounds }, 'crv3d')
+    const fallbackPersisted = serializeImportedMesh(normalized, 'crv3d')
+    assert.deepEqual(workerPersisted, fallbackPersisted)
+
+    const normals = computeVertexNormalsArray(posCopy, idxCopy)
+    const chunks = chunkIndexedMeshBuffers(posCopy, normals, idxCopy, true)
+    assert.equal(chunks.length, 1)
+    assert.equal(chunks[0].indices.length, idxCopy.length)
+  }
 })

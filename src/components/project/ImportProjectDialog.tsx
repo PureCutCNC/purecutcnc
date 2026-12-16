@@ -21,6 +21,7 @@ import {
   detectProjectImportAdapter,
   importCrv3dSheetProject,
   inspectCrv3dFile,
+  primeCrv3dImportCaches,
   type Crv3dInspection,
   type Crv3dSheetSummary,
   type ProjectConversionReport,
@@ -178,7 +179,8 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
       })
       if (controller.signal.aborted) return
 
-      useProjectStore.getState().openProjectFromText(result.serializedCamj, null, { markDirty: true })
+      useProjectStore.getState().loadProject(result.project, { filePath: null, markDirty: true })
+      primeCrv3dImportCaches(result)
       setImporting(false)
       setReport(result.report)
     } catch (err) {
