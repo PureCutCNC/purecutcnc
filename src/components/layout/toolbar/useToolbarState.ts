@@ -45,6 +45,7 @@ export function useToolbarState(
   const [editingName, setEditingName] = useState(false)
   const [nameVal, setNameVal] = useState(project.meta.name)
   const [showNewProjectDialog, setShowNewProjectDialog] = useState(false)
+  const [showImportProjectDialog, setShowImportProjectDialog] = useState(false)
   const [showImportDialog, setShowImportDialog] = useState(false)
   const [showTextDialog, setShowTextDialog] = useState(false)
   const creationCommands = useCreationShapeCommands({
@@ -52,6 +53,7 @@ export function useToolbarState(
   })
   const fileCommands = useFileCommands({
     onNewProject: () => setShowNewProjectDialog(true),
+    onImportProject: () => setShowImportProjectDialog(true),
     onImportGeometry: () => setShowImportDialog(true),
     onExportModel,
     onPrintDesign,
@@ -127,6 +129,7 @@ export function useToolbarState(
     editingName,
     nameVal,
     showNewProjectDialog,
+    showImportProjectDialog,
     showImportDialog,
     showTextDialog,
     hasSelectedBackdrop: sketchCommands.predicates.hasSelectedBackdrop,
@@ -134,6 +137,7 @@ export function useToolbarState(
     setEditingName,
     setNameVal,
     setShowNewProjectDialog,
+    setShowImportProjectDialog,
     setShowImportDialog,
     setShowTextDialog,
     fileCommands: fileCommands.commands,

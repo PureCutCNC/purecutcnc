@@ -339,7 +339,7 @@ export function createProjectLifecycleSlice(
       return JSON.stringify(updated, null, 2)
     },
 
-    openProjectFromText: (content, path) => {
+    openProjectFromText: (content, path, options) => {
       let parsed: unknown
       try {
         parsed = JSON.parse(content)
@@ -383,7 +383,7 @@ export function createProjectLifecycleSlice(
         // The opened document has no G-code destination yet; a previous
         // project's export path must never authorize an overwrite (#1081).
         lastExportPath: null,
-        dirty: decoded.convertedLegacy || migratedMachineLibrary,
+        dirty: Boolean(options?.markDirty) || decoded.convertedLegacy || migratedMachineLibrary,
         loadWarning: joinWarnings(
           versionWarning ?? (decoded.convertedLegacy
             ? `This legacy project was converted in memory to file format ${normalized.version}. The original file is unchanged until you save. Files saved in ${normalized.version} are not compatible with older PureCutCNC builds.`

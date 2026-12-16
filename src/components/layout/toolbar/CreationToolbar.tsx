@@ -110,6 +110,7 @@ export function CreationToolbar({
       </div>
       <ToolbarDialog
         showNewProjectDialog={toolbar.showNewProjectDialog}
+        showImportProjectDialog={toolbar.showImportProjectDialog}
         showImportDialog={toolbar.showImportDialog}
         showTextDialog={toolbar.showTextDialog}
         onCloseNewProject={() => {
@@ -117,6 +118,7 @@ export function CreationToolbar({
           toolbar.setEditingName(false)
           toolbar.setShowNewProjectDialog(false)
         }}
+        onCloseImportProject={() => toolbar.setShowImportProjectDialog(false)}
         onCloseImport={() => toolbar.setShowImportDialog(false)}
         onCloseText={() => toolbar.setShowTextDialog(false)}
         onConfirmText={toolbar.confirmTextTool}

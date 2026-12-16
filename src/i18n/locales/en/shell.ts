@@ -25,6 +25,7 @@
 export const shellEn = {
   'file.newProject': 'New project',
   'file.openProject': 'Open project',
+  'file.importProject': 'Import project',
   'file.importGeometry': 'Import geometry',
   'file.exportModel': 'Export model',
   'file.printDesign': 'Print design',

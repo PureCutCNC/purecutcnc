@@ -1447,16 +1447,16 @@ function buildFlatModelSolid(
       let solid: ManifoldSolid | null = null
 
       try {
-        solid = buildFeatureSolid(module, project, feature)
-        if (!solid) {
-          continue
-        }
-
         // For STL 'add' operations, we skip including them in the boolean model
         // because we render the high-resolution mesh as an overlay. This prevents
         // non-manifold STLs from showing their blocky 2.5D fallback extrusion
         // while still allowing 'subtract' STLs to cut holes in the stock.
         if (feature.operation === 'model' || feature.operation === 'region' || feature.operation === 'line') {
+          continue
+        }
+
+        solid = buildFeatureSolid(module, project, feature)
+        if (!solid) {
           continue
         }
 

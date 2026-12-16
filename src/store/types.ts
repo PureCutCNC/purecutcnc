@@ -412,8 +412,8 @@ export interface ProjectStore {
   setProjectMachine: (definition: MachineDefinition | null) => void
   loadProject: (p: Project) => void
   saveProject: () => string
-  /** Called after a successful open — records the file path and clears the session. */
-  openProjectFromText: (content: string, path: string | null) => void
+  /** Called after a successful open — records the file path and clears the session. Pass `markDirty: true` when importing an external project so it starts unsaved. */
+  openProjectFromText: (content: string, path: string | null, options?: { markDirty?: boolean }) => void
   /** Called after a successful save — records the path that was written to. */
   markSaved: (path: string | null) => void
   /** Called after a successful G-code export — records the export path. */

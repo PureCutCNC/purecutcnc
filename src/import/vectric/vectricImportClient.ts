@@ -27,16 +27,27 @@ import { computeMeshBounds, type ImportedTriangleMesh } from '../../engine/impor
 import type { FlatFace } from '../../types/project'
 import type { Units } from '../../utils/units'
 import { MAX_STEP_TRIANGLES } from '../stepImportClient'
+import { CfbArchive, byteSliceSourceFromBlob } from './cfb'
 import { inspectClip3dBuffer } from './clip3d'
-import { materializeClip3dReliefs } from './compositor'
+import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
+import { parseCrv3dArchive, summarizeCrv3dDocument, type Crv3dInspection, type VectricCadSheet } from './crv3d'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid } from './heightfieldMesh'
-import type { VectricWorkerRequest, VectricWorkerResponse } from './vectricProtocol'
+import { triangulateReliefGrid, triangulateReliefGridIslands } from './heightfieldMesh'
+import type {
+  VectricProgressEvent,
+  VectricWorkerRequest,
+  VectricWorkerResponse,
+} from './vectricProtocol'
 
 export interface VectricMeshBody {
   name: string
   face: FlatFace
   mesh: ImportedTriangleMesh
+  appliedToleranceIn?: number
+  silhouetteLoops?: Float32Array[]
+  topViewRgba?: Uint8ClampedArray
+  topViewWidth?: number
+  topViewHeight?: number
 }
 
 export interface VectricWorkerHandle {
@@ -61,6 +72,7 @@ function runVectricWorker<T>(
   options?: {
     signal?: AbortSignal
     onProgress?: (stage: string, percent: number) => void
+    onProgressEvent?: (event: VectricProgressEvent) => void
     createWorker?: () => VectricWorkerHandle
   },
 ): Promise<T> {
@@ -92,6 +104,13 @@ function runVectricWorker<T>(
       const data = event.data
       if (data.kind === 'progress') {
         options?.onProgress?.(data.stage, data.percent)
+        if (data.code) {
+          options?.onProgressEvent?.({
+            code: data.code,
+            percent: data.percent,
+            ...(data.params ? { params: data.params } : {}),
+          })
+        }
         return
       }
       if (data.kind === 'error') {
@@ -119,6 +138,33 @@ function runVectricWorker<T>(
 
     worker.postMessage(request, transfer)
   })
+}
+
+export async function inspectCrv3dFile(
+  file: Blob,
+  options?: {
+    signal?: AbortSignal
+    onProgress?: (event: VectricProgressEvent) => void
+    createWorker?: () => VectricWorkerHandle
+  },
+): Promise<Crv3dInspection> {
+  if (!options?.createWorker && !hasBrowserWorkerSupport()) {
+    options?.signal?.throwIfAborted()
+    const cfb = await CfbArchive.open(byteSliceSourceFromBlob(file))
+    const doc = await parseCrv3dArchive(cfb)
+    return summarizeCrv3dDocument(doc)
+  }
+
+  return runVectricWorker(
+    { kind: 'crv3d-inspect', file },
+    [],
+    (res) => (res.kind === 'crv3d-inspected' ? res.inspection : null),
+    {
+      signal: options?.signal,
+      onProgressEvent: options?.onProgress,
+      createWorker: options?.createWorker,
+    },
+  )
 }
 
 export interface TessellateClip3dOptions {
@@ -189,5 +235,113 @@ export async function tessellateClip3dFile(
       }
     },
     options,
+  )
+}
+
+export interface TessellateCrv3dSheetOptions {
+  sheetUuid: string
+  sheetOffsetXIn: number
+  surfaceToleranceIn: number
+  maxTriangles?: number
+  sheet?: VectricCadSheet
+  signal?: AbortSignal
+  onProgress?: (event: VectricProgressEvent) => void
+  createWorker?: () => VectricWorkerHandle
+}
+
+export async function tessellateCrv3dSheetReliefs(
+  file: Blob,
+  options: TessellateCrv3dSheetOptions,
+): Promise<VectricMeshBody[]> {
+  const maxTriangles = options.maxTriangles ?? MAX_STEP_TRIANGLES
+  if (!Number.isFinite(options.surfaceToleranceIn) || options.surfaceToleranceIn <= 0) {
+    throw new VectricImportError({ code: 'invalid-tolerance' })
+  }
+
+  if (!options.createWorker && !hasBrowserWorkerSupport()) {
+    options.signal?.throwIfAborted()
+    const cfb = await CfbArchive.open(byteSliceSourceFromBlob(file))
+    const doc = await parseCrv3dArchive(
+      cfb,
+      options.sheet ? { skip2d: { sheet: options.sheet } } : undefined,
+    )
+    const sheet = options.sheet ?? doc.sheets.find((s) => s.sheetUuid === options.sheetUuid)
+    if (!sheet || !cfb.getStreamInfo('ModelObjects/ObjectData')) return []
+    const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
+    const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 16, sheet.sourceUnits)
+    const surfaces = await materializeCrv3dSheetReliefs({
+      doc,
+      sheet,
+      poolCache,
+      surfaceToleranceIn: options.surfaceToleranceIn,
+    })
+    poolCache.clear()
+    const bodies: VectricMeshBody[] = []
+    for (const surface of surfaces) {
+      const islands = triangulateReliefGridIslands(surface.grid, {
+        surfaceTolerance: options.surfaceToleranceIn,
+        maxTriangles,
+        autoRelaxTolerance: true,
+        worldShiftX: -sheet.x0 + options.sheetOffsetXIn,
+        worldShiftY: -sheet.y1,
+        stockThicknessInGridUnits: sheet.thickness,
+        baseFloorZ: surface.planeOffsetZ,
+        minSpeckSpanInGridUnits: 0.5 / 25.4,
+        maxIslands: 64,
+      })
+      for (let idx = 0; idx < islands.length; idx += 1) {
+        const island = islands[idx]
+        bodies.push({
+          name: islands.length > 1 ? `${surface.name} ${idx + 1}` : surface.name,
+          face: surface.face,
+          mesh: {
+            positions: island.positions,
+            index: island.index,
+            bounds: computeMeshBounds(island.positions),
+          },
+          appliedToleranceIn: island.appliedTolerance,
+          silhouetteLoops: island.silhouetteLoops,
+          topViewRgba: island.topViewRgba,
+          topViewWidth: island.topViewWidth,
+          topViewHeight: island.topViewHeight,
+        })
+      }
+    }
+    return bodies
+  }
+
+  return runVectricWorker(
+    {
+      kind: 'crv3d-sheet-reliefs',
+      file,
+      sheetUuid: options.sheetUuid,
+      sheetOffsetXIn: options.sheetOffsetXIn,
+      surfaceToleranceIn: options.surfaceToleranceIn,
+      maxTriangles,
+      ...(options.sheet ? { sheet: options.sheet } : {}),
+    },
+    [],
+    (res) => {
+      if (res.kind !== 'meshes') return null
+      return res.bodies.map((b) => ({
+        name: b.name,
+        face: b.face,
+        mesh: {
+          positions: b.positions,
+          index: b.index,
+          bounds: computeMeshBounds(b.positions),
+        },
+        appliedToleranceIn: b.appliedToleranceIn,
+        silhouetteLoops: b.silhouetteLoops,
+        topViewRgba: b.topViewRgba,
+        topViewWidth: b.topViewWidth,
+        topViewHeight: b.topViewHeight,
+      }))
+    },
+    {
+      signal: options.signal,
+      onProgressEvent: options.onProgress,
+      createWorker: options.createWorker,
+    },
   )
 }
