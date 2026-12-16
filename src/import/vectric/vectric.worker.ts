@@ -128,6 +128,7 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
     sheet,
     poolCache,
     surfaceToleranceIn: request.surfaceToleranceIn,
+    ...(request.maxCompositeCells !== undefined ? { maxCompositeCells: request.maxCompositeCells } : {}),
     onProgress: (pct) => {
       postProgress('compositing-reliefs', 30 + Math.round(pct * 0.35), 'compositing-reliefs', { name: sheet.name })
     },
@@ -137,11 +138,7 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
   const bodies: VectricMeshBodyTransfer[] = []
   const transfer: Transferable[] = []
 
-  if (surfaces.length > 0) {
-    postProgress('triangulating-relief', 85, 'triangulating-relief', {
-      name: surfaces[0].name,
-    })
-  }
+  let lastTriangulatePct = 65
   const islands = triangulateSheetReliefSurfaces(surfaces, {
     surfaceTolerance: request.surfaceToleranceIn,
     maxTriangles: request.maxTriangles,
@@ -151,6 +148,14 @@ async function handleRequest(request: VectricWorkerRequest): Promise<void> {
     stockThicknessInGridUnits: sheet.thickness,
     minSpeckSpanInGridUnits: 0.5 / 25.4,
     maxIslands: 64,
+    onIslandProgress: ({ index, total, name }) => {
+      const pct = Math.max(
+        lastTriangulatePct,
+        68 + Math.round(((index + 0.5) / Math.max(1, total)) * 27),
+      )
+      lastTriangulatePct = pct
+      postProgress('triangulating-relief', pct, 'triangulating-relief', { name })
+    },
   })
   for (const island of islands) {
     bodies.push({

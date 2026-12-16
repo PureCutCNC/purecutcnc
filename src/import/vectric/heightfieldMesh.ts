@@ -1337,6 +1337,7 @@ function prepareReliefGridIslands(
 function triangulatePreparedIslandSet(
   prepared: readonly PreparedReliefIsland[],
   options: TriangulateReliefOptions,
+  onIslandStart?: (islandIndex: number) => void,
 ): HeightfieldIslandMesh[] {
   const maxTriangles = options.maxTriangles ?? DEFAULT_MAX_TRIANGLES
   const shiftX = options.worldShiftX ?? 0
@@ -1354,11 +1355,13 @@ function triangulatePreparedIslandSet(
     const rawResults: RawMeshBuffers[] = []
     let exceeded = false
 
-    for (const entry of prepared) {
+    for (let idx = 0; idx < prepared.length; idx += 1) {
+      const entry = prepared[idx]
       if (remaining <= 0) {
         exceeded = true
         break
       }
+      onIslandStart?.(idx)
       try {
         const raw = triangulateReliefGrid(entry.grid, {
           ...options,
@@ -1446,6 +1449,12 @@ export interface SheetReliefIslandMesh extends HeightfieldIslandMesh {
   resampledStepIn?: number
 }
 
+export interface SheetReliefIslandProgress {
+  index: number
+  total: number
+  name: string
+}
+
 /**
  * Triangulate all islands across every relief surface on a sheet under a single
  * sheet-wide `maxTriangles` budget, auto-relaxing tolerance uniformly if the
@@ -1453,7 +1462,11 @@ export interface SheetReliefIslandMesh extends HeightfieldIslandMesh {
  */
 export function triangulateSheetReliefSurfaces(
   surfaces: readonly SheetReliefSurfaceInput[],
-  options: Omit<TriangulateReliefOptions, 'baseFloorZ'> & { minSpeckSpanInGridUnits?: number; maxIslands?: number },
+  options: Omit<TriangulateReliefOptions, 'baseFloorZ'> & {
+    minSpeckSpanInGridUnits?: number
+    maxIslands?: number
+    onIslandProgress?: (progress: SheetReliefIslandProgress) => void
+  },
 ): SheetReliefIslandMesh[] {
   if (surfaces.length === 0) return []
   const prepared: PreparedReliefIsland[] = []
@@ -1475,7 +1488,19 @@ export function triangulateSheetReliefSurfaces(
     }
   }
 
-  const meshes = triangulatePreparedIslandSet(prepared, options)
+  const meshes = triangulatePreparedIslandSet(
+    prepared,
+    options,
+    options.onIslandProgress
+      ? (idx) => {
+          options.onIslandProgress?.({
+            index: idx,
+            total: prepared.length,
+            name: meta[idx].name,
+          })
+        }
+      : undefined,
+  )
   return meshes.map((mesh, idx) => ({
     ...mesh,
     name: meta[idx].name,

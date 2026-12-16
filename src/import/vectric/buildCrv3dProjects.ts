@@ -80,6 +80,8 @@ export interface Crv3dImportOptions {
   sheetUuid: string
   /** Surface tolerance in `targetUnits` (`> 0`). */
   surfaceTolerance: number
+  /** Optional composited grid cell budget override (defaults to 16M). */
+  maxCompositeCells?: number
   signal?: AbortSignal
   onProgress?: (event: VectricProgressEvent) => void
   /** Test seam for overriding relief tessellation. */
@@ -219,6 +221,7 @@ async function materializeReliefFeaturesForSheet(params: {
   unitScale: number
   targetUnits: Units
   surfaceToleranceIn: number
+  maxCompositeCells?: number
   idCounters: { featureSeq: number }
   signal?: AbortSignal
   onProgress?: (event: VectricProgressEvent) => void
@@ -238,6 +241,7 @@ async function materializeReliefFeaturesForSheet(params: {
     unitScale,
     targetUnits,
     surfaceToleranceIn,
+    maxCompositeCells,
     idCounters,
     signal,
     onProgress,
@@ -248,6 +252,7 @@ async function materializeReliefFeaturesForSheet(params: {
     sheetUuid: sheet.sheetUuid,
     sheetOffsetXIn: 0,
     surfaceToleranceIn,
+    ...(maxCompositeCells !== undefined ? { maxCompositeCells } : {}),
     sheet,
     signal,
     onProgress,
@@ -772,6 +777,7 @@ export async function importCrv3dSheetProject(
     unitScale,
     targetUnits: options.targetUnits,
     surfaceToleranceIn,
+    maxCompositeCells: options.maxCompositeCells,
     idCounters,
     signal: options.signal,
     onProgress: options.onProgress,

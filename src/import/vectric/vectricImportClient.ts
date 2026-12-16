@@ -245,6 +245,7 @@ export interface TessellateCrv3dSheetOptions {
   sheetOffsetXIn: number
   surfaceToleranceIn: number
   maxTriangles?: number
+  maxCompositeCells?: number
   sheet?: VectricCadSheet
   signal?: AbortSignal
   onProgress?: (event: VectricProgressEvent) => void
@@ -262,6 +263,7 @@ export async function tessellateCrv3dSheetReliefs(
 
   if (!options.createWorker && !hasBrowserWorkerSupport()) {
     options.signal?.throwIfAborted()
+    options.onProgress?.({ code: 'opening-archive', percent: 8 })
     const cfb = await CfbArchive.open(byteSliceSourceFromBlob(file))
     const doc = await parseCrv3dArchive(
       cfb,
@@ -271,13 +273,23 @@ export async function tessellateCrv3dSheetReliefs(
     if (!sheet || !cfb.getStreamInfo('ModelObjects/ObjectData')) return []
     const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
     const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 16, sheet.sourceUnits)
+    options.onProgress?.({ code: 'compositing-reliefs', percent: 30, params: { name: sheet.name } })
     const surfaces = await materializeCrv3dSheetReliefs({
       doc,
       sheet,
       poolCache,
       surfaceToleranceIn: options.surfaceToleranceIn,
+      ...(options.maxCompositeCells !== undefined ? { maxCompositeCells: options.maxCompositeCells } : {}),
+      onProgress: (pct) => {
+        options.onProgress?.({
+          code: 'compositing-reliefs',
+          percent: 30 + Math.round(pct * 0.35),
+          params: { name: sheet.name },
+        })
+      },
     })
     poolCache.clear()
+    let lastTriangulatePct = 65
     const islands = triangulateSheetReliefSurfaces(surfaces, {
       surfaceTolerance: options.surfaceToleranceIn,
       maxTriangles,
@@ -287,6 +299,18 @@ export async function tessellateCrv3dSheetReliefs(
       stockThicknessInGridUnits: sheet.thickness,
       minSpeckSpanInGridUnits: 0.5 / 25.4,
       maxIslands: 64,
+      onIslandProgress: ({ index, total, name }) => {
+        const pct = Math.max(
+          lastTriangulatePct,
+          68 + Math.round(((index + 0.5) / Math.max(1, total)) * 27),
+        )
+        lastTriangulatePct = pct
+        options.onProgress?.({
+          code: 'triangulating-relief',
+          percent: pct,
+          params: { name },
+        })
+      },
     })
     return islands.map((island) => ({
       name: island.name,
@@ -313,6 +337,7 @@ export async function tessellateCrv3dSheetReliefs(
       sheetOffsetXIn: options.sheetOffsetXIn,
       surfaceToleranceIn: options.surfaceToleranceIn,
       maxTriangles,
+      ...(options.maxCompositeCells !== undefined ? { maxCompositeCells: options.maxCompositeCells } : {}),
       ...(options.sheet ? { sheet: options.sheet } : {}),
     },
     [],
