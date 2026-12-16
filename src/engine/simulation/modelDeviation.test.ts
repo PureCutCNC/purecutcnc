@@ -43,6 +43,7 @@ import {
   MODEL_DEVIATION_OK,
   MODEL_DEVIATION_UNINTENDED_LEFTOVER,
   cellsSweptByCutter,
+  cellsSweptByCutterChunked,
   spreadAllowancesToUncutCells,
   tabIntendedCeilings,
   expectedScallopHeight,
@@ -794,6 +795,75 @@ async function testCancellationWithYieldStub(): Promise<void> {
     assert(cancelled === null, `aborting on yield #${abortAtCall} must return null`)
     assert(calls === abortAtCall, `aborting on yield #${abortAtCall} must stop immediately, ran ${calls} yields`)
   }
+
+  // Also verify already-aborted signals resolve null before any early unverified branch.
+  const preAbortedAround = new AbortController()
+  preAbortedAround.abort()
+  assert(
+    await verifyAgainstModel(
+      { project, items: [roughItem()], setup: { kind: 'around', orientation: { axis: 'x', angleDeg: 0 } } },
+      { signal: preAbortedAround.signal },
+    ) === null,
+    'already-aborted signal must return null even for around setup early return',
+  )
+  assert(
+    await verifyAgainstModel(
+      { project, items: [roughItem()], uptoOperationId: 'missing-operation-id' },
+      { signal: preAbortedAround.signal },
+    ) === null,
+    'already-aborted signal must return null even when uptoOperationId is missing',
+  )
+
+  // Cancelling inside the per-item attribution scan (onItemComplete) must yield & abort cleanly on large grids (single item, single move).
+  const largeGrid = createSimulationGrid(project, { targetLongAxisCells: 900 })
+  const attrController = new AbortController()
+  let attrYieldCalls = 0
+  const oneCutItem = roughItem()
+  oneCutItem.toolpath = {
+    ...oneCutItem.toolpath,
+    moves: [oneCutItem.toolpath.moves[0]!],
+  }
+  const attrAbortedResult = await replayItemsWithRemovalAttributionChunked(
+    largeGrid,
+    [oneCutItem],
+    {
+      signal: attrController.signal,
+      yieldNow: async () => {
+        attrYieldCalls += 1
+        // Yield #1 is initial paint yield in replayItemsIntoGridChunked; yield #2 happens inside onItemComplete attribution scan.
+        if (attrYieldCalls === 2) attrController.abort()
+      },
+    },
+  )
+  assert(attrAbortedResult === null && attrYieldCalls === 2, `attribution scan must yield and abort cleanly (yieldCalls=${attrYieldCalls})`)
+
+  // Cancelling mid-way through a single huge-radius move's swept-cell bounding box traversal must yield and abort cleanly.
+  const hugeSweptGrid = createSimulationGrid(project, { targetLongAxisCells: 920 })
+  const bigSweptItem = item('finish', 60, [{ kind: 'cut', from: { x: 5, y: 5, z: 6 }, to: { x: 55, y: 35, z: 6 } }])
+  const syncSwept = cellsSweptByCutter(hugeSweptGrid, [bigSweptItem])
+  let sweptCompleteYields = 0
+  const chunkSwept = await cellsSweptByCutterChunked(
+    hugeSweptGrid,
+    [bigSweptItem],
+    { yieldNow: async () => { sweptCompleteYields += 1 } },
+  )
+  assert(chunkSwept !== null && sweptCompleteYields >= 1, `single huge move must yield at least once in swept traversal (yields=${sweptCompleteYields})`)
+  assert(Buffer.from(chunkSwept).equals(Buffer.from(syncSwept)), 'chunked swept-cell mask must match sync cellsSweptByCutter byte-for-byte')
+
+  const sweepAbortController = new AbortController()
+  let sweepAbortCalls = 0
+  const sweepCancelled = await cellsSweptByCutterChunked(
+    hugeSweptGrid,
+    [bigSweptItem],
+    {
+      signal: sweepAbortController.signal,
+      yieldNow: async () => {
+        sweepAbortCalls += 1
+        if (sweepAbortCalls === 1) sweepAbortController.abort()
+      },
+    },
+  )
+  assert(sweepCancelled === null && sweepAbortCalls === 1, 'single huge move must return null immediately when aborted mid-swept traversal')
 
   // Also test cancelling mid-replay in replayItemsWithRemovalAttributionChunked directly.
   const replayGrid = createSimulationGrid(project, {})

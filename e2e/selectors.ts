@@ -951,6 +951,7 @@ export const verify = {
   tolerance: (page: Page) => page.locator('.verify-panel__tolerance'),
   run: (page: Page) => page.locator('.verify-panel').getByRole('button', { name: 'Run verification', exact: true }),
   cancel: (page: Page) => page.locator('.verify-panel').getByRole('button', { name: 'Cancel', exact: true }),
+  progress: (page: Page) => page.locator('.verify-panel__progress'),
   /** The panel's movable chrome (portaled to the page) and its header drag handle and Close button. */
   chrome: (page: Page) => page.locator('.canvas-workflow-panel--verify'),
   handle: (page: Page) => page.locator('.canvas-workflow-panel--verify .canvas-workflow-panel__handle'),

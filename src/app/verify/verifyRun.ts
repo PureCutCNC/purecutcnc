@@ -51,7 +51,7 @@ import {
   type ModelDeviationRegion,
   type ModelVerificationReason,
 } from '../../engine/simulation/modelDeviation'
-import { modelSetupView } from '../../engine/simulation/modelTarget'
+import { modelSetupView, yieldToHostMacrotask } from '../../engine/simulation/modelTarget'
 import { finalizeEdgeCrossings, replayItemsIntoGrid } from '../../engine/simulation/replay'
 import type { SimulationGrid, SimulationReplayItem } from '../../engine/simulation/types'
 import { toolpathInSetupFrame } from '../../engine/setupFrameProject'
@@ -203,10 +203,6 @@ export function motionReasons(reasons: readonly ExportedMotionReason[]): VerifyR
 
 // ── The run ─────────────────────────────────────────────────────────────────
 
-function yieldMacrotask(): Promise<void> {
-  return new Promise((resolve) => { setTimeout(resolve, 0) })
-}
-
 function pointBounds(x: number, y: number): VerifyFinding['bounds'] {
   return { minX: x, minY: y, maxX: x, maxY: y }
 }
@@ -254,7 +250,7 @@ function flatView(project: Project, setup: MachiningSetup): ReturnType<typeof mo
 export async function runVerification(input: VerifyRunInput, options: VerifyRunOptions = {}): Promise<VerifyRunResult | null> {
   const { request, setup, definition } = input
   const { project, comparison } = request
-  const yieldNow = options.yieldNow ?? yieldMacrotask
+  const yieldNow = options.yieldNow ?? yieldToHostMacrotask
   const cancelled = () => options.signal?.aborted === true
 
   if (input.operations.length === 0) return unverifiedRun(input, { code: 'noOperations' })

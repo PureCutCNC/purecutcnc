@@ -194,9 +194,10 @@ test('Verify stays responsive and cancels cleanly during a heavy model compariso
   await ui.simSetup.detail(page).fill('720')
   await expect(ui.simSetup.detail(page)).toHaveValue('720')
 
-  // Cancel while comparison is running: UI responds and no late result appears.
+  // Cancel while model comparison is running (progress 6 of 7 = all ops staged, inside verifyAgainstModel): UI responds and no late result appears.
   await ui.verify.run(page).click()
   await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'running')
+  await expect(ui.verify.progress(page)).toContainText('6 of 7', { timeout: 60_000 })
   await ui.verify.cancel(page).click()
   await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'idle')
   await page.waitForTimeout(400)
@@ -204,9 +205,10 @@ test('Verify stays responsive and cancels cleanly during a heavy model compariso
   await expect(ui.verify.results(page)).toHaveCount(0)
   await expect(ui.simSetup.viewport(page)).not.toHaveAttribute('data-verify-overlay', 'cells')
 
-  // Leave Verify while comparison is running: panel closes and no late overlay appears.
+  // Leave Verify while model comparison is running: panel closes and no late overlay appears.
   await ui.verify.run(page).click()
   await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'running')
+  await expect(ui.verify.progress(page)).toContainText('6 of 7', { timeout: 60_000 })
   await ui.verify.close(page).click()
   await expect(ui.verify.panel(page)).toHaveCount(0)
   await page.waitForTimeout(400)

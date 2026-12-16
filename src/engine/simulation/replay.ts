@@ -1733,7 +1733,7 @@ export async function replayItemsIntoGridChunked(
   grid: SimulationGrid,
   items: readonly SimulationReplayItem[],
   options: SimulationChunkOptions,
-  onItemComplete?: (itemIndex: number) => void,
+  onItemComplete?: (itemIndex: number) => void | Promise<void>,
 ): Promise<ChunkedReplay | null> {
   const yieldToPaint = options.yieldToPaint ?? yieldMacrotask
   const sliceMs = options.sliceMs ?? DEFAULT_SLICE_MS
@@ -1770,7 +1770,12 @@ export async function replayItemsIntoGridChunked(
           sliceStart = Date.now()
         }
       }
-      onItemComplete?.(itemIndex)
+      if (onItemComplete) {
+        await onItemComplete(itemIndex)
+        if (options.signal?.aborted) return null
+        sinceYield = 0
+        sliceStart = Date.now()
+      }
     }
   } finally {
     DEFERRING_CROSSINGS.delete(grid)

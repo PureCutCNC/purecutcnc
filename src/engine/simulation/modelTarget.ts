@@ -149,12 +149,24 @@ export interface ModelTargetYieldOptions {
   yieldNow?: () => Promise<void>
 }
 
-const RASTER_TRIANGLES_PER_YIELD = 1_024
+const RASTER_TRIANGLES_PER_YIELD = 8_192
 const RASTER_CELL_TESTS_PER_YIELD = 1_500_000
-const RASTER_CLAMP_CELLS_PER_YIELD = 65_536
-const RASTER_SLICE_MS = 8
+const RASTER_CLAMP_CELLS_PER_YIELD = 262_144
+const RASTER_SLICE_MS = 16
 
-function defaultYieldMacrotask(): Promise<void> {
+/** Yield one macrotask without browser nested-timer clamping so frames and Cancel clicks stay responsive. */
+export function yieldToHostMacrotask(): Promise<void> {
+  if (typeof MessageChannel === 'function') {
+    return new Promise((resolve) => {
+      const channel = new MessageChannel()
+      channel.port1.onmessage = () => {
+        channel.port1.close()
+        channel.port2.close()
+        resolve()
+      }
+      channel.port2.postMessage(undefined)
+    })
+  }
   return new Promise((resolve) => { setTimeout(resolve, 0) })
 }
 
@@ -272,7 +284,7 @@ async function rasterTrianglesChunked(
         }
       }
     }
-    if (triOps >= RASTER_TRIANGLES_PER_YIELD || Date.now() - sliceStart >= RASTER_SLICE_MS) {
+    if (triOps >= RASTER_TRIANGLES_PER_YIELD || ((triOps & 127) === 0 && Date.now() - sliceStart >= RASTER_SLICE_MS)) {
       await yieldNow()
       if (signal?.aborted) return false
       triOps = 0
@@ -352,7 +364,7 @@ export async function rasterModelTargetHeightsChunked(
   setup?: Pick<MachiningSetup, 'orientation' | 'kind'>,
   options: ModelTargetYieldOptions = {},
 ): Promise<Float32Array | null> {
-  const yieldNow = options.yieldNow ?? defaultYieldMacrotask
+  const yieldNow = options.yieldNow ?? yieldToHostMacrotask
   const signal = options.signal
   if (signal?.aborted) return null
 
