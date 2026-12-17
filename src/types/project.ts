@@ -638,7 +638,17 @@ export type FeatureTreeEntry =
 // Stock
 // ============================================================
 
+export interface ShapedStock {
+  side: FeatureInstance
+  axis: StockAxis
+  reverse: boolean
+  offset: number
+  /** Shared coordinate and Z, rebuilt from the editable sources on load. */
+  section: Point[]
+}
+
 interface StockBase {
+  shaped?: ShapedStock
   // Stock boundary is also a profile (defaults to rectangle)
   profile: SketchProfile
   thickness: number           // Z height of stock block
@@ -1370,7 +1380,7 @@ export interface Project {
  *  ignore the dialect and export G-code announces that the file is newer.
    *  3.4 marks projects containing a bowl/tray cutting profile (#1286).
    *  3.5 marks projects containing a point-cutting roundover profile (#1365). */
-  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6'
+  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7'
   meta: ProjectMeta
   grid: GridSettings
   stock: Stock
@@ -1768,7 +1778,7 @@ export function normalizeRoundStock(stock: RoundStock): RoundStock {
   const at = axis === 'x'
     ? { x: bounds.minX, y: centre - stock.thickness / 2 }
     : { x: centre - stock.thickness / 2, y: bounds.minY }
-  const { sourceFeatureId: _sourceFeatureId, sourceFeature: _sourceFeature, ...rest } = stock
+  const { sourceFeatureId: _sourceFeatureId, sourceFeature: _sourceFeature, shaped: _shaped, ...rest } = stock
   return {
     ...rest,
     axis,
@@ -2192,7 +2202,7 @@ export function profileExceedsStock(profile: SketchProfile, stock: Stock): boole
 
 /** The newest project schema version this build understands. */
 export const BOWL_TRAY_PROJECT_VERSION = '3.4'
-export const LATEST_PROJECT_VERSION = '3.6'
+export const LATEST_PROJECT_VERSION = '3.7'
 export const BASE_PROJECT_VERSION = '3.3'
 
 /**

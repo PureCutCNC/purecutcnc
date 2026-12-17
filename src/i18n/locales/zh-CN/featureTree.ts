@@ -282,6 +282,17 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.origin.bottomLeft': '左下角',
 
   // ── Properties: stock ──
+  'featureTree.shape.title': '用两个草图定义毛坯',
+  'featureTree.shape.top': '顶面 (XY)',
+  'featureTree.shape.side': '侧面',
+  'featureTree.shape.reverse': '调换两端',
+  'featureTree.shape.offset': '轴向偏移',
+  'featureTree.shape.closed': '请选择两个闭合轮廓。',
+  'featureTree.shape.intersection': '请消除草图自交。',
+  'featureTree.shape.length': '侧面应覆盖整个长度，请检查偏移。',
+  'featureTree.shape.gap': '每处只能有一段连续材料。',
+  'featureTree.shape.layers': '分层高度必须低于毛坯高度。',
+  'featureTree.shape.source': '请选择两个不同且未用于加工的铣削轮廓。',
   'featureTree.properties.stock.editSketch': '编辑草图',
   'featureTree.properties.stock.resetToRect': '重置为矩形',
   'featureTree.properties.stock.nameDisabled': '毛坯',

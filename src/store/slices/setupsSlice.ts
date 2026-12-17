@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { refreshedStock } from '../helpers/shapedSource'
+
 /**
  * Machining-setup actions (issue #944). Moving an operation to another setup
  * is validated (issue #946): its targets are re-judged from the new face by
@@ -87,7 +89,17 @@ export function withSetupSync<S extends { project: Project }>(
     const patch = typeof update === 'function' ? update(state) : update
     if (!patch.project) return patch
     const previous = state.project
-    const next = syncBandTabs(previous, syncWorkspaceSetups(previous, patch.project))
+    let next = syncBandTabs(previous, syncWorkspaceSetups(previous, patch.project))
+    const { sourceFeature, shaped } = next.stock
+    // A linked sibling can change a source definition without opening
+    // Stock properties. Re-resolve both sources before publishing the edit.
+    if (shaped && sourceFeature && next.stock === previous.stock &&
+      [sourceFeature, shaped.side].some(f => previous.featureDefinitions[f.definitionId] !== next.featureDefinitions[f.definitionId])
+      && !next.features.some(f => f.id === sourceFeature.id || f.id === shaped.side.id)) {
+      const resolved = refreshedStock(next)
+      if (typeof resolved === 'string') return {}
+      next = resolved
+    }
     if (next.bands && !validBandProject(next)) return {}
     // Only a write that carried the clamps over is a stock re-aim. Undo and
     // redo restore a cloned project whose clamps already belong to its axis,

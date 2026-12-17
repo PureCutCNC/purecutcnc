@@ -169,3 +169,5 @@ Zustand store. The single source of truth for the current `.camj` project. **All
 - Clipper math is integer-scaled; helpers in `clipping.ts` handle the factor. Don't roll your own.
 
 - `helpers/bandEdits.ts` — ordered setup creation, shared layer zero, active blank tab projection and shared preview/Apply conflict checks.
+
+- `helpers/shapedSource.ts` — assignment and revalidation of both editable stock sources.

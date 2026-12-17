@@ -224,10 +224,13 @@ scenes are unchanged; cutting, playback, reset and uploads stay the shared ones.
 - Simulation runs one machining setup at a time, in that setup's local frame:
   `src/app/simulationSetup.ts` turns the project and the stock-space toolpaths
   into it once, so the grid always sees a top-down stock and a Bottom setup
-  cuts from the top of the turned stock. Each setup starts from fresh stock —
-  an approximation, since the operator turns the same part over — and the
-  panel says so whenever there is more than one setup (issue #947). Combined
-  remaining-stock simulation across the flip is out of scope.
+  cuts from the top of the turned stock. `withStartingStock` replays earlier
+  setups on that physical blank only. Each separate layer starts fresh.
+- Two-sketch stock seeds the grid from the intersection of the XY outline,
+  side profile and current layer. `originalTopZ` and `originalBottomZ` preserve
+  the uncut column, while `topZ` and `bottomZ` bound remaining material.
+  A through-cut sets the top to zero. Depth statistics stop at the local
+  underside, so a gap above the table contributes no removed material.
 - GPU resources are disposed when grids or viewports are replaced.
 - Detail controls remain bounded by memory, upload, and rendering cost; higher
   nominal resolution is not automatically safe on every device.

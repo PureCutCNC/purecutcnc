@@ -28,7 +28,10 @@ export function localBandFrame(project: Project, setup: Pick<MachiningSetup, 'ba
   return {
     ...local,
     meta: { ...local.meta, modelAboveStock: 'not_cut_yet' },
-    stock: { ...local.stock, thickness: height },
+    stock: { ...local.stock, thickness: height,
+      ...(local.stock.shaped && { shaped: { ...local.stock.shaped,
+        section: local.stock.shaped.section.map(p => ({ ...p, y: shift(p.y) })) } }),
+    },
     origin: { ...local.origin, z: datum },
     features: local.features.map(feature => {
       const limit = local.featureDefinitions[feature.definitionId]?.operation === 'model' ? shift : (z: number) => bound(shift(z))

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { refreshedStock } from '../../store/helpers/shapedSource'
+
 import { useI18n } from '../../i18n/i18nContext'
 import type { MessageKey } from '../../i18n/locales/en'
 import { linkedCopiesOffFace } from '../../store/helpers/activeFace'
@@ -156,6 +158,12 @@ export function EditSketchPanel({
 }: EditSketchPanelProps) {
   const { t } = useI18n()
   const commands = useSketchCommands()
+  const shapeError = useProjectStore(({project, selection}) => {
+    if (!project.stock.shaped || (selection.selectedFeatureId !== project.stock.sourceFeatureId &&
+      selection.selectedFeatureId !== project.stock.shaped.side.id)) return null
+    const checked = refreshedStock(project)
+    return typeof checked === 'string' ? checked : null
+  })
   const selection = useProjectStore((state) => state.selection)
   const pendingSketchEdit = useProjectStore((state) => state.pendingSketchEdit)
   const units = useProjectStore((state) => state.project.meta.units)
@@ -298,6 +306,7 @@ export function EditSketchPanel({
         </>
       )}
     >
+      {shapeError && <p role="alert" className="cam-field-message">{t(`featureTree.shape.${shapeError}`)}</p>}
       {linkedOnOtherFace > 0 && linkedNoteFace ? (
         <p className="canvas-workflow-panel__hint" data-testid="edit-linked-other-face-note">
           {t(

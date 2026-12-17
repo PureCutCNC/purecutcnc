@@ -236,6 +236,7 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.layerGap': 'Werkzeug und Aufmaß passen möglicherweise nicht zwischen die Teile. Restmaterial prüfen oder kleineres Werkzeug verwenden.',
   'warnings.layerReleased': '{layer} · Teil {piece} kann sich bei {operation} lösen. Aufspannung und Haltestege prüfen.',
   'warnings.layerSupportIncomplete': '{layer} · Eine frühere Werkzeugbahn fehlt. Prüfen Sie vor der Bearbeitung dieser Schicht die Werkstückspannung manuell.',
+  'warnings.shapedSupport': 'Teile liegen nicht auf dem Tisch auf. Auflagen für diese Seite prüfen.',
   'warnings.layerTabLost': '{layer} · {tab} verbindet das Teil nicht mehr mit dem Rohling. Beide Seiten prüfen.',
   'warnings.bandBlocked': '{reason}',
   'warnings.modelTravelLimitExceeded': 'Das Überfahren des Modells erfordert Z {requiredZ} und überschreitet die Projektgrenze von {maxZ}. Prüfen Sie „Modell über Rohteil“ in den Projekteigenschaften.',

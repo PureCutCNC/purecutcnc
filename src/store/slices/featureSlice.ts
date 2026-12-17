@@ -819,7 +819,7 @@ export function createFeatureSlice(
           featureDefinitions: gcOrphanedDefinitions(
             featuresWithInvalidatedConstraints,
             s.project.featureDefinitions,
-            stock.sourceFeature,
+            stock.sourceFeature, stock.shaped?.side,
           ).definitions,
           featureTree: s.project.featureTree.filter((entry) => !(entry.type === 'feature' && idsToDelete.has(entry.featureId))),
           meta: { ...s.project.meta, modified: new Date().toISOString() },
@@ -919,7 +919,7 @@ export function createFeatureSlice(
         }
         const finalDefinitions = keepOriginals
           ? nextDefinitions
-          : gcOrphanedDefinitions(nextFeatures, nextDefinitions, s.project.stock.sourceFeature).definitions
+          : gcOrphanedDefinitions(nextFeatures, nextDefinitions, s.project.stock.sourceFeature, s.project.stock.shaped?.side).definitions
         const nextProject = syncFeatureTreeProject({
           ...s.project,
           features: nextFeatures,
@@ -1005,7 +1005,7 @@ export function createFeatureSlice(
         }
         const finalDefinitions = keepOriginals
           ? nextDefinitions
-          : gcOrphanedDefinitions(nextFeatures, nextDefinitions, s.project.stock.sourceFeature).definitions
+          : gcOrphanedDefinitions(nextFeatures, nextDefinitions, s.project.stock.sourceFeature, s.project.stock.shaped?.side).definitions
         const nextProject = syncFeatureTreeProject({
           ...s.project,
           features: nextFeatures,

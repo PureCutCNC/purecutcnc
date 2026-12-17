@@ -238,6 +238,7 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
     const { operation, toolpath } = row
     const problem = bandProblem(input.project, operation)
     if (problem) warnings.push({ code: 'bandBlocked', params: { reason: problem } })
+    if (input.project.stock.shaped) profileAdvisories.push(...toolpath.warnings.filter(w => w.code === 'shapedSupport'))
     if (input.project.bands) warnings.push(...toolpath.warnings.filter(w => w.code === 'bandBlocked'))
     const profileWarning = cutterProfileToolError(input.project, operation)
     if (profileWarning) warnings.push(profileWarning)

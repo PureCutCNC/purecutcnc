@@ -276,6 +276,17 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.origin.bottomLeft': 'Unten links',
 
   // ── Properties: stock ──
+  'featureTree.shape.title': 'Rohling aus zwei Skizzen',
+  'featureTree.shape.top': 'Oben (XY)',
+  'featureTree.shape.side': 'Seite',
+  'featureTree.shape.reverse': 'Enden tauschen',
+  'featureTree.shape.offset': 'Achsversatz',
+  'featureTree.shape.closed': 'Zwei geschlossene Konturen wählen.',
+  'featureTree.shape.intersection': 'Überschneidungen entfernen.',
+  'featureTree.shape.length': 'Die Seite muss die gesamte Länge abdecken. Versatz prüfen.',
+  'featureTree.shape.gap': 'An jeder Stelle eine durchgehende Materialstärke verwenden.',
+  'featureTree.shape.layers': 'Teilung unter die Rohlinghöhe verschieben.',
+  'featureTree.shape.source': 'Zwei verschiedene Fräskonturen ohne Bearbeitung wählen.',
   'featureTree.properties.stock.editSketch': 'Skizze bearbeiten',
   'featureTree.properties.stock.resetToRect': 'Auf Rechteck zurücksetzen',
   'featureTree.properties.stock.nameDisabled': 'Rohteil',

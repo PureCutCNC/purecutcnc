@@ -367,9 +367,10 @@ export interface RetainedMaterialCheck {
  * V-bit at `top - d * cot(half angle)`, anything else at `top`.
  */
 export function buildRetainedMaterialCheck(
-  material: RetainedMaterial,
+  material: Pick<RetainedMaterial, 'bands'>,
   tool: NormalizedTool,
   axialLeave: number,
+  contact?: (x: number, y: number, z: number) => boolean,
 ): RetainedMaterialCheck {
   const radius = tool.radius
   const leave = Math.max(0, axialLeave)
@@ -393,6 +394,7 @@ export function buildRetainedMaterialCheck(
   }
 
   const pointIsClear = (x: number, y: number, z: number): boolean => {
+    if (contact && !contact(x,y,z)) return false
     for (const band of bands) {
       if (band.topZ + leave <= z + RETAINED_Z_TOLERANCE) return true
       const required = profileZ(band.topZ, band.index.distance(x, y))
@@ -406,6 +408,13 @@ export function buildRetainedMaterialCheck(
     const minX = Math.min(from.x, to.x), maxX = Math.max(from.x, to.x)
     const minY = Math.min(from.y, to.y), maxY = Math.max(from.y, to.y)
     const length = Math.hypot(to.x - from.x, to.y - from.y)
+    if (contact) {
+      const steps = Math.max(1, Math.ceil(length / spacing))
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps
+        if (!contact(from.x + (to.x-from.x)*t, from.y + (to.y-from.y)*t, from.z + (to.z-from.z)*t)) return false
+      }
+    }
     for (const band of bands) {
       if (band.topZ + leave <= lowZ + RETAINED_Z_TOLERANCE) return true
       if (!band.index.boundaryNear(minX, minY, maxX, maxY)) {

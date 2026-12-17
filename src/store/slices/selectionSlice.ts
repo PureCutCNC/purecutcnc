@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { refreshedStock } from '../helpers/shapedSource'
+
 import type { StateCreator } from 'zustand'
 import type { Project } from '../../types/project'
 import type { ProjectStore, SelectionState } from '../types'
@@ -1064,11 +1066,14 @@ export function createSelectionSlice(
       set((s) => {
         // Check if we were editing a stock source feature (feature temporarily in features)
         const stock = s.project.stock
-        if (stock.sourceFeatureId && s.project.features.some((f) => f.id === stock.sourceFeatureId)) {
+        const editing = s.project.features.find(f => f.id === stock.sourceFeatureId || f.id === stock.shaped?.side.id)
+        if (editing) {
+          const refreshed = stock.shaped ? refreshedStock(s.project) : s.project
+          if (typeof refreshed === 'string') return {}
           // Remove feature from features and featureTree, keep stock as-is (already synced each mutation)
-          const nextFeatures = s.project.features.filter((f) => f.id !== stock.sourceFeatureId)
-          const nextFeatureTree = s.project.featureTree.filter(
-            (entry) => !(entry.type === 'feature' && entry.featureId === stock.sourceFeatureId),
+          const nextFeatures = refreshed.features.filter((f) => f.id !== editing.id)
+          const nextFeatureTree = refreshed.featureTree.filter(
+            (entry) => !(entry.type === 'feature' && entry.featureId === editing.id),
           )
 
           // Capture the pre-edit snapshot as the undo point so the entire edit session is one atomic step
@@ -1077,7 +1082,7 @@ export function createSelectionSlice(
 
           return {
             project: {
-              ...s.project,
+              ...refreshed,
               features: nextFeatures,
               featureTree: nextFeatureTree,
               meta: { ...s.project.meta, modified: new Date().toISOString() },

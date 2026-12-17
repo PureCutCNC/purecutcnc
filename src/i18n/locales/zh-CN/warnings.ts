@@ -223,6 +223,7 @@ export const warningsZhCN: Record<keyof typeof warningsEn, string> = {
   'warnings.layerGap': '刀具和余量可能无法通过这些零件之间的间隙。请检查剩余材料或使用更小的刀具。',
   'warnings.layerReleased': '{layer} · 部件 {piece} 可能在 {operation} 中脱落。请检查装夹和连接桥。',
   'warnings.layerSupportIncomplete': '{layer} · 缺少之前的刀具路径。加工此层前请手动检查工件装夹。',
+  'warnings.shapedSupport': '部分材料悬空。请检查此面的支撑。',
   'warnings.layerTabLost': '{layer} · {tab} 未连接到保留材料。请检查两侧。',
   'warnings.bandBlocked': '{reason}',
   'warnings.modelTravelLimitExceeded': '避开模型需要 Z {requiredZ}，超过项目上限 {maxZ}。请检查项目属性中的“毛坯上方的模型”。',

@@ -865,6 +865,8 @@ export function syncFeatureBasedStock(project: Project): Project {
   // the bar's box, not a feature outline, and re-deriving would replace the
   // diameter (or side) with z_top.
   if (isBarStock(stock)) return project
+  // A two-sketch edit stays a draft until both profiles validate on Finish.
+  if (stock.shaped) return project
   if (!stock.sourceFeature || !stock.sourceFeatureId) {
     return project
   }

@@ -245,8 +245,9 @@ export async function prepareExport(
   const requested = new Set(cutOperationIds)
   const supportLayers = new Map<string, number>()
   const unverified = new Set<number>()
-  token.project.bands?.layers.forEach((_, index) => {
-    const ordered = token.project.setups.filter(s => s.band === index)
+  const supportBlanks = token.project.bands?.layers ?? (token.project.stock.shaped && token.project.stock.sourceFeature ? [token.project.stock.sourceFeature] : [])
+  supportBlanks.forEach((_, index) => {
+    const ordered = token.project.setups.filter(s => (s.band ?? 0) === index)
       .flatMap(s => token.project.operations.filter(o => o.setupId === s.id))
     let end = ordered.length
     while (end && !requested.has(ordered[end - 1].id)) end--
@@ -358,8 +359,8 @@ export async function prepareExport(
     }
   })
 
-  token.project.bands?.layers.forEach((layer, index) => {
-    const last = programs.filter(p => token.project.setups.some(s => s.id === p.setupId && s.band === index)).at(-1)
+  supportBlanks.forEach((layer, index) => {
+    const last = programs.filter(p => token.project.setups.some(s => s.id === p.setupId && (s.band ?? 0) === index)).at(-1)
     if (!last) return
     if (unverified.has(index)) {
       last.result.warnings.push({ code: 'layerSupportIncomplete', params: { layer: layer.name } })

@@ -44,11 +44,15 @@ export function withStartingStock(project: Project, setup: MachiningSetup, paths
     grid.stockBottomZ = floor
     grid.stockTopZ = ceiling
     const { topZ } = grid
-    for (let i = 0; i < topZ.length; i++) topZ[i] = topZ[i] > 0 ? ceiling : floor
+    if (!grid.originalTopZ) for (let i = 0; i < topZ.length; i++) topZ[i] = topZ[i] > 0 ? ceiling : floor
     if (!prior.length) return
     const opposite: SimulationGrid = { ...grid, topZ: topZ.slice(), winners: undefined,
       moveTable: undefined, edgeCrossings: undefined }
     const reflect = (z: number) => floor + ceiling - z
+    if (grid.originalBottomZ) {
+      opposite.bottomZ = topZ.map(z => z ? reflect(z) : 0)
+      opposite.topZ = grid.originalBottomZ.map((z,i) => topZ[i] ? reflect(z) : 0)
+    }
     for (const op of prior) {
       const path = paths.get(op.id)
       const tool = findOperationTool(project, op)
@@ -68,7 +72,7 @@ export function withStartingStock(project: Project, setup: MachiningSetup, paths
     }
     grid.bottomZ = opposite.topZ
     for (let i = 0; i < topZ.length; i++) {
-      const lower = grid.bottomZ[i] = Math.max(floor, reflect(grid.bottomZ[i]))
+      const lower = grid.bottomZ[i] = grid.originalTopZ?.[i] === 0 ? 0 : Math.max(floor, reflect(grid.bottomZ[i]))
       if (topZ[i] <= lower + 1e-6) topZ[i] = floor
     }
     grid.initialTopZ = topZ.slice()

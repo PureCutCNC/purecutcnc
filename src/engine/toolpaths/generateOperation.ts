@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { unsupportedRanges } from '../shapedStock'
+
 /**
  * The one synchronous entry point into toolpath generation (issue #675).
  *
@@ -389,6 +391,7 @@ export function computeOperationToolpath(
   const envelope = generateInFrame(local)
   if (!envelope) return null
 
+  if (unsupportedRanges(local.stock).length) envelope.result.warnings.push({ code: 'shapedSupport' })
   // Check in the same frame as generation, independently of any clamps.
   const modelTop = modelClearanceTopZ(local)
   const requiredZ = modelTop + getOperationClearance(local)

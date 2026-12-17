@@ -1756,6 +1756,11 @@ export async function verifyAgainstModelChunked(
   for (let cell = 0; cell < count; cell += VERIFY_LOOP_SLICE) {
     const end = Math.min(count, cell + VERIFY_LOOP_SLICE)
     for (let i = cell; i < end; i += 1) {
+      // Air was never cut. Bound the target by both original surfaces
+      // in this cancellable pass before classifying the remaining stock.
+      if (grid.originalBottomZ && grid.originalTopZ) {
+        target[i] = target[i] <= grid.originalBottomZ[i] ? 0 : Math.min(target[i], grid.originalTopZ[i])
+      }
       const item = lastItem[i]
       if (item >= 0) {
         allowances.radial[i] = itemRadial[item]
@@ -1780,7 +1785,7 @@ export async function verifyAgainstModelChunked(
   if (!classification) return null
   const swept = await cellsSweptByCutterChunked(grid, localItems, options ?? {})
   if (!swept) return null
-  if (project.bands) {
+  if (project.bands || project.stock.shaped) {
     const area = layerVerificationArea(view.localProject, grid, localItems)
     if (area) {
       for (let cell = 0; cell < count; cell += VERIFY_LOOP_SLICE) {

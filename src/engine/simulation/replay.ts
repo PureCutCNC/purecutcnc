@@ -1395,7 +1395,7 @@ function computeStats(grid: SimulationGrid, processedMoveCount: number): Simulat
       const z = grid.topZ[index]
       if (z < minTopZ) minTopZ = z
       if (z < baseline[index] - 1e-9) removedCellCount += 1
-      const depth = baseline[index] - z
+      const depth = baseline[index] - Math.max(z, grid.bottomZ?.[index] ?? z)
       if (depth > maxRemovedDepth) maxRemovedDepth = depth
     }
     return { removedCellCount, minTopZ, maxRemovedDepth, processedMoveCount }

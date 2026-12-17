@@ -941,7 +941,7 @@ export function createPendingCompletionSlice(
         }
         const finalDefinitions = pendingShapeAction.keepOriginals
           ? nextDefinitions
-          : gcOrphanedDefinitions(nextFeatures, nextDefinitions, s.project.stock.sourceFeature).definitions
+          : gcOrphanedDefinitions(nextFeatures, nextDefinitions, s.project.stock.sourceFeature, s.project.stock.shaped?.side).definitions
         const nextProject = syncFeatureTreeProject({
           ...s.project,
           features: nextFeatures,

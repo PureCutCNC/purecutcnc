@@ -290,7 +290,13 @@ export function createProjectLifecycleSlice(
     saveProject: () => {
       // Nest records are session state and stay out of the file (#889).
       const info = freshMigrationInfo()
-      const { nests: _nests, ...p } = normalizeProject(pruneUnusedModelAssets(get().project), info)
+      const { project, sketchEditSession } = get()
+      // Stock source rows rejoin the feature list only for the duration
+      // of an edit. Autosave must use the last committed pair until Finish.
+      const source = project.stock.shaped && sketchEditSession &&
+        [project.stock.sourceFeatureId,project.stock.shaped.side.id].includes(sketchEditSession.entityId)
+        ? sketchEditSession.snapshot : project
+      const { nests: _nests, ...p } = normalizeProject(pruneUnusedModelAssets(source), info)
       void _nests
       // Save normalization has the same rescue seam as a load: a machine the
       // in-memory project still carries is added to My Machines rather than
@@ -337,6 +343,10 @@ export function createProjectLifecycleSlice(
         }),
         version: p.version,
         meta: { ...p.meta, modified: new Date().toISOString() },
+      }
+      if (updated.stock.shaped) {
+        const { stock, ...rest } = updated
+        return JSON.stringify({ ...rest, shapedBlank: stock }, null, 2)
       }
       return JSON.stringify(updated, null, 2)
     },

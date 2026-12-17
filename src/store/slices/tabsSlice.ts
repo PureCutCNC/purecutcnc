@@ -267,7 +267,7 @@ export function createTabsSlice(
         // blank's suggestions into the active blank's editable projection.
         if (s.project.bands && s.project.setups.find(setup => setup.id === operation.setupId)?.band !== activeSetup(s.project).band) return {}
         const createdTabs: Tab[] = []
-        if (s.project.bands || ['rough_surface', 'finish_surface', 'finish_surface_cleanup'].includes(operation.kind)) {
+        if (s.project.bands || s.project.stock.shaped || ['rough_surface', 'finish_surface', 'finish_surface_cleanup'].includes(operation.kind)) {
           createdTabs.push(...suggestLayerTabs(s.project, operation))
         } else {
           if ((operation.kind !== 'edge_route_inside' && operation.kind !== 'edge_route_outside')) {

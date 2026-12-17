@@ -219,6 +219,7 @@ export const warningsFr: Record<keyof typeof warningsEn, string> = {
   'warnings.layerGap': 'La fraise et la surépaisseur risquent de ne pas passer entre ces pièces. Vérifiez le brut restant ou utilisez une fraise plus petite.',
   'warnings.layerReleased': '{layer} · La pièce {piece} peut se détacher pendant {operation}. Vérifier son maintien et les attaches.',
   'warnings.layerSupportIncomplete': '{layer} · Un parcours précédent est indisponible. Vérifiez manuellement le maintien avant d’usiner cette couche.',
+  'warnings.shapedSupport': 'Une partie du brut est surélevée. Vérifiez les appuis de cette face.',
   'warnings.layerTabLost': '{layer} · {tab} ne relie plus la pièce au brut. Vérifier les deux faces.',
   'warnings.bandBlocked': '{reason}',
   'warnings.modelTravelLimitExceeded': 'Le dégagement du modèle nécessite Z {requiredZ}, au-delà de la limite du projet de {maxZ}. Vérifiez « Modèle au-dessus du brut » dans les propriétés du projet.',

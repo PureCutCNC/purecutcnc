@@ -21,6 +21,8 @@
  * - finishSurfaceConstantScallop.ts
  */
 
+import { sectionContact } from '../shapedStock'
+
 import { findOperationTool } from '../../toolPolicy'
 import { isBarStock } from '../../types/barStock'
 import { surfaceSlopeRange } from './finishSurfaceSlope'
@@ -450,7 +452,11 @@ export function generateFinishSurfaceToolpath(
       isWaterline ? 0 : tool.radius + Math.max(0, operation.stockToLeaveRadial),
     ),
   )
-  const retainedCheck = retainedMaterial ? buildRetainedMaterialCheck(retainedMaterial, tool, axialLeave) : null
+  // Preserve wall contact where the cutter centre is outside the side
+  // outline. Split the run only when the full cutter misses the blank.
+  const contact = project.stock.shaped ? sectionContact(project.stock, tool.radius) : undefined
+  const retainedCheck = retainedMaterial || contact
+    ? buildRetainedMaterialCheck(retainedMaterial ?? { bands: [] }, tool, axialLeave, contact) : null
 
   const strategyResult = isWaterline
     ? generateFinishSurfaceWaterline(

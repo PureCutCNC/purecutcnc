@@ -88,3 +88,6 @@ Pure-logic CAM core. No React, no DOM. Everything here is testable in isolation.
 - `zBands.ts` — canonical Z splits, physical blanks, program order and setup-local limits (#1406).
 
 - `operations/layerTabs.ts` — editable tabs from each selected model outline or contact contour at its lowest elevation in the blank, using the 2.5D layout.
+
+- `shapedStock.ts` — validates paired stock profiles and supplies material columns and horizontal section strips.
+- `shapedStock.test.ts` — sloping neck, both planes, layers, editing, compatibility and rendering.

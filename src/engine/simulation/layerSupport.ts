@@ -114,21 +114,25 @@ export function connectedPieces(
  * from its own table. Intersect the two after each operation to find the
  * first loss of support, including a release completed on the reverse. */
 export function assessLayer(project: Project, index: number, cuts: LayerCut[]) {
-  const setups = project.setups.filter(s => s.band === index)
-  const top = setups.find(s => !s.orientation.angleDeg)
-  if (!top || !project.bands) return null
+  const setups = project.setups.filter(s => (s.band ?? 0) === index)
+  const top = setups.find(s => !s.orientation.angleDeg) ?? (project.stock.shaped ? setups[0] : undefined)
+  if (!top || (!project.bands && !project.stock.shaped)) return null
   const order = new Map(project.operations.map((op, i) => [op.id, i]))
   const ordered = setups.flatMap(s => cuts.filter(c => c.operation.setupId === s.id)
     .sort((a, b) => (order.get(a.operation.id) ?? Infinity) - (order.get(b.operation.id) ?? Infinity)))
   if (!ordered.length) return null
   const { low, height, tabs } = bandFrame(project, top)
-  const local = localBandProject(project, top, { ...project, tabs })
+  const local = project.bands ? localBandProject(project, top, { ...project, tabs }) : project
   const pieces = layerPieces(local, ordered.map(c => c.operation))
   if (!pieces.length) return null
   const grid = createSimulationGrid(local, { targetLongAxisCells: 512 })
   const original = grid.topZ.slice()
   const reverse = { ...grid, topZ: original.slice() }
-  const bottom = new Float32Array(original.length)
+  const bottom = grid.bottomZ?.slice() ?? new Float32Array(original.length)
+  if (grid.originalBottomZ) {
+    reverse.topZ = bottom.map((z,i) => original[i] ? height - z : 0)
+    reverse.bottomZ = original.map(z => z ? height - z : 0)
+  }
   const released = new Map<number, string>()
   let liveTabs = new Set<string>()
   for (const { operation, toolpath } of ordered) {
@@ -161,8 +165,8 @@ export function assessLayer(project: Project, index: number, cuts: LayerCut[]) {
 export function layerSupportWarnings(project: Project, index: number, cuts: LayerCut[]) {
   const warnings: { operationId?: string; warning: ToolpathWarning }[] = []
   const bands = project.bands
-  if (!bands || !bands.layers[index]) return warnings
-  const layer = bands.layers[index]
+  const layer = bands?.layers[index] ?? (project.stock.shaped ? project.stock.sourceFeature : null)
+  if (!layer) return warnings
   const support = assessLayer(project, index, cuts)
   if (!support) return warnings
   for (const [piece, operationId] of support.released) {
@@ -171,7 +175,7 @@ export function layerSupportWarnings(project: Project, index: number, cuts: Laye
       code: 'layerReleased', params: { layer: layer.name, piece: piece + 1, operation },
     } })
   }
-  for (const tab of bands.layerTabs[index]) {
+  for (const tab of bands?.layerTabs[index] ?? project.tabs) {
     if (tab.visible && !support.liveTabs.has(tab.id)) warnings.push({ warning: {
       code: 'layerTabLost', params: { layer: layer.name, tab: tab.name },
     } })

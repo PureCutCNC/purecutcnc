@@ -140,6 +140,11 @@ export function projectInSetupFrame(project: Project, frame: SetupFrame | undefi
     ...project,
     stock: {
       ...project.stock,
+      ...(project.stock.shaped && { shaped: { ...project.stock.shaped,
+        section: project.stock.shaped.section.map(({x, y}) => ({
+          x: frame.orientation.axis === project.stock.shaped!.axis ? x : 2 * frame.pivot[project.stock.shaped!.axis] - x,
+          y: project.stock.thickness - y,
+        })) } }),
       profile: mirrorProfile(project.stock.profile, mirrorPoint),
       sourceFeature: project.stock.sourceFeature
         ? turnFeature(project, project.stock.sourceFeature, mirror, frame)

@@ -281,6 +281,17 @@ export const featureTreeEn = {
   'featureTree.properties.origin.bottomLeft': 'Bottom left',
 
   // ── Properties: stock ──
+  'featureTree.shape.title': 'Stock from two sketches',
+  'featureTree.shape.top': 'Top (XY)',
+  'featureTree.shape.side': 'Side',
+  'featureTree.shape.reverse': 'Reverse ends',
+  'featureTree.shape.offset': 'Axis offset',
+  'featureTree.shape.closed': 'Choose two closed outlines.',
+  'featureTree.shape.intersection': 'Remove sketch crossings.',
+  'featureTree.shape.length': 'The side must cover the full shared length. Check the offset.',
+  'featureTree.shape.gap': 'Use one continuous thickness at each position.',
+  'featureTree.shape.layers': 'Move the layer split below the stock height.',
+  'featureTree.shape.source': 'Choose two different milling outlines without machining targets.',
   'featureTree.properties.stock.editSketch': 'Edit sketch',
   'featureTree.properties.stock.resetToRect': 'Reset to rectangle',
   'featureTree.properties.stock.nameDisabled': 'Stock',

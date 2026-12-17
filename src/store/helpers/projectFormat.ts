@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { refreshedStock } from './shapedSource'
+
 import { validBandProject } from '../../engine/zBands'
 import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
 import {
@@ -88,8 +90,9 @@ export type LegacyFeatureRow = SketchFeature & {
 export type ProjectMetaFormatInput = Omit<ProjectMeta, 'projectType'> & { projectType?: ProjectType }
 
 /** The oldest project schema that represents every tool and layer in this file. */
-export function projectFormatVersion({ tools, bands }: Pick<Project, 'tools' | 'bands'>): Project['version'] {
-  if (bands) return LATEST_PROJECT_VERSION
+export function projectFormatVersion({ tools, bands, stock }: Pick<Project, 'tools' | 'bands'> & { stock?: { shaped?: unknown } }): Project['version'] {
+  if (stock?.shaped) return LATEST_PROJECT_VERSION
+  if (bands) return '3.6'
   if (tools.some(tool => tool.type === 'point_roundover')) return '3.5'
   if (tools.some(tool => tool.type === 'bowl_tray')) return BOWL_TRAY_PROJECT_VERSION
   return BASE_PROJECT_VERSION
@@ -588,6 +591,12 @@ export function decodeProjectFormat(
   input: unknown,
   rescue?: MachineRescuer,
 ): DecodedProjectFormat {
+  // Old readers require a stock field. Omit it entirely for paired blanks.
+  if (isRecord(input) && 'shapedBlank' in input) {
+    if ('stock' in input || !isRecord(input.shapedBlank) || !input.shapedBlank.shaped) throw new Error('Invalid shaped blank.')
+    const { shapedBlank, ...rest } = input
+    input = { ...rest, stock: shapedBlank }
+  }
   assertProjectEnvelope(input)
   for (const [index, tool] of input.tools.entries()) {
     if (!isRecord(tool) || (tool.type !== undefined && !TOOL_TYPES.includes(tool.type))) {
@@ -936,7 +945,16 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
   const resolvedStockSource = prunedProject.stock.sourceFeature
     ? resolveFeatureRow(prunedProject, prunedProject.stock.sourceFeature)
     : null
-  const migrated = migrateRetractHeightToRelative(resolvedStockSource
+  if (prunedProject.stock.shaped) {
+    const shape = prunedProject.stock.shaped
+    if (!shape.side || typeof shape.side.id !== 'string' || !shape.side.id ||
+      !Number.isFinite(prunedProject.stock.thickness)) throw new Error('Invalid stock side source.')
+    prunedProject.stock.shaped = { ...shape, side: normalizeInstance(shape.side, featureDefinitions) }
+  }
+  const paired = prunedProject.stock.shaped ? refreshedStock(prunedProject) : null
+  if (typeof paired === 'string' || (paired && (prunedProject.features.length !== paired.features.length ||
+    Math.abs(paired.stock.thickness - prunedProject.stock.thickness) > 1e-6))) throw new Error('Invalid shaped stock sources.')
+  const migrated = migrateRetractHeightToRelative(paired ?? (resolvedStockSource
     ? {
         ...prunedProject,
         stock: {
@@ -947,7 +965,7 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
             : prunedProject.stock.thickness,
         },
       }
-    : prunedProject, sourceVersion, fileRetractPositions)
+    : prunedProject), sourceVersion, fileRetractPositions)
   const edgeEntry = migrateDormantEdgeEntryStrategy(migrated.project, sourceVersion)
   if (migrationInfo) {
     migrationInfo.retractHeightsReexpressed = migrated.rewritten

@@ -476,6 +476,7 @@ export type ToolpathWarningCode =
   | 'layerGap'
   | 'layerReleased'
   | 'layerSupportIncomplete'
+  | 'shapedSupport'
   | 'layerTabLost'
   | 'bandBlocked'
   | 'modelTravelLimitExceeded'

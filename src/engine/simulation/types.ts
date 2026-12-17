@@ -95,6 +95,9 @@ export interface SimulationGrid {
    */
   /** Remaining underside after earlier setups on this blank. */
   bottomZ?: Float32Array
+  /** Before any face was cut. Through-cuts use zero as the empty sentinel. */
+  originalTopZ?: Float32Array
+  originalBottomZ?: Float32Array
   initialTopZ?: Float32Array
   topZ: Float32Array
   /**

@@ -79,6 +79,12 @@ export function priorSetups(project: Project, setup: MachiningSetup): MachiningS
 }
 
 export function bandProblem(project: Project, operation: Operation): string | null {
+  if (project.stock.shaped) {
+    if (project.meta.projectType !== 'milling' || project.features.some(f =>
+      f.id === project.stock.sourceFeatureId || f.id === project.stock.shaped?.side.id)) return 'Finish or cancel the stock sketch edit before machining.'
+    if (!['rough_surface', 'finish_surface', 'finish_surface_cleanup', 'edge_route_inside', 'edge_route_outside'].includes(operation.kind))
+      return 'Shaped stock supports Surface Rough, Cleanup, Finish and inside or outside Edge Route.'
+  }
   if (!project.bands) return null
   const setup = project.setups.find(s => s.id === operation.setupId)
   if (!setup || !validBandProject(project)) return 'Check the stock thickness, milling type and Z splits.'

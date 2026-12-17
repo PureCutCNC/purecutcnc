@@ -417,6 +417,7 @@ export function mergeCamjFolders(input: MergeCamjFoldersInput): MergeCamjFolders
   const definitionIdsToImport = new Set(importedFeatures.map((feature) => feature.definitionId))
   if (wantsStockImport && sourceProject.stock.sourceFeature) {
     definitionIdsToImport.add(sourceProject.stock.sourceFeature.definitionId)
+    if (sourceProject.stock.shaped) definitionIdsToImport.add(sourceProject.stock.shaped.side.definitionId)
   }
 
   // Decide which model assets to bring across from imported definitions.
@@ -710,6 +711,10 @@ export function mergeCamjFolders(input: MergeCamjFoldersInput): MergeCamjFolders
         origin: srcStock.origin,
         sourceFeatureId: newStockFeatureId,
         sourceFeature: newStockFeature,
+        ...(srcStock.shaped && { shaped: { ...srcStock.shaped, side: {
+          ...srcStock.shaped.side, id: nextId('f'), definitionId: definitionIdMap.get(srcStock.shaped.side.definitionId)!,
+          constraints: srcStock.shaped.side.constraints.flatMap(c => remapConstraint(c, featureIdMap) ?? []),
+        } } }),
       }
       nextOrigin = sourceProject.origin ?? defaultOrigin(nextStock)
       stockReplaced = true

@@ -87,7 +87,7 @@ const ALL_CODES = [
   'carveDepthClamped', 'carveNotEnoughGeometry', 'carveDepthPositive', 'carveNoTargets', 'carveWrongKind',
   'carveNoValidTargets', 'carveNeighbourTrimmed', 'carveNeighbourTrimmedSpan', 'carveNeighbourTrimmedAway',
   'restOnlyEdgeRoute', 'restOnlyPocket', 'restNoValidOutsideTargets',
-  'clampCrossedOne', 'clampCrossedMany', 'layerGap', 'layerReleased', 'layerSupportIncomplete', 'layerTabLost', 'bandBlocked', 'modelTravelLimitExceeded', 'clampTravelLimitExceeded', 'clampBlockedCut',
+  'clampCrossedOne', 'clampCrossedMany', 'layerGap', 'layerReleased', 'layerSupportIncomplete', 'layerTabLost', 'shapedSupport', 'bandBlocked', 'modelTravelLimitExceeded', 'clampTravelLimitExceeded', 'clampBlockedCut',
   'finishNeedsModel', 'finishNotMesh', 'finishNoDepthInPocket',
   'waterlineRefinementCoarsened', 'waterlineRefinementTruncated',
   'surfaceHeightMapReduced', 'surfaceSilhouetteDegenerate', 'constantScallopResolutionTooCoarse', 'constantScallopEmpty',

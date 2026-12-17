@@ -17,7 +17,7 @@
 import * as THREE from 'three'
 import { buildChuckGeometry } from './chuckGeometry'
 import ManifoldModule, { type Manifold as ManifoldSolid, type ManifoldToplevel } from 'manifold-3d'
-import { getStockBounds, isRoundStock, rectProfile, roundStockCentre, roundStockDiameter, roundStockLength } from '../types/project'
+import { sampleProfilePoints, getStockBounds, isRoundStock, rectProfile, roundStockCentre, roundStockDiameter, roundStockLength } from '../types/project'
 import { barCentre, barPivotZ, isBarStock, isSquareStock } from '../types/barStock'
 import { buildSurfaceIndex } from '../store/helpers/rotarySurface'
 import { aroundLowestSurfaceRadius, squareSheetFeatureBlock } from '../store/helpers/turnedSheet'
@@ -191,9 +191,31 @@ export function roundBarGeometry(stock: RoundStock): THREE.CylinderGeometry {
   return geometry
 }
 
+/** Both preview surfaces and the edge overlay come from the same solid. */
+function shapedGeometry(stock: Stock) {
+  const module = getManifoldModuleSync()
+  const shape = stock.shaped
+  if (!module || !shape) throw new Error('Load Manifold before building a shaped blank.')
+  const box = getStockBounds(stock)
+  const x = shape.axis === 'x'
+  const plan = module.CrossSection.ofPolygons([sampleProfilePoints(stock.profile).map(p => [p.x, p.y])], 'EvenOdd')
+  const elevation = module.CrossSection.ofPolygons([shape.section.map(p => [p.x, p.y])], 'EvenOdd')
+  const a = plan.extrude(stock.thickness)
+  const b = elevation.extrude(x ? box.maxY - box.minY : box.maxX - box.minX)
+  const turned = b.rotate([90, 0, x ? 0 : 90])
+  const placed = x ? turned.translate(0, box.maxY, 0) : turned.translate(box.minX, 0, 0)
+  const solid = module.Manifold.intersection(a, placed)
+  try {
+    return manifoldMeshToGeometry(solid.getMesh())
+  } finally {
+    for (const obj of [solid, placed, turned, b, a, elevation, plan]) obj.delete()
+  }
+}
+
 export function buildStockMesh(stock: Stock, threePalette: ThreeThemePalette): THREE.Mesh {
   let geometry: THREE.BufferGeometry
-  if (isRoundStock(stock)) {
+  if (stock.shaped) geometry = shapedGeometry(stock)
+  else if (isRoundStock(stock)) {
     geometry = roundBarGeometry(stock)
   } else {
     const shape = profileToShape(stock.profile)
@@ -203,7 +225,7 @@ export function buildStockMesh(stock: Stock, threePalette: ThreeThemePalette): T
     })
   }
   // Rotate so Z is up (Three.js extrudes along Z by default, we want Y-up world)
-  geometry.rotateX(-Math.PI / 2)
+  if (!stock.shaped) geometry.rotateX(-Math.PI / 2)
 
   const material = new THREE.MeshStandardMaterial({
     color: new THREE.Color(stock.color ?? threePalette.stockMeshFallback),
@@ -1768,7 +1790,7 @@ function roundBarWireframeGeometry(stock: RoundStock): THREE.BufferGeometry {
   return geometry
 }
 
-export function buildStockWireframe(stock: Stock, threePalette: ThreeThemePalette): THREE.LineSegments {
+export function buildStockWireframe(stock: Stock, threePalette: ThreeThemePalette, mesh?: THREE.BufferGeometry): THREE.LineSegments {
   const material = new THREE.LineBasicMaterial({
     color: new THREE.Color(stock.color ?? threePalette.stockWireframeFallback),
     linewidth: 1,
@@ -1783,13 +1805,11 @@ export function buildStockWireframe(stock: Stock, threePalette: ThreeThemePalett
     return bar
   }
 
-  const shape = profileToShape(stock.profile)
-  geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: stock.thickness,
-    bevelEnabled: false,
-  })
-  geometry.rotateX(-Math.PI / 2)
+  geometry = stock.shaped ? mesh ?? shapedGeometry(stock) : new THREE.ExtrudeGeometry(profileToShape(stock.profile), {
+    depth: stock.thickness, bevelEnabled: false,
+  }).rotateX(-Math.PI / 2)
   const edges = new THREE.EdgesGeometry(geometry)
+  if (geometry !== mesh) geometry.dispose()
   const lines = new THREE.LineSegments(edges, material)
   lines.scale.z = -1
   return lines
@@ -1835,8 +1855,9 @@ export async function buildScene(project: Project, threePalette: ThreeThemePalet
   const { visibleFeatures, aroundFeatures } = sceneModelFeatures(project)
   const visibleTabs = project.tabs.filter((tab) => tab.visible)
   const visibleClamps = project.clamps.filter((clamp) => clamp.visible)
+  if (project.stock.shaped) await getManifoldModule()
   const stockMesh = buildStockMesh(project.stock, threePalette)
-  const stockWireframe = buildStockWireframe(project.stock, threePalette)
+  const stockWireframe = buildStockWireframe(project.stock, threePalette, stockMesh.geometry)
   const featureMeshes = new Map<string, THREE.Object3D>()
   const batchedLineObjects: THREE.Object3D[] = []
   let batchedLinesMeta: BatchLineMeta = { objectCount: 0, vertexCount: 0, segmentCount: 0 }
