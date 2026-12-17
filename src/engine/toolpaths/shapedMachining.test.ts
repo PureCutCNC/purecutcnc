@@ -28,7 +28,9 @@ import type { Operation, Project, SketchFeature, Tool } from '../../types/projec
 import { convertProjectUnits } from '../../utils/units'
 import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
 import { exportOperationMotion } from '../gcode/exportedMotion'
-import { drillSurface, shapeFromProfiles } from '../shapedStock'
+import { suggestLayerTabs } from '../operations/layerTabs'
+import { assessLayer } from '../simulation/layerSupport'
+import { columnAt, drillSurface, shapeFromProfiles } from '../shapedStock'
 import { computeOperationToolpath } from './generateOperation'
 import { preparationWarning } from './surfacePreparation'
 import { warningSeverity } from './warningCodes'
@@ -111,6 +113,45 @@ for (const pass of ['rough', 'finish'] as const) {
     }
     ok(!clean.toolpath.warnings.some((w) => w.code === 'surfacePreparation'))
   }
+}
+// A sloping underside puts every physical tab above the final Z 0 pass.
+// A cutter descending from above cannot run under any of those bridges.
+for (const pass of ['rough', 'finish'] as const) {
+  const part = feature('part', 7)
+  const sloped = ramp([part], { ...mill, diameter: 2 })
+  const section = sloped.stock.shaped!.section
+  section.find((point) => point.x === 100 && point.y === 0)!.y = 0.062
+  const { project, operation } = generate(sloped, { ...edge, pass })
+  const tabs = suggestLayerTabs(project, operation)
+  equal(tabs.length, 4, pass + ' route should retain all four raised tabs')
+  for (const tab of tabs) {
+    const centre = { x: tab.x + tab.w / 2, y: tab.y + tab.h / 2 }
+    ok(tab.z_bottom > 0)
+    close(tab.z_bottom, columnAt(project.stock, centre)!.low)
+  }
+  const held = { ...project, tabs }
+  const path = computeOperationToolpath(held, operation)!.result
+  ok(path.moves.some((m) => m.kind === 'cut' && m.to.z === 0))
+  const support = assessLayer(held, 0, [{ operation, toolpath: path }])!
+  equal(support.released.size, 0)
+  equal(support.liveTabs.size, 4)
+  deepStrictEqual(suggestLayerTabs(held, operation), [])
+}
+// The same physical bridges must also survive an overcut from the reverse
+// face of a separate blank. Replay reads the original assembly coordinates.
+{
+  const part = { ...feature('part', 20), authoringFace: 'bottom' as const }
+  const p = withBottomSetup(ramp([part], { ...mill, diameter: 2 }))
+  p.meta.maxSpoilboardCutDepth = 0.2
+  const split = editBands(p, { action: 'split', splits: [8] })!
+  const setup = split.setups.find((s) => s.band === 0 && s.orientation.angleDeg === 180)!
+  const { project, operation } = generate(split, { ...edge, setupId: setup.id, verticalOvercut: 0.1 })
+  const tabs = suggestLayerTabs(project, operation)
+  equal(tabs.length, 4)
+  const held = { ...project, tabs, bands: { ...project.bands!, layerTabs: [tabs, []] } }
+  const path = computeOperationToolpath(held, operation)!.result
+  ok(path.moves.some((m) => m.kind === 'cut' && Math.abs(m.to.z - 8.1) < 1e-6))
+  equal(assessLayer(held, 0, [{ operation, toolpath: path }])!.liveTabs.size, 4)
 }
 // A narrow high ledge between centre and rim must be included even
 // though both of those sample positions see only low material.
