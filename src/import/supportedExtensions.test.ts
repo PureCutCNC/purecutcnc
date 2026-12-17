@@ -21,7 +21,7 @@
  */
 
 import { SUPPORTED_IMPORT_EXTENSIONS, SUPPORTED_IMPORT_ACCEPT, detectImportSourceType } from './types'
-import { detectProjectImportAdapter } from './projectImporters'
+import { PROJECT_IMPORT_ACCEPT, detectProjectImportAdapter } from './projectImporters'
 
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error('FAIL: ' + msg)
@@ -60,6 +60,9 @@ assert(detectImportSourceType('mesh.obj') === 'obj', 'mesh.obj → obj')
 assert(detectImportSourceType('relief.3dclip') === '3dclip', 'relief.3dclip → 3dclip')
 assert(detectImportSourceType('project.camj') === 'camj', 'project.camj → camj')
 assert(detectProjectImportAdapter('sign.crv3d')?.id === 'crv3d', 'sign.crv3d → crv3d project adapter')
+assert(detectProjectImportAdapter('sign.crv')?.id === 'crv3d', 'sign.crv → crv3d project adapter')
+assert(detectProjectImportAdapter('SIGN.CRV')?.id === 'crv3d', 'SIGN.CRV → crv3d project adapter')
+assert(PROJECT_IMPORT_ACCEPT.split(',').includes('.crv'), 'PROJECT_IMPORT_ACCEPT includes .crv')
 assert(detectProjectImportAdapter('part.camj') === null, 'part.camj → null project adapter')
 assert(detectImportSourceType('bracket.step') === 'step', 'bracket.step → step')
 assert(detectImportSourceType('bracket.stp') === 'step', 'bracket.stp → step (one source type, two spellings)')

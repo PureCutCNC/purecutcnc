@@ -1,10 +1,10 @@
 # INDEX — src/import/vectric/
 
-Vectric Aspire project (`.crv3d`) and 3D clipart (`.3dClip`) binary parsers, EOS-less LZMA1 decoder, relief compositor, 2D contour/tab translator, worker pipeline, and single-sheet `.camj` builder with conversion reporting.
+Vectric Aspire (`.crv3d`), VCarve / Cut2D (`.crv`), and 3D clipart (`.3dClip`) binary parsers, EOS-less LZMA1 decoder, relief compositor (`rlfModelRelief` + `cmMeshModel`), 2D contour/tab translator, worker pipeline, and single-sheet `.camj` builder with conversion reporting.
 
 ## Files
 - `vectric-3dclip-format.md` — `.3dClip` binary format specification
-- `vectric-crv3d-format.md` — `.crv3d` binary format specification
+- `vectric-crv3d-format.md` — `.crv3d` & `.crv` binary format specification
 - `errors.ts` — `VectricImportError`, typed failure codes (`VectricImportErrorCode`), and worker-serializable payload helpers
 - `lzma.ts` — pure TypeScript EOS-less LZMA1 range decoder (`parseLzmaProperties`, `decodeLzmaRaw`) written from the published LZMA format description
 - `cfb.ts` — lazy MS-CFB (OLE2 v3/v4) compound file reader over `ByteSliceSource` (`Blob.slice` or `Uint8Array`), MiniFAT + DIFAT + FAT chains; skips unrequested streams such as `Toolpaths/ToolpathData` without reading their sectors
@@ -23,4 +23,5 @@ Vectric Aspire project (`.crv3d`) and 3D clipart (`.3dClip`) binary parsers, EOS
 - `__fixtures__/example.3dClip` — self-created real multi-component `.3dClip` fixture
 - `__fixtures__/torture_test.crv3d` — self-created real `.crv3d` fixture with multi-layer 2D vectors, straight/curved text, and multi-level 3D reliefs
 - `__fixtures__/metric_test.crv3d` — self-created real metric 2-sheet `.crv3d` fixture (`first sheet` + `Sheet 2`) with XY datum offset, closed polygon vectors, and a 10 mm 3D relief
-- `vectric.test.ts` — unit tests against all three real fixtures covering LZMA1 decompression, zero-read `Toolpaths/ToolpathData` skipping, `.3dClip` TLV + scene-instance placement, sentinel exclusion + combine modes, `.crv3d` single-sheet project conversion (imperial and metric multi-sheet), unsaved dirty-state import, `ProjectConversionReport` output, explicit cap enforcement, and negative tests (truncated streams, oversized headers, corrupt CFB/LZMA)
+- `__fixtures__/crv_test.crv` — sanitized self-created real VCarve Pro 2-sheet imperial `.crv` fixture (`6" × 4" × 0.75"`) with an embedded `cmMeshModel` 3D component, multi-layer 2D vectors, holding tabs, and skipped toolpaths
+- `vectric.test.ts` — unit tests against all four real fixtures covering LZMA1 decompression, zero-read `Toolpaths/ToolpathData` skipping, `.3dClip` TLV + scene-instance placement, sentinel exclusion + combine modes, `.crv3d` and `.crv` single-sheet/multi-sheet project conversion (imperial and metric), unsaved dirty-state import, `ProjectConversionReport` output, explicit cap enforcement, and negative tests (truncated streams, oversized headers, corrupt CFB/LZMA)

@@ -3,7 +3,7 @@
 Geometry file importers: SVG, DXF, STL, OBJ, STEP, .3dClip, and .camj.
 
 ## Subfolders
-- [vectric/](vectric/INDEX.md) — Vectric `.3dClip` and `.crv3d` binary parsers, EOS-less LZMA1 decoder, relief compositor, 2D contour/tab translator, worker mesher, and single-sheet `.camj` builder
+- [vectric/](vectric/INDEX.md) — Vectric `.3dClip`, `.crv3d`, and `.crv` (VCarve / Cut2D) binary parsers, EOS-less LZMA1 decoder, relief compositor (including `cmMeshModel` 3D clipart), 2D contour/tab translator, worker mesher, and single-sheet `.camj` builder
 
 ## Files
 - `types.ts` — import types: `ImportedShape`, `ImportContext`, `ImportGeometryMode`, `ClassificationResult`, `ClassifiedShape`; the accepted extensions (`.stp` detects as `step`, `.3dclip` detects as `3dclip`)

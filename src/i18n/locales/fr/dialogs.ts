@@ -578,7 +578,7 @@ export const dialogsFr: Record<keyof typeof dialogsEn, string> = {
   'dialogs.rotarySolid.profile.error.missingSource': 'La forme source n’existe plus.',
   'dialogs.rotarySolid.profile.error.unsupported': 'La forme choisie n’est pas un contour dessiné.',
 
-  // ── Importation Vectric .3dClip et .crv3d ──
+  // ── Importation Vectric .3dClip, .crv3d et .crv ──
   'dialogs.importGeometry.formatLabel.3dclip': 'Clipart 3D Vectric (.3dClip)',
   'dialogs.importGeometry.tessellatingClip3d': 'Décompression et triangulation du relief 3D',
   'dialogs.importGeometry.clip3dPreviewAlt': 'Aperçu intégré du clipart 3D Vectric',
@@ -598,7 +598,7 @@ export const dialogsFr: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.title': 'Importer un projet',
   'dialogs.importProject.replacesWorkspaceNote': 'Crée un nouveau projet non enregistré et remplace l’espace de travail actuel.',
   'dialogs.importProject.noFileSelected': 'Aucun fichier projet sélectionné.',
-  'dialogs.importProject.chooseFile': 'Choisir un fichier .crv3d',
+  'dialogs.importProject.chooseFile': 'Choisir un fichier .crv3d ou .crv',
   'dialogs.importProject.chooseDifferentFile': 'Choisir un autre fichier…',
   'dialogs.importProject.unsupportedFormat': 'Format de fichier projet non pris en charge.',
   'dialogs.importProject.inspecting': 'Lecture du projet…',
@@ -616,7 +616,7 @@ export const dialogsFr: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.commit': 'Importer le projet',
   'dialogs.importProject.progress.readingHeader': 'Lecture de l’en-tête du projet Vectric',
   'dialogs.importProject.progress.parsingDocument': 'Analyse des feuilles, calques et graphe de scène 3D',
-  'dialogs.importProject.progress.openingArchive': 'Ouverture de l’archive .crv3d',
+  'dialogs.importProject.progress.openingArchive': 'Ouverture de l’archive Vectric',
   'dialogs.importProject.progress.readingArchive': 'Lecture de l’archive de projet Vectric',
   'dialogs.importProject.progress.compositingReliefs': 'Composition des reliefs 3D pour {name}',
   'dialogs.importProject.progress.triangulatingRelief': 'Triangulation de {name}',
@@ -638,6 +638,9 @@ export const dialogsFr: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.finding.vectorsConverted': '{count} contour(s) vectoriel(s) 2D converti(s) avec lignes, arcs et courbes de Bézier cubiques analytiques.',
   'dialogs.importProject.finding.reliefsTessellated': '{count} surface(s) de relief 3D composée(s) triangulée(s) (tolérance {tolerance} {unit}).',
   'dialogs.importProject.finding.reliefToleranceRelaxed': 'La tolérance de surface a été assouplie de {requested} {unit} à {applied} {unit} pour rester sous la limite de {limit} triangles.',
+  'dialogs.importProject.finding.reliefsResampled': 'Les reliefs 3D de résolution mixte ont été composés sur une grille de feuille de {step} {unit} pour rester sous la limite de 16M de cellules.',
+  'dialogs.importProject.finding.reliefsUnsupportedModel': '{count} modèle(s) 3D utilisant un format de pool Vectric non pris en charge ont été ignorés.',
+  'dialogs.importProject.finding.levelCropOmitted': 'Le rognage de limite de niveau (LevelEffectCrop) n’est pas appliqué aux reliefs 3D composés ; vérifiez les limites du relief.',
   'dialogs.importProject.finding.toolpathsSkipped': 'Les parcours d’outil Vectric ({size}) ne sont pas importés ; créez des opérations dans PureCutCNC pour votre machine.',
   'dialogs.importProject.finding.tabsConverted': '{count} attache(s) de contour convertie(s) (les attaches en rampe 3D deviennent des attaches douces PureCutCNC). Vérifiez la largeur, la hauteur et le placement avant l’usinage.',
   'dialogs.importProject.finding.tabsRotaryUnsupported': 'Les attaches de contour ne sont pas prises en charge sur les feuilles rotatives et ont été omises.',

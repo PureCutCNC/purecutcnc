@@ -30,6 +30,7 @@ export interface VectricMeshBodyTransfer {
   positions: Float32Array
   index: Uint32Array
   appliedToleranceIn?: number
+  resampledStepIn?: number
   silhouetteLoops?: Float32Array[]
   topViewRgba?: Uint8ClampedArray
   topViewWidth?: number
@@ -57,6 +58,8 @@ export interface Crv3dSheetReliefWorkerRequest {
   /** Surface tolerance in Vectric native inches (`> 0`). */
   surfaceToleranceIn: number
   maxTriangles: number
+  /** Optional composited grid cell budget override (defaults to 16M). */
+  maxCompositeCells?: number
   /** Pre-parsed sheet metadata from main thread so the worker can skip `2dDataV2`. */
   sheet?: VectricCadSheet
 }

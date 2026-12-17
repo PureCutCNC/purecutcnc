@@ -164,7 +164,7 @@ export function ImportProjectDialog({ onClose }: ImportProjectDialogProps) {
     setProgressPct(5)
 
     try {
-      const baseProjectName = sourceFile.name.replace(/\.crv3d$/i, '').trim() || 'Imported Project'
+      const baseProjectName = sourceFile.name.replace(/\.crv(?:3d)?$/i, '').trim() || 'Imported Project'
       const result = await importCrv3dSheetProject(sourceFile, {
         baseProjectName,
         targetUnits,

@@ -664,7 +664,7 @@ async function pushVdSpanFromEndpoints(
   }
 }
 
-async function parseVdContour(
+export async function parseVdContour(
   reader: AsyncArchiveReader,
   options?: { hasTabs?: boolean },
 ): Promise<{
@@ -727,6 +727,15 @@ async function parseVdContour(
           code: 'unsupported-version',
           detail: `Unsupported legacy vdSpan base version ${baseSpanVer} in ${reader.streamName}@0x${(reader.offset - 8).toString(16)}`,
         })
+      }
+      if (subSpanVer === 5) {
+        // Base `vdSpan` (e.g. VCarve 7.0 degenerate/point span) writes only 6×f64 endpoints (48B),
+        // omitting the 4-byte subclass `spanFlags` and subclass payload.
+        const endPts = await reader.readF64Array(6)
+        if (Math.hypot(endPts[3] - endPts[0], endPts[4] - endPts[1]) > 1e-9) {
+          await pushVdSpanFromEndpoints(reader, spans, 'line', endPts)
+        }
+        continue
       }
       const kind = legacySpanKindBySubVer[subSpanVer]
       if (!kind) {
@@ -807,8 +816,12 @@ async function parseVdContour(
   await reader.skip(16) // contour GUID
   await reader.readI32()
   if (ver >= 4) {
-    if ((await reader.peekU16()) === 0x0000) {
+    const auxFlag = await reader.peekU16()
+    if (auxFlag === 0x0000) {
       await reader.skip(2)
+    } else if (auxFlag === 0x0001) {
+      // Cut2D/VCarve V13 writes `<u16 1>` + 16-byte GUID before `tabCount`
+      await reader.skip(18)
     } else {
       const auxTag = await reader.readObjectTag({ fallbackClassPrefix: 'vdContourAux' })
       if (auxTag.kind === 'new') reader.registerObject(auxTag.objSlot, {})
@@ -1233,7 +1246,7 @@ async function isCursorAlignedAfterEntity(
     const u2 = view.getUint32(19, true)
     const sheetCnt = view.getUint32(23, true)
     const sheetTag = view.getUint16(27, true)
-    return u2 === 2 && sheetCnt >= 1 && sheetCnt <= 1000 && sheetTag === 0xffff
+    return (u2 === 2 || u2 === 3) && sheetCnt >= 1 && sheetCnt <= 1000 && sheetTag === 0xffff
   }
 
   return true
@@ -1361,12 +1374,16 @@ async function parseCadEntity(
       isDynamicContour = true
     } else if (baseVer <= 7 && subVer === 4 && cadParams.has('_txtAL_Version')) {
       isDynamicTxt = true
-    } else if (baseVer <= 7 && subVer === 1 && reader.remaining >= 12) {
+    } else if (subVer === 1 && reader.remaining >= 12) {
       const pk = await reader.peekBytes(12)
       const pkv = new DataView(pk.buffer, pk.byteOffset, 12)
       const cnt = pkv.getUint32(0, true)
       const w = pkv.getUint16(4, true)
-      if (cnt > 0 && cnt < 10_000 && (w === 0xffff || ((w & 0x8000) !== 0 && pkv.getUint32(6, true) === baseVer))) {
+      const nextIsCadObjectTag =
+        (w === 0xffff && pkv.getUint16(8, true) >= 5 && pkv.getUint16(8, true) <= 64)
+        || w === 0x7fff
+        || ((w & 0x8000) !== 0 && pkv.getUint32(6, true) === baseVer)
+      if (cnt < 10_000 && nextIsCadObjectTag) {
         isDynamicGroup = true
       }
     } else if (subVer >= 2 && subVer <= 10 && reader.remaining >= 18) {
@@ -1431,10 +1448,7 @@ async function parseCadEntity(
     return entity
   }
 
-  const isGroupClass =
-    tag.className === 'vcCadObjectGroup'
-    || isDynamicGroup
-    || (baseVer >= 8 && tag.className.startsWith('vcCadDynamic#') && subVer === 1)
+  const isGroupClass = tag.className === 'vcCadObjectGroup' || isDynamicGroup
 
   if (isGroupClass) {
     const group: VectricCadGroupEntity = {
@@ -1473,7 +1487,15 @@ async function parseCadEntity(
       cadParams,
     })
     reader.registerObject(tag.objSlot, textGroup)
-    if (baseVer <= 7 || textGroup === null || !(await isCursorAlignedAfterEntity(reader, scope))) {
+    let hasTxtTrailer = false
+    if (reader.remaining >= 4 && (await reader.peekU16()) === 0x0000) {
+      const peek4 = await reader.peekBytes(4)
+      const w2 = peek4[2] | (peek4[3] << 8)
+      if (w2 !== 0xffff && w2 !== 0x7fff && (w2 & 0x8000) === 0) {
+        hasTxtTrailer = true
+      }
+    }
+    if (baseVer <= 7 || textGroup === null || hasTxtTrailer || !(await isCursorAlignedAfterEntity(reader, scope))) {
       await resyncAfterCadEntity(
         reader,
         textGroup === null ? payloadStartOffset : reader.offset,
@@ -2190,16 +2212,37 @@ function extractStlHintFromMetadataSlice(metaBytes: Uint8Array): string | null {
   return null
 }
 
+function isAsciiClassIdentifier(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 4 || bytes.byteLength > 64) return false
+  const first = bytes[0]
+  const firstOk = (first >= 0x41 && first <= 0x5a) || (first >= 0x61 && first <= 0x7a) || first === 0x5f
+  if (!firstOk) return false
+  for (let i = 1; i < bytes.byteLength; i += 1) {
+    const c = bytes[i]
+    const ok =
+      (c >= 0x41 && c <= 0x5a)
+      || (c >= 0x61 && c <= 0x7a)
+      || (c >= 0x30 && c <= 0x39)
+      || c === 0x5f
+    if (!ok) return false
+  }
+  return true
+}
+
 async function advancePoolMetadataToReliefClass(
   reader: AsyncArchiveReader,
   metaCount: number,
 ): Promise<{ stlHint: string | null; reliefClass: string }> {
   // Fast path when `metaCount === 0`: `<IBIIB>` (14B) + `<I len><ASCII rcls>`
-  if (metaCount === 0 && reader.remaining >= 29) {
-    const peek = await reader.peekBytes(32)
+  if (metaCount === 0 && reader.remaining >= 22) {
+    const peekLen = Math.min(82, reader.remaining)
+    const peek = await reader.peekBytes(peekLen)
+    const classLen = new DataView(peek.buffer, peek.byteOffset, peekLen).getUint32(14, true)
     if (
-      findSubarray(peek.subarray(14), RLF_MODEL_RELIEF_MAGIC) === 0
-      || findSubarray(peek.subarray(14), CM_MESH_MODEL_MAGIC) === 0
+      classLen >= 4
+      && classLen <= 64
+      && 18 + classLen <= peekLen
+      && isAsciiClassIdentifier(peek.subarray(18, 18 + classLen))
     ) {
       await reader.skip(14)
       const reliefClass = await reader.readLengthPrefixedAscii()
@@ -2228,6 +2271,25 @@ async function advancePoolMetadataToReliefClass(
         }
       }
       searchFrom = candidate + 4
+    }
+  }
+
+  if (bestPos === null) {
+    const scanLen = Math.min(65536, reader.byteLength - metaStart)
+    if (scanLen >= 34) {
+      const win = await reader.readSliceAt(metaStart, scanLen)
+      const wv = new DataView(win.buffer, win.byteOffset, scanLen)
+      for (let rel = 14; rel + 20 <= scanLen; rel += 1) {
+        const classLen = wv.getUint32(rel, true)
+        if (classLen < 4 || classLen > 64 || rel + 4 + classLen + 12 > scanLen) continue
+        if (!isAsciiClassIdentifier(win.subarray(rel + 4, rel + 4 + classLen))) continue
+        const uncomp = wv.getUint32(rel + 4 + classLen + 4, true)
+        const propsLen = wv.getUint32(rel + 4 + classLen + 8, true)
+        if (uncomp > 0 && uncomp <= MAX_LZMA_UNCOMPRESSED_BYTES && propsLen === 5) {
+          bestPos = metaStart + rel
+          break
+        }
+      }
     }
   }
 
@@ -2809,42 +2871,86 @@ async function parseObjectDataStream(
     }
 
     const { stlHint, reliefClass } = await advancePoolMetadataToReliefClass(reader, metaCount)
-    const _u0 = await reader.readU32()
-    void _u0
-    const lzmaDesc = await readPoolLzmaDescriptor(reader, i)
+    let lzmaDesc: {
+      streamOffset: number
+      compressedLength: number
+      uncompressedLength: number
+      lzmaProps: Uint8Array
+    }
+    if (reliefClass === 'rlfModelRelief' || reliefClass === 'cmMeshModel') {
+      const _u0 = await reader.readU32()
+      void _u0
+      lzmaDesc = await readPoolLzmaDescriptor(reader, i)
+      const trailerBytes = reliefClass === 'cmMeshModel' ? 45 : 78
+      await reader.skip(Math.min(trailerBytes, reader.remaining))
+    } else if (reader.remaining >= 17) {
+      const peek12 = await reader.peekBytes(12)
+      const pv = new DataView(peek12.buffer, peek12.byteOffset, 12)
+      const uncomp = pv.getUint32(4, true)
+      const propsLen = pv.getUint32(8, true)
+      if (uncomp <= MAX_LZMA_UNCOMPRESSED_BYTES && propsLen === 5) {
+        await reader.readU32()
+        lzmaDesc = await readPoolLzmaDescriptor(reader, i)
+        await reader.skip(Math.min(45, reader.remaining))
+      } else {
+        lzmaDesc = {
+          streamOffset: reader.offset,
+          compressedLength: 0,
+          uncompressedLength: 0,
+          lzmaProps: new Uint8Array(5),
+        }
+        reader.markOpaqueSkipBoundary()
+      }
+    } else {
+      throw new VectricImportError({
+        code: 'corrupt-archive',
+        detail: `Truncated pool entry "${reliefClass}" at index ${i} in ${reader.streamName}`,
+      })
+    }
     const { streamOffset, compressedLength } = lzmaDesc
 
-    const trailerBytes = reliefClass === 'cmMeshModel' ? 45 : 78
-    await reader.skip(Math.min(trailerBytes, reader.remaining))
-
     // Verify exact post-trailer alignment with next pool entry or Part B header
+    const alignWindowBytes = reliefClass === 'rlfModelRelief' || reliefClass === 'cmMeshModel' ? 512 : 1_048_576
     if (i + 1 < poolCount && reader.remaining >= 16) {
       const w = await reader.peekU16()
       const vmmCls = reader.getClassSlot('vmmObjectNode') ?? 1
       if (w !== (0x8000 | vmmCls) && w !== 0x7fff && w !== 0xffff) {
         const searchStart = Math.max(streamOffset + compressedLength, reader.offset - 64)
-        const win = await reader.readSliceAt(searchStart, Math.min(512, reader.byteLength - searchStart))
+        const win = await reader.readSliceAt(searchStart, Math.min(alignWindowBytes, reader.byteLength - searchStart))
         const winView = new DataView(win.buffer, win.byteOffset, win.byteLength)
+        let aligned = false
         for (let k = 0; k + 16 <= win.byteLength; k += 1) {
           const candVer = winView.getUint32(k + 12, true)
           if (winView.getUint16(k, true) === (0x8000 | vmmCls) && (candVer === 13 || candVer === 14)) {
             reader.seek(searchStart + k)
+            aligned = true
             break
           }
+        }
+        if (!aligned && reliefClass !== 'rlfModelRelief' && reliefClass !== 'cmMeshModel') {
+          throw new VectricImportError({
+            code: 'corrupt-archive',
+            detail: `Could not locate next pool entry after unsupported class "${reliefClass}" in ${reader.streamName}`,
+          })
         }
       }
     } else if (i + 1 === poolCount && sdVer >= 2 && reader.remaining >= 39) {
       const peek = await reader.peekBytes(39)
       if (findSubarray(peek.subarray(9), UT_UUID_MAGIC) !== 0) {
         const searchStart = Math.max(streamOffset + compressedLength, reader.offset - 64)
-        const uuidPos = await reader.findPatternFrom(searchStart, UT_UUID_MAGIC, 512)
+        const uuidPos = await reader.findPatternFrom(searchStart, UT_UUID_MAGIC, alignWindowBytes)
         if (uuidPos !== null && uuidPos >= searchStart + 9) {
           reader.seek(uuidPos - 9)
+        } else if (reliefClass !== 'rlfModelRelief' && reliefClass !== 'cmMeshModel') {
+          throw new VectricImportError({
+            code: 'corrupt-archive',
+            detail: `Could not locate Part B header after unsupported pool class "${reliefClass}" in ${reader.streamName}`,
+          })
         }
       }
     } else if (i + 1 === poolCount && sdVer === 1 && reader.remaining >= 24) {
       const searchStart = Math.max(streamOffset + compressedLength, reader.offset - 64)
-      const vmmPos = await reader.findPatternFrom(searchStart, VMM_NEW_CLASS_MAGIC, 512)
+      const vmmPos = await reader.findPatternFrom(searchStart, VMM_NEW_CLASS_MAGIC, alignWindowBytes)
       if (vmmPos !== null && vmmPos >= searchStart + 8) {
         reader.seek(vmmPos - 8)
       }

@@ -61,11 +61,13 @@ import type {
   ProjectConversionReport,
 } from '../projectImporters'
 import { CfbArchive, byteSliceSourceFromBlob } from './cfb'
+import { isSupportedReliefPoolClass } from './compositor'
 import {
   parseCrv3dArchive,
   summarizeCrv3dDocument,
   type Crv3dDocumentData,
   type VectricCadSheet,
+  type VectricSceneNode,
 } from './crv3d'
 import { VectricImportError } from './errors'
 import { translateSheetVectorsAndTabs } from './vectorsAndTabs'
@@ -78,6 +80,8 @@ export interface Crv3dImportOptions {
   sheetUuid: string
   /** Surface tolerance in `targetUnits` (`> 0`). */
   surfaceTolerance: number
+  /** Optional composited grid cell budget override (defaults to 16M). */
+  maxCompositeCells?: number
   signal?: AbortSignal
   onProgress?: (event: VectricProgressEvent) => void
   /** Test seam for overriding relief tessellation. */
@@ -217,6 +221,7 @@ async function materializeReliefFeaturesForSheet(params: {
   unitScale: number
   targetUnits: Units
   surfaceToleranceIn: number
+  maxCompositeCells?: number
   idCounters: { featureSeq: number }
   signal?: AbortSignal
   onProgress?: (event: VectricProgressEvent) => void
@@ -224,13 +229,19 @@ async function materializeReliefFeaturesForSheet(params: {
     file: Blob,
     opts: Parameters<typeof tessellateCrv3dSheetReliefs>[1],
   ) => Promise<VectricMeshBody[]>
-}): Promise<{ features: SketchFeature[]; hasBottomModels: boolean; appliedToleranceIn: number }> {
+}): Promise<{
+  features: SketchFeature[]
+  hasBottomModels: boolean
+  appliedToleranceIn: number
+  maxResampledStepIn: number | null
+}> {
   const {
     file,
     sheet,
     unitScale,
     targetUnits,
     surfaceToleranceIn,
+    maxCompositeCells,
     idCounters,
     signal,
     onProgress,
@@ -241,17 +252,24 @@ async function materializeReliefFeaturesForSheet(params: {
     sheetUuid: sheet.sheetUuid,
     sheetOffsetXIn: 0,
     surfaceToleranceIn,
+    ...(maxCompositeCells !== undefined ? { maxCompositeCells } : {}),
     sheet,
     signal,
     onProgress,
   })
   if (bodies.length === 0) {
-    return { features: [], hasBottomModels: false, appliedToleranceIn: surfaceToleranceIn }
+    return {
+      features: [],
+      hasBottomModels: false,
+      appliedToleranceIn: surfaceToleranceIn,
+      maxResampledStepIn: null,
+    }
   }
 
   const features: SketchFeature[] = []
   let hasBottomModels = false
   let maxAppliedToleranceIn = surfaceToleranceIn
+  let maxResampledStepIn: number | null = null
 
   const stockW = Math.max(0.001, (sheet.x1 - sheet.x0) * unitScale)
   const stockH = Math.max(0.001, (sheet.y1 - sheet.y0) * unitScale)
@@ -306,6 +324,10 @@ async function materializeReliefFeaturesForSheet(params: {
       maxAppliedToleranceIn = body.appliedToleranceIn
     }
     if (body.face === 'bottom') hasBottomModels = true
+    if (body.resampledStepIn !== undefined) {
+      maxResampledStepIn =
+        maxResampledStepIn === null ? body.resampledStepIn : Math.max(maxResampledStepIn, body.resampledStepIn)
+    }
 
     // Convert Y-up world coordinates `(xs - x0, ys - y1, z)` into Y-down project coordinates `(X, Y, Z)`
     const flipped = flipImportedMeshPlanY(body.mesh, 'none')
@@ -411,7 +433,46 @@ async function materializeReliefFeaturesForSheet(params: {
     }
   }
 
-  return { features, hasBottomModels, appliedToleranceIn: maxAppliedToleranceIn }
+  return {
+    features,
+    hasBottomModels,
+    appliedToleranceIn: maxAppliedToleranceIn,
+    maxResampledStepIn,
+  }
+}
+
+function inspectSheetSceneFindings(
+  doc: Crv3dDocumentData,
+  sheetUuid: string,
+): { unsupportedReliefModelCount: number; hasLevelCropEffect: boolean } {
+  const sheetScene = doc.sheetScenes.get(sheetUuid)
+  if (!sheetScene) return { unsupportedReliefModelCount: 0, hasLevelCropEffect: false }
+
+  let unsupportedReliefModelCount = 0
+  let hasLevelCropEffect = false
+
+  const visit = (node: VectricSceneNode): void => {
+    if (!node.visible) return
+    if (node.levelEffects.some((e) => e.kind === 'crop')) {
+      hasLevelCropEffect = true
+    }
+    if (node.className === 'cmInstanceNode' && node.refPoolGuidHex) {
+      const entry = doc.poolEntries.get(node.refPoolGuidHex)
+      if (entry && !isSupportedReliefPoolClass(entry.reliefClass)) {
+        unsupportedReliefModelCount += 1
+      }
+      return
+    }
+    for (const child of node.children) {
+      visit(child)
+    }
+  }
+
+  for (const side of sheetScene.sides) {
+    visit(side.root)
+  }
+
+  return { unsupportedReliefModelCount, hasLevelCropEffect }
 }
 
 function createSetupsForFaces(
@@ -450,11 +511,15 @@ function buildConversionReport(params: {
   doc: Crv3dDocumentData
   sheet: VectricCadSheet
   sourceName: string
+  fileName?: string
   options: Crv3dImportOptions
   appliedToleranceIn: number
   vectorCount: number
   tabCount: number
   reliefFeatureCount: number
+  maxResampledStepIn: number | null
+  unsupportedReliefModelCount: number
+  hasLevelCropEffect: boolean
   hasBottomContent: boolean
   isRotary: boolean
   vectorWarnings: string[]
@@ -463,11 +528,15 @@ function buildConversionReport(params: {
     doc,
     sheet,
     sourceName,
+    fileName,
     options,
     appliedToleranceIn,
     vectorCount,
     tabCount,
     reliefFeatureCount,
+    maxResampledStepIn,
+    unsupportedReliefModelCount,
+    hasLevelCropEffect,
     hasBottomContent,
     isRotary,
     vectorWarnings,
@@ -540,6 +609,35 @@ function buildConversionReport(params: {
     }
   }
 
+  if (maxResampledStepIn !== null) {
+    findings.push({
+      status: 'conflicting',
+      category: 'reliefs',
+      code: 'reliefs-resampled',
+      params: {
+        step: (maxResampledStepIn * unitScale).toFixed(options.targetUnits === 'inch' ? 4 : 3),
+        unit: unitSuffix,
+      },
+    })
+  }
+
+  if (unsupportedReliefModelCount > 0) {
+    findings.push({
+      status: 'unsupported',
+      category: 'reliefs',
+      code: 'reliefs-unsupported-model',
+      params: { count: unsupportedReliefModelCount },
+    })
+  }
+
+  if (hasLevelCropEffect) {
+    findings.push({
+      status: 'conflicting',
+      category: 'reliefs',
+      code: 'level-crop-omitted',
+    })
+  }
+
   if (doc.skippedToolpathBytes > 0) {
     findings.push({
       status: 'unsupported',
@@ -590,8 +688,19 @@ function buildConversionReport(params: {
     })
   }
 
+  const productTrimmed = doc.productName.trim() || 'Vectric'
+  const trimmedFileName = fileName?.trim() ?? ''
+  const extLabel = /\.crv$/i.test(trimmedFileName)
+    ? '.crv'
+    : /\.crv3d$/i.test(trimmedFileName)
+      ? '.crv3d'
+      : /^aspire$/i.test(productTrimmed)
+        ? '.crv3d'
+        : '.crv'
+  const format = `Vectric ${productTrimmed} (${extLabel})`
+
   return {
-    format: 'Vectric Aspire (.crv3d)',
+    format,
     sourceName,
     sheetName: sheet.name,
     findings,
@@ -668,6 +777,7 @@ export async function importCrv3dSheetProject(
     unitScale,
     targetUnits: options.targetUnits,
     surfaceToleranceIn,
+    maxCompositeCells: options.maxCompositeCells,
     idCounters,
     signal: options.signal,
     onProgress: options.onProgress,
@@ -707,15 +817,23 @@ export async function importCrv3dSheetProject(
 
   const project = normalizeProject(rawInput)
   const serializedCamj = serializeProjectAsCamj(project)
+  const sceneFindings = inspectSheetSceneFindings(doc, sheet.sheetUuid)
+  const fileName = 'name' in file && typeof (file as { name?: unknown }).name === 'string'
+    ? (file as { name: string }).name
+    : undefined
   const report = buildConversionReport({
     doc,
     sheet,
     sourceName: options.baseProjectName,
+    fileName,
     options,
     appliedToleranceIn: reliefRes.appliedToleranceIn,
     vectorCount: vecResult.features.length,
     tabCount: vecResult.tabs.length,
     reliefFeatureCount,
+    maxResampledStepIn: reliefRes.maxResampledStepIn,
+    unsupportedReliefModelCount: sceneFindings.unsupportedReliefModelCount,
+    hasLevelCropEffect: sceneFindings.hasLevelCropEffect,
     hasBottomContent: hasBottomContent && !isRotary,
     isRotary,
     vectorWarnings: vecResult.warnings,

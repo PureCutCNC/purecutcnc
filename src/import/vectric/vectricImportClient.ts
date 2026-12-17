@@ -32,7 +32,7 @@ import { inspectClip3dBuffer } from './clip3d'
 import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
 import { parseCrv3dArchive, summarizeCrv3dDocument, type Crv3dInspection, type VectricCadSheet } from './crv3d'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid, triangulateReliefGridIslands } from './heightfieldMesh'
+import { triangulateReliefGrid, triangulateSheetReliefSurfaces } from './heightfieldMesh'
 import type {
   VectricProgressEvent,
   VectricWorkerRequest,
@@ -44,6 +44,7 @@ export interface VectricMeshBody {
   face: FlatFace
   mesh: ImportedTriangleMesh
   appliedToleranceIn?: number
+  resampledStepIn?: number
   silhouetteLoops?: Float32Array[]
   topViewRgba?: Uint8ClampedArray
   topViewWidth?: number
@@ -231,6 +232,7 @@ export async function tessellateClip3dFile(
             index: b.index,
             bounds: computeMeshBounds(b.positions),
           },
+          ...(b.resampledStepIn !== undefined ? { resampledStepIn: b.resampledStepIn } : {}),
         })),
       }
     },
@@ -243,6 +245,7 @@ export interface TessellateCrv3dSheetOptions {
   sheetOffsetXIn: number
   surfaceToleranceIn: number
   maxTriangles?: number
+  maxCompositeCells?: number
   sheet?: VectricCadSheet
   signal?: AbortSignal
   onProgress?: (event: VectricProgressEvent) => void
@@ -260,6 +263,7 @@ export async function tessellateCrv3dSheetReliefs(
 
   if (!options.createWorker && !hasBrowserWorkerSupport()) {
     options.signal?.throwIfAborted()
+    options.onProgress?.({ code: 'opening-archive', percent: 8 })
     const cfb = await CfbArchive.open(byteSliceSourceFromBlob(file))
     const doc = await parseCrv3dArchive(
       cfb,
@@ -269,45 +273,60 @@ export async function tessellateCrv3dSheetReliefs(
     if (!sheet || !cfb.getStreamInfo('ModelObjects/ObjectData')) return []
     const objSource = cfb.createStreamSliceSource('ModelObjects/ObjectData')
     const poolCache = new PoolReliefCache(objSource, doc.poolEntries, 16, sheet.sourceUnits)
+    options.onProgress?.({ code: 'compositing-reliefs', percent: 30, params: { name: sheet.name } })
     const surfaces = await materializeCrv3dSheetReliefs({
       doc,
       sheet,
       poolCache,
       surfaceToleranceIn: options.surfaceToleranceIn,
+      ...(options.maxCompositeCells !== undefined ? { maxCompositeCells: options.maxCompositeCells } : {}),
+      onProgress: (pct) => {
+        options.onProgress?.({
+          code: 'compositing-reliefs',
+          percent: 30 + Math.round(pct * 0.35),
+          params: { name: sheet.name },
+        })
+      },
     })
     poolCache.clear()
-    const bodies: VectricMeshBody[] = []
-    for (const surface of surfaces) {
-      const islands = triangulateReliefGridIslands(surface.grid, {
-        surfaceTolerance: options.surfaceToleranceIn,
-        maxTriangles,
-        autoRelaxTolerance: true,
-        worldShiftX: -sheet.x0 + options.sheetOffsetXIn,
-        worldShiftY: -sheet.y1,
-        stockThicknessInGridUnits: sheet.thickness,
-        baseFloorZ: surface.planeOffsetZ,
-        minSpeckSpanInGridUnits: 0.5 / 25.4,
-        maxIslands: 64,
-      })
-      for (let idx = 0; idx < islands.length; idx += 1) {
-        const island = islands[idx]
-        bodies.push({
-          name: islands.length > 1 ? `${surface.name} ${idx + 1}` : surface.name,
-          face: surface.face,
-          mesh: {
-            positions: island.positions,
-            index: island.index,
-            bounds: computeMeshBounds(island.positions),
-          },
-          appliedToleranceIn: island.appliedTolerance,
-          silhouetteLoops: island.silhouetteLoops,
-          topViewRgba: island.topViewRgba,
-          topViewWidth: island.topViewWidth,
-          topViewHeight: island.topViewHeight,
+    let lastTriangulatePct = 65
+    const islands = triangulateSheetReliefSurfaces(surfaces, {
+      surfaceTolerance: options.surfaceToleranceIn,
+      maxTriangles,
+      autoRelaxTolerance: true,
+      worldShiftX: -sheet.x0 + options.sheetOffsetXIn,
+      worldShiftY: -sheet.y1,
+      stockThicknessInGridUnits: sheet.thickness,
+      minSpeckSpanInGridUnits: 0.5 / 25.4,
+      maxIslands: 64,
+      onIslandProgress: ({ index, total, name }) => {
+        const pct = Math.max(
+          lastTriangulatePct,
+          68 + Math.round(((index + 0.5) / Math.max(1, total)) * 27),
+        )
+        lastTriangulatePct = pct
+        options.onProgress?.({
+          code: 'triangulating-relief',
+          percent: pct,
+          params: { name },
         })
-      }
-    }
-    return bodies
+      },
+    })
+    return islands.map((island) => ({
+      name: island.name,
+      face: island.face,
+      mesh: {
+        positions: island.positions,
+        index: island.index,
+        bounds: computeMeshBounds(island.positions),
+      },
+      appliedToleranceIn: island.appliedTolerance,
+      ...(island.resampledStepIn !== undefined ? { resampledStepIn: island.resampledStepIn } : {}),
+      silhouetteLoops: island.silhouetteLoops,
+      topViewRgba: island.topViewRgba,
+      topViewWidth: island.topViewWidth,
+      topViewHeight: island.topViewHeight,
+    }))
   }
 
   return runVectricWorker(
@@ -318,6 +337,7 @@ export async function tessellateCrv3dSheetReliefs(
       sheetOffsetXIn: options.sheetOffsetXIn,
       surfaceToleranceIn: options.surfaceToleranceIn,
       maxTriangles,
+      ...(options.maxCompositeCells !== undefined ? { maxCompositeCells: options.maxCompositeCells } : {}),
       ...(options.sheet ? { sheet: options.sheet } : {}),
     },
     [],
@@ -332,6 +352,7 @@ export async function tessellateCrv3dSheetReliefs(
           bounds: computeMeshBounds(b.positions),
         },
         appliedToleranceIn: b.appliedToleranceIn,
+        ...(b.resampledStepIn !== undefined ? { resampledStepIn: b.resampledStepIn } : {}),
         silhouetteLoops: b.silhouetteLoops,
         topViewRgba: b.topViewRgba,
         topViewWidth: b.topViewWidth,

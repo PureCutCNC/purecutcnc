@@ -72,6 +72,12 @@ export interface MaterializedReliefSurface {
   grid: DecodedReliefGrid
   /** Modeling plane Z in inches when the side relief sits above Z=0 (double-sided sheets). */
   planeOffsetZ?: number
+  /** Set when multi-component compositing coarsened the sheet grid to stay within `maxCompositeCells`. */
+  resampledStepIn?: number
+}
+
+export function isSupportedReliefPoolClass(reliefClass: string): boolean {
+  return reliefClass === 'rlfModelRelief' || reliefClass === 'cmMeshModel'
 }
 
 export function multiplyMat3(a: Mat3RowMajor, b: Mat3RowMajor): Mat3RowMajor {
@@ -298,12 +304,7 @@ export class PoolReliefCache {
 
   private resolveDescriptor(modelGuidHex: string): VectricPoolEntryDescriptor | null {
     const desc = this.descriptors.get(modelGuidHex)
-    if (
-      !desc
-      || (desc.reliefClass !== 'rlfModelRelief' && desc.reliefClass !== 'cmMeshModel')
-      || desc.compressedLength <= 0
-      || desc.uncompressedLength < 64
-    ) {
+    if (!desc || !isSupportedReliefPoolClass(desc.reliefClass) || desc.compressedLength <= 0 || desc.uncompressedLength < 64) {
       return null
     }
     if (desc.uncompressedLength > MAX_LZMA_UNCOMPRESSED_BYTES) {
@@ -401,8 +402,8 @@ export class PoolReliefCache {
     )
     const raw = decodeLzmaRaw(desc.lzmaProps, compressed, desc.uncompressedLength)
     const parsed = parseDecompressedReliefBytes(raw)
-    // Normalize metric pool reliefs to canonical inches so they match inch-normalized `.crv3d` sheets/scenes.
-    // Aspire's `rlfModelRelief` header writes `u32[1] = 1` in both inch and metric `.crv3d` files, so the
+    // Normalize metric pool reliefs to canonical inches so they match inch-normalized `.crv3d`/`.crv` sheets/scenes.
+    // Vectric `rlfModelRelief` and `cmMeshModel` headers write `u32[1] = 1` in both inch and metric files, so the
     // enclosing sheet/document units govern whether pool grid coordinates are in mm or inches.
     const decoded = this.sourceUnits === 'mm' || parsed.units === 'mm'
       ? scaleReliefGridToInches(parsed)
@@ -804,17 +805,30 @@ export async function materializeCrv3dSheetReliefs(params: {
     maxY = Math.min(maxY, sheet.y1)
     if (maxX <= minX || maxY <= minY) return null
 
-    const rawSpanX = maxX - minX
-    const rawSpanY = maxY - minY
-    const minStepForBudget = Math.max(
-      Math.sqrt((rawSpanX * rawSpanY) / Math.max(4, Math.floor(maxCompositeCells * 0.98))),
-      rawSpanX / (MAX_RELIEF_GRID_DIMENSION - 2),
-      rawSpanY / (MAX_RELIEF_GRID_DIMENSION - 2),
-    )
-    const effectiveStep = Math.max(Number.isFinite(finestStep) ? finestStep : 0.01, minStepForBudget)
+    const spanX = maxX - minX
+    const spanY = maxY - minY
+    const baseStep = Number.isFinite(finestStep) ? finestStep : 0.01
+    const safeBaseStep = Math.max(1e-4, baseStep)
+    const naiveNx = Math.max(2, Math.round(spanX / safeBaseStep))
+    const naiveNy = Math.max(2, Math.round(spanY / safeBaseStep))
+    let effectiveStep = baseStep
+    let resampled = false
+
+    if (
+      placed.length > 1 &&
+      (naiveNx > MAX_RELIEF_GRID_DIMENSION ||
+        naiveNy > MAX_RELIEF_GRID_DIMENSION ||
+        naiveNx * naiveNy > maxCompositeCells)
+    ) {
+      const areaStep = Math.sqrt((spanX * spanY) / Math.max(4, maxCompositeCells * 0.95))
+      const dimStep = Math.max(spanX, spanY) / (MAX_RELIEF_GRID_DIMENSION - 1)
+      effectiveStep = Math.max(baseStep, areaStep, dimStep)
+      resampled = true
+    }
+
     const dims = chooseOutputGridDimensions(
-      rawSpanX,
-      rawSpanY,
+      spanX,
+      spanY,
       effectiveStep,
       maxCompositeCells,
     )
@@ -853,6 +867,7 @@ export async function materializeCrv3dSheetReliefs(params: {
       combineMode: 'add',
       grid,
       ...(side.modelingPlaneZ < -1e-9 && planeOffsetZ > 1e-4 ? { planeOffsetZ } : {}),
+      ...(resampled ? { resampledStepIn: Math.max(dims.dx, dims.dy) } : {}),
     }
   }
 

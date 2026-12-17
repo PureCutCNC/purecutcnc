@@ -25,6 +25,7 @@ import { decodeProjectFormat } from '../../store/helpers/projectFormat'
 import { useProjectStore } from '../../store/projectStore'
 import { getProfileBounds, getStockBounds } from '../../types/project'
 import { CfbArchive, byteSliceSourceFromBytes } from './cfb'
+import { AsyncArchiveReader } from './carchive'
 import {
   MAX_RELIEF_GRID_CELLS,
   TRANSPARENT_RELIEF_SENTINEL,
@@ -41,21 +42,32 @@ import {
   chooseOutputGridDimensions,
   combineHeights,
   materializeClip3dReliefs,
+  materializeCrv3dSheetReliefs,
   sampleReliefBilinear,
 } from './compositor'
 import {
   IDENTITY_MAT3,
   parseCrv3dArchive,
+  parseVdContour,
   summarizeCrv3dDocument,
+  type Crv3dDocumentData,
   type VectricCadContourEntity,
+  type VectricCadSheet,
   type VectricPoolEntryDescriptor,
+  type VectricSceneNode,
 } from './crv3d'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid, triangulateReliefGridIslands, type RawMeshBuffers } from './heightfieldMesh'
+import {
+  triangulateReliefGrid,
+  triangulateReliefGridIslands,
+  triangulateSheetReliefSurfaces,
+  type RawMeshBuffers,
+} from './heightfieldMesh'
 import { MAX_LZMA_UNCOMPRESSED_BYTES, decodeLzmaRaw, parseLzmaProperties } from './lzma'
 import { importCrv3dSheetProject } from './buildCrv3dProjects'
 import { convertVectricContourToProfile } from './vectorsAndTabs'
-import { tessellateClip3dFile } from './vectricImportClient'
+import { inspectCrv3dFile, tessellateClip3dFile, type VectricWorkerHandle } from './vectricImportClient'
+import type { VectricProgressEvent, VectricWorkerRequest, VectricWorkerResponse } from './vectricProtocol'
 
 const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__')
 
@@ -636,6 +648,28 @@ test('PoolReliefCache normalizes metric .crv3d reliefs to canonical inches even 
   assert.ok(Math.abs(mmGrid.yMax - inchGrid.yMax / 25.4) < 1e-6)
   assert.ok(Math.abs(mmGrid.dx - inchGrid.dx / 25.4) < 1e-7)
   assert.ok(Math.abs(mmGrid.zMax - inchGrid.zMax / 25.4) < 1e-6)
+
+  // `.crv` embedded 3D clipart (`cmMeshModel`) decodes and normalizes identically; unknown classes return null.
+  const meshGuid = '11223344556677889900aabbccddeeff'
+  const unknownGuid = '22334455667788990011aabbccddeeff'
+  entries.set(meshGuid, {
+    ...entries.get(guid)!,
+    modelGuidHex: meshGuid,
+    name: 'Clipart Mesh Model',
+    reliefClass: 'cmMeshModel',
+  })
+  entries.set(unknownGuid, {
+    ...entries.get(guid)!,
+    modelGuidHex: unknownGuid,
+    name: 'Unsupported Pool Entry',
+    reliefClass: 'unknownModelClass',
+  })
+  const meshMmGrid = await new PoolReliefCache(src, entries, 4, 'mm').get(meshGuid)
+  assert.ok(meshMmGrid)
+  assert.equal(meshMmGrid.units, 'inch')
+  assert.ok(Math.abs(meshMmGrid.xMax - mmGrid.xMax) < 1e-6)
+  assert.ok(Math.abs(meshMmGrid.zMax - mmGrid.zMax) < 1e-6)
+  assert.equal(await new PoolReliefCache(src, entries, 4, 'mm').get(unknownGuid), null)
 })
 
 test('Real metric multi-sheet .crv3d fixture preserves sheet names, datum offset, vectors, and 3D relief in mm and inches', async () => {
@@ -1326,6 +1360,7 @@ test('Aspire 6.5–8.0 3D ObjectData (scene-first, cmNode ver=11/12, modelVer=2/
   }
 })
 
+
 test('PoolReliefCache.getHeader decodes dimensions without populating full heightfield cache', async () => {
   const clipBytes = readFixture('example.3dClip')
   const inspection = inspectClip3dBuffer(clipBytes)
@@ -1429,4 +1464,991 @@ test('buildCombinedModelSolid skips model/line features without building solids'
   const mod = await getManifoldModule()
   const solid = buildCombinedModelSolid(mod, res.project)
   assert.equal(solid, null)
+})
+
+test('Multi-component mixed-resolution sheet reliefs resample to budget and report resampledStepIn', async () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const desc0 = inspection.components[0].stream
+  const desc1 = inspection.components[1].stream
+  const guidA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const guidB = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+
+  const sheet: VectricCadSheet = {
+    sheetUuid: 'sheet-mixed-dpi',
+    name: 'Mixed DPI Sheet',
+    sourceUnits: 'inch',
+    x0: 0,
+    y0: 0,
+    x1: 12,
+    y1: 12,
+    thickness: 1,
+    bottomFlipAxis: 'y',
+    rotary: null,
+  }
+
+  const makeInstance = (guidHex: string, refPoolGuidHex: string, scaleXY: number): VectricSceneNode => ({
+    className: 'cmInstanceNode',
+    guidHex,
+    name: refPoolGuidHex,
+    visible: true,
+    combineMode: 'add',
+    combineModeCode: 0,
+    m1: [scaleXY, 0, 0, 0, scaleXY, 0, 0, 0, 1],
+    m2: IDENTITY_MAT3,
+    fScale1: 1,
+    fBaseZ: 0,
+    fZScale: 1,
+    tiltOn: false,
+    tiltDeg: 0,
+    tx0: 0,
+    ty0: 0,
+    tx1: 0,
+    ty1: 0,
+    fadeOn: false,
+    fadeAmt: 0,
+    placedZMin: 0,
+    placedZMax: 1,
+    children: [],
+    levelEffects: [],
+    refPoolGuidHex,
+  })
+
+  const root: VectricSceneNode = {
+    className: 'VectricModelManager',
+    guidHex: '00000000000000000000000000000001',
+    name: 'Root',
+    visible: true,
+    combineMode: 'add',
+    combineModeCode: 0,
+    m1: IDENTITY_MAT3,
+    m2: IDENTITY_MAT3,
+    fScale1: 1,
+    fBaseZ: 0,
+    fZScale: 1,
+    tiltOn: false,
+    tiltDeg: 0,
+    tx0: 0,
+    ty0: 0,
+    tx1: 0,
+    ty1: 0,
+    fadeOn: false,
+    fadeAmt: 0,
+    placedZMin: 0,
+    placedZMax: 1,
+    children: [
+      makeInstance('inst-a', guidA, 2.0),
+      makeInstance('inst-b', guidB, 0.25),
+    ],
+    levelEffects: [],
+    refPoolGuidHex: null,
+  }
+
+  const poolEntries = new Map<string, VectricPoolEntryDescriptor>([
+    [
+      guidA,
+      {
+        modelGuidHex: guidA,
+        name: 'Coarse Base',
+        reliefClass: 'rlfModelRelief',
+        stlHint: null,
+        streamOffset: desc0.compressedOffset,
+        compressedLength: desc0.compressedLength,
+        uncompressedLength: desc0.uncompressedLength,
+        lzmaProps: desc0.lzmaProps,
+      },
+    ],
+    [
+      guidB,
+      {
+        modelGuidHex: guidB,
+        name: 'Fine Clipart',
+        reliefClass: 'cmMeshModel',
+        stlHint: null,
+        streamOffset: desc1.compressedOffset,
+        compressedLength: desc1.compressedLength,
+        uncompressedLength: desc1.uncompressedLength,
+        lzmaProps: desc1.lzmaProps,
+      },
+    ],
+  ])
+
+  const doc: Crv3dDocumentData = {
+    productName: 'VCarve Desktop',
+    versionLabel: '12.511',
+    sourceUnits: 'inch',
+    previewDataUrl: null,
+    topSideUuid: 'top',
+    bottomSideUuid: null,
+    layers: [],
+    sheets: [sheet],
+    activeSheetUuid: sheet.sheetUuid,
+    poolEntries,
+    sheetScenes: new Map([[sheet.sheetUuid, { sheetUuid: sheet.sheetUuid, sides: [{ face: 'top', sideUuid: 'top', modelingPlaneZ: 0, root }] }]]),
+    skippedToolpathBytes: 0,
+  }
+
+  const poolCache = new PoolReliefCache(byteSliceSourceFromBytes(clipBytes), poolEntries, 4, 'inch')
+  const surfaces = await materializeCrv3dSheetReliefs({
+    doc,
+    sheet,
+    poolCache,
+    surfaceToleranceIn: 0.005,
+    maxCompositeCells: 60_000,
+  })
+  assert.equal(surfaces.length, 1)
+  assert.ok(surfaces[0].grid.nx * surfaces[0].grid.ny <= 60_000)
+  assert.ok(
+    surfaces[0].resampledStepIn !== undefined && surfaces[0].resampledStepIn > 0,
+    'expected resampledStepIn to be populated when multi-component union exceeds maxCompositeCells',
+  )
+})
+
+test('parseVdContour skips V13 <u16 1> + 16-byte aux GUID before tabCount', async () => {
+  const bytes: number[] = []
+  const pushU16 = (v: number): void => {
+    bytes.push(v & 0xff, (v >> 8) & 0xff)
+  }
+  const pushU32 = (v: number): void => {
+    bytes.push(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff)
+  }
+  const pushF64 = (v: number): void => {
+    const b = new Uint8Array(8)
+    new DataView(b.buffer).setFloat64(0, v, true)
+    bytes.push(...b)
+  }
+
+  pushU16(0xffff)
+  pushU16(1)
+  pushU16(9)
+  for (const ch of 'vdContour') bytes.push(ch.charCodeAt(0))
+  pushU32(7) // contourVer = 7
+  pushU32(0) // i32
+  pushF64(0.001) // tolerance
+  bytes.push(0) // closed = false
+  for (let i = 0; i < 9; i += 1) bytes.push(0) // 9-byte contour header padding
+  pushU32(0) // spanCount = 0
+  for (let i = 0; i < 16; i += 1) bytes.push(i + 1) // contour GUID
+  pushU32(0) // i32
+  pushU16(1) // V13 aux GUID flag
+  for (let i = 0; i < 16; i += 1) bytes.push(0xaa)
+  pushU32(0) // tabCount = 0
+
+  const reader = new AsyncArchiveReader(byteSliceSourceFromBytes(new Uint8Array(bytes)), 1024, 'test-v13-contour')
+  const contour = await parseVdContour(reader)
+  assert.equal(contour.closed, false)
+  assert.equal(contour.spans.length, 0)
+  assert.equal(contour.tabs.length, 0)
+  assert.equal(reader.remaining, 0)
+})
+
+test('parseVdContour handles legacy V7.0 base vdSpan (subSpanVer=5) without 4-byte spanFlags', async () => {
+  const bytes: number[] = []
+  const pushU16 = (v: number): void => {
+    bytes.push(v & 0xff, (v >> 8) & 0xff)
+  }
+  const pushU32 = (v: number): void => {
+    bytes.push(v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff)
+  }
+  const pushF64 = (v: number): void => {
+    const b = new Uint8Array(8)
+    new DataView(b.buffer).setFloat64(0, v, true)
+    bytes.push(...b)
+  }
+
+  pushU16(0xffff)
+  pushU16(1)
+  pushU16(9)
+  for (const ch of 'vdContour') bytes.push(ch.charCodeAt(0))
+  pushU32(3) // contourVer = 3 (omits 2B aux before tabCount)
+  pushU32(0) // i32
+  pushF64(0.001) // tolerance
+  bytes.push(0) // closed = false
+  for (let i = 0; i < 9; i += 1) bytes.push(0) // 9-byte contour header padding
+  pushU32(1) // spanCount = 1
+
+  // CArchive new class vdSpan (baseSpanVer=2, subSpanVer=5) with degenerate p0 === p1
+  pushU16(0xffff)
+  pushU16(1)
+  pushU16(6)
+  for (const ch of 'vdSpan') bytes.push(ch.charCodeAt(0))
+  pushU32(2) // baseSpanVer = 2
+  pushU32(5) // subSpanVer = 5
+  pushF64(0.799)
+  pushF64(6.589)
+  pushF64(0)
+  pushF64(0.799)
+  pushF64(6.589)
+  pushF64(0)
+
+  for (let i = 0; i < 16; i += 1) bytes.push(i + 1) // contour GUID
+  pushU32(0xffffffff) // i32 -1
+  pushU32(0) // tabCount = 0
+
+  const reader = new AsyncArchiveReader(byteSliceSourceFromBytes(new Uint8Array(bytes)), 1024, 'test-v7-vdspan')
+  const contour = await parseVdContour(reader)
+  assert.equal(contour.closed, false)
+  assert.equal(contour.spans.length, 0)
+  assert.equal(contour.tabs.length, 0)
+  assert.equal(reader.remaining, 0)
+})
+
+test('crv_test.crv imports real VCarve Pro 13.005 cmMeshModel and both sheets end-to-end', async () => {
+  const crvBytes = readFixture('crv_test.crv')
+  const cfb = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const doc = await parseCrv3dArchive(cfb)
+  const summary = summarizeCrv3dDocument(doc)
+
+  assert.equal(doc.productName, 'VCarve Pro')
+  assert.equal(doc.versionLabel, '13.005')
+  assert.equal(doc.sheets.length, 2)
+  assert.ok(doc.skippedToolpathBytes > 0)
+  assert.equal(doc.poolEntries.size, 1)
+  const poolEntry = [...doc.poolEntries.values()][0]
+  assert.equal(poolEntry.reliefClass, 'cmMeshModel')
+  assert.equal(poolEntry.name, '1 inch Cube')
+
+  const sheet1 = summary.sheets[0]
+  assert.equal(sheet1.widthIn, 6)
+  assert.equal(sheet1.heightIn, 4)
+  assert.equal(sheet1.thicknessIn, 0.75)
+  assert.equal(sheet1.vectorCount, 17)
+  assert.equal(sheet1.tabCount, 2)
+  assert.equal(sheet1.topComponentCount, 1)
+  assert.ok(sheet1.layerNames.includes('Layer 1'))
+  assert.ok(sheet1.layerNames.includes('Layer 2'))
+
+  const sheet2 = summary.sheets[1]
+  assert.equal(sheet2.widthIn, 6)
+  assert.equal(sheet2.heightIn, 4)
+  assert.equal(sheet2.thicknessIn, 0.75)
+  assert.equal(sheet2.vectorCount, 1)
+  assert.equal(sheet2.tabCount, 0)
+  assert.equal(sheet2.topComponentCount, 0)
+
+  const file = new File([crvBytes.slice().buffer], 'crv_test.crv')
+  const res1 = await importCrv3dSheetProject(file, {
+    baseProjectName: 'crv_test',
+    targetUnits: 'inch',
+    sheetUuid: sheet1.sheetUuid,
+    surfaceTolerance: 0.0005,
+  })
+  assert.equal(res1.report.format, 'Vectric VCarve Pro (.crv)')
+  const defs1 = Object.values(res1.project.featureDefinitions ?? {})
+  assert.equal(defs1.length, 18)
+  assert.equal(defs1.filter((d) => d.operation === 'model').length, 1)
+  assert.equal(defs1.filter((d) => d.operation === 'line').length, 17)
+  const assets1 = Object.values(res1.project.modelAssets ?? {})
+  assert.equal(assets1.length, 1)
+  assert.ok(assets1[0].triangleCount > 0)
+  assert.equal(res1.project.tabs.length, 2)
+  const codes1 = new Set(res1.report.findings.map((f) => f.code))
+  for (const expected of [
+    'stock-imported',
+    'vectors-converted',
+    'reliefs-tessellated',
+    'toolpaths-skipped',
+    'tabs-converted',
+    'other-sheets-omitted',
+  ] as const) {
+    assert.ok(codes1.has(expected), `expected finding ${expected}`)
+  }
+
+  const mod = await getManifoldModule()
+  assert.equal(buildCombinedModelSolid(mod, res1.project), null)
+
+  const res2 = await importCrv3dSheetProject(file, {
+    baseProjectName: 'crv_test',
+    targetUnits: 'inch',
+    sheetUuid: sheet2.sheetUuid,
+    surfaceTolerance: 0.0005,
+  })
+  const defs2 = Object.values(res2.project.featureDefinitions ?? {})
+  assert.equal(defs2.length, 1)
+  assert.equal(defs2[0].operation, 'line')
+  assert.equal(res2.project.tabs.length, 0)
+  assert.ok(res2.report.findings.some((f) => f.code === 'other-sheets-omitted'))
+})
+
+test('triangulateSheetReliefSurfaces and triangulateReliefGridIslands enforce sheet-wide triangle cap across islands', () => {
+  const clipBytes = readFixture('example.3dClip')
+  const inspection = inspectClip3dBuffer(clipBytes)
+  const [surface] = materializeClip3dReliefs({ fileBytes: clipBytes, inspection })
+  const singleTris = triangulateReliefGrid(surface.grid, { surfaceTolerance: 0.0005 }).triangleCount
+  const cap = Math.floor(singleTris * 1.5)
+
+  const twoSurfaces = [
+    { name: 'Top Relief', face: 'top' as const, grid: surface.grid, planeOffsetZ: 0 },
+    { name: 'Bottom Relief', face: 'bottom' as const, grid: surface.grid, planeOffsetZ: 0 },
+  ]
+  assert.throws(
+    () => triangulateSheetReliefSurfaces(twoSurfaces, {
+      surfaceTolerance: 0.0005,
+      maxTriangles: cap,
+      autoRelaxTolerance: false,
+    }),
+    (err: unknown) => err instanceof VectricImportError && err.code === 'too-many-triangles',
+  )
+
+  const relaxed = triangulateSheetReliefSurfaces(twoSurfaces, {
+    surfaceTolerance: 0.0005,
+    maxTriangles: cap,
+    autoRelaxTolerance: true,
+  })
+  assert.equal(relaxed.length, 2)
+  const totalTris = relaxed.reduce((sum, b) => sum + b.triangleCount, 0)
+  assert.ok(totalTris <= cap, `expected sheet total ${totalTris} <= ${cap}`)
+  assert.ok(relaxed.every((b) => b.appliedTolerance > 0.0005))
+
+  // Verify single-surface multi-island cap enforcement as well
+  const g = surface.grid
+  const gap = 4
+  const wideNx = g.nx * 2 + gap
+  const wideHeights = new Float32Array(wideNx * g.ny)
+  wideHeights.fill(TRANSPARENT_RELIEF_SENTINEL)
+  for (let y = 0; y < g.ny; y += 1) {
+    wideHeights.set(g.heights.subarray(y * g.nx, (y + 1) * g.nx), y * wideNx)
+    wideHeights.set(g.heights.subarray(y * g.nx, (y + 1) * g.nx), y * wideNx + g.nx + gap)
+  }
+  const wideGrid: DecodedReliefGrid = {
+    ...g,
+    nx: wideNx,
+    xMax: g.xMin + (wideNx - 1) * g.dx,
+    heights: wideHeights,
+  }
+  const islandsRelaxed = triangulateReliefGridIslands(wideGrid, {
+    surfaceTolerance: 0.0005,
+    maxTriangles: cap,
+    autoRelaxTolerance: true,
+  })
+  assert.equal(islandsRelaxed.length, 2)
+  const islandsTotal = islandsRelaxed.reduce((sum, b) => sum + b.triangleCount, 0)
+  assert.ok(islandsTotal <= cap, `expected multi-island total ${islandsTotal} <= ${cap}`)
+  assert.ok(islandsRelaxed.every((b) => b.appliedTolerance > 0.0005))
+})
+
+function buildTestCfbArchive(streams: ReadonlyMap<string, Uint8Array>): Uint8Array {
+  const sectorSize = 512
+  const ENDOFCHAIN = 0xfffffffe
+  const FREESECT = 0xffffffff
+  const FATSECT = 0xfffffffd
+  const NOSTREAM = 0xffffffff
+
+  interface DirNode {
+    name: string
+    objectType: number
+    childId: number
+    rightSiblingId: number
+    startSector: number
+    size: number
+  }
+
+  const storages = new Map<string, Array<{ name: string; data: Uint8Array }>>()
+  const rootStreams: Array<{ name: string; data: Uint8Array }> = []
+  for (const [fullPath, data] of streams.entries()) {
+    const slash = fullPath.indexOf('/')
+    if (slash < 0) {
+      rootStreams.push({ name: fullPath, data })
+    } else {
+      const storage = fullPath.slice(0, slash)
+      const streamName = fullPath.slice(slash + 1)
+      const list = storages.get(storage) ?? []
+      list.push({ name: streamName, data })
+      storages.set(storage, list)
+    }
+  }
+
+  const dataSectors: Uint8Array[] = []
+  const fatEntries: number[] = []
+
+  const allocStream = (bytes: Uint8Array): { startSector: number; size: number } => {
+    if (bytes.byteLength === 0) return { startSector: ENDOFCHAIN, size: 0 }
+    const needed = Math.ceil(bytes.byteLength / sectorSize)
+    const startSector = dataSectors.length
+    for (let i = 0; i < needed; i += 1) {
+      const sec = new Uint8Array(sectorSize)
+      const slice = bytes.subarray(i * sectorSize, Math.min(bytes.byteLength, (i + 1) * sectorSize))
+      sec.set(slice, 0)
+      dataSectors.push(sec)
+      fatEntries.push(i + 1 < needed ? startSector + i + 1 : ENDOFCHAIN)
+    }
+    return { startSector, size: bytes.byteLength }
+  }
+
+  const dirNodes: DirNode[] = [
+    {
+      name: 'Root Entry',
+      objectType: 5,
+      childId: NOSTREAM,
+      rightSiblingId: NOSTREAM,
+      startSector: ENDOFCHAIN,
+      size: 0,
+    },
+  ]
+
+  const topIds: number[] = []
+  for (const [storageName, children] of storages.entries()) {
+    const storageId = dirNodes.length
+    topIds.push(storageId)
+    dirNodes.push({
+      name: storageName,
+      objectType: 1,
+      childId: NOSTREAM,
+      rightSiblingId: NOSTREAM,
+      startSector: 0,
+      size: 0,
+    })
+    const childIds: number[] = []
+    for (const child of children) {
+      const { startSector, size } = allocStream(child.data)
+      const cid = dirNodes.length
+      childIds.push(cid)
+      dirNodes.push({
+        name: child.name,
+        objectType: 2,
+        childId: NOSTREAM,
+        rightSiblingId: NOSTREAM,
+        startSector,
+        size,
+      })
+    }
+    if (childIds.length > 0) {
+      dirNodes[storageId].childId = childIds[0]
+      for (let i = 0; i + 1 < childIds.length; i += 1) {
+        dirNodes[childIds[i]].rightSiblingId = childIds[i + 1]
+      }
+    }
+  }
+  for (const rs of rootStreams) {
+    const { startSector, size } = allocStream(rs.data)
+    const id = dirNodes.length
+    topIds.push(id)
+    dirNodes.push({
+      name: rs.name,
+      objectType: 2,
+      childId: NOSTREAM,
+      rightSiblingId: NOSTREAM,
+      startSector,
+      size,
+    })
+  }
+  if (topIds.length > 0) {
+    dirNodes[0].childId = topIds[0]
+    for (let i = 0; i + 1 < topIds.length; i += 1) {
+      dirNodes[topIds[i]].rightSiblingId = topIds[i + 1]
+    }
+  }
+
+  const dirSectorCount = Math.ceil(dirNodes.length / 4)
+  const firstDirSector = dataSectors.length
+  for (let s = 0; s < dirSectorCount; s += 1) {
+    const sec = new Uint8Array(sectorSize)
+    const dv = new DataView(sec.buffer)
+    for (let slot = 0; slot < 4; slot += 1) {
+      const idx = s * 4 + slot
+      const base = slot * 128
+      dv.setUint32(base + 0x44, NOSTREAM, true)
+      dv.setUint32(base + 0x48, NOSTREAM, true)
+      dv.setUint32(base + 0x4c, NOSTREAM, true)
+      if (idx >= dirNodes.length) continue
+      const node = dirNodes[idx]
+      for (let c = 0; c < node.name.length; c += 1) {
+        dv.setUint16(base + c * 2, node.name.charCodeAt(c), true)
+      }
+      dv.setUint16(base + 0x40, (node.name.length + 1) * 2, true)
+      dv.setUint8(base + 0x42, node.objectType)
+      dv.setUint8(base + 0x43, 1)
+      dv.setUint32(base + 0x48, node.rightSiblingId, true)
+      dv.setUint32(base + 0x4c, node.childId, true)
+      dv.setUint32(base + 0x74, node.startSector, true)
+      dv.setUint32(base + 0x78, node.size, true)
+    }
+    dataSectors.push(sec)
+    fatEntries.push(s + 1 < dirSectorCount ? firstDirSector + s + 1 : ENDOFCHAIN)
+  }
+
+  const intsPerFatSector = sectorSize / 4
+  const numFatSectors = Math.max(1, Math.ceil((fatEntries.length + 16) / intsPerFatSector))
+  const fatSectorIds: number[] = []
+  for (let f = 0; f < numFatSectors; f += 1) {
+    fatSectorIds.push(dataSectors.length + f)
+    fatEntries.push(FATSECT)
+  }
+  for (let f = 0; f < numFatSectors; f += 1) {
+    const sec = new Uint8Array(sectorSize)
+    const dv = new DataView(sec.buffer)
+    for (let j = 0; j < intsPerFatSector; j += 1) {
+      const idx = f * intsPerFatSector + j
+      dv.setUint32(j * 4, idx < fatEntries.length ? fatEntries[idx] : FREESECT, true)
+    }
+    dataSectors.push(sec)
+  }
+
+  const out = new Uint8Array((1 + dataSectors.length) * sectorSize)
+  out.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1], 0)
+  const hv = new DataView(out.buffer)
+  hv.setUint16(0x18, 0x003e, true)
+  hv.setUint16(0x1a, 3, true)
+  hv.setUint16(0x1c, 0xfffe, true)
+  hv.setUint16(0x1e, 9, true)
+  hv.setUint16(0x20, 6, true)
+  hv.setUint32(0x2c, numFatSectors, true)
+  hv.setUint32(0x30, firstDirSector, true)
+  hv.setUint32(0x38, 0, true) // miniStreamCutoffSize = 0 so all streams use regular sectors
+  hv.setUint32(0x3c, ENDOFCHAIN, true)
+  hv.setUint32(0x40, 0, true)
+  hv.setUint32(0x44, ENDOFCHAIN, true)
+  hv.setUint32(0x48, 0, true)
+  for (let i = 0; i < 109; i += 1) {
+    hv.setUint32(0x4c + i * 4, i < fatSectorIds.length ? fatSectorIds[i] : FREESECT, true)
+  }
+  for (let i = 0; i < dataSectors.length; i += 1) {
+    out.set(dataSectors[i], (i + 1) * sectorSize)
+  }
+  return out
+}
+
+test('Truncated .crv files reject with VectricImportError in inspectCrv3dFile and importCrv3dSheetProject', async () => {
+  const crvBytes = readFixture('crv_test.crv')
+  const fullCfb = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const fullDoc = await parseCrv3dArchive(fullCfb)
+  const sheetUuid = fullDoc.sheets[0].sheetUuid
+
+  for (const [label, cutLen, expectedCode] of [
+    ['truncated header', 200, 'invalid-container'],
+    ['truncated FAT/directory', 4096, 'corrupt-archive'],
+    ['truncated mid-stream', Math.floor(crvBytes.byteLength / 2), 'corrupt-archive'],
+  ] as const) {
+    const truncatedFile = new File([crvBytes.subarray(0, cutLen).slice().buffer], 'truncated.crv')
+    await assert.rejects(
+      () => inspectCrv3dFile(truncatedFile),
+      (err: unknown) => err instanceof VectricImportError && err.code === expectedCode,
+      `inspectCrv3dFile (${label}) should fail with ${expectedCode}`,
+    )
+    await assert.rejects(
+      () =>
+        importCrv3dSheetProject(truncatedFile, {
+          baseProjectName: 'truncated',
+          targetUnits: 'inch',
+          sheetUuid,
+          surfaceTolerance: 0.005,
+        }),
+      (err: unknown) => err instanceof VectricImportError && err.code === expectedCode,
+      `importCrv3dSheetProject (${label}) should fail with ${expectedCode}`,
+    )
+  }
+})
+
+test('End-to-end .crv import surfaces reliefs-resampled, reliefs-unsupported-model, and level-crop-omitted', async () => {
+  const crvBytes = readFixture('crv_test.crv')
+  const baseCfb = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+  const baseDoc = await parseCrv3dArchive(baseCfb)
+  const sheet1 = baseDoc.sheets[0]
+
+  const baseStreams = new Map<string, Uint8Array>()
+  for (const entry of baseCfb.listStreams()) {
+    if (entry.path.startsWith('Toolpaths/')) continue
+    baseStreams.set(entry.path, await baseCfb.readStream(entry.path))
+  }
+
+  // 1. Patching crv_test.crv's real ObjectData `cmMeshModel` -> `cmBrepModel` preserves 2D vectors and reports `reliefs-unsupported-model`
+  const origObj = baseStreams.get('ModelObjects/ObjectData')!
+  const patchedObj = new Uint8Array(origObj)
+  const meshMagic = new TextEncoder().encode('cmMeshModel')
+  const brepMagic = new TextEncoder().encode('cmBrepModel')
+  let replacedCount = 0
+  for (let i = 0; i + meshMagic.byteLength <= patchedObj.byteLength; i += 1) {
+    let match = true
+    for (let j = 0; j < meshMagic.byteLength; j += 1) {
+      if (patchedObj[i + j] !== meshMagic[j]) {
+        match = false
+        break
+      }
+    }
+    if (match) {
+      patchedObj.set(brepMagic, i)
+      replacedCount += 1
+    }
+  }
+  assert.ok(replacedCount >= 1, 'expected cmMeshModel in crv_test.crv ObjectData')
+
+  const unsupportedStreams = new Map(baseStreams)
+  unsupportedStreams.set('ModelObjects/ObjectData', patchedObj)
+  const unsupportedCfbBytes = buildTestCfbArchive(unsupportedStreams)
+  const unsupportedRes = await importCrv3dSheetProject(
+    new File([unsupportedCfbBytes.slice().buffer], 'unsupported_pool.crv'),
+    {
+      baseProjectName: 'unsupported_pool',
+      targetUnits: 'inch',
+      sheetUuid: sheet1.sheetUuid,
+      surfaceTolerance: 0.005,
+    },
+  )
+  const unsupportedOnlyFinding = unsupportedRes.report.findings.find((f) => f.code === 'reliefs-unsupported-model')
+  assert.ok(unsupportedOnlyFinding, 'expected reliefs-unsupported-model finding')
+  assert.equal(unsupportedOnlyFinding.status, 'unsupported')
+  assert.equal(unsupportedOnlyFinding.params?.count, 1)
+  assert.equal(Object.keys(unsupportedRes.project.modelAssets).length, 0)
+  assert.equal(
+    Object.values(unsupportedRes.project.featureDefinitions).filter((d) => d.operation === 'line').length,
+    17,
+  )
+
+  // 2. Build a multi-component ObjectData stream combining mixed-DPI cmMeshModel reliefs, an unsupported pool entry, and LevelEffectCrop
+  const clipBytes = readFixture('example.3dClip')
+  const clipInspect = inspectClip3dBuffer(clipBytes)
+  const d0 = clipInspect.components[0].stream
+  const d1 = clipInspect.components[1].stream
+  const comp0 = clipBytes.subarray(d0.compressedOffset, d0.compressedOffset + d0.compressedLength)
+  const comp1 = clipBytes.subarray(d1.compressedOffset, d1.compressedOffset + d1.compressedLength)
+
+  const b = new ByteBuilder()
+  const writeLenAscii = (s: string): void => {
+    const enc = new TextEncoder().encode(s)
+    b.u32(enc.byteLength)
+    b.pushBytes(enc)
+  }
+  const writeUtUuid = (uuid: string): void => {
+    writeLenAscii('utUuid')
+    writeLenAscii('Vectric__Version')
+    b.u32(1)
+    writeLenAscii(uuid)
+  }
+  const writeCmNode14 = (
+    guidSeed: number,
+    name: string,
+    scaleXY = 1,
+  ): void => {
+    b.u32(14) // ver = 14
+    b.guid(guidSeed)
+    b.u8(1)
+    b.u32(0) // combineMode = add
+    const inv = 1 / scaleXY
+    for (const v of [scaleXY, 0, 0, 0, scaleXY, 0, 0, 0, 1]) b.f64(v)
+    for (const v of [inv, 0, 0, 0, inv, 0, 0, 0, 1]) b.f64(v)
+    b.u16(0) // m_pParent = NULL
+    b.zeros(64) // bb1 + bb2
+    b.f32(1) // fScale1
+    b.f32(0) // fBaseZ
+    b.u16(0) // utParameterList = NULL
+    const tail94 = new Uint8Array(94)
+    new DataView(tail94.buffer).setFloat32(8, 1, true) // fZScale = 1
+    b.pushBytes(tail94)
+    b.cstrW(name)
+    const post45 = new Uint8Array(45)
+    post45[0] = 1 // visible
+    new DataView(post45.buffer).setFloat32(25, 0.5, true)
+    b.pushBytes(post45)
+    b.u8(0)
+    b.u32(0) // metaCnt = 0
+  }
+
+  // Part A: sdModelManager (sdVer = 2, poolCount = 3)
+  b.u32(3)
+  b.guid(0x90)
+  b.zeros(5)
+  writeLenAscii('sdModelManager')
+  writeLenAscii('Vectric__Version')
+  b.u32(2)
+  b.u32(3)
+
+  const poolSpecs = [
+    { seed: 0xa1, name: 'Coarse Mesh', cls: 'cmMeshModel', desc: d0, comp: comp0 },
+    { seed: 0xa2, name: 'Fine Clipart', cls: 'cmMeshModel', desc: d1, comp: comp1 },
+    { seed: 0xa3, name: 'NURBS Solid', cls: 'cmBrepModel', desc: d0, comp: comp0 },
+  ] as const
+  for (let i = 0; i < poolSpecs.length; i += 1) {
+    const spec = poolSpecs[i]
+    if (i === 0) b.newClass('vmmObjectNode') // slot 1 class, slot 2 obj
+    else b.u16(0x8001)
+    b.u32(1)
+    b.u32(1)
+    if (i === 0) b.newClass('cmModelNode') // slot 3 class, slot 4 obj
+    else b.u16(0x8003)
+    writeCmNode14(spec.seed, spec.name)
+    b.zeros(14)
+    writeLenAscii(spec.cls)
+    b.u32(0)
+    b.u32(spec.desc.uncompressedLength)
+    b.u32(5)
+    b.pushBytes(spec.desc.lzmaProps)
+    b.u32(spec.comp.byteLength)
+    b.pushBytes(spec.comp)
+    b.zeros(45)
+  }
+
+  // Part B: 1 sheet (sheet1.sheetUuid), 1 top side, cmLevelNode with LevelEffectCrop + 3 cmInstanceNodes
+  b.u32(1) // sheetCount
+  b.zeros(5)
+  writeUtUuid(sheet1.sheetUuid)
+  b.u32(1) // sideCount
+
+  b.newClass('VectricModelManager')
+  b.u32(4) // vmmVer = 4
+  writeCmNode14(0xb0, 'Root')
+  b.u32(6) // verGrp = 6
+  b.u32(1) // 1 level
+
+  b.newClass('cmLevelNode')
+  writeCmNode14(0xb1, 'Level 1')
+  b.u32(6) // verGrp = 6
+  b.u32(3) // 3 instances
+
+  const instSpecs = [
+    { instSeed: 0xc1, poolSeed: 0xa1, scale: 0.9 },
+    { instSeed: 0xc2, poolSeed: 0xa2, scale: 0.15 },
+    { instSeed: 0xc3, poolSeed: 0xa3, scale: 0.5 },
+  ] as const
+  let instClassSlot = 0
+  for (let i = 0; i < instSpecs.length; i += 1) {
+    if (i === 0) {
+      // Previous slots: (1,2 vmm), (3,4 cmModel), (5 vmm#2), (6 cmModel#2), (7 vmm#3), (8 cmModel#3),
+      // (9,10 VMM), (11,12 cmLevelNode) -> newClass('cmInstanceNode') gets class slot 13
+      b.newClass('cmInstanceNode')
+      instClassSlot = 13
+    } else {
+      b.u16(0x8000 | instClassSlot)
+    }
+    writeCmNode14(instSpecs[i].instSeed, `Inst ${i + 1}`, instSpecs[i].scale)
+    b.u32(5)
+    b.guid(instSpecs[i].poolSeed)
+    b.zeros(5)
+  }
+
+  // cmLevelNode trailer (verGrp=6 -> 2B) + levelVer=4 + u8 + effectCount=1 + LevelEffectCrop
+  b.zeros(2)
+  b.u32(4)
+  b.u8(0)
+  b.u32(1)
+  b.newClass('LevelEffectCrop')
+  b.u32(1) // effectVer = 1
+  b.zeros(8) // mode + enabled
+  b.newClass('vdContourGroup')
+  b.u32(3)
+  b.u32(0) // contourCount = 0
+  b.u32(1)
+  b.zeros(13) // 17B crop trailer
+  b.newClass('veEntityGroup')
+  b.u32(2)
+  b.u8(0)
+  b.u32(0) // guidCount = 0
+
+  // VectricModelManager trailer (2 + 4 = 6B) + 80B side footer
+  b.zeros(6)
+  b.u32(10)
+  b.f64(0)
+  b.zeros(68)
+
+  const combinedStreams = new Map(baseStreams)
+  combinedStreams.set('ModelObjects/ObjectData', b.toUint8Array())
+  const combinedCfbBytes = buildTestCfbArchive(combinedStreams)
+  const combinedRes = await importCrv3dSheetProject(
+    new File([combinedCfbBytes.slice().buffer], 'combined_findings.crv'),
+    {
+      baseProjectName: 'combined_findings',
+      targetUnits: 'inch',
+      sheetUuid: sheet1.sheetUuid,
+      surfaceTolerance: 0.005,
+      maxCompositeCells: 40_000,
+    },
+  )
+
+  assert.equal(combinedRes.report.format, 'Vectric VCarve Pro (.crv)')
+  assert.ok(Object.keys(combinedRes.project.modelAssets).length >= 1, 'expected composited 3D relief asset')
+  const resampledFinding = combinedRes.report.findings.find((f) => f.code === 'reliefs-resampled')
+  assert.ok(resampledFinding, 'expected reliefs-resampled finding end-to-end')
+  assert.equal(resampledFinding.status, 'conflicting')
+  assert.equal(resampledFinding.category, 'reliefs')
+  assert.equal(resampledFinding.params?.unit, 'in')
+  assert.ok(Number(resampledFinding.params?.step) > 0)
+
+  const unsupportedFinding = combinedRes.report.findings.find((f) => f.code === 'reliefs-unsupported-model')
+  assert.ok(unsupportedFinding, 'expected reliefs-unsupported-model finding end-to-end')
+  assert.equal(unsupportedFinding.status, 'unsupported')
+  assert.equal(unsupportedFinding.params?.count, 1)
+
+  const cropFinding = combinedRes.report.findings.find((f) => f.code === 'level-crop-omitted')
+  assert.ok(cropFinding, 'expected level-crop-omitted finding end-to-end')
+  assert.equal(cropFinding.status, 'conflicting')
+  assert.equal(cropFinding.category, 'reliefs')
+})
+
+test('vectric.worker posts per-island triangulating-relief progress across multi-island sheets', async () => {
+  const prevSelf = (globalThis as Record<string, unknown>).self
+  const scope: {
+    onmessage: ((event: MessageEvent<VectricWorkerRequest>) => void) | null
+    postMessage: (message: VectricWorkerResponse) => void
+  } = {
+    onmessage: null,
+    postMessage: () => {},
+  }
+  ;(globalThis as Record<string, unknown>).self = scope
+  try {
+    await import('./vectric.worker')
+    assert.equal(typeof scope.onmessage, 'function')
+
+    const crvBytes = readFixture('torture_test.crv3d')
+    const cfb = await CfbArchive.open(byteSliceSourceFromBytes(crvBytes))
+    const doc = await parseCrv3dArchive(cfb)
+    const events: VectricProgressEvent[] = []
+
+    const createWorker = (): VectricWorkerHandle => {
+      const handle: VectricWorkerHandle = {
+        onmessage: null,
+        onerror: null,
+        terminate: () => {},
+        postMessage: (msg) => {
+          scope.postMessage = (resp) => {
+            handle.onmessage?.({ data: resp } as MessageEvent<VectricWorkerResponse>)
+          }
+          scope.onmessage?.({ data: msg } as MessageEvent<VectricWorkerRequest>)
+        },
+      }
+      return handle
+    }
+
+    const file = new Blob([crvBytes.slice().buffer])
+    const res = await importCrv3dSheetProject(file, {
+      baseProjectName: 'worker_progress_test',
+      targetUnits: 'inch',
+      sheetUuid: doc.sheets[0].sheetUuid,
+      surfaceTolerance: 0.005,
+      onProgress: (ev) => events.push(ev),
+      tessellateSheet: (f, opts) =>
+        import('./vectricImportClient').then((m) =>
+          m.tessellateCrv3dSheetReliefs(f, { ...opts, createWorker }),
+        ),
+    })
+
+    assert.equal(Object.keys(res.project.modelAssets).length, 3)
+    const triangulateEvents = events.filter((e) => e.code === 'triangulating-relief')
+    assert.equal(triangulateEvents.length, 3, 'expected one triangulating-relief progress update per island')
+    assert.deepEqual(
+      triangulateEvents.map((e) => e.params?.name),
+      ['Sheet 1 Relief 1', 'Sheet 1 Relief 2', 'Sheet 1 Relief 3'],
+    )
+    for (let i = 1; i < triangulateEvents.length; i += 1) {
+      assert.ok(
+        triangulateEvents[i].percent >= triangulateEvents[i - 1].percent,
+        `expected monotonic progress: ${triangulateEvents[i - 1].percent} -> ${triangulateEvents[i].percent}`,
+      )
+    }
+  } finally {
+    if (prevSelf === undefined) {
+      delete (globalThis as Record<string, unknown>).self
+    } else {
+      ;(globalThis as Record<string, unknown>).self = prevSelf
+    }
+  }
+})
+
+test('baseVer=10 dynamic subVer=1 entities distinguish vcCadObjectGroup from non-group subVer=1 entities', async () => {
+  const sideUuid = '00000000-0000-0000-0000-000000000001'
+  const sheetUuid = '00000000-0000-0000-0000-000000000010'
+  const b = new ByteBuilder()
+  const writeLenAscii = (s: string): void => {
+    const enc = new TextEncoder().encode(s)
+    b.u32(enc.byteLength)
+    b.pushBytes(enc)
+  }
+  const writeUtUuid = (uuid: string): void => {
+    writeLenAscii('Vectric__Version')
+    b.u32(1)
+    writeLenAscii(uuid)
+  }
+  const writeCadHeader10 = (guidSeed: number, subVer: number): void => {
+    b.u32(10) // baseVer = 10
+    b.guid(guidSeed)
+    b.guid(0x11)
+    b.zeros(24)
+    b.u16(0) // null utParameterList
+    b.u32(1) // ptVer = 1
+    b.f64(0)
+    b.f64(0)
+    writeUtUuid(sideUuid)
+    b.u32(1) // boxVer = 1
+    b.zeros(32) // bb4
+    b.mat3Identity()
+    writeUtUuid(sheetUuid)
+    b.u32(subVer)
+  }
+
+  b.u32(2)
+  b.u32(5)
+  b.u32(1) // 1 layer
+  b.newClass('vcCadLayer') // class 1, obj 2
+  b.guid(0x11)
+  b.cstrW('Layer 1')
+  b.zeros(9)
+  b.u8(1)
+  b.u32(3) // 1 skipped preview + 1 dynamic subVer=1 dimension + 1 dynamic subVer=1 group
+
+  // Entity 0: vcCadModelPreview (class 3, obj 4) whose opaque body hides 2 class registrations (slots 5..8)
+  b.newClass('vcCadModelPreview')
+  writeCadHeader10(0x21, 6)
+  b.zeros(32)
+
+  // Entity 1: shifted class tag 0x8005 -> `vcCadDynamic#5` with subVer=1 (e.g. vcCadLinearDimensioningObject)
+  b.u16(0x8005)
+  writeCadHeader10(0x22, 1)
+  b.f64(1.25) // non-group dimension payload (must NOT be misread as childCount)
+  b.f64(3.75)
+  b.zeros(24)
+
+  // Entity 2: shifted class tag 0x8007 -> `vcCadDynamic#7` with subVer=1 (`vcCadObjectGroup` with 1 child contour)
+  b.u16(0x8007)
+  writeCadHeader10(0x23, 1)
+  b.u32(1) // childCount = 1
+  b.newClass('vcCadPolyline')
+  writeCadHeader10(0x24, 2)
+  b.newClass('vdContour')
+  b.u32(7)
+  b.i32(0)
+  b.f64(0.001)
+  b.u8(1)
+  b.zeros(9)
+  b.u32(1) // 1 line span
+  b.u8(0) // spanType = 0 (line)
+  b.u32(2) // baseSpanVer = 2
+  b.u32(1) // subSpanVer = 1
+  for (const v of [1, 1, 0, 4, 1, 0]) b.f64(v)
+  b.u32(0)
+  b.guid(0x25)
+  b.i32(0)
+  b.u16(0) // aux = 0
+  b.u32(0) // tabCount = 0
+  b.u32(1) // polylineVer = 1
+
+  b.zeros(3) // layer trailer
+  b.guid(0x11) // active_layer_guid
+  b.u32(2) // u2 = 2
+  b.u32(1) // sheetCount = 1
+  b.newClass('vcCadSheet')
+  b.u32(3)
+  writeUtUuid(sheetUuid)
+  b.cstrW('Sheet 1')
+  b.u32(8)
+  b.u8(0)
+  b.u8(1)
+  for (const v of [0, 0, -0.75, 10, 8, 0]) b.f64(v)
+  b.zeros(20)
+  writeUtUuid(sheetUuid)
+
+  const d2Bytes = b.toUint8Array()
+  const mat = buildStubMaterialSize(10, 8, 0.75)
+  const cfbBytes = buildTestCfbArchive(
+    new Map([
+      ['VectorData/MaterialSize', mat],
+      ['VectorData/2dDataV2', d2Bytes],
+    ]),
+  )
+  const cfb = await CfbArchive.open(byteSliceSourceFromBytes(cfbBytes))
+  const doc = await parseCrv3dArchive(cfb)
+  assert.equal(doc.layers.length, 1)
+  assert.equal(doc.layers[0].entities.length, 1, 'dimension skipped while dynamic group is preserved')
+  const grp = doc.layers[0].entities[0]
+  assert.equal(grp.kind, 'group')
+  assert.equal(grp.children.length, 1)
+  assert.equal(grp.children[0].kind, 'contour')
+  assert.equal(grp.children[0].spans.length, 1)
 })
