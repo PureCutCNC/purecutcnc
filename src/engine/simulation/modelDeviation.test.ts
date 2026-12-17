@@ -866,13 +866,33 @@ async function testCancellationWithYieldStub(): Promise<void> {
   )
   assert(sweepCancelled === null && sweepAbortCalls === 1, 'single huge move must return null immediately when aborted mid-swept traversal')
 
-  // Also test cancelling mid-replay in replayItemsWithRemovalAttributionChunked directly.
+  // Also test cancelling on initial yield and mid-replay across > VERIFY_MOVES_PER_YIELD (16,384) moves
+  // so multi-slice yielding is deterministic even on fast hosts where < 16 ms elapses.
+  const multiSliceMoves = rasterMoves(29.5, 12, 30.5, 28, POCKET.floor, 0.0018)
+  assert(multiSliceMoves.length > 16_384, `expected > 16,384 moves to cross two move slices cleanly, got ${multiSliceMoves.length}`)
+  const multiSliceItem = item('finish', 1, multiSliceMoves)
+
+  const firstYieldController = new AbortController()
+  let firstYieldCalls = 0
+  const stoppedAtFirstYield = await replayItemsWithRemovalAttributionChunked(
+    createSimulationGrid(project, {}),
+    [roughItem(), multiSliceItem],
+    {
+      signal: firstYieldController.signal,
+      yieldNow: async () => {
+        firstYieldCalls += 1
+        if (firstYieldCalls === 1) firstYieldController.abort()
+      },
+    },
+  )
+  assert(stoppedAtFirstYield === null && firstYieldCalls === 1, 'attribution replay stops cleanly when aborted on first yield')
+
   const replayGrid = createSimulationGrid(project, {})
   const replayController = new AbortController()
   let replayYields = 0
   const cancelledReplay = await replayItemsWithRemovalAttributionChunked(
     replayGrid,
-    [roughItem(), dense],
+    [roughItem(), multiSliceItem],
     {
       signal: replayController.signal,
       yieldNow: async () => {
@@ -885,12 +905,12 @@ async function testCancellationWithYieldStub(): Promise<void> {
 
   // Verify chunked attribution matches synchronous attribution byte-for-byte across multiple move slices.
   const syncGrid = createSimulationGrid(project, {})
-  const syncAttr = replayItemsWithRemovalAttribution(syncGrid, [roughItem(), dense])
+  const syncAttr = replayItemsWithRemovalAttribution(syncGrid, [roughItem(), multiSliceItem])
   const chunkGrid = createSimulationGrid(project, {})
   let chunkYields = 0
   const chunkAttr = await replayItemsWithRemovalAttributionChunked(
     chunkGrid,
-    [roughItem(), dense],
+    [roughItem(), multiSliceItem],
     { yieldNow: async () => { chunkYields += 1 } },
   )
   assert(chunkAttr !== null && chunkYields >= 2, 'chunked attribution yields across slices and completes')
