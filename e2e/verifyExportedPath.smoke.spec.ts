@@ -25,6 +25,7 @@
  * the viewport, and an edit clears the result without running again.
  */
 
+import { readFileSync } from 'node:fs'
 import { test, expect } from './fixtures'
 import { seedGcodeExportProject } from './gcodeExport.helpers'
 import { getProject, seedProject } from './helpers'
@@ -186,4 +187,36 @@ test('bowl/tray Verify shows posted stock differences and still reports an unmod
   const engraving = ui.verify.operation(page, 'bowl-engrave')
   await expect(engraving).toHaveAttribute('data-verify-verdict', 'deviation')
   await expect(engraving.locator('[data-verify-finding]').filter({ hasText: 'Gouge' })).toHaveCount(1)
+})
+
+test('Verify stays responsive and cancels cleanly during a heavy model comparison', async ({ app, ui }) => {
+  test.setTimeout(120_000)
+  const { page } = app
+  const project = readFileSync(new URL('../public/examples/t-style-body.camj', import.meta.url), 'utf8')
+  await seedProject(page, project)
+  await ui.viewMenu.tabSimulation(page).click()
+  await ui.verify.modeButton(page).click()
+  await expect(ui.verify.panel(page)).toBeVisible()
+  await ui.simSetup.detail(page).fill('720')
+  await expect(ui.simSetup.detail(page)).toHaveValue('720')
+
+  // Cancel while model comparison is running (progress 6 of 7 = all ops staged, inside verifyAgainstModel): UI responds and no late result appears.
+  await ui.verify.run(page).click()
+  await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'running')
+  await expect(ui.verify.progress(page)).toContainText('6 of 7', { timeout: 60_000 })
+  await ui.verify.cancel(page).click()
+  await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'idle')
+  await page.waitForTimeout(400)
+  await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'idle')
+  await expect(ui.verify.results(page)).toHaveCount(0)
+  await expect(ui.simSetup.viewport(page)).not.toHaveAttribute('data-verify-overlay', 'cells')
+
+  // Leave Verify while model comparison is running: panel closes and no late overlay appears.
+  await ui.verify.run(page).click()
+  await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'running')
+  await expect(ui.verify.progress(page)).toContainText('6 of 7', { timeout: 60_000 })
+  await ui.verify.close(page).click()
+  await expect(ui.verify.panel(page)).toHaveCount(0)
+  await page.waitForTimeout(400)
+  await expect(ui.simSetup.viewport(page)).not.toHaveAttribute('data-verify-overlay', 'cells')
 })

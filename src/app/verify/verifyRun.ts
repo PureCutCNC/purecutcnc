@@ -49,12 +49,12 @@ import {
   MODEL_DEVIATION_CLASSES,
   defaultModelVerticalTolerance,
   modelVerificationGridOptions,
-  verifyAgainstModel,
+  verifyAgainstModelChunked,
   type ModelDeviationClass,
   type ModelDeviationRegion,
   type ModelVerificationReason,
 } from '../../engine/simulation/modelDeviation'
-import { modelSetupView } from '../../engine/simulation/modelTarget'
+import { modelSetupView, yieldToHostMacrotask } from '../../engine/simulation/modelTarget'
 import { finalizeEdgeCrossings, replayItemsIntoGrid } from '../../engine/simulation/replay'
 import type { SimulationGrid, SimulationReplayItem } from '../../engine/simulation/types'
 import { translatePathZ } from '../../engine/toolpaths/bandFrame'
@@ -209,10 +209,6 @@ export function motionReasons(reasons: readonly ExportedMotionReason[]): VerifyR
 
 // ── The run ─────────────────────────────────────────────────────────────────
 
-function yieldMacrotask(): Promise<void> {
-  return new Promise((resolve) => { setTimeout(resolve, 0) })
-}
-
 function pointBounds(x: number, y: number): VerifyFinding['bounds'] {
   return { minX: x, minY: y, maxX: x, maxY: y }
 }
@@ -260,7 +256,7 @@ function flatView(project: Project, setup: MachiningSetup): ReturnType<typeof mo
 export async function runVerification(input: VerifyRunInput, options: VerifyRunOptions = {}): Promise<VerifyRunResult | null> {
   const { request, setup, definition } = input
   const { project, comparison } = request
-  const yieldNow = options.yieldNow ?? yieldMacrotask
+  const yieldNow = options.yieldNow ?? yieldToHostMacrotask
   const cancelled = () => options.signal?.aborted === true
 
   if (input.operations.length === 0) return unverifiedRun(input, { code: 'noOperations' })
@@ -369,8 +365,9 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
     result = await internalStock(input, stage, view, yieldNow, cancelled)
     if (result && stockComparison) result.stockComparison = 'unavailable'
   } else {
-    result = await modelComparison(input, stage, comparison === 'modelExported' ? previousPosts : input.toolpaths)
+    result = await modelComparison(input, stage, comparison === 'modelExported' ? previousPosts : input.toolpaths, yieldNow, options.signal)
   }
+  if (cancelled()) return null
   if (result?.status === 'verified' && project.bands && setup.band !== undefined && !stage.unverifiedOperations.size) {
     // Use the paths actually shown in the result, including prior programs.
     const earlier = comparison === 'modelExported' ? previousPosts : input.toolpaths
@@ -435,16 +432,23 @@ export function modelFindings(regions: readonly ModelDeviationRegion[]): VerifyF
   return [...findings, ...intended.values()]
 }
 
-async function modelComparison(input: VerifyRunInput, stage: Stage, previous: ReadonlyMap<string, ToolpathResult>): Promise<VerifyRunResult> {
+async function modelComparison(
+  input: VerifyRunInput,
+  stage: Stage,
+  previous: ReadonlyMap<string, ToolpathResult>,
+  yieldNow: () => Promise<void>,
+  signal?: AbortSignal,
+): Promise<VerifyRunResult | null> {
   const { request, setup } = input
   if (stage.items.length === 0) return unverifiedRun(input, { code: 'noOperations' }, stage.reports)
-  const model = await verifyAgainstModel({
+  const model = await verifyAgainstModelChunked({
     project: withStartingStock(request.project, setup, previous),
     items: stage.items,
     setup,
     detailCells: request.detailCells,
     ...(request.tolerance != null ? { tolerance: request.tolerance } : {}),
-  })
+  }, { signal, yieldNow })
+  if (!model || signal?.aborted) return null
   if (model.status === 'unverified') return unverifiedRun(input, { code: model.reason }, stage.reports)
 
   // Report the resulting part after the last included pass. For a linked

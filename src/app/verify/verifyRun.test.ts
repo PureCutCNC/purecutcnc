@@ -27,19 +27,46 @@
  * Run with: npx tsx src/app/verify/verifyRun.test.ts
  */
 
+import { readFileSync } from 'node:fs'
 import { BUNDLED_DEFINITIONS } from '../../engine/gcode/definitions'
+import { verifyExportedOperation } from '../../engine/gcode/exportParity'
 import { exportOperationMotion } from '../../engine/gcode/exportedMotion'
 import { validateMachineDefinition, type MachineDefinition } from '../../engine/gcode/types'
-import { MODEL_DEVIATION_GOUGE, MODEL_DEVIATION_OK, MODEL_DEVIATION_UNINTENDED_LEFTOVER, type ModelDeviationRegion } from '../../engine/simulation/modelDeviation'
+import { getManifoldModule } from '../../engine/csg'
+import { createSimulationGrid } from '../../engine/simulation/grid'
+import {
+  classifyModelDeviation,
+  defaultModelVerticalTolerance,
+  MODEL_DEVIATION_GOUGE,
+  MODEL_DEVIATION_OK,
+  MODEL_DEVIATION_UNINTENDED_LEFTOVER,
+  cellsSweptByCutter,
+  expectedScallopHeight,
+  modelDeviationRegions,
+  modelDeviationToleranceFloor,
+  modelVerificationGridOptions,
+  releaseScrap,
+  replayItemsWithRemovalAttribution,
+  spreadAllowancesToUncutCells,
+  tabIntendedCeilings,
+  type ModelCellAllowances,
+  type ModelDeviationRegion,
+} from '../../engine/simulation/modelDeviation'
+import { rasterModelTargetHeights, modelSetupView } from '../../engine/simulation/modelTarget'
+import { applyFlatBottomModelTarget } from '../../engine/simulation/flatBottomModelTarget'
+import { translatePathZ } from '../../engine/toolpaths/bandFrame'
+import { toolpathInSetupFrame } from '../../engine/setupFrameProject'
 import { computeOperationToolpath } from '../../engine/toolpaths/generateOperation'
 import { flatBottomVerificationProject } from '../../test/flatBottomVerificationFixture'
 import type { ToolpathMove, ToolpathResult } from '../../engine/toolpaths/types'
 import { activeSetup } from '../../store/helpers/activeFace'
+import { normalizeProject, type ProjectFormatInput } from '../../store/helpers/projectFormat'
 import { syncProjectSetups } from '../../store/helpers/setups'
-import { projectWithFeatures } from '../../test/projectFixtures'
+import { BOTTOM_SETUP_ID, projectWithFeatures, withBottomSetup } from '../../test/projectFixtures'
 import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature } from '../../types/project'
+import { setupOperations } from '../simulationSetup'
 import { exportedReplayItem, internalReplayItem, modelFindings, motionReasons, runVerification, VERIFY_CELL_UNVERIFIED, type VerifyRunResult } from './verifyRun'
-import type { VerifyComparison, VerifyRequest } from './verifyRequest'
+import { verifyOperations, type VerifyComparison, type VerifyRequest } from './verifyRequest'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -252,6 +279,180 @@ async function testFlatBottomModelComparisons(): Promise<void> {
   assert(gouge.code === MODEL_DEVIATION_GOUGE && gouge.z > POCKET.floor, 'a cut into the bevel is a gouge even above the CAD floor')
 }
 
+async function testCancelDuringModelComparison(): Promise<void> {
+  console.log('Testing cancelling mid-comparison with a yieldNow stub for Model ↔ Internal and Model ↔ Exported...')
+  const p = project()
+  const setup = activeSetup(p)
+  const paths = new Map([['clear', clearPath()]])
+
+  for (const comparison of ['modelInternal', 'modelExported'] as const) {
+    const request: VerifyRequest = { project: p, setupId: setup.id, comparison, uptoOperationId: 'missing', detailCells: 240 }
+    // `runVerification` yields once per operation (2) and once before `modelComparison` (3),
+    // then `verifyAgainstModel` yields around Manifold and inside rasterization/replay/classification.
+    // Aborting on call #5 cancels after `verifyAgainstModel` has started.
+    const controller = new AbortController()
+    let yieldCalls = 0
+    let lastDone = -1
+    let lastTotal = -1
+    const cancelled = await runVerification(
+      { request, setup, operations: p.operations, toolpaths: paths, definition: grbl() },
+      {
+        signal: controller.signal,
+        onProgress: (done, total) => { lastDone = done; lastTotal = total },
+        yieldNow: async () => {
+          yieldCalls += 1
+          if (yieldCalls === 5) controller.abort()
+        },
+      },
+    )
+    assert(cancelled === null, `${comparison}: mid-comparison cancel must resolve null`)
+    assert(yieldCalls === 5, `${comparison}: expected stop on 5th yield, saw ${yieldCalls}`)
+    assert(lastDone >= 0 && lastDone < lastTotal, `${comparison}: must not emit final progress after cancel`)
+  }
+}
+
+async function syncModelParityReference(
+  p: Project,
+  setup: ReturnType<typeof activeSetup>,
+  items: ReturnType<typeof internalReplayItem>[],
+  detailCells: number,
+  tolerance?: number,
+) {
+  const nonNullItems = items.filter((item): item is NonNullable<typeof item> => item !== null)
+  const view = modelSetupView(p, setup)
+  const grid = createSimulationGrid(view.localProject, modelVerificationGridOptions(view.localProject, detailCells))
+  const module = await getManifoldModule()
+  const target = rasterModelTargetHeights(module, grid, p, setup)
+  assert(target, 'expected sync reference target')
+  const operationIds = nonNullItems.map((item) => item.operationId)
+  const flatBottomPasses = applyFlatBottomModelTarget(grid, target, view.localProject, view.face, operationIds)
+  const localItems = nonNullItems.map((item) => ({ ...item, toolpath: translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) }))
+  const { lastItem } = replayItemsWithRemovalAttribution(grid, localItems)
+  const floor = modelDeviationToleranceFloor(grid, view.localProject)
+  const requested = tolerance ?? defaultModelVerticalTolerance(view.localProject.meta.units)
+  const tol = { lateral: Math.max(requested, floor.lateral), vertical: Math.max(requested, floor.vertical) }
+  const operations = new Map(p.operations.map((entry) => [entry.id, entry]))
+  const count = grid.cols * grid.rows
+  const allowances: ModelCellAllowances = { radial: new Float32Array(count), axial: new Float32Array(count) }
+  const itemRadial = nonNullItems.map(({ operationId }) => (
+    flatBottomPasses.has(operationId) ? 0 : Math.max(0, operations.get(operationId)?.stockToLeaveRadial ?? 0)
+  ))
+  const itemAxial = nonNullItems.map((entry) => {
+    if (flatBottomPasses.has(entry.operationId)) return 0
+    const operation = operations.get(entry.operationId)
+    return Math.max(0, operation?.stockToLeaveAxial ?? 0) + expectedScallopHeight(operation, entry)
+  })
+  for (let cell = 0; cell < count; cell += 1) {
+    const idx = lastItem[cell]
+    if (idx >= 0) {
+      allowances.radial[cell] = itemRadial[idx]
+      allowances.axial[cell] = itemAxial[idx]
+    }
+  }
+  spreadAllowancesToUncutCells(grid, allowances, lastItem, itemRadial, itemAxial, tol.lateral, nonNullItems.map((entry) => Math.max(0, entry.toolRadius)))
+  const routeToolRadius = nonNullItems.reduce((radius, entry) => {
+    const kind = operations.get(entry.operationId)?.kind
+    return kind === 'edge_route_inside' || kind === 'edge_route_outside' ? Math.max(radius, entry.toolRadius) : radius
+  }, 0)
+  const tabCeilings = tabIntendedCeilings(grid, view.localProject.tabs ?? [], routeToolRadius)
+  const classification = classifyModelDeviation(grid, target, allowances, tol, tabCeilings ?? undefined)
+  const swept = cellsSweptByCutter(grid, localItems)
+  releaseScrap(grid, target, classification, lastItem, swept, tol.vertical)
+  const toolRadiusByOperation = new Map<string, number>()
+  for (const entry of localItems) {
+    toolRadiusByOperation.set(entry.operationId, Math.max(toolRadiusByOperation.get(entry.operationId) ?? 0, entry.toolRadius))
+  }
+  const regions = modelDeviationRegions(grid, target, classification, lastItem, operationIds,
+    (operationId) => (operationId === null ? 0 : toolRadiusByOperation.get(operationId) ?? 0))
+  return { grid, cellClasses: classification.cellClasses, findings: modelFindings(regions) }
+}
+
+async function testExistingFixtureParity(): Promise<void> {
+  console.log('Testing parity against synchronous baseline on existing fixtures (Model ↔ Internal & Model ↔ Exported)...')
+  const badgeRaw = readFileSync(new URL('../../../public/examples/badge.camj', import.meta.url), 'utf8')
+  const badge = syncProjectSetups(normalizeProject(JSON.parse(badgeRaw) as ProjectFormatInput))
+  const bottomBase = withBottomSetup(project())
+  const bottomProject: Project = {
+    ...bottomBase,
+    features: bottomBase.features.map((entry) => (
+      entry.id === 'pocket' ? { ...entry, authoringFace: 'bottom', z_top: 10 - POCKET.floor, z_bottom: 0 } : entry
+    )),
+    operations: bottomBase.operations.map((entry) => ({ ...entry, setupId: BOTTOM_SETUP_ID })),
+  }
+  const bottomSetup = bottomProject.setups.find((entry) => entry.id === BOTTOM_SETUP_ID)!
+  const bottomFrame = { axis: bottomSetup.orientation.axis, angleDeg: bottomSetup.orientation.angleDeg, pivot: { x: 30, y: 20, z: 5 }, stockSize: { x: 60, y: 40, z: 10 } }
+  const bottomClear = { ...clearPath(), moves: clearPath().moves.map((move) => ({ ...move, from: { ...move.from, y: 40 - move.from.y, z: 10 - move.from.z }, to: { ...move.to, y: 40 - move.to.y, z: 10 - move.to.z } })) }
+  void bottomFrame
+
+  const fixtures: Array<{ name: string; project: Project; setup: ReturnType<typeof activeSetup>; toolpaths: Map<string, ToolpathResult> }> = [
+    {
+      name: 'flatBottomVerificationFixture',
+      project: flatBottomVerificationProject(),
+      setup: activeSetup(flatBottomVerificationProject()),
+      toolpaths: new Map(flatBottomVerificationProject().operations.map((entry) => [entry.id, computeOperationToolpath(flatBottomVerificationProject(), entry)!.result])),
+    },
+    {
+      name: 'badge',
+      project: badge,
+      setup: activeSetup(badge),
+      toolpaths: new Map(badge.operations.flatMap((entry) => {
+        const computed = computeOperationToolpath(badge, entry)?.result
+        return computed ? [[entry.id, computed] as const] : []
+      })),
+    },
+    {
+      name: 'bottomSetup',
+      project: bottomProject,
+      setup: bottomSetup,
+      toolpaths: new Map([['clear', bottomClear]]),
+    },
+  ]
+
+  for (const fixture of fixtures) {
+    const ops = setupOperations(fixture.project, fixture.setup)
+    const upto = ops.at(-1)!.id
+    const covered = verifyOperations(fixture.project, ops, upto)
+    for (const comparison of ['modelInternal', 'modelExported'] as const) {
+      const request: VerifyRequest = { project: fixture.project, setupId: fixture.setup.id, comparison, uptoOperationId: upto, detailCells: 240 }
+      let yields = 0
+      const actual = await runVerification(
+        { request, setup: fixture.setup, operations: covered, toolpaths: fixture.toolpaths, definition: grbl() },
+        { yieldNow: async () => { yields += 1 } },
+      )
+      assert(actual && actual.status === 'verified' && actual.display, `${fixture.name} ${comparison}: expected verified result`)
+      assert(yields >= 5, `${fixture.name} ${comparison}: expected multiple yields, got ${yields}`)
+
+      // Build expected items using the same export/internal conversion and compare against sync reference.
+      const items = covered.flatMap((entry) => {
+        const tp = fixture.toolpaths.get(entry.id)
+        const internal = tp ? internalReplayItem(fixture.project, entry, tp) : null
+        if (!internal) return []
+        if (comparison === 'modelInternal') return [internal]
+        const checked = verifyExportedOperation({ project: fixture.project, operation: entry, toolpath: tp!, definition: grbl() })
+        return [exportedReplayItem(internal, checked.motion)]
+      })
+      const expected = await syncModelParityReference(fixture.project, fixture.setup, items, 240)
+      assert(Buffer.from(actual.display.grid.topZ.buffer).equals(Buffer.from(expected.grid.topZ.buffer)),
+        `${fixture.name} ${comparison}: grid topZ must match synchronous baseline`)
+      assert(Buffer.from(actual.display.cellCodes).equals(Buffer.from(expected.cellClasses)),
+        `${fixture.name} ${comparison}: cellClasses must match synchronous baseline`)
+      const actualFindings = actual.operations.at(-1)?.findings ?? []
+      assert(actualFindings.length === expected.findings.length || actual.unattributed.length > 0,
+        `${fixture.name} ${comparison}: finding count parity`)
+      for (const finding of actualFindings) {
+        const match = expected.findings.find((candidate) => (
+          candidate.kind === finding.kind
+          && candidate.operationId === finding.operationId
+          && Math.abs(candidate.at.x - finding.at.x) < 1e-9
+          && Math.abs(candidate.at.y - finding.at.y) < 1e-9
+          && Math.abs(candidate.at.z - finding.at.z) < 1e-9
+        ))
+        assert(match, `${fixture.name} ${comparison}: finding ${finding.kind}/${finding.operationId} at (${finding.at.x},${finding.at.y},${finding.at.z}) matches sync baseline`)
+      }
+    }
+  }
+}
+
 async function testEarlierFace(): Promise<void> {
   const p = project()
   const setup = { ...activeSetup(p), id: 'reverse', orientation: { axis: 'y' as const, angleDeg: 180 as const }, operationIds: ['reverse-pass'] }
@@ -285,4 +486,6 @@ await testModelComparisons()
 await testFlatBottomModelComparisons()
 await testInternalExported()
 await testRefusals()
+await testCancelDuringModelComparison()
+await testExistingFixtureParity()
 console.log('verifyRun tests passed')

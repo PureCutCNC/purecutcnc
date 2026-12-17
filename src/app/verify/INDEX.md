@@ -28,7 +28,7 @@ tolerance marks it out of date.
   setup frame) and replays the internal paths into the model check's grid
   (`modelVerificationGridOptions`) for the markers to sit on. For flat setups
   covering a bowl/tray or point-cutting roundover cut it also includes the paired stock comparison.
-  Yields between operations, cancellable. Every covered operation is reported; a missing
+  Yields between operations and passes `signal` / `yieldNow` through to `verifyAgainstModelChunked` so model comparisons yield across rasterization, replay and classification and return `null` on cancellation (#1355). Every covered operation is reported; a missing
   path, a missing tool, a refused or unreadable program, or a run-level reason
   (no model, Around setup, no machine…) reads `unverified` with structured
   reason codes. The overlay's cell codes are the model classes plus

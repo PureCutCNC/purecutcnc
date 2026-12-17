@@ -43,6 +43,7 @@ import {
   MODEL_DEVIATION_OK,
   MODEL_DEVIATION_UNINTENDED_LEFTOVER,
   cellsSweptByCutter,
+  cellsSweptByCutterChunked,
   spreadAllowancesToUncutCells,
   tabIntendedCeilings,
   expectedScallopHeight,
@@ -51,7 +52,9 @@ import {
   modelWallReach,
   releaseScrap,
   replayItemsWithRemovalAttribution,
+  replayItemsWithRemovalAttributionChunked,
   verifyAgainstModel,
+  verifyAgainstModelChunked,
   type ModelCellAllowances,
   type ModelVerificationResult,
 } from './modelDeviation'
@@ -760,6 +763,170 @@ function testSlopedSurfacePassLeavesNoPhantomLeftover(): void {
   }
 }
 
+async function testCancellationWithYieldStub(): Promise<void> {
+  console.log('Testing verifyAgainstModel cancels mid-comparison when yieldNow aborts on its k-th call...')
+  const project = blockProject()
+  // Enough moves to exercise multiple mid-replay yields as well as rasterization/classification yields.
+  const denseMoves = rasterMoves(POCKET.minX + 2, POCKET.minY + 2, POCKET.maxX - 2, POCKET.maxY - 2, POCKET.floor, 0.02)
+  assert(denseMoves.length > 1100, `expected > 1100 moves for multi-slice replay, got ${denseMoves.length}`)
+  const dense = item('finish', 2, denseMoves)
+
+  let totalYields = 0
+  const baselineRaw = await verifyAgainstModelChunked(
+    { project, items: [roughItem(), dense], detailCells: 240 },
+    { yieldNow: async () => { totalYields += 1 } },
+  )
+  assert(baselineRaw !== null, 'expected uncancelled verification result')
+  const baseline = verified(baselineRaw)
+  assert(totalYields >= 5, `expected multiple comparison yields, got ${totalYields}`)
+
+  for (const abortAtCall of [1, 2, 4, Math.max(5, Math.floor(totalYields / 2))]) {
+    const controller = new AbortController()
+    let calls = 0
+    const cancelled = await verifyAgainstModelChunked(
+      { project, items: [roughItem(), dense], detailCells: 240 },
+      {
+        signal: controller.signal,
+        yieldNow: async () => {
+          calls += 1
+          if (calls === abortAtCall) controller.abort()
+        },
+      },
+    )
+    assert(cancelled === null, `aborting on yield #${abortAtCall} must return null`)
+    assert(calls === abortAtCall, `aborting on yield #${abortAtCall} must stop immediately, ran ${calls} yields`)
+  }
+
+  // Also verify already-aborted signals resolve null before any early unverified branch.
+  const preAbortedAround = new AbortController()
+  preAbortedAround.abort()
+  assert(
+    await verifyAgainstModelChunked(
+      { project, items: [roughItem()], setup: { kind: 'around', orientation: { axis: 'x', angleDeg: 0 } } },
+      { signal: preAbortedAround.signal },
+    ) === null,
+    'already-aborted signal must return null even for around setup early return',
+  )
+  assert(
+    await verifyAgainstModelChunked(
+      { project, items: [roughItem()], uptoOperationId: 'missing-operation-id' },
+      { signal: preAbortedAround.signal },
+    ) === null,
+    'already-aborted signal must return null even when uptoOperationId is missing',
+  )
+
+  // Cancelling inside the per-item attribution scan (onItemComplete) must yield & abort cleanly on large grids (single item, single move).
+  const largeGrid = createSimulationGrid(project, { targetLongAxisCells: 900 })
+  const attrController = new AbortController()
+  let attrYieldCalls = 0
+  const oneCutItem = roughItem()
+  oneCutItem.toolpath = {
+    ...oneCutItem.toolpath,
+    moves: [oneCutItem.toolpath.moves[0]!],
+  }
+  const attrAbortedResult = await replayItemsWithRemovalAttributionChunked(
+    largeGrid,
+    [oneCutItem],
+    {
+      signal: attrController.signal,
+      yieldNow: async () => {
+        attrYieldCalls += 1
+        // Yield #1 is initial paint yield in replayItemsIntoGridChunked; yield #2 happens inside onItemComplete attribution scan.
+        if (attrYieldCalls === 2) attrController.abort()
+      },
+    },
+  )
+  assert(attrAbortedResult === null && attrYieldCalls === 2, `attribution scan must yield and abort cleanly (yieldCalls=${attrYieldCalls})`)
+
+  // Cancelling mid-way through a single huge-radius move's swept-cell bounding box traversal must yield and abort cleanly.
+  const hugeSweptGrid = createSimulationGrid(project, { targetLongAxisCells: 920 })
+  const bigSweptItem = item('finish', 60, [{ kind: 'cut', from: { x: 5, y: 5, z: 6 }, to: { x: 55, y: 35, z: 6 } }])
+  const syncSwept = cellsSweptByCutter(hugeSweptGrid, [bigSweptItem])
+  let sweptCompleteYields = 0
+  const chunkSwept = await cellsSweptByCutterChunked(
+    hugeSweptGrid,
+    [bigSweptItem],
+    { yieldNow: async () => { sweptCompleteYields += 1 } },
+  )
+  assert(chunkSwept !== null && sweptCompleteYields >= 1, `single huge move must yield at least once in swept traversal (yields=${sweptCompleteYields})`)
+  assert(Buffer.from(chunkSwept).equals(Buffer.from(syncSwept)), 'chunked swept-cell mask must match sync cellsSweptByCutter byte-for-byte')
+
+  const sweepAbortController = new AbortController()
+  let sweepAbortCalls = 0
+  const sweepCancelled = await cellsSweptByCutterChunked(
+    hugeSweptGrid,
+    [bigSweptItem],
+    {
+      signal: sweepAbortController.signal,
+      yieldNow: async () => {
+        sweepAbortCalls += 1
+        if (sweepAbortCalls === 1) sweepAbortController.abort()
+      },
+    },
+  )
+  assert(sweepCancelled === null && sweepAbortCalls === 1, 'single huge move must return null immediately when aborted mid-swept traversal')
+
+  // Also test cancelling on initial yield and mid-replay across > VERIFY_MOVES_PER_YIELD (16,384) moves
+  // so multi-slice yielding is deterministic even on fast hosts where < 16 ms elapses.
+  const multiSliceMoves = rasterMoves(29.5, 12, 30.5, 28, POCKET.floor, 0.0018)
+  assert(multiSliceMoves.length > 16_384, `expected > 16,384 moves to cross two move slices cleanly, got ${multiSliceMoves.length}`)
+  const multiSliceItem = item('finish', 1, multiSliceMoves)
+
+  const firstYieldController = new AbortController()
+  let firstYieldCalls = 0
+  const stoppedAtFirstYield = await replayItemsWithRemovalAttributionChunked(
+    createSimulationGrid(project, {}),
+    [roughItem(), multiSliceItem],
+    {
+      signal: firstYieldController.signal,
+      yieldNow: async () => {
+        firstYieldCalls += 1
+        if (firstYieldCalls === 1) firstYieldController.abort()
+      },
+    },
+  )
+  assert(stoppedAtFirstYield === null && firstYieldCalls === 1, 'attribution replay stops cleanly when aborted on first yield')
+
+  const replayGrid = createSimulationGrid(project, {})
+  const replayController = new AbortController()
+  let replayYields = 0
+  const cancelledReplay = await replayItemsWithRemovalAttributionChunked(
+    replayGrid,
+    [roughItem(), multiSliceItem],
+    {
+      signal: replayController.signal,
+      yieldNow: async () => {
+        replayYields += 1
+        if (replayYields === 2) replayController.abort()
+      },
+    },
+  )
+  assert(cancelledReplay === null && replayYields === 2, 'attribution replay stops mid-replay when aborted')
+
+  // Verify chunked attribution matches synchronous attribution byte-for-byte across multiple move slices.
+  const syncGrid = createSimulationGrid(project, {})
+  const syncAttr = replayItemsWithRemovalAttribution(syncGrid, [roughItem(), multiSliceItem])
+  const chunkGrid = createSimulationGrid(project, {})
+  let chunkYields = 0
+  const chunkAttr = await replayItemsWithRemovalAttributionChunked(
+    chunkGrid,
+    [roughItem(), multiSliceItem],
+    { yieldNow: async () => { chunkYields += 1 } },
+  )
+  assert(chunkAttr !== null && chunkYields >= 2, 'chunked attribution yields across slices and completes')
+  assert(Buffer.from(chunkGrid.topZ.buffer).equals(Buffer.from(syncGrid.topZ.buffer)), 'chunked topZ matches sync byte-for-byte')
+  assert(Buffer.from(chunkAttr.lastItem.buffer).equals(Buffer.from(syncAttr.lastItem.buffer)), 'chunked lastItem matches sync byte-for-byte')
+  assert(chunkGrid.edgeCrossings && syncGrid.edgeCrossings
+    && Buffer.from(chunkGrid.edgeCrossings).equals(Buffer.from(syncGrid.edgeCrossings)), 'chunked edgeCrossings match sync byte-for-byte')
+  assert(chunkAttr.processedMoveCount === syncAttr.processedMoveCount, 'chunked processedMoveCount matches sync')
+
+  // And verify macrotask-yielding verifyAgainstModel matches the stubbed run identically.
+  const macrotaskResult = verified(await verifyAgainstModel({ project, items: [roughItem(), dense], detailCells: 240 }))
+  assert(Buffer.from(macrotaskResult.cellClasses).equals(Buffer.from(baseline.cellClasses)), 'macrotask cellClasses match')
+  assert(Buffer.from(macrotaskResult.deviation.buffer).equals(Buffer.from(baseline.deviation.buffer)), 'macrotask deviation matches')
+  assert(JSON.stringify(macrotaskResult.regions) === JSON.stringify(baseline.regions), 'macrotask regions match')
+}
+
 async function main(): Promise<void> {
   testSyntheticClasses()
   testSyntheticWalls()
@@ -781,6 +948,7 @@ async function main(): Promise<void> {
   await testHiddenFeaturesStayInTheModel()
   await testBottomSetup()
   await testUnverified()
+  await testCancellationWithYieldStub()
   console.log('modelDeviation tests passed')
 }
 
