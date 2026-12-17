@@ -25,7 +25,7 @@ import { useLightExposure } from './lightExposure'
  * The Light slider of the 3D view and the Simulation view (issue #1331). Both
  * views share one value; double-click returns it to the default.
  */
-export function LightControl() {
+function LightControl() {
   const { t } = useI18n()
   const [exposure, setExposure] = useLightExposure()
   return (
@@ -50,8 +50,8 @@ export function LightControl() {
   )
 }
 
-/** Simulation has a crowded toolbar. Keep the shared slider out of its layout. */
-export function SimulationLightButton() {
+/** Open the shared slider without changing either viewport's toolbar layout. */
+export function LightButton() {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const host = useRef<HTMLDivElement>(null)
@@ -61,7 +61,7 @@ export function SimulationLightButton() {
 
   return (
     <div
-      className="simulation-light"
+      className="viewport-light"
       ref={host}
       onKeyDown={(event) => {
         if (open && event.key === 'Escape') trigger.current?.focus({ preventScroll: true })
@@ -82,7 +82,7 @@ export function SimulationLightButton() {
         <Icon id="chevron-down" size={14} />
       </button>
       {open && (
-        <div className="simulation-light__panel" id={panelId}>
+        <div className="viewport-light__panel" id={panelId}>
           <LightControl />
         </div>
       )}

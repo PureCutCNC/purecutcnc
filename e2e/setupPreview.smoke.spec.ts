@@ -262,7 +262,7 @@ test('Through selected includes a hidden prior pocket, skips disabled cuts and s
   expect(saved.operations.map(op => op.showToolpath)).toEqual([false, true, true, true])
 })
 
-test('Simulation Light opens on demand and shares the inline 3D setting', async ({ app, ui }, testInfo) => {
+test('Light opens on demand in Simulation and 3D and shares brightness both ways', async ({ app, ui }, testInfo) => {
   const { page } = app
   await seedTwoSetups(page)
   await ui.viewMenu.tabSimulation(page).click()
@@ -294,15 +294,67 @@ test('Simulation Light opens on demand and shares the inline 3D setting', async 
   await light.click()
   await expect(slider).toHaveCount(0)
   await ui.viewMenu.tab3d(page).click()
-  await expect(slider).toBeVisible()
+  await expect(slider).toHaveCount(0)
+  const camera = page.getByRole('button', { name: 'Camera view', exact: true })
+  const cameraBox = (await camera.boundingBox())!
+  const lightBox = (await light.boundingBox())!
+  expect(lightBox.x + lightBox.width).toBeLessThan(cameraBox.x)
+  await light.press('Enter')
+  await expect(light).toHaveAttribute('aria-expanded', 'true')
+  await expect(chevron).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)')
+  await expect(slider).toBeInViewport({ ratio: 1 })
+  expect(await camera.boundingBox()).toEqual(cameraBox)
   await expect(slider).toHaveValue('1.05')
-  await page.locator('.viewport-light-control__value').dblclick()
+  await page.keyboard.press('Tab')
+  await expect(slider).toBeFocused()
+  await slider.press('Escape')
+  await expect(light).toBeFocused()
+  await expect(slider).toHaveCount(0)
+  await light.click()
+  await page.locator('.viewport-light-control__value:visible').dblclick()
   await expect(slider).toHaveValue('1')
+  await slider.press('ArrowLeft')
+  await expect(slider).toHaveValue('0.95')
+  await camera.click()
+  await expect(slider).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await ui.viewMenu.tabSimulation(page).click()
+  await light.click()
+  await expect(slider).toHaveValue('0.95')
 })
 
 for (const width of [1024, 860]) {
   test.describe('touch simulation at ' + width, () => {
     test.use({ hasTouch: true, viewport: { width, height: width === 860 ? 600 : 768 } })
+    test('3D Light stays beside the camera and opens by touch', async ({ app }, testInfo) => {
+      const { page } = app
+      await seedTwoSetups(page, false)
+      await page.getByRole('button', { name: '3D', exact: true }).tap()
+      const light = page.getByRole('button', { name: 'Light', exact: true })
+      const camera = page.getByRole('button', { name: 'Camera view', exact: true })
+      const slider = page.getByRole('slider', { name: /^Light/ })
+      await expect(light).toBeInViewport({ ratio: 1 })
+      await expect(slider).toHaveCount(0)
+      const button = (await light.boundingBox())!
+      expect(Math.min(button.width, button.height)).toBeGreaterThanOrEqual(44)
+      const view = (await camera.boundingBox())!
+      expect(button.x + button.width).toBeLessThan(view.x)
+      expect(button.y).toBeCloseTo(view.y, 0)
+      const legend = page.locator('.viewport-3d .viewport-toolpath-vis')
+      await expect(legend).toBeVisible()
+      const legendBox = (await legend.boundingBox())!
+      expect(legendBox.x + legendBox.width).toBeLessThan(button.x)
+      await light.tap()
+      await expect(slider).toBeInViewport({ ratio: 1 })
+      expect((await slider.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      expect(await camera.boundingBox()).toEqual(view)
+      await slider.tap()
+      await expect(slider).not.toHaveValue('1')
+      await page.screenshot({ path: testInfo.outputPath('light-3d-tablet.png') })
+      await camera.tap()
+      await expect(slider).toHaveCount(0)
+      await expect(light).toHaveAttribute('aria-expanded', 'false')
+    })
     test('all three modes and the separate Verify button work by touch', async ({ app, ui }, testInfo) => {
       const { page } = app
       await seedTwoSetups(page, false)

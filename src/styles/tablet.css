@@ -374,8 +374,8 @@
   }
 
   .viewport-presets .simulation-detail-control,
-  .simulation-light .viewport-light-control,
-  .simulation-light .viewport-light-control__slider {
+  .viewport-light .viewport-light-control,
+  .viewport-light .viewport-light-control__slider {
     min-height: var(--touch-target, 44px);
   }
 

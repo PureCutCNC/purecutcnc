@@ -51,7 +51,7 @@ import type { VerifyFinding } from '../../app/verify/verifyRun'
 import { createCellTintTexture, writeCellTint } from '../../engine/simulation/cellTint'
 import { VerifyPanel } from './VerifyPanel'
 import { createSceneLightRig } from '../../engine/sceneLighting'
-import { SimulationLightButton } from '../viewport3d/LightControl'
+import { LightButton } from '../viewport3d/LightControl'
 import { useLightExposure } from '../viewport3d/lightExposure'
 import { useVerifySceneObjects, verifyFindingBox, verifyKindColours, verifyTintColours } from './verifyScene'
 
@@ -1565,7 +1565,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           {t('viewport.sim.playTool')}
         </button>
         <div className="viewport-presets__group viewport-presets__group--views">
-          <SimulationLightButton />
+          <LightButton />
           <ViewPresetMenu
             activePreset={activePreset}
             onSelect={(preset) => controlsRef.current?.setPreset(preset)}

@@ -67,7 +67,7 @@ import { attachWebglContextGuard } from './webglContextGuard'
 import { createViewportRenderer, type WebglStatus } from './webglRenderer'
 import { WebglStatusOverlay } from './WebglStatusOverlay'
 import { createSceneLightRig } from '../../engine/sceneLighting'
-import { LightControl } from './LightControl'
+import { LightButton } from './LightControl'
 import { plasmaKerfGeometry, plasmaKerfWidth } from '../plasmaKerfPreview'
 import { buildPlasmaKerfObjects, disposePlasmaKerfMaterial } from './plasmaKerfObjects'
 
@@ -1314,31 +1314,33 @@ useImperativeHandle(ref, () => ({
           {zoomBoxStyle && <div className="viewport-zoom-select-box" style={zoomBoxStyle} />}
         </div>
       )}
-      {toolpaths.length > 0 && (
-        <ToolpathVisibilityPanel
-          visibility={toolpathVisibility}
-          onChange={onToolpathVisibilityChange}
-          expanded={toolpathPanelExpanded}
-          onExpandedChange={onToolpathPanelExpandedChange}
-          feedColoursDefault={feedColoursDefault}
-          legendSteps={feedColourLegendSteps}
-          levelValues={toolpathLevelValues}
-          selectedLevel={toolpathLevel}
-          onLevelChange={onToolpathLevelChange}
-          units={project.meta.units}
-        />
-      )}
-      <div className="viewport-presets viewport-presets--stacked">
-        <ViewPresetMenu
-          activePreset={activePreset}
-          onSelect={(preset) => controlsRef.current?.setPreset(preset)}
-          onFit={() => zoomToModel()}
-          onReset={() => {
-            controlsRef.current?.reset()
-            zoomToModel()
-          }}
-        />
-        <LightControl />
+      <div className="viewport-3d__toolbar">
+        {toolpaths.length > 0 && (
+          <ToolpathVisibilityPanel
+            visibility={toolpathVisibility}
+            onChange={onToolpathVisibilityChange}
+            expanded={toolpathPanelExpanded}
+            onExpandedChange={onToolpathPanelExpandedChange}
+            feedColoursDefault={feedColoursDefault}
+            legendSteps={feedColourLegendSteps}
+            levelValues={toolpathLevelValues}
+            selectedLevel={toolpathLevel}
+            onLevelChange={onToolpathLevelChange}
+            units={project.meta.units}
+          />
+        )}
+        <div className="viewport-presets">
+          <LightButton />
+          <ViewPresetMenu
+            activePreset={activePreset}
+            onSelect={(preset) => controlsRef.current?.setPreset(preset)}
+            onFit={() => zoomToModel()}
+            onReset={() => {
+              controlsRef.current?.reset()
+              zoomToModel()
+            }}
+          />
+        </div>
       </div>
     </div>
   )

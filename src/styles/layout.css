@@ -1285,12 +1285,12 @@
   cursor: not-allowed;
 }
 
-.simulation-light {
+.viewport-light {
   position: relative;
   display: flex;
 }
 
-.simulation-light .simulation-toolbar-toggle {
+.viewport-light .simulation-toolbar-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1298,11 +1298,11 @@
   padding: 0 5px 0 9px;
 }
 
-.simulation-light [aria-expanded="true"] .icon-sprite {
+.viewport-light [aria-expanded="true"] .icon-sprite {
   transform: rotate(180deg);
 }
 
-.simulation-light__panel {
+.viewport-light__panel {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
@@ -1310,7 +1310,7 @@
   width: max-content;
 }
 
-.simulation-light .viewport-light-control {
+.viewport-light .viewport-light-control {
   background: var(--surface-popover);
   box-shadow: 0 12px 28px var(--shadow-strong);
 }
@@ -2869,11 +2869,29 @@
   padding-left: 56px;
 }
 
-/* The 3D view's toolpath legend spans the top-left, so its Light slider sits
-   under the view button instead of beside it (issue #1331). */
-.viewport-presets--stacked {
-  flex-direction: column;
-  align-items: flex-end;
+/* Let the legend wrap in the space left by Light and the camera menu.
+   Orbit gestures in the gap still reach the canvas. */
+.viewport-3d__toolbar {
+  position: absolute;
+  inset: 10px 10px auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.viewport-3d__toolbar > .viewport-toolpath-vis,
+.viewport-3d__toolbar > .viewport-presets {
+  position: relative;
+  inset: auto;
+  pointer-events: auto;
+}
+
+.viewport-3d__toolbar > .viewport-presets {
+  flex: none;
+  margin-left: auto;
+  padding-left: 0;
+  max-width: none;
 }
 
 .viewport-presets__group {
