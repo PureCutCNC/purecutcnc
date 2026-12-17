@@ -585,7 +585,8 @@ function neckMesh() {
     ok(!result.moves.some(m => m.kind === 'cut' && m.to.x > 46 && m.to.x < 52),'no cutting through the gap')
   }
   const shapedDrill = {...topRough,kind:'drilling' as const}
-  ok(bandProblem(shaped,shapedDrill))
+  equal(bandProblem(shaped,shapedDrill), null)
+  ok(bandProblem(shaped, { ...shapedDrill, kind: 'plasma_profile' }))
   const airTab = {...tabs[0],id:'air',x:49,y:45,w:2,h:2}
   const withAir = {...shaped,bands:{...shaped.bands,layerTabs:[[],[...tabs,airTab]]}}
   ok(!assessLayer(withAir,1,shapedCuts)!.liveTabs.has(airTab.id))

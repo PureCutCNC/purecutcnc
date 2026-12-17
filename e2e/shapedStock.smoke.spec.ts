@@ -15,7 +15,7 @@
  */
 
 import { test, expect } from './fixtures'
-import { seedProject } from './helpers'
+import { seedProject, selectMachine } from './helpers'
 
 test('paired stock keeps both sketches editable across save, cancel, invalid edits and undo', async ({ app, ui }) => {
   const page = app.page
@@ -105,4 +105,65 @@ test('single-outline stock still edits and resets independently', async ({ app, 
   await ui.tree.stockRow(page).click()
   await page.getByRole('button',{name:'Reset to rectangle',exact:true}).click()
   await expect(page.getByTestId('shaped-start')).toBeVisible()
+})
+
+test('shaped ramp warns in CAM and export while allowing independent output', async ({ app, ui }) => {
+  const page = app.page
+  await selectMachine(page, ui, 'GRBL 1.1')
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const s = useProjectStore.getState()
+    const current = () => useProjectStore.getState().project
+    s.setUnits('mm', 'convert')
+    s.addRectFeature('Plan', 0, 0, 100, 60, 20)
+    s.addPolygonFeature('Ramp', [{x:0,y:12},{x:100,y:0},{x:100,y:20},{x:0,y:20}], 20)
+    const [plan, side] = current().features
+    s.setShapedStock(plan.id, side.id, { axis: 'x', reverse: false, offset: 0 })
+    s.setOrigin({ ...current().origin, z: 0 })
+    s.addRectFeature('Part', 8, 10, 84, 40, 7)
+    s.addCircleFeature('Hole', 32, 25, 2, 5)
+    const [part, hole] = current().features
+    s.updateFeature(part.id, { z_top: 7, z_bottom: 0, operation: 'add' })
+    s.updateFeature(hole.id, { z_top: 20, z_bottom: 2, operation: 'subtract' })
+    const cutter = s.addTool()
+    s.updateTool(cutter, { type: 'flat_endmill', diameter: 6 })
+    const drill = s.addTool()
+    s.updateTool(drill, { type: 'drill', diameter: 4 })
+    for (const kind of ['edge_route_outside', 'surface_clean', 'drilling'] as const) {
+      const id = s.addOperation(kind, 'rough', { source: 'features', featureIds: [kind === 'drilling' ? hole.id : part.id] })
+      if (!id) throw new Error('Cannot create ' + kind)
+      s.updateOperation(id, { name: kind, stepdown: 3, toolRef: kind === 'drilling' ? drill : cutter })
+    }
+  })
+  const row = (name: string) => ui.operations.rowByName(page, name)
+  const warnings = page.locator('.cam-operation-properties .cam-operation-warnings')
+  await row('drilling').click()
+  await expect(warnings).toContainText('sloped or uneven entry')
+  await row('edge_route_outside').click()
+  await expect(warnings).toContainText('Surface preparation required')
+  await expect(warnings).toContainText('Z 7 mm')
+  await ui.operations.headerExportButton(page).click()
+  const dialog = ui.exportDialog.root(page)
+  await expect(dialog.locator('.export-warning-list')).toContainText('Surface preparation required')
+  await expect(dialog.locator('.dialog-preview')).toContainText('Surface preparation required')
+  await ui.exportDialog.operationCheckbox(page, 'surface_clean').uncheck()
+  await ui.exportDialog.operationCheckbox(page, 'drilling').uncheck()
+  await expect(ui.exportDialog.exportButton(page)).toBeEnabled()
+  await expect(dialog.locator('.export-warning-list')).toContainText('Z 7 mm')
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await ui.tree.stockRow(page).click()
+  await page.getByTestId('shaped-side').getByText('Edit sketch').click()
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const s = useProjectStore.getState()
+    const id = s.selection.selectedFeatureId!
+    s.moveFeatureControl(id, { kind: 'anchor', index: 0 }, { x: 0, y: 13 })
+    s.moveFeatureControl(id, { kind: 'anchor', index: 1 }, { x: 100, y: 13 })
+  })
+  await page.getByRole('button', { name: 'Finish editing', exact: true }).click()
+  await ui.operations.headerExportButton(page).click()
+  await expect(ui.exportDialog.exportButton(page)).toBeEnabled()
+  await expect(dialog.locator('.dialog-preview')).toContainText('edge_route_outside')
+  await expect(dialog).not.toContainText('Surface preparation required')
+  await expect(dialog).not.toContainText('sloped or uneven entry')
 })

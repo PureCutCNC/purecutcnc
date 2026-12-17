@@ -353,6 +353,7 @@ export function cacheInputsValid(
     !sameBlank(inputs, operation, project)
     || !operationComputationEquals(inputs.operation, operation)
     || inputs.stock !== project.stock
+    || (project.stock.shaped && inputs.project.origin.z !== project.origin.z)
     || inputs.clamps !== project.clamps
     // The same setup id, turned another way, is another frame (issue #946).
     || !sameOrientation(inputs.setupOrientation, operationSetupOrientation(project, operation))

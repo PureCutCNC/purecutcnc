@@ -307,6 +307,10 @@ export function buildRegionMask(
   }
 }
 
+export function segmentAvoidsPaths(from: Point, to: Point, paths: ClipperPath[]): boolean {
+  return segmentInsideEntries([{ mode: 'exclude', paths }], true, from, to)
+}
+
 export function buildMaskFromClipperPaths(paths: ClipperPath[]): RegionMask | null {
   if (paths.length === 0) return null
   const entries: RegionMaskEntry[] = [{ mode: 'include', paths }]

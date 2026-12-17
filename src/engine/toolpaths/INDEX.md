@@ -311,3 +311,6 @@ Generators and rest calculations resolve tools through `src/toolPolicy.ts` so mi
 - `bandFrame.ts` — local blank coordinates for simulation and viewport clipping, model projection for machining and Verify, canonical toolpath restoration and checks against the blank height and permitted overcut.
 
 - `layerProjection.ts` — caches each transformed mesh projection by blank height, preserving disjoint contours and the original assembly definitions. Resolves the contact outline directly at the tab base without generating cuts.
+
+- `surfacePreparation.ts` — checks prepared-surface operations against the original shaped blank across the cutter sweep, in CAM and at posting.
+- `shapedMachining.test.ts` — ramp facing, prepared-surface operations, flips, layer drilling and posted output.

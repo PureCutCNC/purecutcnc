@@ -82,13 +82,14 @@ export function bandProblem(project: Project, operation: Operation): string | nu
   if (project.stock.shaped) {
     if (project.meta.projectType !== 'milling' || project.features.some(f =>
       f.id === project.stock.sourceFeatureId || f.id === project.stock.shaped?.side.id)) return 'Finish or cancel the stock sketch edit before machining.'
-    if (!['rough_surface', 'finish_surface', 'finish_surface_cleanup', 'edge_route_inside', 'edge_route_outside'].includes(operation.kind))
-      return 'Shaped stock supports Surface Rough, Cleanup, Finish and inside or outside Edge Route.'
+    if (!['rough_surface', 'finish_surface', 'finish_surface_cleanup', 'edge_route_inside', 'edge_route_outside',
+      'surface_clean', 'drilling', 'pocket', 'v_carve', 'v_carve_medial', 'follow_line'].includes(operation.kind))
+      return 'Shaped stock requires a milling operation.'
   }
   if (!project.bands) return null
   const setup = project.setups.find(s => s.id === operation.setupId)
   if (!setup || !validBandProject(project)) return 'Check the stock thickness, milling type and Z splits.'
-  if (!['rough_surface', 'finish_surface', 'finish_surface_cleanup', 'edge_route_inside', 'edge_route_outside'].includes(operation.kind)) {
+  if (!project.stock.shaped && !['rough_surface', 'finish_surface', 'finish_surface_cleanup', 'edge_route_inside', 'edge_route_outside'].includes(operation.kind)) {
     return 'Layers support Surface Rough, Cleanup, Finish and inside or outside Edge Route.'
   }
   return null

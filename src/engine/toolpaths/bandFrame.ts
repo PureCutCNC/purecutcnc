@@ -72,6 +72,9 @@ export function translatePathZ(path: ToolpathResult, delta: number): ToolpathRes
   const { bounds } = path
   const levels = (path as { stepLevels?: number[] }).stepLevels
   return { ...path, moves: path.moves.map(m => ({ ...m, from: shift(m.from), to: shift(m.to) })),
+    ...(path.drillCycles && { drillCycles: path.drillCycles.map(cycle => ({
+      ...cycle, clearZ: cycle.clearZ + delta, bottomZ: cycle.bottomZ + delta, retractZ: cycle.retractZ + delta,
+    })) }),
     ...(levels && { stepLevels: levels.map(z => z + delta) }),
     bounds: bounds && { ...bounds, minZ: bounds.minZ + delta, maxZ: bounds.maxZ + delta } }
 }

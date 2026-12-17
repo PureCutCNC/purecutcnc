@@ -105,12 +105,13 @@ function stripRanges(stock: Stock, z: number): number[][] {
   return merged
 }
 
-export function sectionStrips(stock: Stock, z: number): Point[][] {
+export function sectionStrips(stock: Stock, z: number, ceiling?: number): Point[][] {
   const axis = stock.shaped?.axis
   const bounds = getProfileBounds(stock.profile)
   const lo = axis === 'x' ? bounds.minY : bounds.minX
   const hi = axis === 'x' ? bounds.maxY : bounds.maxX
-  return stripRanges(stock, z).map(([a,b]) => axis === 'x'
+  const ranges = ceiling === undefined ? stripRanges(stock, z) : materialIntervals(stock, z, ceiling)
+  return ranges.map(([a,b]) => axis === 'x'
     ? [{x:a,y:lo},{x:b,y:lo},{x:b,y:hi},{x:a,y:hi}]
     : [{x:lo,y:a},{x:hi,y:a},{x:hi,y:b},{x:lo,y:b}])
 }
@@ -164,4 +165,69 @@ export function sectionContact(stock: Stock, radius: number) {
     }
     return false
   }
+}
+
+/** Project material in (floor, ceiling] onto the shared axis. Between
+ * vertices and crossings of either plane the section edges are linear.
+ * A pass must remove thin stock even if its underside lies above the pass. */
+export function materialIntervals(stock: Stock, floor: number, ceiling = stock.thickness) {
+  const intervals: [number, number][] = []
+  if (!stock.shaped || floor >= ceiling) return intervals
+  const { section } = stock.shaped
+  const events = [...new Set([...section.map(p => p.x), ...hits(section, floor, 'y'),
+    ...hits(section, ceiling, 'y')])].sort((a, b) => a - b)
+  for (let i = 1; i < events.length; i++) {
+    const a = events[i - 1], b = events[i]
+    const column = shapedColumn(stock, (a + b) / 2)
+    if (!column || column.high <= floor || column.low >= ceiling) continue
+    const last = intervals.at(-1)
+    if (last && last[1] === a) last[1] = b
+    else intervals.push([a, b])
+  }
+  return intervals
+}
+
+/** Extremes of the entry surface under a closed cutter disk. Between
+ * events the plan/disk intersection cannot appear or disappear, and the
+ * upper edge is affine or capped at the layer plane. Include both one-sided
+ * limits at a vertical step, even on a narrow ledge. */
+export function drillSurface(stock: Stock, center: Point, radius: number) {
+  if (!stock.shaped) return null
+  const { section, axis } = stock.shaped
+  const plan = sampleProfilePoints(stock.profile)
+  const cross = axis === 'x' ? 'y' : 'x'
+  const start = center[axis] - radius, end = center[axis] + radius
+  const events = [start, end, ...hits(section, 0, 'y'), ...hits(section, stock.thickness, 'y'),
+    ...section.map(p => p.x)]
+  let a = plan[plan.length - 1]
+  for (const b of plan) {
+    events.push(b[axis])
+    const dx = b.x - a.x, dy = b.y - a.y
+    const x = a.x - center.x, y = a.y - center.y
+    const length2 = dx * dx + dy * dy
+    const dot = x * dx + y * dy
+    const disc = radius * radius * length2 - (x * dy - y * dx) ** 2
+    if (length2 && disc >= 0) {
+      for (const sign of [-1, 1]) {
+        const t = (-dot + sign * Math.sqrt(disc)) / length2
+        if (t > 0 && t < 1) events.push(a[axis] + (b[axis] - a[axis]) * t)
+      }
+    }
+    a = b
+  }
+  const xs = [...new Set(events.filter(x => x >= start && x <= end))].sort((x, y) => x - y)
+  let high = -Infinity, low = Infinity
+  for (let i = 1; i < xs.length; i++) {
+    const l = xs[i - 1], r = xs[i], mid = (l + r) / 2
+    const half = Math.sqrt(Math.max(0, radius ** 2 - (mid - center[axis]) ** 2))
+    const spans = hits(plan, mid, axis)
+    if (!spans.some((v, j) => j % 2 && v > center[cross] - half && spans[j - 1] < center[cross] + half)) continue
+    const z1 = shapedColumn(stock, (l + mid) / 2)?.high
+    const z2 = shapedColumn(stock, (r + mid) / 2)?.high
+    if (z1 === undefined || z2 === undefined) continue
+    const delta = Math.abs(z2 - z1) / 2
+    high = Math.max(high, Math.max(z1, z2) + delta)
+    low = Math.min(low, Math.min(z1, z2) - delta)
+  }
+  return high === -Infinity ? null : { high: Math.min(stock.thickness, high), low }
 }

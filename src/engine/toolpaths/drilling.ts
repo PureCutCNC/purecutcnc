@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { drillSurface } from '../shapedStock'
 import { findOperationTool } from '../../toolPolicy'
 import { defaultRetractOffset } from '../../types/project'
 import type { DrillType, Operation, Point, Project, SketchFeature, SketchProfile } from '../../types/project'
@@ -391,6 +392,7 @@ function emitDrillCycle(
   drillType: DrillType,
   peckDepth: number,
   reEntryClearance: number,
+  shaped: boolean,
 ): ToolpathPoint {
   // Establish { hole centre, safeZ } before any descent. When this is the first
   // hole `current` is null, so the postprocessor has no known machine location
@@ -421,7 +423,9 @@ function emitDrillCycle(
 
   // Peck or chip-breaking: iteratively drill down peckDepth at a time.
   const effectivePeck = peckDepth > 0 ? peckDepth : Math.max(topZ - bottomZ, 1e-6)
-  let currentZ = Math.min(topZ, retractZ)
+  // Canned Q is measured from R. Use that same local start and return
+  // plane for explicit shaped cycles, with full clearance between holes.
+  let currentZ = shaped ? retractZ : Math.min(topZ, retractZ)
   let prev = rapidStart
 
   while (currentZ > bottomZ) {
@@ -435,8 +439,8 @@ function emitDrillCycle(
     }
 
     if (drillType === 'peck') {
-      // G83 — full retract to safe Z to clear chips, then rapid back to just above last cut
-      const retract: ToolpathPoint = { x: center.x, y: center.y, z: safeZ }
+      // G83 returns to R between pecks.
+      const retract: ToolpathPoint = { x: center.x, y: center.y, z: shaped ? retractZ : safeZ }
       moves.push({ kind: 'rapid', from: plungeTo, to: retract })
       const reEntry: ToolpathPoint = { x: center.x, y: center.y, z: nextZ + reEntryClearance }
       moves.push({ kind: 'rapid', from: retract, to: reEntry })
@@ -573,7 +577,7 @@ export function generateDrillingToolpath(project: Project, operation: Operation)
   const materialTopZ = Math.max(project.stock.thickness, highestTop)
   const requestedRetractOffset = operation.retractHeight ?? defaultRetractOffset(project.meta.units)
   const requestedRetractZ = materialTopZ + requestedRetractOffset
-  const retractZ = Math.min(safeZ, Math.max(requestedRetractZ, materialTopZ))
+  const globalRetractZ = Math.min(safeZ, Math.max(requestedRetractZ, materialTopZ))
 
   // Only an explicit operator value earns a warning. The shared default above
   // is already clear of the surface, so clamping it would be reporting our own
@@ -587,7 +591,7 @@ export function generateDrillingToolpath(project: Project, operation: Operation)
       code: 'drillRetractBelowStockTop',
       params: {
         requested: Number(requestedRetractOffset.toFixed(4)),
-        clamped: Number((retractZ - materialTopZ).toFixed(4)),
+        clamped: Number((globalRetractZ - materialTopZ).toFixed(4)),
       },
     })
   }
@@ -601,8 +605,23 @@ export function generateDrillingToolpath(project: Project, operation: Operation)
   const cutDirection = operation.cutDirection ?? 'conventional'
 
   for (const target of sortedTargets) {
-    const topZ = target.span.top
+    let topZ = target.span.top
     const bottomZ = target.span.bottom
+    let retractZ = globalRetractZ
+    if (project.stock.shaped && countersink === null) {
+      const reach = drillType === 'helical' && tool.type === 'flat_endmill'
+        ? Math.max(tool.radius, getCircleRadius(target.feature.sketch.profile) ?? 0)
+        : tool.radius
+      const entry = drillSurface(project.stock, target.center, reach)
+      const params = { name: target.feature.name }
+      if (!entry || entry.high <= bottomZ) {
+        warnings.push({ code: 'drillNoMaterial', params })
+        continue
+      }
+      if (entry.high - entry.low > 1e-7) warnings.push({ code: 'drillSlopedEntry', params })
+      topZ = entry.high
+      retractZ = Math.min(safeZ, topZ + Math.max(0, requestedRetractOffset))
+    }
 
     // A countersink never cuts the feature's full depth — the V-bit only opens
     // the mouth — so the hole's own depth says nothing about the tool's limit.
@@ -725,7 +744,10 @@ export function generateDrillingToolpath(project: Project, operation: Operation)
         retractZ,
         effectiveDrillType,
         peckDepth,
-        chipBreakClearance(project.meta.units),
+        project.stock.shaped && peckDepth > 0
+          ? Math.min(peckDepth, convertLength(0.254, 'mm', project.meta.units))
+          : chipBreakClearance(project.meta.units),
+        !!project.stock.shaped,
       )
 
       drillCycles.push({
