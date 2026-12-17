@@ -14,9 +14,13 @@ tolerance marks it out of date.
   vertical tolerance — null for the default), the
   staleness rule (`projectEdited` before `requestChanged`), and the operations
   a run covers (`verifyOperations`: visible operations up to the selection,
-  plus the selection itself when hidden but enabled and tooled).
+  plus the selection itself when hidden but enabled and tooled). On a layer or when
+  earlier setups have enabled, tooled cuts on this blank, a selection also
+  includes hidden earlier cuts. Empty and later setups do not change coverage.
+  Previous setups seed the grid with internal or posted paths for the
+  corresponding comparison (#1406).
 - `verifyRequest.test.ts` — comparison list, covered operations, staleness.
-- `verifyRun.ts` — one run. Model ↔ Internal replays the generated paths and
+- `verifyRun.ts` — one run, including separate layer support warnings for the replayed cuts. Model ↔ Internal replays the generated paths and
   calls `verifyAgainstModel`; Model ↔ Exported posts each operation with the
   project's machine through `verifyExportedOperation` and replays
   `motion.moves` (`exportedReplayItem`); Internal ↔ Exported reports the
@@ -24,7 +28,7 @@ tolerance marks it out of date.
   setup frame) and replays the internal paths into the model check's grid
   (`modelVerificationGridOptions`) for the markers to sit on. For flat setups
   covering a bowl/tray or point-cutting roundover cut it also includes the paired stock comparison.
-  Yields between operations and passes `signal` / `yieldNow` through to `verifyAgainstModel` so model comparisons yield across rasterization, replay and classification and return `null` on cancellation (#1355). Every covered operation is reported; a missing
+  Yields between operations and passes `signal` / `yieldNow` through to `verifyAgainstModelChunked` so model comparisons yield across rasterization, replay and classification and return `null` on cancellation (#1355). Every covered operation is reported; a missing
   path, a missing tool, a refused or unreadable program, or a run-level reason
   (no model, Around setup, no machine…) reads `unverified` with structured
   reason codes. The overlay's cell codes are the model classes plus

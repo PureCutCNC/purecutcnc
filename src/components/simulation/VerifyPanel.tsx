@@ -26,6 +26,7 @@
  * close it to leave Verify mode.
  */
 
+import { toolpathWarningText } from '../../i18n/warningText'
 import type { VerifyModel } from '../../app/verify/useVerifyModel'
 import { useState, type RefObject } from 'react'
 import { comparisonUsesModel, VERIFY_COMPARISONS } from '../../app/verify/verifyRequest'
@@ -253,6 +254,9 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
             <p className="verify-panel__notice">{t('verify.runUnverified', { reason: verifyReasonText(t, result.reason) })}</p>
           )}
           {summary && <p className="verify-panel__summary">{summary}</p>}
+          {result.supportWarnings?.map((warning, i) => (
+            <p className="verify-panel__notice" role="status" key={i}>{toolpathWarningText(warning)}</p>
+          ))}
           {result.stockComparison === 'unavailable' && (
             <p className="verify-panel__notice" role="status">{t('verify.stockUnavailable')}</p>
           )}

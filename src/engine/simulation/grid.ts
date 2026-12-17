@@ -235,6 +235,8 @@ export function seedFlatRoundBarTopZ(
   }
 }
 
+export const seedBlank = Symbol('preceding setup replay')
+
 export function createSimulationGrid(
   project: Project,
   options: SimulationBuildOptions = {},
@@ -299,13 +301,15 @@ export function createSimulationGrid(
     }
   }
 
-  return {
+  const grid: SimulationGrid = {
     ...spec,
     ...(options.wrap ? { wrap: options.wrap } : {}),
     topZ,
     ...crossingsFor(spec, options),
     ...winnersFor(spec, options, topZ),
   }
+  if (!options.freshStock && seedBlank in project && typeof project[seedBlank] === 'function') project[seedBlank](grid)
+  return grid
 }
 
 /**

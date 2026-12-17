@@ -50,6 +50,7 @@ async function replayStock(
 }
 
 interface CompareStockOptions {
+  exportedProject?: Project
   tolerance: number
   minRegionCells: number
   signal?: AbortSignal
@@ -166,7 +167,7 @@ export async function compareStock(
   const internal = await replayStock(createSimulationGrid(project, gridOptions), internalItems, chunk)
   if (!internal || options.signal?.aborted) return null
 
-  const exportedGrid = createSimulationGrid(project, gridOptions)
+  const exportedGrid = createSimulationGrid(options.exportedProject ?? project, gridOptions)
   // The comparison only reads cell-centre heights from this grid.
   delete exportedGrid.edgeCrossings
   delete exportedGrid.winners

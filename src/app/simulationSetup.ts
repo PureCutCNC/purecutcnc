@@ -17,19 +17,9 @@
 /**
  * One setup's simulation input (issue #947).
  *
- * Simulation runs one setup at a time, in that setup's own frame, on fresh
- * stock. The operator does not load a new blank between setups — they turn
- * the same part over — so fresh stock is this simulation's approximation, not
- * the shop floor: what another setup removed is simply not shown. The
- * simulation panel says so wherever more than one setup exists. This module
- * is the whole of that decision. It reads the project, the generated
- * stock-space toolpaths and the selected setup, and returns what the existing
- * heightfield engine consumes — a project in the setup-local frame, that
- * setup's operations in cut order, and those operations' paths turned out of
- * canonical stock space once. (The one state it keeps is the turned copies of
- * those paths, so re-opening the panel does not turn them again; see
- * {@link turnedPath}.)
- *
+ * Flat milling replays earlier setups on this physical blank. A separate
+ * layer starts fresh. This module projects the selected setup into its
+ * local frame before replay.
  * Nothing here generates, acquires or invents motion. A path the caller did
  * not hand in stays missing, exactly as a missing path is the consumer's
  * signal to wait or to skip; a display-only placeholder must never reach the
@@ -48,6 +38,9 @@
  * (issue #1049), so the simulation draws a bar rather than a block.
  */
 
+import { localBandFrame, translatePathZ } from '../engine/toolpaths/bandFrame'
+import { bandFrame } from '../engine/zBands'
+import { withStartingStock } from '../engine/simulation/combinedStock'
 import type { BarStock, Clamp, MachineOrigin, MachiningSetup, Operation, Project, RoundStock } from '../types/project'
 import { isAroundSetup, isRoundStock } from '../types/project'
 import { barCentre, barInscribedRadius, barLength, barPivotZ, isBarStock, isSquareStock } from '../types/barStock'
@@ -275,13 +268,14 @@ export function buildSimulationSetupInput(
   }
 
   const frame = around ? undefined : frameForSetup(setup, project)
+  const base = project.bands ? bandFrame(project, setup).base : 0
   const localToolpaths = new Map<string, ToolpathResult>()
   for (const operation of operations) {
     const toolpath = toolpaths.get(operation.id)
     if (!toolpath) continue
     localToolpaths.set(
       operation.id,
-      around ? turnedPath(toolpath, around) : toolpathInSetupFrame(toolpath, frame),
+      around ? turnedPath(toolpath, around) : translatePathZ(toolpathInSetupFrame(toolpath, frame), -base),
     )
   }
 
@@ -294,7 +288,7 @@ export function buildSimulationSetupInput(
 
   const localProject = around
     ? unrolledSimulationProject(project, around)
-    : projectInSetupFrame(flatFaceProject(project), frame)
+    : projectInSetupFrame(flatFaceProject(withStartingStock(project, setup, toolpaths)), frame)
 
   // A flat setup of a round bar sees the bar's real rounded profile from
   // above, not its bounding-box block (issue #1049). The setup's own turn is
@@ -305,7 +299,7 @@ export function buildSimulationSetupInput(
     : undefined
 
   return {
-    project: localProject,
+    project: project.bands ? localBandFrame(project, setup, localProject) : localProject,
     operations,
     toolpaths: localToolpaths,
     ...(bar ? { bar } : {}),

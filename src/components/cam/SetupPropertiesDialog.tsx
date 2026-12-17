@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+import { bandFrame } from '../../engine/zBands'
+import { formatLength } from '../../utils/units'
+import { setupLacksRegistration } from '../../engine/gcode/setupPrograms'
 import { useState } from 'react'
 import type { MachiningSetup, Project } from '../../types/project'
 import { setupFace } from '../../engine/setupOrientation'
@@ -38,6 +41,7 @@ export function SetupPropertiesDialog({ setup: initialSetup, onClose }: { setup:
   const [notes, setNotes] = useState(setup.notes)
   const [registration, setRegistration] = useState(setup.registration)
   const [deleting, setDeleting] = useState(false)
+  const layer = project.bands && bandFrame(project, setup)
   const face = setupFace(setup)
   const sections = setupDialogSections(face)
   const current = project.setups.find((entry) => entry.id === setup.id) ?? (activeSetup(project)?.id === setup.id ? activeSetup(project) : null)
@@ -62,14 +66,23 @@ export function SetupPropertiesDialog({ setup: initialSetup, onClose }: { setup:
     if (updateSetup(setup.id, next)) close()
   }
   return <SetupDialogShell title={t('cam.setup.propertiesFor', { name: setup.name })} onClose={close} footer={<>
-    {deleting ? null : <button className="btn-secondary setup-dialog__delete" type="button" disabled={project.setups.length < 2 || !project.setups.some((entry) => entry.id === setup.id)} onClick={() => { setDeleteSnapshot(project); setDeleting(true) }}>{t('cam.setup.delete')}</button>}
+    {deleting || project.bands ? null : <button className="btn-secondary setup-dialog__delete" type="button" disabled={project.setups.length < 2 || !project.setups.some((entry) => entry.id === setup.id)} onClick={() => { setDeleteSnapshot(project); setDeleting(true) }}>{t('cam.setup.delete')}</button>}
     <button className="btn-secondary" type="button" onClick={close}>{t('dialogs.common.cancel')}</button>
     {deleting ? <button className="btn-primary" type="button" disabled={!storeUnchanged || deleteSnapshot !== project} onClick={() => { if (deleteSnapshot === project && deleteSetup(setup.id)) close() }}>{t('cam.setup.confirmDelete')}</button>
       : <button className="btn-primary" type="button" disabled={!canSave} onClick={save}>{t('cam.setup.save')}</button>}
   </>}>
     {!storeUnchanged ? <p role="alert">{t('cam.setup.changed')}</p> : null}
     {deleting ? <><p>{t('cam.setup.deleteWarning', { name: setup.name })}</p><ul>{removed.map((operation) => <li key={operation.id}>{operation.name}</li>)}</ul><p>{t('cam.setup.deleteCount', { count: removed.length })}</p></> : <>
-      <label className="properties-field"><span>{t('cam.operation.name')}</span><input value={name} onChange={(event) => setName(event.target.value)} /></label>
+      {project.bands ? <div className="layer-actions">
+        {([-1, 1] as const).map(direction => {
+          const rows = project.setups.filter(s => s.operationIds.length)
+          const pos = rows.findIndex(s => s.id === setup.id)
+          return <button key={direction} type="button" className="feat-btn" disabled={changed || !storeUnchanged || pos < 0 || !rows[pos + direction]}
+            onClick={() => { useProjectStore.getState().editBands({ action: 'order', id: setup.id, direction }); close() }}>
+            {t(direction === -1 ? 'cam.bands.up' : 'cam.bands.down')}
+          </button>
+        })}
+      </div> : <label className="properties-field"><span>{t('cam.operation.name')}</span><input value={name} onChange={(event) => setName(event.target.value)} /></label>}
       {sections.faceUp ? <div className="properties-field"><span>{t('cam.setup.faceUp')}</span><span className={`face-chip face-chip--${face}`}>{t(face === 'bottom' ? 'cam.setup.bottom' : 'cam.setup.top')}</span></div> : null}
       {sections.flip ? <>
         <label className="properties-field"><span>{t('cam.setup.flipAxis')}</span><select value={axis} onChange={(event) => setAxis(event.target.value as 'x' | 'y')}><option value="x">{t('cam.setup.axisX')}</option><option value="y">{t('cam.setup.axisY')}</option></select></label>
@@ -77,11 +90,15 @@ export function SetupPropertiesDialog({ setup: initialSetup, onClose }: { setup:
       </> : null}
       {sections.faceUp ? <>
         {/* No coordinates (Frank, #1102): measured from a corner they mean nothing on a round or freeform stock. */}
-        <p className="properties-hint">{t('cam.setup.touchOff')}</p>
+        <p className="properties-hint">{layer
+          ? t('cam.bands.frame', { height: formatLength(layer.height, project.meta.units),
+            zero: formatLength(layer.datum, project.meta.units), assembly: formatLength(layer.canonicalZero, project.meta.units),
+            units: project.meta.units })
+          : t('cam.setup.touchOff')}</p>
       </> : null}
-      {sections.registration ? <>
+      {sections.registration || project.bands ? <>
         <SetupRegistrationEditor project={project} references={registration} onChange={setRegistration} />
-        {(project.setups.indexOf(setup) > 0 || !project.setups.includes(setup)) && registration.length === 0 ? <p className="cam-field-message" role="note">{t('cam.setup.noRegistration')}</p> : null}
+        {(project.bands ? setupLacksRegistration(project, { ...setup, registration }) : project.setups.indexOf(setup) > 0 || !project.setups.includes(setup)) && registration.length === 0 ? <p className="cam-field-message" role="note">{t('cam.setup.noRegistration')}</p> : null}
       </> : null}
       <label className="properties-field properties-field--textarea"><span>{t('cam.setup.notes')}</span><textarea value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
     </>}

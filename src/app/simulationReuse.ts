@@ -18,8 +18,8 @@
  * Reuse of finished simulation work (issue #1112 rt2-h).
  *
  * Opening the Simulation tab replays the selected operation's path into a fresh
- * heightfield, and the playback starting stock replays the operations before
- * it. Neither answer depends on the tab being open, so switching back to the
+ * heightfield. Through selected also replays earlier cuts for playback.
+ * Neither answer depends on the tab being open, so switching back to the
  * same operation — or pressing play on the operation whose stock the previous
  * replay already produced — must not repeat the work. On Frank's
  * `turn-shape-test-01` a switch back paid 86 ms for the rough and 61 ms for the
@@ -29,13 +29,13 @@
  * One result is one replay: a project, the setup whose frame it runs in, the
  * detail, and the paths replayed in cut order
  * ({@link SimulationReplayKey}). That is the unit every entry point builds —
- * the selected cut, the visible replay, and the prior-operation playback base —
+ * Selected, Through selected, Visible and the playback base —
  * so the same key means the same heightfield however the panel reached it
  * (`computeSimulationResult` and `priorReplayResult` share one kernel and one
  * grid initialization). Two entry points that name the same items therefore
  * share one result, which is what removes the duplicated prior replay. Each
- * entry point names exactly the paths its own replay reads: the visible set is
- * `visibleReplayOperations`, so a mode that drops a hidden operation can never
+ * entry point names exactly the paths its own replay reads: `simulationOperations`
+ * applies each mode’s filter, so a mode that drops a hidden operation can never
  * key the same as one that cuts it (issue #1112 rt2-h review P2).
  *
  * What makes a key a safe cache hit — a key that names *fewer* inputs than the
@@ -96,8 +96,7 @@ export interface SimulationReplayKey {
  *
  * Presence in the map is applied here because the caller cannot know which
  * paths the acquisition produced; the mode's own eligibility filter belongs in
- * the caller (`visibleReplayOperations` for the visible set and the prior
- * operations the playback base replays).
+ * the caller (`simulationOperations` for the requested mode).
  */
 export function simulationReplayEntries(
   operations: readonly Operation[],
@@ -111,10 +110,21 @@ export function simulationReplayEntries(
   return entries
 }
 
+// Selecting a layer creates a project wrapper and switches the tab list
+// shown in the tree. The authoritative per-blank tabs remain in bands.
+// Compare just the top-level references so a real edit still ends reuse.
+function sameReplayProject(a: Project, b: Project): boolean {
+  if (a === b) return true
+  if (!a.bands || a.bands !== b.bands) return false
+  const keys = Object.keys(a) as (keyof Project)[]
+  return keys.length === Object.keys(b).length && keys.every(key =>
+    key === 'activeSetupId' || key === 'tabs' || a[key] === b[key])
+}
+
 /** Same project, setup, detail and the same paths in the same order. */
 export function sameSimulationReplayKey(a: SimulationReplayKey, b: SimulationReplayKey): boolean {
   if (a === b) return true
-  if (a.project !== b.project || a.setup !== b.setup || a.detailCells !== b.detailCells) return false
+  if (!sameReplayProject(a.project, b.project) || a.setup !== b.setup || a.detailCells !== b.detailCells) return false
   if (a.items.length !== b.items.length) return false
   for (let index = 0; index < a.items.length; index += 1) {
     const left = a.items[index]
@@ -156,7 +166,7 @@ export class SimulationReplayCache {
 
   remember(key: SimulationReplayKey, result: SimulationResult): void {
     for (let index = this.entries.length - 1; index >= 0; index -= 1) {
-      if (this.entries[index].key.project !== key.project) this.entries.splice(index, 1)
+      if (!sameReplayProject(this.entries[index].key.project, key.project)) this.entries.splice(index, 1)
     }
     for (let index = this.entries.length - 1; index >= 0; index -= 1) {
       if (sameSimulationReplayKey(this.entries[index].key, key)) this.entries.splice(index, 1)

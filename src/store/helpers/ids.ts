@@ -35,6 +35,7 @@ export function syncIdCounter(project: Project): void {
     ...project.tools.map((tool) => tool.id),
     ...project.operations.map((operation) => operation.id),
     ...project.tabs.map((tab) => tab.id),
+    ...(project.bands?.layerTabs.flatMap(tabs => tabs.map(tab => tab.id)) ?? []),
     ...project.clamps.map((clamp) => clamp.id),
     ...(project.setups ?? []).map((setup) => setup.id),
   ]
@@ -50,6 +51,7 @@ export function nextUniqueGeneratedId(project: Project, prefix: string): string 
     ...project.tools.map((tool) => tool.id),
     ...project.operations.map((operation) => operation.id),
     ...project.tabs.map((tab) => tab.id),
+    ...(project.bands?.layerTabs.flatMap(tabs => tabs.map(tab => tab.id)) ?? []),
     ...project.clamps.map((clamp) => clamp.id),
     ...(project.setups ?? []).map((setup) => setup.id),
   ])

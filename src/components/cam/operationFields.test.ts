@@ -600,4 +600,9 @@ testClearingControlsMatchTheDeclaration()
 testScallopHeightHidesTheOverridesItReplaces()
 testEmptyNoteStartsAsALink()
 
+for (const kind of ['rough_surface', 'finish_surface', 'finish_surface_cleanup', 'edge_route_outside', 'edge_route_inside'] as const) {
+  const fields = operationFieldsForGroup('target', makeOperation({ kind }))
+  assert(fields.filter(f => f.id === 'tabs').length === 1, kind + ' offers a single outline tab action')
+}
+
 console.log('operationFields tests passed')

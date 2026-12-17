@@ -66,7 +66,7 @@ import type { ToolpathPoint } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
 import { resolveVerticalOvercut, verticalOvercutCommentText } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
-import { getOperationSafeZ } from '../toolpaths/geometry'
+import { bandSafeZ } from '../toolpaths/bandFrame'
 import { setupFrameForOperation, setupToCanonicalPoint } from '../setupOrientation'
 import { projectInSetupFrame } from '../setupFrameProject'
 import { flatFaceProject } from '../aroundFrame'
@@ -151,7 +151,7 @@ export function emitOpenSbpProgram(input: PostProcessorInput, linkedComments: re
    */
   const generatorSafeZ = (operation: PostProcessorInput['operations'][number]['operation']): number => {
     const setup = setupFrameForOperation(project, operation)
-    const local = { x: 0, y: 0, z: getOperationSafeZ(projectInSetupFrame(flatFaceProject(project), setup)) }
+    const local = { x: 0, y: 0, z: bandSafeZ(project, operation, projectInSetupFrame(flatFaceProject(project), setup)) }
     const canonical = setup ? setupToCanonicalPoint(local, setup) : local
     return projectToMachinePoint(canonical, project.origin, definition, setup).z
   }

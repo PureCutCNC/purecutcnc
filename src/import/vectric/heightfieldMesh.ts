@@ -25,12 +25,15 @@
  * midpoint vertices, outward-wound vertical skirts, and a flat bottom cap.
  */
 
+import type { FlatFace } from '../../types/project'
 import { TRANSPARENT_RELIEF_SENTINEL, type DecodedReliefGrid } from './clip3d'
 import { isTransparentHeight } from './compositor'
 import { VectricImportError } from './errors'
 
 /** Default triangle cap matching `MAX_STEP_TRIANGLES` in `stepImportClient.ts` without pulling Three.js into the worker. */
 const DEFAULT_MAX_TRIANGLES = 2_000_000
+
+const TOLERANCE_RELAX_LADDER = [0.001, 0.002, 0.003, 0.005, 0.01, 0.02, 0.03, 0.05, 0.1, 0.25, 0.5, 1.0] as const
 
 /** Maximum quadtree subdivision level (`size = 1 << 6 = 64` unit quads per leaf). */
 const MAX_QUAD_LEVEL = 6
@@ -683,8 +686,7 @@ export function triangulateReliefGrid(
   let passResult = runQuadtreePass(appliedTolerance)
 
   if (autoRelaxTolerance && passResult.triangleCount > maxTriangles) {
-    const ladder = [0.001, 0.002, 0.003, 0.005, 0.01, 0.02, 0.03, 0.05, 0.1, 0.25, 0.5, 1.0]
-    for (const candidate of ladder) {
+    for (const candidate of TOLERANCE_RELAX_LADDER) {
       if (candidate <= appliedTolerance * (1 + 1e-6)) continue
       appliedTolerance = candidate
       passResult = runQuadtreePass(appliedTolerance)
@@ -1113,17 +1115,20 @@ function renderHeightfieldTopViewRgba(grid: DecodedReliefGrid): {
   return { rgba, width, height }
 }
 
-/**
- * Split a composited 2.5D heightfield into connected relief islands on its 2D
- * active-cell mask, triangulate each island (optionally auto-relaxing tolerance
- * to fit `maxTriangles`), and extract simplified 2D silhouette loops + top-view
- * shaded RGBA pixels inside the worker so the main thread does zero slicing or
- * 3D component union-find.
- */
-export function triangulateReliefGridIslands(
+interface PreparedReliefIsland {
+  grid: DecodedReliefGrid
+  mask: Uint8Array | null
+  cellsX: number
+  cellsY: number
+  stepX: number
+  stepY: number
+  baseFloorZ?: number
+}
+
+function prepareReliefGridIslands(
   grid: DecodedReliefGrid,
-  options: TriangulateReliefOptions & { minSpeckSpanInGridUnits?: number; maxIslands?: number },
-): HeightfieldIslandMesh[] {
+  options: { minSpeckSpanInGridUnits?: number; maxIslands?: number; baseFloorZ?: number },
+): PreparedReliefIsland[] {
   const { nx: rawNx, ny: rawNy, heights: rawHeights, xMin, yMin, xMax, yMax, ox, oy } = grid
   if (rawNx <= 0 || rawNy <= 0 || rawHeights.length < rawNx * rawNy) {
     throw new VectricImportError({ code: 'no-geometry', detail: 'Empty relief grid' })
@@ -1158,22 +1163,18 @@ export function triangulateReliefGridIslands(
     }
   }
 
+  const stepX = (xMax - xMin) / cellsX
+  const stepY = (yMax - yMin) / cellsY
+
   if (activeCellCount === 0) {
-    const raw = triangulateReliefGrid(grid, options)
-    const topView = renderHeightfieldTopViewRgba(grid)
-    const shiftX = options.worldShiftX ?? 0
-    const shiftY = options.worldShiftY ?? 0
     return [{
-      ...raw,
-      silhouetteLoops: [new Float32Array([
-        ox + xMin + shiftX, oy + yMin + shiftY,
-        ox + xMax + shiftX, oy + yMin + shiftY,
-        ox + xMax + shiftX, oy + yMax + shiftY,
-        ox + xMin + shiftX, oy + yMax + shiftY,
-      ])],
-      topViewRgba: topView.rgba,
-      topViewWidth: topView.width,
-      topViewHeight: topView.height,
+      grid,
+      mask: null,
+      cellsX,
+      cellsY,
+      stepX,
+      stepY,
+      ...(options.baseFloorZ !== undefined ? { baseFloorZ: options.baseFloorZ } : {}),
     }]
   }
 
@@ -1235,8 +1236,6 @@ export function triangulateReliefGridIslands(
     islands.push({ id, cxMin, cxMax, cyMin, cyMax, cellCount: tail })
   }
 
-  const stepX = (xMax - xMin) / cellsX
-  const stepY = (yMax - yMin) / cellsY
   const minSpeckSpan = options.minSpeckSpanInGridUnits ?? 0
   const maxIslands = options.maxIslands ?? 64
 
@@ -1254,41 +1253,19 @@ export function triangulateReliefGridIslands(
     if (filtered.length > 0) activeIslands = filtered
   }
 
-  const shiftX = options.worldShiftX ?? 0
-  const shiftY = options.worldShiftY ?? 0
-
-  const buildIslandResult = (
-    islandGrid: DecodedReliefGrid,
-    mask: Uint8Array,
-    maskCellsX: number,
-    maskCellsY: number,
-  ): HeightfieldIslandMesh => {
-    const raw = triangulateReliefGrid(islandGrid, options)
-    const loops = traceMaskBoundaryLoops(
-      mask,
-      maskCellsX,
-      maskCellsY,
-      islandGrid.ox + islandGrid.xMin + shiftX,
-      islandGrid.oy + islandGrid.yMin + shiftY,
+  if (activeIslands.length === 1 || activeIslands.length > maxIslands) {
+    return [{
+      grid,
+      mask: activeMask,
+      cellsX,
+      cellsY,
       stepX,
       stepY,
-      Math.max(raw.appliedTolerance, 0.002),
-    )
-    const topView = renderHeightfieldTopViewRgba(islandGrid)
-    return {
-      ...raw,
-      silhouetteLoops: loops,
-      topViewRgba: topView.rgba,
-      topViewWidth: topView.width,
-      topViewHeight: topView.height,
-    }
+      ...(options.baseFloorZ !== undefined ? { baseFloorZ: options.baseFloorZ } : {}),
+    }]
   }
 
-  if (activeIslands.length === 1 || activeIslands.length > maxIslands) {
-    return [buildIslandResult(grid, activeMask, cellsX, cellsY)]
-  }
-
-  const results: HeightfieldIslandMesh[] = []
+  const prepared: PreparedReliefIsland[] = []
   for (const isl of activeIslands) {
     const subCellsX = isl.cxMax - isl.cxMin + 1
     const subCellsY = isl.cyMax - isl.cyMin + 1
@@ -1343,8 +1320,191 @@ export function triangulateReliefGridIslands(
       zMax: subZMax,
       heights: subHeights,
     }
-    results.push(buildIslandResult(subGrid, subMask, subCellsX, subCellsY))
+    prepared.push({
+      grid: subGrid,
+      mask: subMask,
+      cellsX: subCellsX,
+      cellsY: subCellsY,
+      stepX,
+      stepY,
+      ...(options.baseFloorZ !== undefined ? { baseFloorZ: options.baseFloorZ } : {}),
+    })
   }
 
-  return results
+  return prepared
+}
+
+function triangulatePreparedIslandSet(
+  prepared: readonly PreparedReliefIsland[],
+  options: TriangulateReliefOptions,
+  onIslandStart?: (islandIndex: number) => void,
+): HeightfieldIslandMesh[] {
+  const maxTriangles = options.maxTriangles ?? DEFAULT_MAX_TRIANGLES
+  const shiftX = options.worldShiftX ?? 0
+  const shiftY = options.worldShiftY ?? 0
+
+  const candidates = options.autoRelaxTolerance
+    ? [
+        options.surfaceTolerance,
+        ...TOLERANCE_RELAX_LADDER.filter((c) => c > options.surfaceTolerance * (1 + 1e-6)),
+      ]
+    : [options.surfaceTolerance]
+
+  for (const tol of candidates) {
+    let remaining = maxTriangles
+    const rawResults: RawMeshBuffers[] = []
+    let exceeded = false
+
+    for (let idx = 0; idx < prepared.length; idx += 1) {
+      const entry = prepared[idx]
+      if (remaining <= 0) {
+        exceeded = true
+        break
+      }
+      onIslandStart?.(idx)
+      try {
+        const raw = triangulateReliefGrid(entry.grid, {
+          ...options,
+          surfaceTolerance: tol,
+          maxTriangles: remaining,
+          autoRelaxTolerance: false,
+          ...(entry.baseFloorZ !== undefined ? { baseFloorZ: entry.baseFloorZ } : {}),
+        })
+        remaining -= raw.triangleCount
+        rawResults.push(raw)
+      } catch (err) {
+        if (err instanceof VectricImportError && err.code === 'too-many-triangles') {
+          exceeded = true
+          break
+        }
+        throw err
+      }
+    }
+
+    if (!exceeded) {
+      return prepared.map((entry, idx) => {
+        const raw = rawResults[idx]
+        const { grid, mask, cellsX, cellsY, stepX, stepY } = entry
+        const silhouetteLoops = mask
+          ? traceMaskBoundaryLoops(
+              mask,
+              cellsX,
+              cellsY,
+              grid.ox + grid.xMin + shiftX,
+              grid.oy + grid.yMin + shiftY,
+              stepX,
+              stepY,
+              Math.max(raw.appliedTolerance, 0.002),
+            )
+          : [new Float32Array([
+              grid.ox + grid.xMin + shiftX, grid.oy + grid.yMin + shiftY,
+              grid.ox + grid.xMax + shiftX, grid.oy + grid.yMin + shiftY,
+              grid.ox + grid.xMax + shiftX, grid.oy + grid.yMax + shiftY,
+              grid.ox + grid.xMin + shiftX, grid.oy + grid.yMax + shiftY,
+            ])]
+        const topView = renderHeightfieldTopViewRgba(grid)
+        return {
+          ...raw,
+          silhouetteLoops,
+          topViewRgba: topView.rgba,
+          topViewWidth: topView.width,
+          topViewHeight: topView.height,
+        }
+      })
+    }
+  }
+
+  throw new VectricImportError({
+    code: 'too-many-triangles',
+    limit: maxTriangles,
+  })
+}
+
+/**
+ * Split a composited 2.5D heightfield into connected relief islands on its 2D
+ * active-cell mask, triangulate each island (optionally auto-relaxing tolerance
+ * to fit `maxTriangles` across all islands combined), and extract simplified 2D
+ * silhouette loops + top-view shaded RGBA pixels inside the worker so the main
+ * thread does zero slicing or 3D component union-find.
+ */
+export function triangulateReliefGridIslands(
+  grid: DecodedReliefGrid,
+  options: TriangulateReliefOptions & { minSpeckSpanInGridUnits?: number; maxIslands?: number },
+): HeightfieldIslandMesh[] {
+  const prepared = prepareReliefGridIslands(grid, options)
+  return triangulatePreparedIslandSet(prepared, options)
+}
+
+export interface SheetReliefSurfaceInput {
+  name: string
+  face: FlatFace
+  grid: DecodedReliefGrid
+  planeOffsetZ?: number
+  resampledStepIn?: number
+}
+
+export interface SheetReliefIslandMesh extends HeightfieldIslandMesh {
+  name: string
+  face: FlatFace
+  resampledStepIn?: number
+}
+
+export interface SheetReliefIslandProgress {
+  index: number
+  total: number
+  name: string
+}
+
+/**
+ * Triangulate all islands across every relief surface on a sheet under a single
+ * sheet-wide `maxTriangles` budget, auto-relaxing tolerance uniformly if the
+ * combined triangle count exceeds the cap.
+ */
+export function triangulateSheetReliefSurfaces(
+  surfaces: readonly SheetReliefSurfaceInput[],
+  options: Omit<TriangulateReliefOptions, 'baseFloorZ'> & {
+    minSpeckSpanInGridUnits?: number
+    maxIslands?: number
+    onIslandProgress?: (progress: SheetReliefIslandProgress) => void
+  },
+): SheetReliefIslandMesh[] {
+  if (surfaces.length === 0) return []
+  const prepared: PreparedReliefIsland[] = []
+  const meta: Array<{ name: string; face: FlatFace; resampledStepIn?: number }> = []
+
+  for (const surface of surfaces) {
+    const surfaceIslands = prepareReliefGridIslands(surface.grid, {
+      minSpeckSpanInGridUnits: options.minSpeckSpanInGridUnits,
+      maxIslands: options.maxIslands,
+      baseFloorZ: surface.planeOffsetZ,
+    })
+    for (let idx = 0; idx < surfaceIslands.length; idx += 1) {
+      prepared.push(surfaceIslands[idx])
+      meta.push({
+        name: surfaceIslands.length > 1 ? `${surface.name} ${idx + 1}` : surface.name,
+        face: surface.face,
+        ...(surface.resampledStepIn !== undefined ? { resampledStepIn: surface.resampledStepIn } : {}),
+      })
+    }
+  }
+
+  const meshes = triangulatePreparedIslandSet(
+    prepared,
+    options,
+    options.onIslandProgress
+      ? (idx) => {
+          options.onIslandProgress?.({
+            index: idx,
+            total: prepared.length,
+            name: meta[idx].name,
+          })
+        }
+      : undefined,
+  )
+  return meshes.map((mesh, idx) => ({
+    ...mesh,
+    name: meta[idx].name,
+    face: meta[idx].face,
+    ...(meta[idx].resampledStepIn !== undefined ? { resampledStepIn: meta[idx].resampledStepIn } : {}),
+  }))
 }

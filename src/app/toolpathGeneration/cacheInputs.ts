@@ -36,6 +36,7 @@
  * worker returns moves; it never returns the thing the cache remembers.
  */
 
+import { validBandProject } from '../../engine/zBands'
 import { flatBottomVCarveChain, operationChainPrefix } from '../../engine/operations/operationChains'
 import {
   diffToolpathInputs,
@@ -98,7 +99,7 @@ export interface ToolpathCacheInputs {
    * equal says nothing about whether the path was generated in the frame the
    * setup has now.
    */
-  setupOrientation: (SetupOrientation & { kind?: 'around' }) | null
+  setupOrientation: (SetupOrientation & { kind?: 'around' | 'band' }) | null
   /**
    * The rotary finish's preceding-rough dependency (issue #1045).
    *
@@ -208,13 +209,13 @@ export function operationComputationEquals(a: Operation, b: Operation): boolean 
 }
 
 /** The turn of the setup an operation belongs to; null when it names none that exists. */
-function operationSetupOrientation(project: Project, operation: Operation): (SetupOrientation & { kind?: 'around' }) | null {
+function operationSetupOrientation(project: Project, operation: Operation): (SetupOrientation & { kind?: 'around' | 'band' }) | null {
   if (operation.setupId === undefined) return null
   const setup = project.setups?.find((setup) => setup.id === operation.setupId)
   return setup ? { ...setup.orientation, kind: setup.kind } : null
 }
 
-function sameOrientation(a: (SetupOrientation & { kind?: 'around' }) | null, b: (SetupOrientation & { kind?: 'around' }) | null): boolean {
+function sameOrientation(a: (SetupOrientation & { kind?: 'around' | 'band' }) | null, b: (SetupOrientation & { kind?: 'around' | 'band' }) | null): boolean {
   if (a === b) return true
   return a !== null && b !== null && a.axis === b.axis && a.angleDeg === b.angleDeg && a.kind === b.kind
 }
@@ -231,6 +232,33 @@ function aroundMaterialInputs(project: Project, operation: Operation): readonly 
   return frame ? aroundMaterialBands(project, frame).bands : NO_AROUND_MATERIALS
 }
 
+function operationTabs(project: Project, operation: Operation): Tab[] {
+  if (!project.bands) return project.tabs
+  const band = project.setups.find(s => s.id === operation.setupId)?.band
+  return band === undefined ? project.tabs : project.bands.layerTabs?.[band] ?? project.tabs
+}
+
+// The workspace tab list follows the selected blank. Generation instead reads
+// the operation's own blank, even when it is running in the background.
+function sameBlank(inputs: ToolpathCacheInputs, operation: Operation, project: Project): boolean {
+  const previous = inputs.project
+  if (!previous.bands || !project.bands) return previous.bands === project.bands && inputs.tabs === project.tabs
+  if (previous.features !== project.features || previous.featureDefinitions !== project.featureDefinitions
+    || previous.modelAssets !== project.modelAssets || previous.dimensions !== project.dimensions
+    || previous.meta.projectType !== project.meta.projectType) return false
+  if (previous.bands === project.bands && previous.setups === project.setups) return true
+  if (!validBandProject(project) || !validBandProject(previous)) return false
+  const a = previous.setups.find(s => s.id === inputs.operation.setupId)?.band
+  const b = project.setups.find(s => s.id === operation.setupId)?.band
+  if (a === undefined || b === undefined) return false
+  const tabs = project.bands.layerTabs[b]
+  return previous.bands.layers[a].id === project.bands.layers[b].id
+    && previous.bands.splits[a - 1] === project.bands.splits[b - 1]
+    && previous.bands.splits[a] === project.bands.splits[b]
+    && previous.bands.datum === project.bands.datum
+    && (inputs.tabs === tabs || (inputs.tabs.length === tabs.length && tabs.every((tab, i) => tab === inputs.tabs[i])))
+}
+
 /**
  * Capture the inputs an operation is about to be generated from.
  *
@@ -245,7 +273,7 @@ export function captureCacheInputs(project: Project, operation: Operation): Tool
     project,
     footprint: operationFootprint(project, operation),
     tools: project.tools,
-    tabs: project.tabs,
+    tabs: operationTabs(project, operation),
     clamps: project.clamps,
     machinedElsewhere: subtractsMachinedElsewhere(project, operation),
     setupOrientation: operationSetupOrientation(project, operation),
@@ -322,9 +350,9 @@ export function cacheInputsValid(
   project: Project,
 ): boolean {
   if (
-    !operationComputationEquals(inputs.operation, operation)
+    !sameBlank(inputs, operation, project)
+    || !operationComputationEquals(inputs.operation, operation)
     || inputs.stock !== project.stock
-    || inputs.tabs !== project.tabs
     || inputs.clamps !== project.clamps
     // The same setup id, turned another way, is another frame (issue #946).
     || !sameOrientation(inputs.setupOrientation, operationSetupOrientation(project, operation))
@@ -362,7 +390,7 @@ export function cacheInputsValid(
   // the operation's tool row, identity-first with a deep-equal fallback.
   // Missing on either side counts as changed: unknown means invalidate.
   //
-  // `tabs` and `clamps` deliberately stay whole-array identity: tab reads are
+  // Compare all clamps and all tabs on the physical blank. Tab reads are
   // not all spatially filtered (modelProtection.ts iterates every tab;
   // edge.ts passes `project.tabs` wholesale for trochoidal), so narrowing
   // them needs its own footprint argument and is out of scope here.

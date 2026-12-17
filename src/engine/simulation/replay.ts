@@ -287,7 +287,7 @@ function applyMoveKernel(
           }
         }
 
-        const nextZ = cutZ > stockBottomZ ? cutZ : stockBottomZ
+        const nextZ = cutZ > (grid.bottomZ?.[idx] ?? stockBottomZ) + (grid.bottomZ ? 1e-6 : 0) ? cutZ : stockBottomZ
         const lowered = nextZ < curTopZ - 1e-9
         if (lowered) {
           topZ[idx] = nextZ
@@ -410,7 +410,7 @@ function applyMoveKernel(
           cutZ = toolCenterZ
         }
 
-        const nextZ = cutZ > stockBottomZ ? cutZ : stockBottomZ
+        const nextZ = cutZ > (grid.bottomZ?.[idx] ?? stockBottomZ) + (grid.bottomZ ? 1e-6 : 0) ? cutZ : stockBottomZ
         const lowered = nextZ < curTopZ - 1e-9
         if (lowered) {
           topZ[idx] = nextZ

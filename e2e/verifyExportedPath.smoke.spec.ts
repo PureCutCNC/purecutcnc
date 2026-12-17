@@ -40,7 +40,11 @@ test.describe('Verify exported path smoke', () => {
     await ui.operations.rowByName(page, 'Route B').click()
     await ui.viewMenu.tabSimulation(page).click()
 
+    const modes = page.getByRole('group', { name: 'Simulation mode' })
+    await expect(modes.getByRole('button')).toHaveCount(3)
+    await expect(modes.getByRole('button', { name: 'Verify' })).toHaveCount(0)
     await ui.verify.modeButton(page).click()
+    await expect(ui.verify.modeButton(page)).toHaveAttribute('aria-pressed', 'true')
     await expect(ui.verify.panel(page)).toBeVisible()
     await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'idle')
     await expect(ui.verify.results(page)).toHaveCount(0)
@@ -109,6 +113,8 @@ test.describe('Verify exported path smoke', () => {
     // Close leaves Verify, and so does choosing another simulation mode.
     await ui.verify.close(page).click()
     await expect(ui.verify.panel(page)).toHaveCount(0)
+    await expect(ui.verify.modeButton(page)).toHaveAttribute('aria-pressed', 'false')
+    await expect(ui.simSetup.modeSelected(page)).toHaveAttribute('aria-pressed', 'true')
     await ui.verify.modeButton(page).click()
     await expect(ui.verify.panel(page)).toBeVisible()
 

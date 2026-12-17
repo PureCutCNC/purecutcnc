@@ -196,7 +196,7 @@ function mount(project: Project, options: {
     const model = useSimulationModel({
       project,
       centerTab: state.centerTab,
-      simulationMode: 'selected',
+      simulationMode: 'through',
       simulationDetailCells: 120,
       selectedOperation: state.selected,
       selectedToolpath: generation.selectedToolpath,
@@ -311,7 +311,7 @@ async function deferredPreviewStillAcquiresThroughTheService(): Promise<void> {
     assert(!status?.operations.has('opFinish'), 'the tab never generates the selected operation, which is the preview\'s job')
     const result = harness.captured().result
     assert(result, 'the panel settles instead of waiting for a path nobody will generate')
-    assert(result.stats.removedCellCount === 0, 'without the preview there is no selected path to simulate yet')
+    assert(result.stats.removedCellCount > 0, 'Through selected includes the acquired rough while the finish is deferred')
   } finally {
     await harness.unmount()
   }

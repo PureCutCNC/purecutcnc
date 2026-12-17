@@ -17,6 +17,8 @@
 import { useState, type ReactNode } from 'react'
 import type { CamSetupSection } from './setupSections'
 import { setupCardHeader } from './setupSections'
+import { useProjectStore } from '../../store/projectStore'
+import { isFaceEditInProgress } from '../../store/helpers/activeFace'
 import { allToolpathsToggle, allToolpathsToggleEnabled } from './toolpathToggle'
 import { projectTypeLabelKey } from '../feature-tree/projectTypeChoice'
 import { useI18n } from '../../i18n/i18nContext'
@@ -47,7 +49,12 @@ export function CamSetupSectionView({ section, grouped, projectType, selectedOpe
   // active setup, a selected operation or kept-but-uncut work opens the card,
   // and one click on the header still collapses it.
   const [expanded, setExpanded] = useState<boolean | null>(null)
-  const open = section.active
+  const layer = section.setup.kind === 'band'
+  const activate = () => {
+    const store = useProjectStore.getState()
+    if (!isFaceEditInProgress(store)) store.setActiveSetup(section.setup.id)
+  }
+  const open = layer ? (expanded ?? (section.active || openForWarning)) : section.active
     || (expanded ?? (openForWarning || section.operations.some((operation) => operation.id === selectedOperationId)))
   const header = setupCardHeader(section, t)
   // The card's own eye follows the panel-level one's rule over this card's
@@ -60,19 +67,24 @@ export function CamSetupSectionView({ section, grouped, projectType, selectedOpe
   if (!grouped) return <>{children}</>
   return <section className={`cam-setup-group cam-setup-group--${section.face}${section.active ? ' cam-setup-group--active' : ''}`} data-setup-face={section.face} data-active={section.active}>
     <div className="cam-setup-group__header">
+      {layer && <button className="tree-action-btn" type="button" aria-expanded={open}
+        aria-label={t(open ? 'cam.bands.collapse' : 'cam.bands.expand', { setup: header.ariaLabel })}
+        onClick={() => setExpanded(!open)}><Icon id="chevron-down" className={open ? 'tree-chevron-icon' : 'tree-chevron-icon tree-chevron-icon--collapsed'} /></button>}
       <button
         type="button"
         className="cam-setup-group__toggle"
-        aria-expanded={header.empty ? undefined : open}
-        aria-label={header.ariaLabel}
+        aria-expanded={layer || header.empty ? undefined : open}
+        aria-pressed={layer ? section.active : undefined}
+        aria-label={layer ? t('cam.bands.activate', { setup: header.ariaLabel }) : header.ariaLabel}
         title={header.ariaLabel}
-        onClick={() => setExpanded(!open)}
+        onClick={layer ? activate : () => setExpanded(!open)}
       >
+        {layer && <span className="face-chip">{header.programChip}</span>}
         <span className="cam-setup-group__name">{header.label}</span>
         {header.empty ? <span className="cam-setup-group__empty">{t('cam.setup.empty')}</span> : (
           <>
             <span className="feature-count">{section.operations.length}</span>
-            <span className="face-chip">{header.programChip}</span>
+            {!layer && <span className="face-chip">{header.programChip}</span>}
           </>
         )}
         {generating ? (

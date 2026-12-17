@@ -19,7 +19,7 @@
  *
  * Every setup's toolpaths stay in canonical stock space and draw together,
  * the active setup's at full strength and the other's muted; simulation runs
- * one setup at a time in its own frame, on fresh stock, and says so.
+ * in the current setup frame with fresh or previously cut stock.
  */
 
 import type { Locator, Page } from '@playwright/test'
@@ -127,7 +127,7 @@ async function selectOperation(page: Page, name: string, face: 'top' | 'bottom')
   await page.locator('.cam-operation-tree .tree-row--feature').filter({ hasText: name }).click()
 }
 
-test('simulation follows the face in view, cuts Bottom from the top of the flipped stock and explains its fresh stock', async ({ app, ui }, testInfo) => {
+test('simulation follows the face in view, cuts Bottom from the top of the flipped stock and explains shared stock', async ({ app, ui }, testInfo) => {
   const { page } = app
   const project = await seedTwoSetups(page)
   const topId = project.setups[0].id
@@ -160,7 +160,12 @@ test('simulation follows the face in view, cuts Bottom from the top of the flipp
   expect(bottom.setup).toBe('setup-bottom')
   expect(Math.abs(bottom.minZ - (THICKNESS - BOTTOM_DEPTH))).toBeLessThan(0.05)
   await expect(ui.simSetup.playTool(page)).toBeEnabled()
+  await expect(ui.simSetup.modeSelected(page)).toHaveAttribute('aria-pressed', 'true')
+  await ui.simSetup.modeThrough(page).click()
+  await expect(ui.simSetup.info(page)).toHaveAttribute('aria-label', 'Bottom · Flat milling retains cuts from earlier setups on this blank. Separate blanks start fresh.')
+  await expect(ui.simSetup.playTool(page)).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath('bottom-simulation.png') })
+  await ui.simSetup.modeSelected(page).click()
 
   // Switching the header face to Top keeps the Bottom operation off Top's
   // stock in selected mode: the selection does not follow the stock over…
@@ -214,6 +219,200 @@ test('switching the workspace face waits for the new setup\'s acquisition before
   expect(steps.backAcquired).toMatchObject({ setup: 'setup-bottom', pending: false, playback: true })
   expect(steps.backAcquired.baseCutCells).toBe(steps.acquired.baseCutCells)
 })
+
+test('Through selected includes a hidden prior pocket, skips disabled cuts and stops before later work', async ({ app, ui }) => {
+  const { page } = app
+  const project = await seedTwoSetups(page, false)
+  const first = project.operations[0]
+  const pocket = project.features.find(feature => feature.id === 'blind')!
+  for (const [id, x, floor] of [['disabled', 1.9, 0.25], ['finish', 3.2, 1.5], ['later', 4.6, 0.5]] as const) {
+    project.features.push({
+      ...pocket, id, name: id, z_bottom: floor, transform: { ...pocket.transform, e: x },
+    })
+    project.operations.push({
+      ...first, id, name: id + ' pass', enabled: id !== 'disabled',
+      target: { source: 'features', featureIds: [id] },
+    })
+  }
+  first.showToolpath = false
+  project.setups[0].operationIds = project.operations.map(op => op.id)
+  await seedProject(page, JSON.stringify(project))
+  await ui.operations.rowByName(page, 'finish pass').click()
+  await ui.viewMenu.tabSimulation(page).click()
+  const viewport = ui.simSetup.viewport(page)
+  await expect(ui.simSetup.modeSelected(page)).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(async () => (await simStats(page)).minZ).toBeCloseTo(1.5)
+  const finish = await simStats(page)
+  await ui.simSetup.playTool(page).click()
+  await expect(viewport).toHaveAttribute('data-simulation-playback-removed-cells', '0')
+  await ui.simSetup.playTool(page).click()
+  await ui.simSetup.modeThrough(page).click()
+  await expect.poll(async () => (await simStats(page)).minZ).toBeCloseTo(TOP_FLOOR)
+  const through = await simStats(page)
+  expect(through.removed).toBeGreaterThan(finish.removed)
+  await ui.simSetup.playTool(page).click()
+  await expect.poll(async () => Number(await viewport.getAttribute('data-simulation-playback-removed-cells')))
+    .toBe(through.removed - finish.removed)
+  await ui.simSetup.modeVisible(page).click()
+  await expect(ui.simSetup.playTool(page)).toBeDisabled()
+  await expect.poll(async () => (await simStats(page)).minZ).toBeCloseTo(0.5)
+  await ui.simSetup.modeSelected(page).click()
+  await expect.poll(() => simStats(page)).toEqual(finish)
+  const saved = await getProject(page) as unknown as Project
+  expect(saved.operations.map(op => op.showToolpath)).toEqual([false, true, true, true])
+})
+
+test('Light opens on demand in Simulation and 3D and shares brightness both ways', async ({ app, ui }, testInfo) => {
+  const { page } = app
+  await seedTwoSetups(page)
+  await ui.viewMenu.tabSimulation(page).click()
+  const light = page.getByRole('button', { name: 'Light', exact: true })
+  const slider = page.getByRole('slider', { name: /^Light/ })
+  await expect(slider).toHaveCount(0)
+  await expect(light).toBeInViewport({ ratio: 1 })
+  const toolbar = ui.simSetup.viewport(page).locator('.viewport-presets')
+  const layout = await toolbar.boundingBox()
+  const chevron = light.locator('svg')
+  await expect(chevron.locator('use')).toHaveAttribute('href', /#chevron-down$/)
+  await expect(chevron).toHaveCSS('transform', 'none')
+  await light.press('Enter')
+  await expect(chevron).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)')
+  await expect(light).toHaveAttribute('aria-expanded', 'true')
+  await expect(slider).toBeInViewport({ ratio: 1 })
+  expect(await toolbar.boundingBox()).toEqual(layout)
+  await page.keyboard.press('Tab')
+  await expect(slider).toBeFocused()
+  await slider.press('ArrowRight')
+  await expect(slider).toHaveValue('1.05')
+  await page.screenshot({ path: testInfo.outputPath('light-desktop.png') })
+  await slider.press('Escape')
+  await expect(slider).toHaveCount(0)
+  await expect(chevron).toHaveCSS('transform', 'none')
+  await expect(light).toBeFocused()
+  await light.click()
+  await expect(slider).toHaveValue('1.05')
+  await light.click()
+  await expect(slider).toHaveCount(0)
+  await ui.viewMenu.tab3d(page).click()
+  await expect(slider).toHaveCount(0)
+  const camera = page.getByRole('button', { name: 'Camera view', exact: true })
+  const cameraBox = (await camera.boundingBox())!
+  const lightBox = (await light.boundingBox())!
+  expect(lightBox.x + lightBox.width).toBeLessThan(cameraBox.x)
+  await light.press('Enter')
+  await expect(light).toHaveAttribute('aria-expanded', 'true')
+  await expect(chevron).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)')
+  await expect(slider).toBeInViewport({ ratio: 1 })
+  expect(await camera.boundingBox()).toEqual(cameraBox)
+  await expect(slider).toHaveValue('1.05')
+  await page.keyboard.press('Tab')
+  await expect(slider).toBeFocused()
+  await slider.press('Escape')
+  await expect(light).toBeFocused()
+  await expect(slider).toHaveCount(0)
+  await light.click()
+  await page.locator('.viewport-light-control__value:visible').dblclick()
+  await expect(slider).toHaveValue('1')
+  await slider.press('ArrowLeft')
+  await expect(slider).toHaveValue('0.95')
+  await camera.click()
+  await expect(slider).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await ui.viewMenu.tabSimulation(page).click()
+  await light.click()
+  await expect(slider).toHaveValue('0.95')
+})
+
+for (const width of [1024, 860]) {
+  test.describe('touch simulation at ' + width, () => {
+    test.use({ hasTouch: true, viewport: { width, height: width === 860 ? 600 : 768 } })
+    test('3D Light stays beside the camera and opens by touch', async ({ app }, testInfo) => {
+      const { page } = app
+      await seedTwoSetups(page, false)
+      await page.getByRole('button', { name: '3D', exact: true }).tap()
+      const light = page.getByRole('button', { name: 'Light', exact: true })
+      const camera = page.getByRole('button', { name: 'Camera view', exact: true })
+      const slider = page.getByRole('slider', { name: /^Light/ })
+      await expect(light).toBeInViewport({ ratio: 1 })
+      await expect(slider).toHaveCount(0)
+      const button = (await light.boundingBox())!
+      expect(Math.min(button.width, button.height)).toBeGreaterThanOrEqual(44)
+      const view = (await camera.boundingBox())!
+      expect(button.x + button.width).toBeLessThan(view.x)
+      expect(button.y).toBeCloseTo(view.y, 0)
+      const legend = page.locator('.viewport-3d .viewport-toolpath-vis')
+      await expect(legend).toBeVisible()
+      const legendBox = (await legend.boundingBox())!
+      expect(legendBox.x + legendBox.width).toBeLessThan(button.x)
+      await light.tap()
+      await expect(slider).toBeInViewport({ ratio: 1 })
+      expect((await slider.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      expect(await camera.boundingBox()).toEqual(view)
+      await slider.tap()
+      await expect(slider).not.toHaveValue('1')
+      await page.screenshot({ path: testInfo.outputPath('light-3d-tablet.png') })
+      await camera.tap()
+      await expect(slider).toHaveCount(0)
+      await expect(light).toHaveAttribute('aria-expanded', 'false')
+    })
+    test('all three modes and the separate Verify button work by touch', async ({ app, ui }, testInfo) => {
+      const { page } = app
+      await seedTwoSetups(page, false)
+      await page.getByRole('button', { name: 'Sim', exact: true }).tap()
+      const modes = page.getByRole('group', { name: 'Simulation mode' })
+      await expect(modes).toBeInViewport({ ratio: 1 })
+      await expect(modes.getByRole('button')).toHaveCount(3)
+      const verify = ui.verify.modeButton(page)
+      await expect(verify).toBeInViewport({ ratio: 1 })
+      await expect(ui.simSetup.viewport(page)).toBeInViewport({ ratio: 1 })
+      await expect(ui.simSetup.playTool(page)).toBeInViewport({ ratio: 1 })
+      await expect(ui.simSetup.viewport(page).locator('.viewport-presets')).toBeInViewport({ ratio: 1 })
+      const groupBox = (await modes.boundingBox())!
+      const verifyBox = (await verify.boundingBox())!
+      expect(verifyBox.x).toBeGreaterThan(groupBox.x + groupBox.width)
+      expect(verifyBox.y + verifyBox.height / 2).toBeCloseTo(groupBox.y + groupBox.height / 2, 0)
+      const playBox = (await ui.simSetup.playTool(page).boundingBox())!
+      expect(Math.min(verifyBox.width, verifyBox.height, playBox.width, playBox.height)).toBeGreaterThanOrEqual(44)
+      const light = page.getByRole('button', { name: 'Light', exact: true })
+      const camera = page.getByRole('button', { name: 'Camera view', exact: true })
+      const slider = page.getByRole('slider', { name: /^Light/ })
+      await expect(slider).toHaveCount(0)
+      await expect(light).toBeInViewport({ ratio: 1 })
+      const lightBox = (await light.boundingBox())!
+      expect(Math.min(lightBox.width, lightBox.height)).toBeGreaterThanOrEqual(44)
+      await expect(light.locator('svg')).toBeVisible()
+      expect(lightBox.y).toBeCloseTo(playBox.y, 0)
+      expect(lightBox.height).toBe(playBox.height)
+      expect(lightBox.height).toBe(verifyBox.height)
+      expect(lightBox.x).toBeGreaterThan(playBox.x + playBox.width)
+      expect((await camera.boundingBox())!.x).toBeGreaterThan(lightBox.x + lightBox.width)
+      await light.tap()
+      await expect(slider).toBeInViewport({ ratio: 1 })
+      expect(await light.boundingBox()).toEqual(lightBox)
+      await slider.tap()
+      await expect(slider).not.toHaveValue('1')
+      await page.screenshot({ path: testInfo.outputPath('light-tablet.png') })
+      await ui.simSetup.modeThrough(page).tap()
+      await expect(slider).toHaveCount(0)
+      await verify.tap()
+      await expect(verify).toHaveAttribute('aria-pressed', 'true')
+      await expect(ui.verify.panel(page)).toBeVisible()
+      await expect(modes.getByRole('button', { pressed: true })).toHaveCount(0)
+      await page.screenshot({ path: testInfo.outputPath('verify-tablet.png') })
+      await verify.tap()
+      await expect(ui.verify.panel(page)).toHaveCount(0)
+      await expect(verify).toHaveAttribute('aria-pressed', 'false')
+      await expect(ui.simSetup.modeThrough(page)).toHaveAttribute('aria-pressed', 'true')
+      for (const button of [ui.simSetup.modeThrough(page), ui.simSetup.modeVisible(page), ui.simSetup.modeSelected(page)]) {
+        await button.tap()
+        await expect(button).toHaveAttribute('aria-pressed', 'true')
+        const box = await button.boundingBox()
+        expect(Math.round(Math.min(box!.width, box!.height) * 10) / 10).toBeGreaterThanOrEqual(44)
+        await expect(ui.simSetup.playTool(page)).toBeDisabled()
+      }
+    })
+  })
+}
 
 test('a single-setup project simulates as before, with no info button and no note', async ({ app, ui }) => {
   const { page } = app

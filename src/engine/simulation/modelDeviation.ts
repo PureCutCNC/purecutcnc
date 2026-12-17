@@ -50,7 +50,9 @@
  * exactly the batch replay's.
  */
 
+import { layerVerificationArea } from './layerSupport'
 import { getManifoldModule } from '../csg'
+import { translatePathZ } from '../toolpaths/bandFrame'
 import { toolpathInSetupFrame } from '../setupFrameProject'
 import { isRotaryOperationKind, isRoundStock, type MachiningSetup, type Operation, type Project, type RoundStock, type Tab } from '../../types/project'
 import { barCentre, barInscribedRadius, barLength, barPivotZ } from '../../types/barStock'
@@ -1659,18 +1661,27 @@ export function expectedScallopHeight(
 
 /**
  * Verify the cumulative simulated stock after the selected operation against
- * the combined model (issue #1268). Yields between rasterization, replay, and
- * classification slices and resolves `null` when cancelled via `options.signal`
- * (issue #1355).
+ * the combined model (issue #1268). Yields via `yieldToHostMacrotask` across
+ * rasterization, replay, and classification slices while preserving the
+ * non-nullable return contract (`Promise<ModelVerificationResult>`).
  *
  * Rotary work — an Around setup, a rotary operation, or a move that turns the
  * A axis while cutting — is reported `unverified`, as is a project without a
  * model. Items naming an operation the project does not hold are replayed
  * with no allowance and reported as warnings.
  */
-export function verifyAgainstModel(input: VerifyAgainstModelInput): Promise<ModelVerificationResult>
-export function verifyAgainstModel(input: VerifyAgainstModelInput, options: ModelVerificationYieldOptions): Promise<ModelVerificationResult | null>
-export async function verifyAgainstModel(
+export async function verifyAgainstModel(input: VerifyAgainstModelInput): Promise<ModelVerificationResult> {
+  const result = await verifyAgainstModelChunked(input)
+  if (!result) throw new Error('verifyAgainstModel: unexpected cancellation without AbortSignal')
+  return result
+}
+
+/**
+ * Cancellable, yielding counterpart to {@link verifyAgainstModel} (#1355):
+ * yields via `options.yieldNow` (defaulting to `yieldToHostMacrotask`) and returns
+ * `null` promptly when `options.signal` aborts.
+ */
+export async function verifyAgainstModelChunked(
   input: VerifyAgainstModelInput,
   options?: ModelVerificationYieldOptions,
 ): Promise<ModelVerificationResult | null> {
@@ -1721,7 +1732,7 @@ export async function verifyAgainstModel(
   const flatBottomPasses = applyFlatBottomModelTarget(grid, target, view.localProject, view.face, operationIds)
   if (!(await budget.yieldNow())) return null
 
-  const localItems = items.map((item) => ({ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) }))
+  const localItems = items.map((item) => ({ ...item, toolpath: translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) }))
   const attribution = await replayItemsWithRemovalAttributionChunked(grid, localItems, { ...options, yieldNow: options?.yieldNow ?? yieldToHostMacrotask })
   if (!attribution || budget.aborted()) return null
   const { lastItem } = attribution
@@ -1769,6 +1780,20 @@ export async function verifyAgainstModel(
   if (!classification) return null
   const swept = await cellsSweptByCutterChunked(grid, localItems, options ?? {})
   if (!swept) return null
+  if (project.bands) {
+    const area = layerVerificationArea(view.localProject, grid, localItems)
+    if (area) {
+      for (let cell = 0; cell < count; cell += VERIFY_LOOP_SLICE) {
+        const end = Math.min(count, cell + VERIFY_LOOP_SLICE)
+        for (let i = cell; i < end; i += 1) {
+          if (!area[i] && !swept[i] && classification.cellClasses[i] === MODEL_DEVIATION_UNINTENDED_LEFTOVER) {
+            classification.cellClasses[i] = MODEL_DEVIATION_OK
+          }
+        }
+        if (budget.tick(end - cell) && !(await budget.yieldNow())) return null
+      }
+    }
+  }
   const scrapCells = await releaseScrapChunked(grid, target, classification, lastItem, swept, tolerance.vertical, budget)
   if (scrapCells === null) return null
   // A region joins its neighbours of the same kind within its operation's tool

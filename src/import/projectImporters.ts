@@ -38,6 +38,9 @@ export type ProjectConversionFindingCode =
   | 'vectors-converted'
   | 'reliefs-tessellated'
   | 'relief-tolerance-relaxed'
+  | 'reliefs-resampled'
+  | 'reliefs-unsupported-model'
+  | 'level-crop-omitted'
   | 'toolpaths-skipped'
   | 'tabs-converted'
   | 'tabs-rotary-unsupported'
@@ -70,10 +73,10 @@ export interface ProjectImportAdapter {
 export const PROJECT_IMPORT_ADAPTERS: readonly ProjectImportAdapter[] = [
   {
     id: 'crv3d',
-    label: 'Vectric Aspire (.crv3d)',
-    extensions: ['crv3d'],
-    accept: '.crv3d',
-    matchesFile: (fileName: string) => /\.crv3d$/i.test(fileName.trim()),
+    label: 'Vectric (.crv3d, .crv)',
+    extensions: ['crv3d', 'crv'],
+    accept: '.crv3d,.crv',
+    matchesFile: (fileName: string) => /\.crv(?:3d)?$/i.test(fileName.trim()),
   },
 ]
 

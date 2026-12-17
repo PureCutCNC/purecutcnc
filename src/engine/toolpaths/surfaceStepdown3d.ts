@@ -774,7 +774,7 @@ export function resolve3DSurfaceStepdown(
     // lies outside the model's own outline. A missing envelope — a slice sampler
     // top boundary, or no usable section at all — keeps the conservative stored
     // silhouette.
-    const outlinePaths = floorFootprintPaths.length > 0
+    const outlinePaths = !project.bands && floorFootprintPaths.length > 0
       ? pocketEnvelopeForShift(2 * appliedDecimation)
       : outlineForShift(2 * appliedDecimation)
     const levelOutlinePaths = relatedSubtracts.length > 0

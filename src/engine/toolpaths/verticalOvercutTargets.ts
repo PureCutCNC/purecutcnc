@@ -30,7 +30,8 @@ import type { Operation, Project } from '../../types/project'
 import { flatFaceProject } from '../aroundFrame'
 import { projectInSetupFrame } from '../setupFrameProject'
 import { setupFrameForOperation } from '../setupOrientation'
-import { resolveFeatureZSpan } from './geometry'
+import { bandFrame } from '../zBands'
+import { bandClearance, resolveFeatureZSpan } from './geometry'
 import { splitFeatureTargets } from './regions'
 import { cutsThroughStockBottom, isEdgeRouteKind, STOCK_BOTTOM_Z } from './verticalOvercut'
 
@@ -39,10 +40,15 @@ export function edgeRouteOvercutApplies(project: Project, operation: Operation):
   if (operation.target.source !== 'features') return false
   const frame = setupFrameForOperation(project, operation)
   const framed = frame ? projectInSetupFrame(flatFaceProject(project), frame) : project
+  // The generator already works on a local blank. Export and the booklet
+  // still have the full stock, with the blank's base in the turned frame.
+  const setup = project.bands && !(bandClearance in project)
+    ? project.setups.find(s => s.id === operation.setupId) : undefined
+  const bottom = setup ? bandFrame(project, setup).base : STOCK_BOTTOM_Z
   // An inside route's bands take their depths from these same targets, so a
   // band reaches the stock bottom only when one of its targets does.
   return splitFeatureTargets(framed, operation.target.featureIds).machiningFeatures.some((feature) => {
     const span = resolveFeatureZSpan(framed, feature)
-    return span.bottom < span.top && cutsThroughStockBottom(span.bottom, STOCK_BOTTOM_Z)
+    return span.bottom < span.top && (!setup || span.top > bottom) && cutsThroughStockBottom(span.bottom, bottom)
   })
 }

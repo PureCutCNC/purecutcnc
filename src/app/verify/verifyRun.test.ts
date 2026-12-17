@@ -54,6 +54,7 @@ import {
 } from '../../engine/simulation/modelDeviation'
 import { rasterModelTargetHeights, modelSetupView } from '../../engine/simulation/modelTarget'
 import { applyFlatBottomModelTarget } from '../../engine/simulation/flatBottomModelTarget'
+import { translatePathZ } from '../../engine/toolpaths/bandFrame'
 import { toolpathInSetupFrame } from '../../engine/setupFrameProject'
 import { computeOperationToolpath } from '../../engine/toolpaths/generateOperation'
 import { flatBottomVerificationProject } from '../../test/flatBottomVerificationFixture'
@@ -325,7 +326,7 @@ async function syncModelParityReference(
   assert(target, 'expected sync reference target')
   const operationIds = nonNullItems.map((item) => item.operationId)
   const flatBottomPasses = applyFlatBottomModelTarget(grid, target, view.localProject, view.face, operationIds)
-  const localItems = nonNullItems.map((item) => ({ ...item, toolpath: toolpathInSetupFrame(item.toolpath, view.frame) }))
+  const localItems = nonNullItems.map((item) => ({ ...item, toolpath: translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) }))
   const { lastItem } = replayItemsWithRemovalAttribution(grid, localItems)
   const floor = modelDeviationToleranceFloor(grid, view.localProject)
   const requested = tolerance ?? defaultModelVerticalTolerance(view.localProject.meta.units)
@@ -452,6 +453,33 @@ async function testExistingFixtureParity(): Promise<void> {
   }
 }
 
+async function testEarlierFace(): Promise<void> {
+  const p = project()
+  const setup = { ...activeSetup(p), id: 'reverse', orientation: { axis: 'y' as const, angleDeg: 180 as const }, operationIds: ['reverse-pass'] }
+  p.setups[0].operationIds = ['clear']
+  p.setups.push(setup)
+  p.activeSetupId = setup.id
+  const reverse = { ...op('reverse-pass'), setupId: setup.id }
+  p.operations = [p.operations[0], reverse]
+  const path = clearPath()
+  const flip = (point: { x: number; y: number; z: number }) => ({ ...point, z: 10 - point.z })
+  const toolpaths = new Map([[reverse.id, { ...path, operationId: reverse.id, moves: path.moves.map(m =>
+    ({ ...m, from: flip(m.from), to: flip(m.to) })) }]])
+  for (const comparison of ['modelInternal', 'modelExported'] as const) {
+    const request = { project: p, setupId: setup.id, comparison, uptoOperationId: reverse.id, detailCells: 240 }
+    const check = () => runVerification({ request, setup, operations: [reverse], toolpaths, definition: grbl() })
+    toolpaths.delete('clear')
+    assert((await check())?.reason?.code === 'noToolpath', 'the earlier face is required')
+    toolpaths.set('clear', path)
+    const result = await check()
+    const grid = result?.display?.grid
+    assert(grid?.bottomZ, comparison + ' retains the first program on the underside')
+    const cell = Math.floor((20 - grid.originY) / grid.cellSize) * grid.cols + Math.floor((30 - grid.originX) / grid.cellSize)
+    assert(Math.abs(grid.bottomZ[cell] - 4) < 0.001 && Math.abs(grid.topZ[cell] - 6) < 0.001, comparison + ' two-sided web')
+  }
+}
+
+await testEarlierFace()
 testExportedItems()
 testModelFindings()
 await testModelComparisons()

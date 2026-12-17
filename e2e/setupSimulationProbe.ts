@@ -83,7 +83,7 @@ export async function runFaceTransitionProbe(
   let latest: ReturnType<typeof useSimulationModel> | null = null
   function Probe({ activeProject }: { activeProject: Project }) {
     latest = useSimulationModel({
-      project: activeProject, centerTab: 'simulation', simulationMode: 'selected', simulationDetailCells: 120,
+      project: activeProject, centerTab: 'simulation', simulationMode: 'through', simulationDetailCells: 120,
       selectedOperation: selected, selectedToolpath, requestToolpath,
     })
     return null

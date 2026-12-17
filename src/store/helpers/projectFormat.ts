@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { validBandProject } from '../../engine/zBands'
 import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
 import {
   circleProfile,
@@ -85,6 +86,14 @@ export type LegacyFeatureRow = SketchFeature & {
  * {@link normalizeProject} infers one.
  */
 export type ProjectMetaFormatInput = Omit<ProjectMeta, 'projectType'> & { projectType?: ProjectType }
+
+/** The oldest project schema that represents every tool and layer in this file. */
+export function projectFormatVersion({ tools, bands }: Pick<Project, 'tools' | 'bands'>): Project['version'] {
+  if (bands) return LATEST_PROJECT_VERSION
+  if (tools.some(tool => tool.type === 'point_roundover')) return '3.5'
+  if (tools.some(tool => tool.type === 'bowl_tray')) return BOWL_TRAY_PROJECT_VERSION
+  return BASE_PROJECT_VERSION
+}
 
 /**
  * A project as a file or snapshot carries it. `setups` and `activeSetupId`
@@ -822,8 +831,7 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
 
   const authoritativeProject: Project = {
     ...input,
-    version: input.tools.some((tool) => tool.type === 'point_roundover') ? LATEST_PROJECT_VERSION
-      : input.tools.some((tool) => tool.type === 'bowl_tray') ? BOWL_TRAY_PROJECT_VERSION : BASE_PROJECT_VERSION,
+    version: projectFormatVersion(input),
     // A placeholder only: the type the project actually gets is resolved just
     // below from the normalized machine snapshot, and nothing between the two
     // points reads `meta.projectType` (issue #1028).
@@ -913,6 +921,11 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
   const normalizedBase = syncFeatureTreeProject(deduped)
   // Plasma operation defaults also key on missing fields, including mid-release 3.3 files.
   const operations = authoritativeProject.operations.map((operation, index) => normalizeOperation(operation, normalizedBase, index))
+  if (!validBandProject(normalizedBase)) throw new Error('Invalid stock layers, setup membership or stock thickness.')
+  if (normalizedBase.bands?.layerTabs) {
+    const index = setups.find(s => s.id === normalizedBase.activeSetupId)?.band ?? setups[0].band ?? 0
+    normalizedBase.tabs = normalizedBase.bands.layerTabs[index]
+  }
   assertOperationSetupsExist(operations, setups)
   // Stamps every operation with its setup and rebuilds each setup's list.
   const prunedProject = syncProjectSetups(pruneUnusedModelAssets({

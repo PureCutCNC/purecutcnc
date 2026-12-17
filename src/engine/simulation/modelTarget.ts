@@ -34,6 +34,8 @@ import type { Manifold as ManifoldSolid, ManifoldToplevel } from 'manifold-3d'
 import { flatFaceProject } from '../aroundFrame'
 import { barStockSolid, buildCombinedModelSolid, getManifoldModule, loadSTLTransformedGeometry, ROUND_BAR_SEGMENTS } from '../csg'
 import { DEFAULT_ARC_STEP_RADIANS } from '../profilePolyline'
+import { localBandProject } from '../toolpaths/bandFrame'
+import { bandFrame } from '../zBands'
 import { projectInSetupFrame } from '../setupFrameProject'
 import { setupFace, setupFrame, type SetupFrame } from '../setupOrientation'
 import { withoutUnreachableSubtracts } from '../setupTargets'
@@ -48,6 +50,7 @@ import type { SimulationGrid } from './types'
 export interface ModelSetupView {
   /** The project turned into the setup's frame; the same object for Top. */
   localProject: Project
+  base: number
   /** The rotation frame, or undefined for Top. */
   frame: SetupFrame | undefined
   face: Exclude<SetupFace, 'around'>
@@ -63,8 +66,10 @@ export function modelSetupView(project: Project, setup?: Pick<MachiningSetup, 'o
   if (setup?.kind === 'around') throw new RangeError('model verification: an Around setup has no flat frame')
   const face = setup ? setupFace(setup) : 'top'
   const frame = setup && setup.orientation.angleDeg !== 0 ? setupFrame(setup.orientation, project.stock) : undefined
+  const local = projectInSetupFrame(flatFaceProject(project), frame)
   return {
-    localProject: projectInSetupFrame(flatFaceProject(project), frame),
+    localProject: project.bands && setup ? localBandProject(project, setup, local) : local,
+    base: project.bands && setup ? bandFrame(project, setup).base : 0,
     frame,
     face: face === 'bottom' ? 'bottom' : 'top',
   }
@@ -346,6 +351,7 @@ export function rasterModelTargetHeights(
 
   if (!rastered) return null
   for (let cell = 0; cell < heights.length; cell += 1) {
+    if (project.bands?.layerTabs && heights[cell] > grid.stockTopZ) heights[cell] = grid.stockTopZ
     if (heights[cell] < grid.stockBottomZ) heights[cell] = grid.stockBottomZ
   }
   return heights
@@ -415,6 +421,7 @@ export async function rasterModelTargetHeightsChunked(
       await yieldNow()
       if (signal?.aborted) return null
     }
+    if (project.bands?.layerTabs && heights[cell] > grid.stockTopZ) heights[cell] = grid.stockTopZ
     if (heights[cell] < grid.stockBottomZ) heights[cell] = grid.stockBottomZ
   }
   return heights

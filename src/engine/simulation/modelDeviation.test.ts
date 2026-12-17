@@ -54,6 +54,7 @@ import {
   replayItemsWithRemovalAttribution,
   replayItemsWithRemovalAttributionChunked,
   verifyAgainstModel,
+  verifyAgainstModelChunked,
   type ModelCellAllowances,
   type ModelVerificationResult,
 } from './modelDeviation'
@@ -771,7 +772,7 @@ async function testCancellationWithYieldStub(): Promise<void> {
   const dense = item('finish', 2, denseMoves)
 
   let totalYields = 0
-  const baselineRaw = await verifyAgainstModel(
+  const baselineRaw = await verifyAgainstModelChunked(
     { project, items: [roughItem(), dense], detailCells: 240 },
     { yieldNow: async () => { totalYields += 1 } },
   )
@@ -782,7 +783,7 @@ async function testCancellationWithYieldStub(): Promise<void> {
   for (const abortAtCall of [1, 2, 4, Math.max(5, Math.floor(totalYields / 2))]) {
     const controller = new AbortController()
     let calls = 0
-    const cancelled = await verifyAgainstModel(
+    const cancelled = await verifyAgainstModelChunked(
       { project, items: [roughItem(), dense], detailCells: 240 },
       {
         signal: controller.signal,
@@ -800,14 +801,14 @@ async function testCancellationWithYieldStub(): Promise<void> {
   const preAbortedAround = new AbortController()
   preAbortedAround.abort()
   assert(
-    await verifyAgainstModel(
+    await verifyAgainstModelChunked(
       { project, items: [roughItem()], setup: { kind: 'around', orientation: { axis: 'x', angleDeg: 0 } } },
       { signal: preAbortedAround.signal },
     ) === null,
     'already-aborted signal must return null even for around setup early return',
   )
   assert(
-    await verifyAgainstModel(
+    await verifyAgainstModelChunked(
       { project, items: [roughItem()], uptoOperationId: 'missing-operation-id' },
       { signal: preAbortedAround.signal },
     ) === null,
