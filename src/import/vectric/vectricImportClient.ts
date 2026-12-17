@@ -23,8 +23,9 @@
  * and releases all worker heap pages when the import completes.
  */
 
-import { computeMeshBounds, type ImportedTriangleMesh } from '../../engine/importedMesh'
-import type { FlatFace } from '../../types/project'
+import { chunkIndexedMeshBuffers, computeVertexNormalsArray, type TriangleMeshChunkBuffer } from '../../engine/meshChunking'
+import { computeMeshBounds, serializeImportedMesh, type ImportedTriangleMesh } from '../../engine/persistedMeshCodec'
+import type { FlatFace, PersistedImportedMesh } from '../../types/project'
 import type { Units } from '../../utils/units'
 import { MAX_STEP_TRIANGLES } from '../stepImportClient'
 import { CfbArchive, byteSliceSourceFromBlob } from './cfb'
@@ -32,7 +33,11 @@ import { inspectClip3dBuffer } from './clip3d'
 import { PoolReliefCache, materializeClip3dReliefs, materializeCrv3dSheetReliefs } from './compositor'
 import { parseCrv3dArchive, summarizeCrv3dDocument, type Crv3dInspection, type VectricCadSheet } from './crv3d'
 import { VectricImportError } from './errors'
-import { triangulateReliefGrid, triangulateSheetReliefSurfaces } from './heightfieldMesh'
+import {
+  transformVectricReliefMeshInPlace,
+  triangulateReliefGrid,
+  triangulateSheetReliefSurfaces,
+} from './heightfieldMesh'
 import type {
   VectricProgressEvent,
   VectricWorkerRequest,
@@ -43,6 +48,9 @@ export interface VectricMeshBody {
   name: string
   face: FlatFace
   mesh: ImportedTriangleMesh
+  persistedMesh?: PersistedImportedMesh
+  chunkBuffers?: TriangleMeshChunkBuffer[]
+  meshInProjectSpace?: boolean
   appliedToleranceIn?: number
   resampledStepIn?: number
   silhouetteLoops?: Float32Array[]
@@ -247,6 +255,7 @@ export interface TessellateCrv3dSheetOptions {
   maxTriangles?: number
   maxCompositeCells?: number
   sheet?: VectricCadSheet
+  targetUnits?: Units
   signal?: AbortSignal
   onProgress?: (event: VectricProgressEvent) => void
   createWorker?: () => VectricWorkerHandle
@@ -312,21 +321,61 @@ export async function tessellateCrv3dSheetReliefs(
         })
       },
     })
-    return islands.map((island) => ({
-      name: island.name,
-      face: island.face,
-      mesh: {
-        positions: island.positions,
-        index: island.index,
-        bounds: computeMeshBounds(island.positions),
-      },
-      appliedToleranceIn: island.appliedTolerance,
-      ...(island.resampledStepIn !== undefined ? { resampledStepIn: island.resampledStepIn } : {}),
-      silhouetteLoops: island.silhouetteLoops,
-      topViewRgba: island.topViewRgba,
-      topViewWidth: island.topViewWidth,
-      topViewHeight: island.topViewHeight,
-    }))
+    const targetUnits = options.targetUnits
+    const unitScale = targetUnits === 'inch' ? 1 : 25.4
+    const stockW = Math.max(0.001, (sheet.x1 - sheet.x0) * unitScale)
+    const stockH = Math.max(0.001, (sheet.y1 - sheet.y0) * unitScale)
+    const stockT = Math.max(0.001, sheet.thickness * unitScale)
+
+    return islands.map((island) => {
+      if (targetUnits) {
+        const bounds = transformVectricReliefMeshInPlace(island.positions, island.index, {
+          face: island.face,
+          unitScale,
+          bottomFlipAxis: sheet.bottomFlipAxis,
+          stockW,
+          stockH,
+          stockT,
+        })
+        const mesh: ImportedTriangleMesh = {
+          positions: island.positions,
+          index: island.index,
+          bounds,
+        }
+        const persistedMesh = serializeImportedMesh(mesh, 'crv3d')
+        const normals = computeVertexNormalsArray(island.positions, island.index)
+        const chunkBuffers = chunkIndexedMeshBuffers(island.positions, normals, island.index, true)
+        return {
+          name: island.name,
+          face: island.face,
+          mesh,
+          persistedMesh,
+          chunkBuffers,
+          meshInProjectSpace: true,
+          appliedToleranceIn: island.appliedTolerance,
+          ...(island.resampledStepIn !== undefined ? { resampledStepIn: island.resampledStepIn } : {}),
+          silhouetteLoops: island.silhouetteLoops,
+          topViewRgba: island.topViewRgba,
+          topViewWidth: island.topViewWidth,
+          topViewHeight: island.topViewHeight,
+        }
+      }
+      return {
+        name: island.name,
+        face: island.face,
+        mesh: {
+          positions: island.positions,
+          index: island.index,
+          bounds: computeMeshBounds(island.positions),
+        },
+        appliedToleranceIn: island.appliedTolerance,
+        ...(island.resampledStepIn !== undefined ? { resampledStepIn: island.resampledStepIn } : {}),
+        silhouetteLoops: island.silhouetteLoops,
+        topViewRgba: island.topViewRgba,
+        topViewWidth: island.topViewWidth,
+        topViewHeight: island.topViewHeight,
+      }
+    })
   }
 
   return runVectricWorker(
@@ -339,6 +388,7 @@ export async function tessellateCrv3dSheetReliefs(
       maxTriangles,
       ...(options.maxCompositeCells !== undefined ? { maxCompositeCells: options.maxCompositeCells } : {}),
       ...(options.sheet ? { sheet: options.sheet } : {}),
+      ...(options.targetUnits ? { targetUnits: options.targetUnits } : {}),
     },
     [],
     (res) => {
@@ -349,8 +399,11 @@ export async function tessellateCrv3dSheetReliefs(
         mesh: {
           positions: b.positions,
           index: b.index,
-          bounds: computeMeshBounds(b.positions),
+          bounds: b.bounds ?? computeMeshBounds(b.positions),
         },
+        ...(b.persistedMesh ? { persistedMesh: b.persistedMesh } : {}),
+        ...(b.chunkBuffers ? { chunkBuffers: b.chunkBuffers } : {}),
+        ...(b.meshInProjectSpace ? { meshInProjectSpace: b.meshInProjectSpace } : {}),
         appliedToleranceIn: b.appliedToleranceIn,
         ...(b.resampledStepIn !== undefined ? { resampledStepIn: b.resampledStepIn } : {}),
         silhouetteLoops: b.silhouetteLoops,

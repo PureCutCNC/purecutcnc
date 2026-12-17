@@ -17,7 +17,7 @@
 import * as THREE from 'three'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import type { ImportedModelSourceFormat, ModelOrientation, PersistedImportedMesh } from '../types/project'
+import type { ModelOrientation, PersistedImportedMesh } from '../types/project'
 import {
   isIdentityModelOrientation,
   modelOrientationAroundBoundsMatrix4,
@@ -25,25 +25,34 @@ import {
   normalizeModelOrientation,
   rotatePointByModelOrientation,
 } from './importedModelTransform'
+import {
+  computeMeshBounds,
+  decodeBase64Data,
+  deserializeImportedMesh,
+  serializeImportedMesh,
+  type ImportedMeshBounds,
+  type ImportedTriangleMesh,
+} from './persistedMeshCodec'
+import {
+  MAX_UINT16_INDEX,
+  chunkIndexedMeshBuffers,
+  computeVertexNormalsArray,
+  type TriangleMeshChunkBuffer,
+} from './meshChunking'
+
+export {
+  MAX_UINT16_INDEX,
+  computeMeshBounds,
+  deserializeImportedMesh,
+  serializeImportedMesh,
+  type ImportedMeshBounds,
+  type ImportedTriangleMesh,
+  type TriangleMeshChunkBuffer,
+}
 
 /** Formats the synchronous parsers read. STEP is tessellated by `src/import/stepImportClient.ts` instead. */
 export type ImportedModelFormat = 'stl' | 'obj'
 export type ModelAxisOrientation = 'none' | 'yz' | 'xz' | 'xy'
-
-export interface ImportedMeshBounds {
-  minX: number
-  maxX: number
-  minY: number
-  maxY: number
-  minZ: number
-  maxZ: number
-}
-
-export interface ImportedTriangleMesh {
-  positions: Float32Array
-  index: Uint32Array
-  bounds: ImportedMeshBounds
-}
 
 export type ImportedSourceData = string | ArrayBuffer
 
@@ -72,16 +81,8 @@ interface CachedPersistedGeometryEntry {
 interface CachedPersistedGeometryChunksEntry {
   positionsData: string
   indicesData: string
-  geometries: THREE.BufferGeometry[]
+  chunks: TriangleMeshChunkBuffer[]
 }
-
-/**
- * Maximum index value representable in a Uint16Array. Chunks must stay at or
- * below this vertex count so their index buffers can be Uint16 — Chrome on
- * macOS mis-renders Uint32-indexed BufferGeometry, so we mirror the chunking
- * pattern used by simulation/gpuMesh.ts.
- */
-export const MAX_UINT16_INDEX = 65535
 
 const GEOMETRY_CACHE_LIMIT = 6
 const TRIANGLE_MESH_CACHE_LIMIT = 6
@@ -109,89 +110,7 @@ export function clearImportedModelCaches(): void {
     entry.geometry.dispose()
   }
   persistedGeometryCache.clear()
-  for (const entry of persistedGeometryChunksCache.values()) {
-    for (const geometry of entry.geometries) {
-      geometry.dispose()
-    }
-  }
   persistedGeometryChunksCache.clear()
-}
-
-function decodeBase64Data(data: string): ArrayBuffer | null {
-  const base64 = data.includes(',') ? data.split(',')[1] : data
-  if (!base64) return null
-
-  // `globalThis`, not `window`: a Web Worker, a Node `worker_threads` angle
-  // worker and Node itself all have `atob` but no `window`, and the hand-rolled
-  // fallback below is ~13x slower — about 0.7 s on a 30 MB mesh. `atob` refuses
-  // characters the fallback would silently strip, so a refusal still falls
-  // through to it and malformed input decodes exactly as before.
-  const atob = (globalThis as { atob?: (data: string) => string }).atob
-  if (typeof atob === 'function') {
-    let binaryString: string | null = null
-    try {
-      binaryString = atob(base64)
-    } catch {
-      binaryString = null
-    }
-    if (binaryString !== null) {
-      const bytes = new Uint8Array(binaryString.length)
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i)
-      }
-      return bytes.buffer
-    }
-  }
-
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/='
-  const clean = base64.replace(/[^A-Za-z0-9+/=]/g, '')
-  const bytes: number[] = []
-  for (let i = 0; i < clean.length; i += 4) {
-    const a = chars.indexOf(clean[i])
-    const b = chars.indexOf(clean[i + 1])
-    const c = chars.indexOf(clean[i + 2])
-    const d = chars.indexOf(clean[i + 3])
-    if (a < 0 || b < 0) continue
-    bytes.push((a << 2) | (b >> 4))
-    if (c >= 0 && c !== 64) bytes.push(((b & 15) << 4) | (c >> 2))
-    if (d >= 0 && d !== 64) bytes.push(((c & 3) << 6) | d)
-  }
-
-  return new Uint8Array(bytes).buffer
-}
-
-function encodeBytesToBase64(bytes: Uint8Array): string {
-  if (typeof window !== 'undefined' && typeof window.btoa === 'function') {
-    const CHUNK_SIZE = 0x8000
-    let binary = ''
-    for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
-      const chunk = bytes.subarray(i, i + CHUNK_SIZE)
-      for (let j = 0; j < chunk.length; j += 1) {
-        binary += String.fromCharCode(chunk[j])
-      }
-    }
-    return window.btoa(binary)
-  }
-
-  const maybeBuffer = (globalThis as {
-    Buffer?: { from: (data: Uint8Array) => { toString: (encoding: 'base64') => string } }
-  }).Buffer
-  if (maybeBuffer) {
-    return maybeBuffer.from(bytes).toString('base64')
-  }
-
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-  let output = ''
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i]
-    const b = i + 1 < bytes.length ? bytes[i + 1] : 0
-    const c = i + 2 < bytes.length ? bytes[i + 2] : 0
-    output += chars[a >> 2]
-    output += chars[((a & 3) << 4) | (b >> 4)]
-    output += i + 1 < bytes.length ? chars[((b & 15) << 2) | (c >> 6)] : '='
-    output += i + 2 < bytes.length ? chars[c & 63] : '='
-  }
-  return output
 }
 
 function decodeSourceData(data: ImportedSourceData): ArrayBuffer | null {
@@ -290,37 +209,6 @@ export function flipImportedMeshPlanY(
   const positions = negatePlanYPositions(mesh.positions)
   const index = axisOrientation === 'none' ? reverseTriangleWinding(mesh.index) : mesh.index
   return { positions, index, bounds: computeMeshBounds(positions) }
-}
-
-export function serializeImportedMesh(
-  mesh: ImportedTriangleMesh,
-  sourceFormat?: ImportedModelSourceFormat,
-): PersistedImportedMesh {
-  return {
-    storage: 'mesh-v1',
-    sourceFormat,
-    vertexCount: mesh.positions.length / 3,
-    triangleCount: mesh.index.length / 3,
-    positions: encodeBytesToBase64(new Uint8Array(mesh.positions.buffer, mesh.positions.byteOffset, mesh.positions.byteLength)),
-    indices: encodeBytesToBase64(new Uint8Array(mesh.index.buffer, mesh.index.byteOffset, mesh.index.byteLength)),
-    bounds: { ...mesh.bounds },
-  }
-}
-
-export function deserializeImportedMesh(mesh: PersistedImportedMesh): ImportedTriangleMesh | null {
-  if (mesh.storage !== 'mesh-v1') return null
-
-  const positionBuffer = decodeBase64Data(mesh.positions)
-  const indexBuffer = decodeBase64Data(mesh.indices)
-  if (!positionBuffer || !indexBuffer) return null
-  if (positionBuffer.byteLength !== mesh.vertexCount * 3 * Float32Array.BYTES_PER_ELEMENT) return null
-  if (indexBuffer.byteLength !== mesh.triangleCount * 3 * Uint32Array.BYTES_PER_ELEMENT) return null
-
-  return {
-    positions: new Float32Array(positionBuffer),
-    index: new Uint32Array(indexBuffer),
-    bounds: { ...mesh.bounds },
-  }
 }
 
 function cacheKey(
@@ -551,6 +439,34 @@ export function triangleMeshToBufferGeometry(
   return geometry
 }
 
+function chunkBuffersToGeometries(chunks: readonly TriangleMeshChunkBuffer[]): THREE.BufferGeometry[] {
+  return chunks.map((chunk) => {
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(chunk.positions, 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(chunk.normals, 3))
+    geometry.setIndex(new THREE.BufferAttribute(chunk.indices, 1))
+    return geometry
+  })
+}
+
+function triangleMeshToChunkBuffers(
+  mesh: ImportedTriangleMesh,
+  mergeVertices: boolean,
+): TriangleMeshChunkBuffer[] {
+  if (!mergeVertices) {
+    const normals = computeVertexNormalsArray(mesh.positions, mesh.index)
+    return chunkIndexedMeshBuffers(mesh.positions, normals, mesh.index, true)
+  }
+
+  const full = triangleMeshToBufferGeometry(mesh, true)
+  const positions = full.getAttribute('position').array as Float32Array
+  const normals = full.getAttribute('normal').array as Float32Array
+  const index = full.getIndex()?.array ?? mesh.index
+  const chunks = chunkIndexedMeshBuffers(positions, normals, index)
+  full.dispose()
+  return chunks
+}
+
 /**
  * Build a list of render-safe BufferGeometry chunks from a triangle mesh. Each
  * chunk has a Uint16Array index buffer and at most MAX_UINT16_INDEX vertices.
@@ -566,73 +482,7 @@ export function triangleMeshToBufferGeometryChunks(
   mesh: ImportedTriangleMesh,
   mergeVertices: boolean,
 ): THREE.BufferGeometry[] {
-  const full = triangleMeshToBufferGeometry(mesh, mergeVertices)
-  const positions = full.getAttribute('position').array as Float32Array
-  const normals = full.getAttribute('normal').array as Float32Array
-  const index = full.getIndex()?.array ?? mesh.index
-  const triangleCount = index.length / 3
-  const vertexCount = positions.length / 3
-
-  if (vertexCount <= MAX_UINT16_INDEX) {
-    full.setIndex(new THREE.BufferAttribute(new Uint16Array(index), 1))
-    return [full]
-  }
-
-  const chunks: THREE.BufferGeometry[] = []
-  let chunkPositions: number[] = []
-  let chunkNormals: number[] = []
-  let chunkIndices: number[] = []
-  let oldToNew = new Map<number, number>()
-
-  const finalizeChunk = (): void => {
-    if (chunkIndices.length === 0) return
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(chunkPositions), 3))
-    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(chunkNormals), 3))
-    geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(chunkIndices), 1))
-    chunks.push(geometry)
-    chunkPositions = []
-    chunkNormals = []
-    chunkIndices = []
-    oldToNew = new Map<number, number>()
-  }
-
-  for (let t = 0; t < triangleCount; t += 1) {
-    const a = index[t * 3]
-    const b = index[t * 3 + 1]
-    const c = index[t * 3 + 2]
-
-    // Count how many distinct new vertices this triangle would add.
-    const needsA = !oldToNew.has(a)
-    const needsB = !oldToNew.has(b) && b !== a
-    const needsC = !oldToNew.has(c) && c !== a && c !== b
-    let newVerts = 0
-    if (needsA) newVerts += 1
-    if (needsB) newVerts += 1
-    if (needsC) newVerts += 1
-
-    if (oldToNew.size + newVerts > MAX_UINT16_INDEX && chunkIndices.length > 0) {
-      finalizeChunk()
-    }
-
-    const remap = (orig: number): number => {
-      let mapped = oldToNew.get(orig)
-      if (mapped === undefined) {
-        mapped = oldToNew.size
-        oldToNew.set(orig, mapped)
-        const base = orig * 3
-        chunkPositions.push(positions[base], positions[base + 1], positions[base + 2])
-        chunkNormals.push(normals[base], normals[base + 1], normals[base + 2])
-      }
-      return mapped
-    }
-
-    chunkIndices.push(remap(a), remap(b), remap(c))
-  }
-
-  finalizeChunk()
-  full.dispose()
-  return chunks
+  return chunkBuffersToGeometries(triangleMeshToChunkBuffers(mesh, mergeVertices))
 }
 
 function getCachedPersistedGeometryChunks(
@@ -644,27 +494,34 @@ function getCachedPersistedGeometryChunks(
 
   persistedGeometryChunksCache.delete(key)
   persistedGeometryChunksCache.set(key, entry)
-  return entry.geometries.map((g) => g.clone())
+  return chunkBuffersToGeometries(entry.chunks)
 }
 
 function setCachedPersistedGeometryChunks(
   key: string,
   persisted: PersistedImportedMesh,
-  geometries: THREE.BufferGeometry[],
+  chunks: TriangleMeshChunkBuffer[],
 ): void {
   persistedGeometryChunksCache.set(key, {
     positionsData: persisted.positions,
     indicesData: persisted.indices,
-    geometries: geometries.map((g) => g.clone()),
+    chunks,
   })
   while (persistedGeometryChunksCache.size > GEOMETRY_CACHE_LIMIT) {
     const oldestKey = persistedGeometryChunksCache.keys().next().value
     if (!oldestKey) break
-    const entry = persistedGeometryChunksCache.get(oldestKey)
-    if (entry) {
-      for (const geometry of entry.geometries) geometry.dispose()
-    }
     persistedGeometryChunksCache.delete(oldestKey)
+  }
+}
+
+export function primePersistedMeshCaches(
+  persisted: PersistedImportedMesh,
+  mesh: ImportedTriangleMesh,
+  chunks?: TriangleMeshChunkBuffer[],
+): void {
+  setCachedPersistedTriangleMesh(persistedMeshCacheKey(persisted), persisted, mesh)
+  if (chunks && chunks.length > 0) {
+    setCachedPersistedGeometryChunks(`${persistedMeshCacheKey(persisted, false)}|chunks`, persisted, chunks)
   }
 }
 
@@ -695,9 +552,9 @@ export function loadPersistedBufferGeometryChunks(
   const triangleMesh = loadPersistedTriangleMesh(mesh)
   if (!triangleMesh) return null
 
-  const chunks = triangleMeshToBufferGeometryChunks(triangleMesh, mergeVertices)
+  const chunks = triangleMeshToChunkBuffers(triangleMesh, mergeVertices)
   setCachedPersistedGeometryChunks(key, mesh, chunks)
-  return chunks
+  return chunkBuffersToGeometries(chunks)
 }
 
 export function loadStlBufferGeometry(
@@ -1084,26 +941,6 @@ export function concatenateTriangleMeshes(meshes: readonly ImportedTriangleMesh[
   }
 
   return { positions, index, bounds: computeMeshBounds(positions) }
-}
-
-export function computeMeshBounds(positions: Float32Array): ImportedMeshBounds {
-  let minX = Infinity, maxX = -Infinity
-  let minY = Infinity, maxY = -Infinity
-  let minZ = Infinity, maxZ = -Infinity
-
-  for (let i = 0; i < positions.length; i += 3) {
-    const x = positions[i]
-    const y = positions[i + 1]
-    const z = positions[i + 2]
-    if (x < minX) minX = x
-    if (x > maxX) maxX = x
-    if (y < minY) minY = y
-    if (y > maxY) maxY = y
-    if (z < minZ) minZ = z
-    if (z > maxZ) maxZ = z
-  }
-
-  return { minX, maxX, minY, maxY, minZ, maxZ }
 }
 
 function getCachedTriangleMesh(key: string, fileData: ImportedSourceData): ImportedTriangleMesh | null {

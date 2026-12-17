@@ -29,9 +29,11 @@ import {
   computeMeshBounds,
   flipImportedMeshPlanY,
   normalizeImportedMeshForStorage,
+  primePersistedMeshCaches,
   serializeImportedMesh,
   splitMeshByConnectedComponents,
   type ImportedTriangleMesh,
+  type TriangleMeshChunkBuffer,
 } from '../../engine/importedMesh'
 import { orientationForFace } from '../../engine/setupOrientation'
 import { pruneUnusedModelAssets } from '../../store/helpers/modelAssets'
@@ -49,6 +51,7 @@ import {
   type FeatureFolder,
   type MachiningSetup,
   type MachineOrigin,
+  type PersistedImportedMesh,
   type Point,
   type Project,
   type SketchFeature,
@@ -91,10 +94,22 @@ export interface Crv3dImportOptions {
   ) => Promise<VectricMeshBody[]>
 }
 
+export interface PrimedCrv3dMeshAsset {
+  asset: PersistedImportedMesh
+  mesh: ImportedTriangleMesh
+  chunks?: TriangleMeshChunkBuffer[]
+}
+
 export interface Crv3dImportResult {
   project: Project
-  serializedCamj: string
   report: ProjectConversionReport
+  primedAssets: PrimedCrv3dMeshAsset[]
+}
+
+export function primeCrv3dImportCaches(result: Crv3dImportResult): void {
+  for (const entry of result.primedAssets) {
+    primePersistedMeshCaches(entry.asset, entry.mesh, entry.chunks)
+  }
 }
 
 export function serializeProjectAsCamj(project: Project): string {
@@ -231,6 +246,7 @@ async function materializeReliefFeaturesForSheet(params: {
   ) => Promise<VectricMeshBody[]>
 }): Promise<{
   features: SketchFeature[]
+  primedAssets: PrimedCrv3dMeshAsset[]
   hasBottomModels: boolean
   appliedToleranceIn: number
   maxResampledStepIn: number | null
@@ -254,12 +270,14 @@ async function materializeReliefFeaturesForSheet(params: {
     surfaceToleranceIn,
     ...(maxCompositeCells !== undefined ? { maxCompositeCells } : {}),
     sheet,
+    targetUnits,
     signal,
     onProgress,
   })
   if (bodies.length === 0) {
     return {
       features: [],
+      primedAssets: [],
       hasBottomModels: false,
       appliedToleranceIn: surfaceToleranceIn,
       maxResampledStepIn: null,
@@ -267,6 +285,7 @@ async function materializeReliefFeaturesForSheet(params: {
   }
 
   const features: SketchFeature[] = []
+  const primedAssets: PrimedCrv3dMeshAsset[] = []
   let hasBottomModels = false
   let maxAppliedToleranceIn = surfaceToleranceIn
   let maxResampledStepIn: number | null = null
@@ -286,7 +305,11 @@ async function materializeReliefFeaturesForSheet(params: {
       zTop: number
       zBottom: number
     },
+    preSerializedAsset?: PersistedImportedMesh,
+    preChunkedBuffers?: TriangleMeshChunkBuffer[],
   ): void => {
+    const asset = preSerializedAsset ?? serializeImportedMesh(mesh, 'crv3d')
+    primedAssets.push({ asset, mesh, chunks: preChunkedBuffers })
     idCounters.featureSeq += 1
     features.push({
       id: `f${String(idCounters.featureSeq).padStart(4, '0')}`,
@@ -296,7 +319,7 @@ async function materializeReliefFeaturesForSheet(params: {
       authoringFace: face,
       stl: {
         format: 'crv3d',
-        mesh: serializeImportedMesh(mesh, 'crv3d'),
+        mesh: asset,
         scale: 1,
         axisSwap: 'none',
         silhouettePaths: artifacts.silhouettePaths,
@@ -329,26 +352,31 @@ async function materializeReliefFeaturesForSheet(params: {
         maxResampledStepIn === null ? body.resampledStepIn : Math.max(maxResampledStepIn, body.resampledStepIn)
     }
 
-    // Convert Y-up world coordinates `(xs - x0, ys - y1, z)` into Y-down project coordinates `(X, Y, Z)`
-    const flipped = flipImportedMeshPlanY(body.mesh, 'none')
-    const normalizedMesh = normalizeImportedMeshForStorage(flipped, unitScale)
+    let normalizedMesh: ImportedTriangleMesh
+    if (body.meshInProjectSpace) {
+      normalizedMesh = body.mesh
+    } else {
+      // Convert Y-up world coordinates `(xs - x0, ys - y1, z)` into Y-down project coordinates `(X, Y, Z)`
+      const flipped = flipImportedMeshPlanY(body.mesh, 'none')
+      normalizedMesh = normalizeImportedMeshForStorage(flipped, unitScale)
 
-    // Bottom-side reliefs live in the flipped Bottom setup frame; apply the exact half-turn
-    // (`orientationForFace('bottom', sheet.bottomFlipAxis)`) into canonical stock space.
-    if (body.face === 'bottom') {
-      const pos = normalizedMesh.positions
-      if (sheet.bottomFlipAxis === 'y') {
-        for (let k = 0; k < pos.length; k += 3) {
-          pos[k] = stockW - pos[k]
-          pos[k + 2] = stockT - pos[k + 2]
+      // Bottom-side reliefs live in the flipped Bottom setup frame; apply the exact half-turn
+      // (`orientationForFace('bottom', sheet.bottomFlipAxis)`) into canonical stock space.
+      if (body.face === 'bottom') {
+        const pos = normalizedMesh.positions
+        if (sheet.bottomFlipAxis === 'y') {
+          for (let k = 0; k < pos.length; k += 3) {
+            pos[k] = stockW - pos[k]
+            pos[k + 2] = stockT - pos[k + 2]
+          }
+        } else {
+          for (let k = 0; k < pos.length; k += 3) {
+            pos[k + 1] = stockH - pos[k + 1]
+            pos[k + 2] = stockT - pos[k + 2]
+          }
         }
-      } else {
-        for (let k = 0; k < pos.length; k += 3) {
-          pos[k + 1] = stockH - pos[k + 1]
-          pos[k + 2] = stockT - pos[k + 2]
-        }
+        normalizedMesh.bounds = computeMeshBounds(pos)
       }
-      normalizedMesh.bounds = computeMeshBounds(pos)
     }
 
     if (body.silhouetteLoops && body.silhouetteLoops.length > 0) {
@@ -376,13 +404,20 @@ async function materializeReliefFeaturesForSheet(params: {
               body.face === 'bottom' && sheet.bottomFlipAxis !== 'y',
             )
           : undefined
-        pushReliefFeature(body.name, body.face, normalizedMesh, {
-          profile: polygonProfile(silhouettePaths[0]),
-          silhouettePaths,
-          topViewDataUrl,
-          zTop: normalizedMesh.bounds.maxZ,
-          zBottom: normalizedMesh.bounds.minZ,
-        })
+        pushReliefFeature(
+          body.name,
+          body.face,
+          normalizedMesh,
+          {
+            profile: polygonProfile(silhouettePaths[0]),
+            silhouettePaths,
+            topViewDataUrl,
+            zTop: normalizedMesh.bounds.maxZ,
+            zBottom: normalizedMesh.bounds.minZ,
+          },
+          body.persistedMesh,
+          body.chunkBuffers,
+        )
         continue
       }
     }
@@ -435,6 +470,7 @@ async function materializeReliefFeaturesForSheet(params: {
 
   return {
     features,
+    primedAssets,
     hasBottomModels,
     appliedToleranceIn: maxAppliedToleranceIn,
     maxResampledStepIn,
@@ -816,7 +852,6 @@ export async function importCrv3dSheetProject(
   }
 
   const project = normalizeProject(rawInput)
-  const serializedCamj = serializeProjectAsCamj(project)
   const sceneFindings = inspectSheetSceneFindings(doc, sheet.sheetUuid)
   const fileName = 'name' in file && typeof (file as { name?: unknown }).name === 'string'
     ? (file as { name: string }).name
@@ -840,5 +875,5 @@ export async function importCrv3dSheetProject(
   })
 
   options.onProgress?.({ code: 'complete', percent: 100 })
-  return { project, serializedCamj, report }
+  return { project, report, primedAssets: reliefRes.primedAssets }
 }

@@ -24,6 +24,7 @@ import {
   flipImportedMeshPlanY,
   loadImportedTriangleMesh,
   normalizeImportedMeshForStorage,
+  primePersistedMeshCaches,
   serializeImportedMesh,
   splitMeshByConnectedComponents,
   type ImportedTriangleMesh,
@@ -328,7 +329,11 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
   const splitIntoBodies = bodies.length > 1
   const projectionBudget = 70
   const projectionStart = 15
-  const prepared: Array<{ artifacts: ImportedModelArtifacts, mesh: PersistedImportedMesh }> = []
+  const prepared: Array<{
+    artifacts: ImportedModelArtifacts
+    mesh: PersistedImportedMesh
+    bodyMesh: ImportedTriangleMesh
+  }> = []
 
   for (let bodyIndex = 0; bodyIndex < bodies.length; bodyIndex += 1) {
     signal?.throwIfAborted()
@@ -352,7 +357,11 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
     if (!artifacts) {
       throw new Error(`Failed to generate silhouette for ${bodyLabel.toLowerCase()} of ${modelLabel} import`)
     }
-    prepared.push({ artifacts, mesh: serializeImportedMesh(bodies[bodyIndex].mesh, modelFormat) })
+    prepared.push({
+      artifacts,
+      mesh: serializeImportedMesh(bodies[bodyIndex].mesh, modelFormat),
+      bodyMesh: bodies[bodyIndex].mesh,
+    })
   }
   signal?.throwIfAborted()
 
@@ -367,8 +376,9 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
     updateFeatureFolder(importFolderId, { name: baseName })
   }
 
-  const newFeatureIds = prepared.map(({ artifacts, mesh }, bodyIndex) => {
+  const newFeatureIds = prepared.map(({ artifacts, mesh, bodyMesh }, bodyIndex) => {
     const featureId = crypto.randomUUID()
+    primePersistedMeshCaches(mesh, bodyMesh)
     addFeature({
       id: featureId,
       name: names[bodyIndex],

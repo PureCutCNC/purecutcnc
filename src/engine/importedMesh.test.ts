@@ -23,6 +23,7 @@
 import * as THREE from 'three'
 import {
   MAX_UINT16_INDEX,
+  clearImportedModelCaches,
   computeMeshBounds,
   loadImportedBufferGeometry,
   loadImportedTriangleMesh,
@@ -34,6 +35,7 @@ import {
   loadStlBufferGeometry,
   loadStlTriangleMesh,
   normalizeImportedMeshForStorage,
+  primePersistedMeshCaches,
   serializeImportedMesh,
   splitMeshByConnectedComponents,
   triangleMeshToBufferGeometry,
@@ -41,6 +43,8 @@ import {
   type ImportedTriangleMesh,
   type ModelAxisOrientation,
 } from './importedMesh'
+import { decodeBase64Data, encodeBytesToBase64 } from './persistedMeshCodec'
+import { chunkIndexedMeshBuffers, computeVertexNormalsArray } from './meshChunking'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -877,6 +881,65 @@ function testSplitSharedVertexTreatedAsOne(): void {
   assert(split.length === 1, `expected 1 component when bodies share vertices, got ${split.length}`)
 }
 
+function testPersistedMeshCodecSubViewsAndFallbacks(): void {
+  console.log('Testing persistedMeshCodec sub-view slices and encode/decode fallbacks...')
+  const raw = new Uint8Array(64)
+  for (let i = 0; i < raw.length; i += 1) raw[i] = (i * 37 + 13) & 0xff
+  const sub = raw.subarray(5, 53)
+
+  const nativeEncoded = encodeBytesToBase64(sub)
+  const bufferEncoded = encodeBytesToBase64(sub, { disableNativeToBase64: true })
+  const btoaEncoded = encodeBytesToBase64(sub, { disableNativeToBase64: true, disableBuffer: true })
+  assert(nativeEncoded === bufferEncoded, 'native toBase64 and Buffer fallback must match')
+  assert(nativeEncoded === btoaEncoded, 'native toBase64 and btoa fallback must match')
+
+  const nativeDecoded = decodeBase64Data(nativeEncoded)
+  const atobDecoded = decodeBase64Data(nativeEncoded, { disableNativeFromBase64: true })
+  if (!nativeDecoded || !atobDecoded) throw new Error('expected decoded buffers')
+  assert(nativeDecoded.byteLength === sub.byteLength, 'native decoded length must match sub-view')
+  assert(atobDecoded.byteLength === sub.byteLength, 'atob decoded length must match sub-view')
+  const a = new Uint8Array(nativeDecoded)
+  const b = new Uint8Array(atobDecoded)
+  for (let i = 0; i < sub.length; i += 1) {
+    assert(a[i] === sub[i] && b[i] === sub[i], `byte mismatch at ${i}`)
+  }
+}
+
+function testPersistedChunksDisposalIsolationAndCachePriming(): void {
+  console.log('Testing persisted chunk disposal isolation and cache priming...')
+  clearImportedModelCaches()
+  const mesh = makeWaveGridMesh(20)
+  const normals = computeVertexNormalsArray(mesh.positions, mesh.index)
+  const chunkBuffers = chunkIndexedMeshBuffers(mesh.positions, normals, mesh.index, true)
+  const persisted = serializeImportedMesh(mesh, 'stl')
+  // Use a non-decodable sentinel payload to prove cache hits do NOT run decodeBase64Data.
+  const sentinelPersisted = { ...persisted, positions: 'NOT_VALID_BASE64!!!' }
+
+  primePersistedMeshCaches(sentinelPersisted, mesh, chunkBuffers)
+  const cachedMesh = loadPersistedTriangleMesh(sentinelPersisted)
+  assert(cachedMesh === mesh, 'primePersistedMeshCaches should serve primed ImportedTriangleMesh')
+
+  const firstChunks = loadPersistedBufferGeometryChunks(sentinelPersisted, false)
+  if (!firstChunks || firstChunks.length !== 1) throw new Error('expected 1 primed chunk')
+  for (const chunk of firstChunks) chunk.dispose()
+
+  const secondChunks = loadPersistedBufferGeometryChunks(sentinelPersisted, false)
+  if (!secondChunks || secondChunks.length !== 1) throw new Error('expected 1 primed chunk after dispose')
+  assert(secondChunks[0] !== firstChunks[0], 'cache hit must return a fresh BufferGeometry shell')
+  assert(
+    secondChunks[0].getAttribute('position') !== firstChunks[0].getAttribute('position'),
+    'cache hit must return fresh BufferAttribute shells',
+  )
+  assert(
+    secondChunks[0].getAttribute('position').count === mesh.positions.length / 3,
+    'cached chunk position count must remain intact after disposing prior shell',
+  )
+  for (const chunk of secondChunks) chunk.dispose()
+
+  clearImportedModelCaches()
+  assert(loadPersistedTriangleMesh(sentinelPersisted) === null, 'clearImportedModelCaches must evict primed mesh')
+}
+
 testAxisOrientations()
 testTriangleMeshCacheReuse()
 testGeometryCloneCache()
@@ -887,6 +950,8 @@ testObjInvalidFaces()
 testObjGeometryCloneCache()
 testPersistedMeshRoundTrip()
 testPersistedMeshDecodeWithoutWindow()
+testPersistedMeshCodecSubViewsAndFallbacks()
+testPersistedChunksDisposalIsolationAndCachePriming()
 testChunkerSmallMeshSingleUint16Chunk()
 testChunkerLargeMeshSplits()
 testChunkerVertexShared()
@@ -902,6 +967,27 @@ testSplitThreeDisjointCubes()
 testSplitEmptyMesh()
 testSplitPositionWeldRecognizesSingleBody()
 testSplitPositionWeldTwoUnweldedCubes()
+function testComputeVertexNormalsArrayMatchesThreeOnLargeMesh(): void {
+  console.log('Testing computeVertexNormalsArray matches Three.js computeVertexNormals on >65k mesh...')
+  const mesh = makeWaveGridMesh(260)
+  assert(mesh.positions.length / 3 > MAX_UINT16_INDEX, 'expected >65,535 vertices')
+  const threeGeo = triangleMeshToBufferGeometry(mesh, false)
+  try {
+    const threeNormals = threeGeo.getAttribute('normal').array as Float32Array
+    const pureNormals = computeVertexNormalsArray(mesh.positions, mesh.index)
+    assert(pureNormals.length === threeNormals.length, 'normal buffer lengths must match')
+    let maxDelta = 0
+    for (let i = 0; i < pureNormals.length; i += 1) {
+      const delta = Math.abs(pureNormals[i] - threeNormals[i])
+      if (delta > maxDelta) maxDelta = delta
+    }
+    assert(maxDelta < 1e-6, `computeVertexNormalsArray diverged from Three.js (maxDelta=${maxDelta})`)
+  } finally {
+    threeGeo.dispose()
+  }
+}
+
 testSplitSharedVertexTreatedAsOne()
+testComputeVertexNormalsArrayMatchesThreeOnLargeMesh()
 
 console.log('importedMesh tests passed')
