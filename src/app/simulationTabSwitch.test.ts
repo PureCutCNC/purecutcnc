@@ -30,7 +30,7 @@
  * asserts the two things a user feels:
  *   - switching away and back installs the result on the switch render itself
  *     (no loading overlay, no second build, the very same grid object);
- *   - pressing play on a later operation starts from the heightfield the
+ *   - in Through selected, play starts from the heightfield the
  *     earlier operation's own result already is.
  *
  * It also covers the mode transition (review P2): Visible and Selected must
@@ -176,7 +176,7 @@ async function main(): Promise<void> {
   const history: Captured[] = []
   let centerTab: 'sketch' | 'simulation' = 'sketch'
   let selected: Operation | null = operations[0]!
-  let simulationMode: 'selected' | 'visible' = 'selected'
+  let simulationMode: 'selected' | 'through' | 'visible' = 'selected'
 
   function Probe() {
     const model = useSimulationModel({
@@ -275,11 +275,20 @@ async function main(): Promise<void> {
     await settle()
     const finish = captured.result as SimulationResult
     assert(finish !== roughResult, 'the finish built its own cut')
-    const getBaseGrid = captured.getBaseGrid
-    assert(getBaseGrid, 'the finish has playback input')
-    const base = getBaseGrid()
-    assert(base === roughResult.grid, "play starts from the rough's own heightfield, not a second replay")
-    assert(base.topZ !== finish.grid.topZ, "and it is not the finish's own cut")
+    assert(captured.getBaseGrid?.().topZ.every(z => z === STOCK.thickness), 'Selected finish starts on fresh stock')
+    simulationMode = 'through'
+    await render()
+    await waitForResult()
+    await settle()
+    const through = captured.result as SimulationResult
+    assert(through.stats.processedMoveCount === finish.stats.processedMoveCount + roughResult.stats.processedMoveCount,
+      'Through selected replays the rough and finish exactly once')
+    assert(captured.getBaseGrid?.() === roughResult.grid, 'Through selected reuses the rough for playback')
+    simulationMode = 'selected'
+    await render()
+    await settle()
+    assert(captured.result === finish, 'returning to Selected drops the preceding cut and reuses its original result')
+    assert(captured.getBaseGrid?.().topZ.every(z => z === STOCK.thickness), 'playback switches back to fresh stock')
 
     // ── A switch back to the finish is served from the cache too ──
     await switchTo('sketch')

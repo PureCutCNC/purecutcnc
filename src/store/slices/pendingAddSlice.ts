@@ -25,7 +25,7 @@ import { createTextFeatureAt } from '../helpers/naming'
 import { isConstruction } from '../helpers/featureRoles'
 import { inferLineTopZFromEnclosingFeature } from '../helpers/manualFeatureOperation'
 import {
-  activeFace,
+  activeFace, activeSetup,
   aroundSketchAuthoringAvailable,
   aroundSketchAuthoringRefused,
   aroundSheetTargetRefused,
@@ -33,6 +33,7 @@ import {
   faceArtworkTransform,
   newFeatureSpan,
 } from '../helpers/activeFace'
+import { bandFrame } from '../../engine/zBands'
 import { resolvedProjectFeatures, resolveFeatureInstance } from '../helpers/resolveFeatures'
 import { clonePoint } from '../../geometry/profile'
 import { pointsEqual } from '../helpers/geometry'
@@ -440,6 +441,7 @@ export function createPendingAddSlice(
         if (state.pendingAdd.shape === 'tab') {
           if (activeFace(state.project) === 'around') return
           const id = nextUniqueGeneratedId(state.project, 'tb')
+          const { low, height: blankHeight } = bandFrame(state.project, activeSetup(state.project))
           const tabEntry: Tab = {
             id,
             name: `Tab ${state.project.tabs.length + 1}`,
@@ -447,10 +449,10 @@ export function createPendingAddSlice(
             y,
             w: width,
             h: height,
-            z_bottom: 0,
-            z_top: Math.min(
+            z_bottom: low,
+            z_top: low + Math.min(
               Math.max(convertLength(3, 'mm', state.project.meta.units), minSize),
-              state.project.stock.thickness,
+              blankHeight,
             ),
             visible: true,
             shape: 'rect',

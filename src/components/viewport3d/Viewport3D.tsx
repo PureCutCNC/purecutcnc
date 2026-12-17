@@ -14,11 +14,13 @@
  * limitations under the License.
  */
 
+import { bandClearance } from '../../engine/toolpaths/geometry'
 import type { ModelPlacement3DRequest } from '../../app/useModelPlacementCommands'
 import { ModelRotateTool } from './ModelRotateTool'
 import { ModelLiftTool } from './ModelLiftTool'
 import { useModelLayFlat } from './useModelLayFlat'
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { BandPlanes } from './BandPlanes'
 import * as THREE from 'three'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
@@ -52,7 +54,12 @@ import { feedColourStep, pocketSlotFeedPercent, threeFeedColour, type ThreeTheme
 import { ARROW_KINDS, buildArrowBatch, type ArrowPlacement } from './arrowBatch'
 import { createOrbitControls, type OrbitControls } from './orbitControls'
 import type { FlatFace, SetupFace } from '../../types/project'
-import { activeFace } from '../../store/helpers/activeFace'
+import { activeFace, activeSetup } from '../../store/helpers/activeFace'
+import { useLayerDraft } from '../feature-tree/layerDraft'
+import { bandFrame } from '../../engine/zBands'
+import { localBandFrame, translatePathZ } from '../../engine/toolpaths/bandFrame'
+import { setupFrame, setupOriginInCanonical } from '../../engine/setupOrientation'
+import { projectInSetupFrame, toolpathInSetupFrame } from '../../engine/setupFrameProject'
 import { mutedToolpathOperationIds } from '../toolpathSetupMuting'
 import type { ViewPreset } from './viewPresets'
 import { ViewPresetMenu } from './ViewPresetMenu'
@@ -60,7 +67,7 @@ import { attachWebglContextGuard } from './webglContextGuard'
 import { createViewportRenderer, type WebglStatus } from './webglRenderer'
 import { WebglStatusOverlay } from './WebglStatusOverlay'
 import { createSceneLightRig } from '../../engine/sceneLighting'
-import { LightControl } from './LightControl'
+import { LightButton } from './LightControl'
 import { plasmaKerfGeometry, plasmaKerfWidth } from '../plasmaKerfPreview'
 import { buildPlasmaKerfObjects, disposePlasmaKerfMaterial } from './plasmaKerfObjects'
 
@@ -477,7 +484,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
   modelPlacementBack,
   onLayFlatClose,
   onModelPoseClose,
-  toolpaths = [],
+  toolpaths: suppliedPaths = [],
   isActive = true,
   selectedOperationId = null,
   collidingClampIds = [],
@@ -546,8 +553,24 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
     onClose: onLayFlatClose, back: modelPlacementBack, containerRef: mountRef, sceneRef,
     markerColor: threePalette.meshFeatureSelected, webglReady: webglStatus === 'ok',
   })
-  const sceneProject = layFlat.previewProject ?? project
-  const workspaceFace = activeFace(project)
+  const [isolatedKey, setIsolatedKey] = useState<typeof projectKey | null>(null)
+  const editingLayers = useLayerDraft(s => s.draft?.source === project)
+  const isolated = !!project.bands && !editingLayers && projectKey === isolatedKey && !placement
+  const layer = useMemo(() => {
+    if (!project.bands) return null
+    const setup = activeSetup(project)
+    const frame = setupFrame(setup.orientation, project.stock)
+    const slab = bandFrame(project, setup)
+    const origin = setupOriginInCanonical({ ...project.origin, z: slab.zero }, frame)
+    const scene = isolated ? localBandFrame(project, setup, projectInSetupFrame(project, frame)) : null
+    return { setup, frame, slab, origin, scene }
+  }, [project, isolated])
+  const toolpaths = useMemo(() => layer?.scene ? suppliedPaths.filter(p =>
+    project.operations.some(op => op.id === p.operationId && op.setupId === layer.setup.id))
+    .map(p => translatePathZ(toolpathInSetupFrame(p, layer.frame), -layer.slab.base)) : suppliedPaths,
+  [layer, project, suppliedPaths])
+  const sceneProject = layFlat.previewProject ?? layer?.scene ?? project
+  const workspaceFace = isolated ? 'top' : activeFace(project)
   const workspaceFaceRef = useRef(workspaceFace)
   workspaceFaceRef.current = workspaceFace
   const mutedKey = [...mutedToolpathOperationIds(project)].join('\n')
@@ -912,6 +935,20 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
             : null,
         )
 
+        // Limit only model geometry to the isolated blank. The table,
+        // fixtures, origin and safe transfers can extend above its surface.
+        if (rendererRef.current) rendererRef.current.localClippingEnabled = bandClearance in sceneProject
+        if (bandClearance in sceneProject) {
+          const planes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0),
+            new THREE.Plane(new THREE.Vector3(0, -1, 0), sceneProject.stock.thickness)]
+          const clip = (object: THREE.Object3D) => {
+            if (!(object instanceof THREE.Mesh)) return
+            const materials: THREE.Material[] = Array.isArray(object.material) ? object.material : [object.material]
+            for (const material of materials) material.clippingPlanes = planes
+          }
+          nextSceneObjects.modelMesh?.traverse(clip)
+          for (const feature of nextSceneObjects.featureMeshes.values()) feature.traverse(clip)
+        }
         scene.add(nextSceneObjects.stockMesh)
         scene.add(nextSceneObjects.stockWireframe)
         objectsRef.current.push(nextSceneObjects.stockMesh, nextSceneObjects.stockWireframe)
@@ -1154,7 +1191,8 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
     const stockWidth = stockBounds.maxX - stockBounds.minX
     const stockHeight = stockBounds.maxY - stockBounds.minY
     const axisSize = Math.max(Math.max(stockWidth, stockHeight, project.stock.thickness) * 0.05, 0.05)
-    const triad = buildOriginTriad(project.origin, axisSize, threePalette)
+    const origin = layer && !isolated ? { ...project.origin, ...layer.origin } : sceneProject.origin
+    const triad = buildOriginTriad(origin, axisSize, threePalette)
     scene.add(triad)
     originObjectRef.current = triad
     reportSceneBounds(controlsRef.current, scene)
@@ -1163,7 +1201,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
       clearOriginObject(scene)
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- threePalette is stable per theme; adding would rebuild triad on theme toggle
-  }, [clearOriginObject, originVisible, project.origin, project.stock])
+  }, [clearOriginObject, originVisible, project.origin, project.stock, layer, isolated, sceneProject.origin])
 // Reset to the default isometric view when a new project is created/loaded.
 // The scene is rebuilt asynchronously, so the fit is left to that build: a
 // timer here fired first and framed the previous project's objects, leaving a
@@ -1215,6 +1253,7 @@ useImperativeHandle(ref, () => ({
       data-model-triangles={modelTriangles === null ? undefined : modelTriangles}
       data-model-placement-preview={layFlat.previewProject ? 'true' : undefined}
     >
+      {(project.bands || editingLayers) && <BandPlanes key={projectKey} isolated={isolated} setIsolated={v => setIsolatedKey(v ? projectKey : null)} active={isActive} cameraRef={cameraRef} sceneRef={sceneRef} />}
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
       {layFlat.panel}
       {placement?.mode === 'rotate' && onModelPoseClose && (
@@ -1275,31 +1314,33 @@ useImperativeHandle(ref, () => ({
           {zoomBoxStyle && <div className="viewport-zoom-select-box" style={zoomBoxStyle} />}
         </div>
       )}
-      {toolpaths.length > 0 && (
-        <ToolpathVisibilityPanel
-          visibility={toolpathVisibility}
-          onChange={onToolpathVisibilityChange}
-          expanded={toolpathPanelExpanded}
-          onExpandedChange={onToolpathPanelExpandedChange}
-          feedColoursDefault={feedColoursDefault}
-          legendSteps={feedColourLegendSteps}
-          levelValues={toolpathLevelValues}
-          selectedLevel={toolpathLevel}
-          onLevelChange={onToolpathLevelChange}
-          units={project.meta.units}
-        />
-      )}
-      <div className="viewport-presets viewport-presets--stacked">
-        <ViewPresetMenu
-          activePreset={activePreset}
-          onSelect={(preset) => controlsRef.current?.setPreset(preset)}
-          onFit={() => zoomToModel()}
-          onReset={() => {
-            controlsRef.current?.reset()
-            zoomToModel()
-          }}
-        />
-        <LightControl />
+      <div className="viewport-3d__toolbar">
+        {toolpaths.length > 0 && (
+          <ToolpathVisibilityPanel
+            visibility={toolpathVisibility}
+            onChange={onToolpathVisibilityChange}
+            expanded={toolpathPanelExpanded}
+            onExpandedChange={onToolpathPanelExpandedChange}
+            feedColoursDefault={feedColoursDefault}
+            legendSteps={feedColourLegendSteps}
+            levelValues={toolpathLevelValues}
+            selectedLevel={toolpathLevel}
+            onLevelChange={onToolpathLevelChange}
+            units={project.meta.units}
+          />
+        )}
+        <div className="viewport-presets">
+          <LightButton />
+          <ViewPresetMenu
+            activePreset={activePreset}
+            onSelect={(preset) => controlsRef.current?.setPreset(preset)}
+            onFit={() => zoomToModel()}
+            onReset={() => {
+              controlsRef.current?.reset()
+              zoomToModel()
+            }}
+          />
+        </div>
       </div>
     </div>
   )

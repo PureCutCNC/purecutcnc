@@ -1226,17 +1226,20 @@
 .simulation-mode-toggle {
   box-sizing: border-box;
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 2px;
   margin-right: 0;
   padding: 2px;
-  height: var(--control-hit-target);
+  min-height: var(--control-hit-target);
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--surface-translucent);
 }
 
 .simulation-mode-toggle__btn {
+  white-space: nowrap;
   box-sizing: border-box;
   height: 34px;
   min-height: 34px;
@@ -1254,10 +1257,9 @@
   color: var(--text);
 }
 
-.simulation-playback-toggle {
+.simulation-toolbar-toggle {
   box-sizing: border-box;
-  margin-left: 0;
-  height: var(--control-hit-target);
+  white-space: nowrap;
   min-height: var(--control-hit-target);
   padding: 0 12px;
   border: 1px solid var(--line-strong);
@@ -1268,9 +1270,49 @@
   cursor: pointer;
 }
 
-.simulation-playback-toggle:disabled {
+.simulation-toolbar-toggle:hover:not(:disabled),
+.simulation-toolbar-toggle:is([aria-pressed="true"], [aria-expanded="true"]) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.simulation-toolbar-toggle:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--accent-soft);
+}
+
+.simulation-toolbar-toggle:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.viewport-light {
+  position: relative;
+  display: flex;
+}
+
+.viewport-light .simulation-toolbar-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 5px 0 9px;
+}
+
+.viewport-light [aria-expanded="true"] .icon-sprite {
+  transform: rotate(180deg);
+}
+
+.viewport-light__panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 100;
+  width: max-content;
+}
+
+.viewport-light .viewport-light-control {
+  background: var(--surface-popover);
+  box-shadow: 0 12px 28px var(--shadow-strong);
 }
 
 .simulation-playback-bar {
@@ -1903,7 +1945,8 @@
   user-select: none;
 }
 
-.tree-row::before {
+.tree-row:where(:not(.tree-row--section))::before,
+.tree-row--section:not(.tree-row--nested) .tree-branch::after {
   content: '';
   position: absolute;
   left: -2px;
@@ -2118,6 +2161,59 @@
   overflow: hidden;
   text-overflow: ellipsis;
   user-select: none;
+}
+
+/* Keep each heading together and wrap its actions as a group only if
+   their natural widths do not fit. Leaf rows retain the existing grid. */
+.tree-row-heading {
+  display: contents;
+}
+
+.tree-row--section {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.tree-row--section .tree-row-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 max-content;
+}
+
+.tree-row--section .tree-branch {
+  position: relative;
+  flex: none;
+}
+
+.tree-row--section .tree-branch--folder {
+  width: auto;
+  height: auto;
+}
+
+.tree-row--section .tree-folder-chevron {
+  min-width: 24px;
+  min-height: 28px;
+}
+
+.tree-row--section .tree-row-actions {
+  margin-left: auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.tree-row--section .tree-row-actions:empty {
+  display: none;
+}
+
+.tree-row--section .tree-label {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .tree-row-actions {
@@ -2773,11 +2869,29 @@
   padding-left: 56px;
 }
 
-/* The 3D view's toolpath legend spans the top-left, so its Light slider sits
-   under the view button instead of beside it (issue #1331). */
-.viewport-presets--stacked {
-  flex-direction: column;
-  align-items: flex-end;
+/* Let the legend wrap in the space left by Light and the camera menu.
+   Orbit gestures in the gap still reach the canvas. */
+.viewport-3d__toolbar {
+  position: absolute;
+  inset: 10px 10px auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.viewport-3d__toolbar > .viewport-toolpath-vis,
+.viewport-3d__toolbar > .viewport-presets {
+  position: relative;
+  inset: auto;
+  pointer-events: auto;
+}
+
+.viewport-3d__toolbar > .viewport-presets {
+  flex: none;
+  margin-left: auto;
+  padding-left: 0;
+  max-width: none;
 }
 
 .viewport-presets__group {

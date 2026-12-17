@@ -594,6 +594,38 @@ test('Bottom Add targets an imported model as a normal selectable row', async ({
 test.describe('landscape touch tablet', () => {
   test.use({ viewport:{ width:1024,height:768 },hasTouch:true })
 
+test('layer controls and setup names fit a landscape tablet', async ({ app, ui }) => {
+  const { page } = app
+  await seed(page)
+  await page.getByRole('button', { name: 'Open project panel' }).tap()
+  await ui.tree.stockRow(page).tap()
+  const controls = page.locator('.stock-layers:visible')
+  await controls.getByRole('button', { name: 'Split into layers' }).tap()
+  await controls.getByLabel('Layer 2').fill('Upper')
+  expect(await controls.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await controls.getByRole('button', { name: 'Apply' }).tap()
+  await expect(controls.getByRole('button', { name: /Upper/ })).toHaveAttribute('aria-pressed', 'true')
+  const tabs = page.locator('.tree-row--tabs:visible .tree-label')
+  await expect(tabs).toHaveText('Tabs · Upper')
+  expect(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await controls.getByRole('button', { name: 'Edit layers' }).tap()
+  await controls.getByRole('button', { name: 'Merge with next' }).tap()
+  await expect(controls.locator('.layer-preview')).toContainText('Top pass')
+  expect(await controls.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await controls.getByRole('button', { name: 'Cancel' }).tap()
+  await page.locator('.tree-row--origin:visible').tap()
+  const zero = page.locator('.layer-zero:visible')
+  await zero.getByRole('button').tap()
+  await zero.getByRole('option', { name: 'Table', exact: true }).tap()
+  await expect(page.getByText('Upper · Z0 = 0 inch', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Close project panel' }).tap()
+  await page.getByRole('button', { name: 'Open operations panel' }).tap()
+  const card = page.locator('.cam-setup-group:visible')
+  await expect(card).toHaveCount(1)
+  await expect(card).toContainText('Upper · Top')
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+})
+
 test('setup properties fit a landscape tablet and keyboard cancel restores focus', async ({ app, ui },testInfo) => {
   const { page } = app
   await page.setViewportSize({ width:1024,height:768 })
@@ -624,4 +656,360 @@ test('setup properties fit a landscape tablet and keyboard cancel restores focus
   expect(project.setups).toHaveLength(1)
 })
 
+})
+
+for (const bottom of [0, 0.125]) {
+  test('Auto place tabs preserves the full model layout at Z ' + bottom, async ({ app, ui }) => {
+    const { page } = app
+    const source = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8')) as Project
+    source.features[0].z_bottom = bottom
+    source.operations = source.operations.slice(0, 1)
+    await seedProject(page, JSON.stringify(source))
+    const row = ui.operations.rowByName(page, source.operations[0].name)
+    await row.click()
+    const properties = ui.setupCam.properties(page)
+    const auto = properties.getByRole('button', { name: 'Auto place tabs', exact: true })
+    await auto.click()
+    const placed = (await getProject(page) as unknown as Project).tabs
+    expect(placed).toHaveLength(4)
+    expect(placed.every(t => t.z_bottom === bottom)).toBe(true)
+    if (!await auto.isVisible()) await row.click()
+    await auto.click()
+    await expect(properties.getByRole('status').filter({ hasText: 'No tabs were added.' })).toBeVisible()
+    expect((await getProject(page)).tabs).toEqual(placed)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(async () => (await getProject(page) as unknown as Project).tabs.length).toBe(0)
+  })
+}
+
+for (const datum of ['surface', 'table'] as const) {
+  test('layer playback and export use the same ' + datum + ' zero', async ({ app, ui }, testInfo) => {
+    const { page } = app
+    const source = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8')) as Project
+    await seedGcodeExportProject(page, { machineId: 'grbl' })
+    const { meta } = await getProject(page) as unknown as Project
+    source.meta.machineDefinitions = meta.machineDefinitions
+    source.meta.selectedMachineId = meta.selectedMachineId
+    source.operations = source.operations.slice(0, 1)
+    await seedProject(page, JSON.stringify(source))
+    await page.evaluate(async () => {
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+      useProjectStore.getState().editBands({ action: 'split', splits: [0.25] })
+    })
+    await page.locator('.tree-row--origin').click()
+    const field = page.locator('.properties-field').filter({ hasText: 'Z0 for all layers' })
+    await expect(field).toContainText('Facing surface')
+    await expect(page.getByText('Layer 2 · Z0 = 0.5 inch', { exact: true })).toBeVisible()
+    expect(await field.locator('.ui-select__label').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath('origin-properties.png') })
+    if (datum === 'table') {
+      const chooseTable = async () => {
+        await field.getByRole('button').click()
+        await field.getByRole('option', { name: 'Table', exact: true }).click()
+      }
+      await chooseTable()
+      await expect(page.getByText('Layer 2 · Z0 = 0 inch', { exact: true })).toBeVisible()
+      await page.keyboard.press(modKey + '+z')
+      await expect(field).toContainText('Facing surface')
+      await chooseTable()
+    }
+    await ui.tree.stockRow(page).click()
+    const layers = page.locator('.stock-layers:visible')
+    await layers.getByRole('button', { name: /Layer 1/ }).click()
+    await page.locator('.tree-row--origin').click()
+    await expect(page.getByText(datum === 'table' ? 'Layer 1 · Z0 = 0 inch' : 'Layer 1 · Z0 = 0.25 inch', { exact: true })).toBeVisible()
+    await ui.tree.stockRow(page).click()
+    await layers.getByRole('button', { name: /Layer 2/ }).click()
+    await layers.getByRole('button', { name: 'Edit layers' }).click()
+    await expect(layers.locator('.ui-select__trigger')).toHaveText(datum === 'table' ? 'Table' : 'Facing surface')
+    await layers.getByRole('button', { name: 'Cancel' }).click()
+    await ui.operations.rowByName(page, source.operations[0].name).click()
+    await ui.viewMenu.tabSimulation(page).click()
+    await expect(ui.simSetup.playTool(page)).toBeEnabled({ timeout: 30_000 })
+    await ui.simSetup.playTool(page).click()
+    // Upper blank is 0.5 in thick, with 0.2 in clearance. Assembly Z is 0.95.
+    const z = page.locator('.simulation-playback-bar__coord-value').nth(2)
+    await expect(z).toHaveText(datum === 'surface' ? '0.200' : '0.700')
+    await page.screenshot({ path: testInfo.outputPath('simulation-origin.png') })
+    await ui.operations.headerExportButton(page).click()
+    await expect(ui.exportDialog.root(page)).toContainText(datum === 'surface'
+      ? 'Z0 is on the face of the blank being machined.' : 'Z0 is on the table under the blank.')
+    const preview = ui.exportPreview.body(page)
+    await expect(preview).toContainText(datum === 'surface' ? /local Z0 = 0\.5 / : /local Z0 = 0 /)
+    const firstRapidZ = (await preview.innerText()).match(/^G0+\s+[^\n]*?Z(-?[\d.]+)/m)
+    expect(Number(firstRapidZ?.[1])).toBe(Number(await z.innerText()))
+    expect((await getProject(page) as unknown as Project).origin.z).toBe(0.75)
+  })
+}
+
+test('Auto place tabs follows the selected layer and shares its tabs across faces', async ({ app, ui }) => {
+  const { page } = app
+  const source = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8')) as Project
+  source.operations = source.operations.slice(0, 1)
+  await seedProject(page, JSON.stringify(source))
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    useProjectStore.getState().editBands({ action: 'split', splits: [0.375] })
+    const state = useProjectStore.getState()
+    state.setActiveSetup(state.project.setups[1].id)
+    // A stale command for the upper layer must never create tabs in the lower blank.
+    useProjectStore.getState().autoPlaceTabsForOperation(state.project.operations[0].id)
+  })
+  const lower = await getProject(page) as unknown as Project
+  expect(lower.activeSetupId).toBe(lower.setups[1].id)
+  expect(lower.tabs).toHaveLength(0)
+  const upper = page.locator('.cam-setup-group:visible').filter({ hasText: 'Layer 2 · Top' })
+  await upper.locator('button[aria-expanded="false"]').first().click()
+  await ui.operations.rowByName(page, source.operations[0].name).click()
+  await expect(upper).toHaveAttribute('data-active', 'true')
+  await ui.setupCam.properties(page).getByRole('button', { name: 'Auto place tabs', exact: true }).click()
+  const placed = await getProject(page) as unknown as Project
+  expect(placed.bands!.layerTabs[1]).toHaveLength(4)
+  expect(placed.bands!.layerTabs[0]).toHaveLength(0)
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const state = useProjectStore.getState()
+    state.setActiveSetup(state.project.setups[3].id)
+  })
+  const reverse = await getProject(page) as unknown as Project
+  expect(reverse.activeSetupId).toBe(reverse.setups[3].id)
+  expect(reverse.tabs).toEqual(placed.tabs)
+})
+
+test('Verify reports a disconnected layer tab independently of placement', async ({ app, ui }) => {
+  const { page } = app
+  const source = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8')) as Project
+  source.operations = source.operations.slice(0, 1)
+  await seedProject(page, JSON.stringify(source))
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    useProjectStore.getState().editBands({ action: 'split', splits: [0.375] })
+  })
+  const split = await getProject(page) as unknown as Project
+  split.tabs = [{ name: 'Missed outline', id: 'miss', x: 0.1, y: 0.1, w: 0.1, h: 0.1, z_bottom: 0.375, z_top: 0.45, visible: true }]
+  split.bands!.layerTabs[1] = split.tabs
+  await seedProject(page, JSON.stringify(split))
+  await ui.operations.rowByName(page, source.operations[0].name).click()
+  await ui.viewMenu.tabSimulation(page).click()
+  await ui.verify.modeButton(page).click()
+  await ui.verify.run(page).click()
+  await expect(ui.verify.results(page)).toContainText('Missed outline has no remaining connection', { timeout: 60_000 })
+})
+
+test('layer cards activate, expand, reorder and move work independently', async ({ app, ui }) => {
+  const { page } = app
+  const source = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8')) as Project
+  source.operations = []
+  await seedProject(page, JSON.stringify(source))
+  const project = async () => await getProject(page) as unknown as Project
+  const loaded = await project()
+  const model = loaded.features.find(f => loaded.featureDefinitions[f.definitionId].kind === 'stl')!
+  await ui.tree.stockRow(page).click()
+  const controls = page.locator('.stock-layers:visible')
+  await controls.getByRole('button', { name: 'Split into layers' }).click()
+  await controls.getByLabel('Layer 1').fill('Lower')
+  await controls.getByLabel('Layer 2').fill('Upper')
+  await controls.getByRole('button', { name: 'Apply' }).click()
+  const add = async (label: string) => {
+    await rowByName(page, model.name).click()
+    await page.getByRole('button', { name: 'Add to ' + label, exact: true }).click()
+    const row = ui.setupCam.addMenu(page).locator('.cam-operation-item').filter({
+      has: page.getByRole('button', { name: '3D surface rough', exact: true }),
+    })
+    await row.getByRole('button', { name: 'Add', exact: true }).click()
+  }
+  const tabs = page.locator('.tree-row--tabs:visible .tree-label')
+  await expect(tabs).toHaveText('Tabs · Upper')
+  await add('Upper · Top')
+  const properties = ui.setupCam.properties(page)
+  const auto = properties.getByRole('button', { name: 'Auto place tabs', exact: true })
+  await expect(auto).toBeVisible()
+  expect((await project()).tabs).toHaveLength(0)
+  await auto.click()
+  const tabbed = await project()
+  expect(tabbed.bands?.layerTabs[1]).toHaveLength(4)
+  expect(tabbed.bands?.layerTabs[0]).toHaveLength(0)
+  expect(tabbed.tabs.every(t => t.z_bottom === tabbed.bands?.splits[0])).toBe(true)
+  await ui.tree.stockRow(page).click()
+  await controls.getByRole('button', { name: /Lower/ }).click()
+  await expect(tabs).toHaveText('Tabs · Lower')
+  expect((await project()).tabs).toHaveLength(0)
+  await add('Lower · Top')
+  const cards = page.locator('.cam-setup-group:visible')
+  await expect(cards).toHaveCount(2)
+  const upper = cards.filter({ hasText: 'Upper · Top' })
+  const activate = upper.getByRole('button', { name: 'Activate P01 · Upper · Top', exact: true })
+  await expect(activate).toHaveAttribute('aria-pressed', 'false')
+  await upper.getByRole('button', { name: 'Expand P01 · Upper · Top', exact: true }).click()
+  await expect(upper.getByRole('button', { name: 'Collapse P01 · Upper · Top', exact: true })).toHaveAttribute('aria-expanded', 'true')
+  await expect(upper).toHaveAttribute('data-active', 'false')
+  await activate.click()
+  await expect(activate).toHaveAttribute('aria-pressed', 'true')
+  await expect(upper).toHaveAttribute('data-active', 'true')
+  await expect(tabs).toHaveText('Tabs · Upper')
+  expect((await project()).tabs).toEqual(tabbed.tabs)
+  await upper.getByRole('button', { name: 'Setup properties: Upper · Top' }).click()
+  await ui.setupCam.dialog(page).getByRole('button', { name: 'Move later' }).click()
+  await expect(cards.first()).toContainText('Lower · Top')
+  await expect(upper).toContainText('P02')
+  const state = await project()
+  const first = state.operations[0]
+  await upper.locator('.tree-row').first().click()
+  await ui.setupCam.properties(page).getByRole('button', { name: 'Move…', exact: true }).click()
+  const move = ui.setupCam.dialog(page)
+  await move.getByRole('combobox').selectOption({ label: 'Lower · Top' })
+  await move.getByRole('button', { name: 'Move operation', exact: true }).click()
+  await expect(cards).toHaveCount(1)
+  const after = await project()
+  expect(after.operations.find(o => o.id === first.id)?.setupId).toBe(state.operations[1].setupId)
+})
+
+test('Stock thickness explains the highest split and accepts a corrected value', async ({ app, ui }) => {
+  const { page } = app
+  await seed(page)
+  await ui.tree.stockRow(page).click()
+  const layers = page.locator('.stock-layers:visible')
+  await layers.getByRole('button', { name: 'Split into layers' }).click()
+  await layers.getByRole('button', { name: 'Split', exact: true }).last().click()
+  await layers.getByRole('button', { name: 'Apply' }).click()
+  const thickness = page.getByRole('textbox', { name: 'Thickness', exact: true })
+  const message = page.getByRole('alert').filter({ hasText: 'highest split' })
+  for (const value of ['1.5', '1.25']) {
+    await thickness.fill(value)
+    await thickness.press('Enter')
+    await expect(message).toContainText('1.5 inch')
+    await expect(thickness).toHaveValue('2')
+    expect((await getProject(page) as unknown as Project).stock.thickness).toBe(2)
+  }
+  await thickness.fill('1.75')
+  await thickness.press('Enter')
+  await expect(message).toHaveCount(0)
+  const saved = await getProject(page) as unknown as Project
+  expect(saved.stock.thickness).toBe(1.75)
+  expect(saved.bands?.splits).toEqual([1, 1.5])
+})
+
+test('Split identifies same-face setups without combining them', async ({ app, ui }) => {
+  const { page } = app
+  await seed(page)
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    useProjectStore.getState().createSetup({ name: 'Second jig', orientation: { axis: 'x', angleDeg: 0 } })
+  })
+  await ui.tree.stockRow(page).click()
+  const layers = page.locator('.stock-layers:visible')
+  await layers.getByRole('button', { name: 'Split into layers' }).click()
+  await expect(layers.getByRole('alert')).toContainText('Only one Top setup')
+  await expect(layers.getByRole('alert')).toContainText('Top, Second jig')
+  await expect(layers.getByRole('button', { name: 'Apply' })).toBeDisabled()
+  await layers.getByRole('button', { name: 'Cancel' }).click()
+  const saved = await getProject(page) as unknown as Project
+  expect(saved.setups.map(s => s.name)).toEqual(['Top', 'Second jig'])
+  expect(saved.bands).toBeUndefined()
+})
+
+test('Merge preview names the conflicting tabs and face settings before Apply', async ({ app, ui }) => {
+  const { page } = app
+  await seed(page)
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    useProjectStore.getState().editBands({ action: 'split', splits: [1] })
+  })
+  const split = await getProject(page) as unknown as Project
+  const tab = { x: 1, y: 1, w: 0.25, h: 0.25, z_bottom: 0.95, z_top: 1.1, visible: true }
+  split.bands!.layerTabs = [[{ ...tab, id: 'lower', name: 'Heel' }], [{ ...tab, z_bottom: 1, id: 'upper', name: 'Head' }]]
+  split.tabs = split.bands!.layerTabs[1]
+  for (const s of split.setups.filter(s => s.orientation.angleDeg === 180)) {
+    s.registration = [{ id: 'pin', kind: 'dowel', target: s.band === 0 ? { type: 'feature', featureId: 'through' }
+      : { type: 'point', point: { x: 2, y: 3 } } }]
+    s.notes = s.band === 0 ? 'Locate left' : 'Locate right'
+  }
+  const controls = page.locator('.stock-layers:visible')
+  const button = (name: string) => controls.getByRole('button', { name, exact: true })
+  const snapshot = () => page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    return useProjectStore.getState().project
+  })
+  for (const conflict of ['tabs', 'registration']) {
+    if (conflict === 'registration') split.bands!.layerTabs[0][0].z_top = 1
+    await seedProject(page, JSON.stringify(split))
+    const before = await snapshot()
+    await ui.tree.stockRow(page).click()
+    await button('Edit layers').click()
+    await controls.getByLabel('Layer 2').fill('layer 1')
+    await expect(controls.getByRole('alert')).toContainText('unique')
+    await controls.getByLabel('Layer 2').fill('Layer 2')
+    await button('Return to one blank').click()
+    const preview = controls.locator('.layer-preview')
+    for (const label of ['Top pass', 'Heel', 'Head', 'Dowel Through hole', 'Dowel (2, 3)', 'Locate left', 'Locate right', 'Z0 · Facing surface 1 → 2']) {
+      await expect(preview).toContainText(label)
+    }
+    await expect(button('Apply')).toBeDisabled()
+    await expect(controls.getByRole('checkbox')).toBeDisabled()
+    const reason = controls.getByRole('alert')
+    await expect(reason).toContainText(conflict === 'tabs' ? 'Layer 1 · Heel' : 'Layer 1 · Bottom')
+    await expect(reason).toContainText(conflict === 'tabs' ? 'Layer 2 · Head' : 'Layer 2 · Bottom')
+    await expect(reason).toContainText(conflict === 'tabs' ? 'move or remove' : 'Operator notes, Registration')
+    await button('Cancel').click()
+    expect(await snapshot()).toEqual(before)
+  }
+})
+
+test('Stock layers share draft splits, named setups and a reversible table view', async ({ app, ui }) => {
+  // Keep the 3D viewport live across split, flip, merge and undo. On CI the
+  // full sequence can reach the default timeout at the final undo (#1406).
+  test.setTimeout(120_000)
+  const { page } = app
+  await seed(page)
+  await ui.tree.stockRow(page).click()
+  const controls = page.locator('.stock-layers:visible')
+  const button = (name: string) => controls.getByRole('button', { name, exact: true })
+  await button('Split into layers').click()
+  const split = controls.getByLabel('Split Z 1')
+  await split.fill('0.75')
+  await split.press('Enter')
+  await controls.getByLabel('Layer 2').fill('Upper')
+  await ui.viewMenu.tab3d(page).click()
+  const handle = page.locator('.band-handles button:visible').first()
+  await expect(handle).toBeInViewport()
+  await handle.hover()
+  const box = (await handle.boundingBox())!
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 5, { steps: 4 })
+  await page.mouse.up()
+  await expect(split).not.toHaveValue('0.75')
+  await button('Cancel').click()
+  const project = async () => await getProject(page) as unknown as Project
+  expect((await project()).bands).toBeUndefined()
+  await button('Split into layers').click()
+  await controls.getByLabel('Layer 2').fill('Upper')
+  await button('Apply').click()
+  await expect(page.locator('.cam-setup-group:visible')).toHaveCount(1)
+  await expect(page.locator('.cam-setup-group:visible')).toContainText('Upper · Top')
+  await expect(page.getByRole('checkbox', { name: 'Isolate Upper' })).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Isolate Upper' }).check()
+  await ui.face.switchTo(page, 'Bottom')
+  const flipped = await project()
+  const tabs = page.locator('.tree-row--tabs:visible .tree-label')
+  await expect(tabs).toHaveText('Tabs · Upper')
+  expect(flipped.setups.find(s => s.id === flipped.activeSetupId)?.band).toBe(1)
+  await ui.tree.stockRow(page).click()
+  await controls.getByRole('button', { name: /Layer 1/ }).click()
+  await expect(page.getByRole('checkbox', { name: 'Isolate Layer 1' })).toBeChecked()
+  await expect(tabs).toHaveText('Tabs · Layer 1')
+  expect(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await button('Edit layers').click()
+  await button('Return to one blank').click()
+  await expect(button('Apply')).toBeDisabled()
+  await controls.getByRole('checkbox').check()
+  await button('Apply').click()
+  expect((await project()).bands).toBeUndefined()
+  await expect(tabs).toHaveText('Tabs')
+  expect((await project()).operations[0].enabled).toBe(false)
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+  const restored = await project()
+  const active = restored.setups.find(s => s.id === restored.activeSetupId)!
+  expect(restored.bands?.layers[1].name).toBe('Upper')
+  await expect(tabs).toHaveText('Tabs · ' + restored.bands!.layers[active.band!].name)
+  expect(restored.operations[0].enabled).toBe(true)
 })

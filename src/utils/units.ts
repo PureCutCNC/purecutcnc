@@ -507,6 +507,12 @@ export function convertProjectUnits(project: Project, toUnits: Units): Project {
     global_constraints: project.global_constraints.map((constraint) => convertGlobalConstraint(constraint, fromUnits, toUnits)),
     tools: project.tools,
     operations: project.operations.map((operation) => convertOperation(operation, fromUnits, toUnits)),
+    ...(project.bands && { bands: {
+      splits: project.bands.splits.map(z => convertLength(z, fromUnits, toUnits)),
+      layers: project.bands.layers,
+      datum: project.bands.datum,
+      layerTabs: project.bands.layerTabs.map(layer => layer.map(tab => convertTab(tab, fromUnits, toUnits))),
+    } }),
     setups: (project.setups ?? []).map((setup) => convertSetup(setup, fromUnits, toUnits)),
     tabs: project.tabs.map((tab) => convertTab(tab, fromUnits, toUnits)),
     clamps: project.clamps.map((clamp) => convertClamp(clamp, fromUnits, toUnits)),

@@ -38,6 +38,7 @@
  * Run with: npx tsx src/app/simulationReuse.test.ts
  */
 
+import { editBands, syncBandTabs } from '../store/helpers/bandEdits'
 import { defaultTool, newProject, rectProfile } from '../types/project'
 import type { MachiningSetup, Operation, Project } from '../types/project'
 import { createSimulationGrid } from '../engine/simulation/grid'
@@ -237,3 +238,21 @@ testCapacity()
 testRememberedReplay()
 
 console.log('simulation reuse tests passed')
+
+{
+  const base = makeProject('layer switch')
+  base.tabs = [{ id: 't', x: 5, y: 2, w: 5, h: 2, z_bottom: 0, z_top: 1, visible: true, name: 'tab' }]
+  const upper = editBands(base, { action: 'split', splits: [5] })!
+  const [a, b] = upper.setups
+  const lower = syncBandTabs(upper, { ...upper, activeSetupId: b.id })
+  const back = syncBandTabs(lower, { ...lower, activeSetupId: a.id })
+  assert(upper.tabs !== lower.tabs, 'a switch swaps the workspace tabs')
+  const cache = new SimulationReplayCache()
+  const result = makeResult(upper)
+  cache.remember(key({ project: upper, setup: a }), result)
+  cache.remember(key({ project: lower, setup: b }), makeResult(lower))
+  assert(cache.peek(key({ project: back, setup: a })) === result, 'reuse after visiting another blank')
+  const edited = syncBandTabs(lower, { ...lower, tabs: [] })
+  assert(!cache.peek(key({ project: edited, setup: b })), 'physical tab edit invalidates replay')
+  assert(!cache.peek(key({ project: { ...back, stock: { ...back.stock, thickness: 15 } }, setup: a })), 'stock changed')
+}

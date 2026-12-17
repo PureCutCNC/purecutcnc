@@ -252,6 +252,33 @@ async function testFlatBottomModelComparisons(): Promise<void> {
   assert(gouge.code === MODEL_DEVIATION_GOUGE && gouge.z > POCKET.floor, 'a cut into the bevel is a gouge even above the CAD floor')
 }
 
+async function testEarlierFace(): Promise<void> {
+  const p = project()
+  const setup = { ...activeSetup(p), id: 'reverse', orientation: { axis: 'y' as const, angleDeg: 180 as const }, operationIds: ['reverse-pass'] }
+  p.setups[0].operationIds = ['clear']
+  p.setups.push(setup)
+  p.activeSetupId = setup.id
+  const reverse = { ...op('reverse-pass'), setupId: setup.id }
+  p.operations = [p.operations[0], reverse]
+  const path = clearPath()
+  const flip = (point: { x: number; y: number; z: number }) => ({ ...point, z: 10 - point.z })
+  const toolpaths = new Map([[reverse.id, { ...path, operationId: reverse.id, moves: path.moves.map(m =>
+    ({ ...m, from: flip(m.from), to: flip(m.to) })) }]])
+  for (const comparison of ['modelInternal', 'modelExported'] as const) {
+    const request = { project: p, setupId: setup.id, comparison, uptoOperationId: reverse.id, detailCells: 240 }
+    const check = () => runVerification({ request, setup, operations: [reverse], toolpaths, definition: grbl() })
+    toolpaths.delete('clear')
+    assert((await check())?.reason?.code === 'noToolpath', 'the earlier face is required')
+    toolpaths.set('clear', path)
+    const result = await check()
+    const grid = result?.display?.grid
+    assert(grid?.bottomZ, comparison + ' retains the first program on the underside')
+    const cell = Math.floor((20 - grid.originY) / grid.cellSize) * grid.cols + Math.floor((30 - grid.originX) / grid.cellSize)
+    assert(Math.abs(grid.bottomZ[cell] - 4) < 0.001 && Math.abs(grid.topZ[cell] - 6) < 0.001, comparison + ' two-sided web')
+  }
+}
+
+await testEarlierFace()
 testExportedItems()
 testModelFindings()
 await testModelComparisons()

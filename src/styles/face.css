@@ -709,3 +709,25 @@
   height: clamp(90px, 22vh, 200px);
   cursor: pointer;
 }
+
+.properties-field.layer-zero { display: flex; flex-direction: column; align-items: stretch; min-width: 0; }
+.stock-layers, .stock-layer { display: grid; gap: 6px; min-width: 0; }
+.stock-layers { padding-top: 10px; border-top: 1px solid var(--line); }
+.stock-layer { text-align: left; padding: 6px 0; }
+.stock-layers button.stock-layer { height: auto; padding: 8px; justify-items: start; white-space: normal; overflow-wrap: anywhere; }
+.stock-layer[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
+.stock-layer > span { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.layer-preview { min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.layer-preview__source { margin-top: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.layer-preview__face { margin-top: 6px; }
+.layer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.layer-actions button { flex: 1; }
+.band-view { position: absolute; bottom: 12px; left: 12px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 10px; z-index: 2; }
+.band-handles { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+.band-handles button { position: absolute; transform: translateY(-50%); cursor: ns-resize; touch-action: none;
+  border: 1px solid var(--accent); border-radius: 5px; background: var(--surface); color: var(--text);
+  padding: 5px 8px; font-variant-numeric: tabular-nums; pointer-events: auto; }
+@media (pointer: coarse) {
+  .stock-layers :is(button, input), .layer-actions button, .band-view label, .band-handles button { min-height: 44px; }
+}

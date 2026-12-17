@@ -30,7 +30,9 @@ import { warningSeverity, type ToolpathWarning } from '../toolpaths/warningCodes
 import { formatGCodeNumber, projectToMachinePoint } from './utils'
 import type { ToolpathPoint } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
-import { cutterProfileToolError, getOperationSafeZ } from '../toolpaths/geometry'
+import { cutterProfileToolError } from '../toolpaths/geometry'
+import { bandProblem, bandProgram } from '../zBands'
+import { bandSafeZ } from '../toolpaths/bandFrame'
 import { setupFrameForOperation, setupToCanonicalPoint } from '../setupOrientation'
 import { projectInSetupFrame } from '../setupFrameProject'
 import { flatFaceProject } from '../aroundFrame'
@@ -234,6 +236,9 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
   const profileAdvisories: ToolpathWarning[] = []
   const operations = input.operations.map((row) => {
     const { operation, toolpath } = row
+    const problem = bandProblem(input.project, operation)
+    if (problem) warnings.push({ code: 'bandBlocked', params: { reason: problem } })
+    if (input.project.bands) warnings.push(...toolpath.warnings.filter(w => w.code === 'bandBlocked'))
     const profileWarning = cutterProfileToolError(input.project, operation)
     if (profileWarning) warnings.push(profileWarning)
     else if (row.tool.type === 'point_roundover') {
@@ -271,9 +276,25 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
     return resolved === operation ? row : { ...row, operation: resolved }
   })
   if (warnings.length > 0) {
-    return { gcode: '', warnings, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
+    // The generator and the independent posting guard can refuse the same
+    // layer. Keep every distinct reason, including path-only refusals.
+    const reasons = new Set<string>()
+    const errors = warnings.filter(w => {
+      if (w.code !== 'bandBlocked') return true
+      const reason = String(w.params?.reason ?? '')
+      if (reasons.has(reason)) return false
+      reasons.add(reason)
+      return true
+    })
+    return { gcode: '', warnings: errors, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
   }
-  const result = runPostProcessorUnchecked({ ...input, operations })
+  // A layered program must have exactly one physical blank and face before
+  // we take its touch-off or give either emitter a chance to write motion.
+  if (input.project.bands && operations.some(row => row.operation.setupId !== operations[0].operation.setupId)) {
+    return { gcode: '', warnings: planProgramSetup(input).warnings, stats: { lineCount: 0, operationCount: 0, moveCount: 0 } }
+  }
+  const project = operations.length ? bandProgram(input.project, operations[0].operation) : input.project
+  const result = runPostProcessorUnchecked({ ...input, project, operations })
   // Every Edge Route that overcuts into the spoilboard says so in the export,
   // and one whose overcut is refused blocks it (issue #834). This is decided
   // from the operation rows themselves, not from the toolpath's warnings, so
@@ -1148,7 +1169,7 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
    */
   const generatorSafeZ = (operation: PostProcessorInput['operations'][number]['operation']): number => {
     const setup = setupFrameForOperation(project, operation)
-    const local = { x: 0, y: 0, z: getOperationSafeZ(projectInSetupFrame(flatFaceProject(project), setup)) }
+    const local = { x: 0, y: 0, z: bandSafeZ(project, operation, projectInSetupFrame(flatFaceProject(project), setup)) }
     const canonical = setup ? setupToCanonicalPoint(local, setup) : local
     return projectToMachinePoint(canonical, project.origin, definition, setup).z
   }

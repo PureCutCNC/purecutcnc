@@ -15,13 +15,13 @@
  */
 
 import { findMillingOperationTool } from '../../toolPolicy'
-import type { Operation, Point, Project, SketchFeature, Tab } from '../../types/project'
+import type { Bounds2D, Operation, Point, Project, SketchFeature, Tab } from '../../types/project'
 import { getProfileBounds } from '../../types/project'
 import { convertLength } from '../../utils/units'
 import { expandFeatureGeometry, isTextFeature } from '../../text'
 import { nextUniqueGeneratedId } from '../../store/helpers/ids'
 import { flattenProfile } from '../toolpaths/geometry'
-import { tabLayoutFreeFraction, toolCentreContours, type TabRect } from '../toolpaths/tabs'
+import { pointsBounds, tabLayoutFreeFraction, toolCentreContours, type TabRect } from '../toolpaths/tabs'
 
 function nextAutoTabName(baseName: string, tabs: Tab[]): string {
   const preferred = `${baseName} Tab`
@@ -47,7 +47,7 @@ function resolveToolDiameter(project: Project, operation: Operation): number | n
 const MIN_FREE_PATH_FRACTION = 0.15
 const MIN_TAB_ROUTE_COVERAGE_FRACTION = 1e-6
 
-function nearestPerimeterPoint(points: Point[], target: Point): Point | null {
+export function nearestPerimeterPoint(points: Point[], target: Point): Point | null {
   const first = points[0]
   if (!first || points.length < 2) return null
 
@@ -71,7 +71,7 @@ function nearestPerimeterPoint(points: Point[], target: Point): Point | null {
   return nearest
 }
 
-function tabRectsAt(
+export function tabRectsAt(
   count: 2 | 4,
   size: number,
   profilePoints: Point[],
@@ -129,7 +129,16 @@ export function buildAutoTabsForFeature(
     }
     return created
   }
-  const bounds = getProfileBounds(feature.sketch.profile)
+  return buildOutlineTabs(flattenProfile(feature.sketch.profile).points, feature.name, project, operation,
+    existingTabs, getProfileBounds(feature.sketch.profile))
+}
+
+/** The same four-then-two layout for sketch profiles and model outlines.
+ * Sketch bounds retain exact arc extrema even when flattened for anchoring. */
+export function buildOutlineTabs(
+  profilePoints: Point[], name: string, project: Project, operation: Operation, existingTabs: Tab[],
+  bounds: Bounds2D = pointsBounds(profilePoints),
+): Tab[] {
   const width = Math.max(bounds.maxX - bounds.minX, convertLength(0.1, 'mm', project.meta.units))
   const height = Math.max(bounds.maxY - bounds.minY, convertLength(0.1, 'mm', project.meta.units))
   const cx = bounds.minX + width / 2
@@ -139,7 +148,6 @@ export function buildAutoTabsForFeature(
   const maxSize = Math.max(minSize, Math.min(width, height) * 0.18)
   const size = Math.min(Math.max(minSize, Math.min(width, height) * 0.1), maxSize)
   const toolRadius = (toolDiameter ?? 0) / 2
-  const profilePoints = flattenProfile(feature.sketch.profile).points
   const contours = toolCentreContours(
     profilePoints,
     operation.kind === 'edge_route_inside' ? -toolRadius : toolRadius,
@@ -165,7 +173,7 @@ export function buildAutoTabsForFeature(
   for (const entry of entries) {
     created.push({
       id: nextUniqueGeneratedId({ ...project, tabs: [...existingTabs, ...created] }, 'tb'),
-      name: nextAutoTabName(feature.name, [...existingTabs, ...created]),
+      name: nextAutoTabName(name, [...existingTabs, ...created]),
       x: entry.x,
       y: entry.y,
       w: entry.w,

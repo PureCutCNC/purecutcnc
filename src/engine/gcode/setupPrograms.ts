@@ -43,6 +43,7 @@
  * a program's comments; names and notes are the user's and are left as typed.
  */
 
+import { bandDescription, bandFrame } from '../zBands'
 import { getStockBounds, isAroundSetup } from '../../types/project'
 import type { MachiningSetup, Project, RegistrationReference, SetupFace } from '../../types/project'
 import { isBarStock } from '../../types/barStock'
@@ -61,12 +62,13 @@ import type { MachineDefinition } from './types'
  */
 export function projectExportsPerSetup(project: Pick<Project, 'setups'>): boolean {
   const setups = project.setups ?? []
-  return setups.length > 1 || setups.some(isAroundSetup)
+  return setups.length > 1 || setups.some(s => isAroundSetup(s) || s.kind === 'band')
 }
 
 /** 1-based position of a setup in the project: its program number. */
 export function setupProgramNumber(project: Pick<Project, 'setups'>, setupId: string): number {
-  const index = project.setups?.findIndex((setup) => setup.id === setupId) ?? -1
+  const setups = project.setups?.filter(s => s.kind !== 'band' || s.operationIds.length || s.id === setupId)
+  const index = setups?.findIndex((setup) => setup.id === setupId) ?? -1
   return index + 1
 }
 
@@ -396,11 +398,15 @@ export function setupHeaderLines(
   const definition = pinRotaryAxis(unpinnedDefinition, project.stock)
   const number = formatProgramNumber(setupProgramNumber(project, setup.id))
   const around = isAroundSetup(setup)
+  const { height, datum } = bandFrame(project, setup)
+  const touchOff = project.bands
+    ? { ...project, stock: { ...project.stock, thickness: height }, origin: { ...project.origin, z: datum } } : project
   const lines = [
     `SETUP ${number}: ${setup.name} - ${describeSetupTurn(setup)}`,
     around ? ROTARY_ZERO_LINE : `REGISTRATION: ${describeRegistration(project, setup)}`,
-    `TOUCH OFF: ${describeTouchOff(project, setupFace(setup), heldCrossAxis !== null)}`,
+    `TOUCH OFF: ${describeTouchOff(touchOff, setupFace(setup), heldCrossAxis !== null)}`,
   ]
+  if (setup.kind === 'band') lines.push(bandDescription(project, setup).replaceAll('·', '-').replaceAll('–', ' to '))
   if (heldCrossAxis !== null) {
     lines.push(crossAxisHeldLine(heldCrossAxis.toUpperCase() as 'X' | 'Y'))
   }
@@ -431,5 +437,9 @@ export function setupLacksRegistration(project: Pick<Project, 'setups'>, setup: 
   // An Around setup has no registration to declare: a chuck locates the bar,
   // and its header line is the rotary zeroing instruction (issue #395).
   if (isAroundSetup(setup)) return false
+  if (setup.kind === 'band') {
+    const blank = project.setups.filter(s => s.band === setup.band && s.operationIds.length)
+    return blank.findIndex(s => s.id === setup.id) > 0 && !setup.registration.length
+  }
   return setupProgramNumber(project, setup.id) > 1 && setup.registration.length === 0
 }

@@ -485,6 +485,7 @@ export function CAMPanel({
     text: string
   } | null>(null)
   const [selectionUpdateConfirm, setSelectionUpdateConfirm] = useState<string | null>(null)
+  const [noTabPlacement, setNoTabPlacement] = useState<string | null>(null)
   const [operationActionMessage, setOperationActionMessage] = useState<{
     operationId: string
     text: string
@@ -992,12 +993,12 @@ export function CAMPanel({
     }, 2000)
   }
 
-  function handleAutoPlaceTabs() {
-    if (!selectedOperation || (selectedOperation.kind !== 'edge_route_inside' && selectedOperation.kind !== 'edge_route_outside')) {
-      return
-    }
+  useEffect(() => setNoTabPlacement(null), [project, selectedOperationId])
 
+  function handleAutoPlaceTabs() {
+    if (!selectedOperation) return
     autoPlaceTabsForOperation(selectedOperation.id)
+    setNoTabPlacement(useProjectStore.getState().project.tabs.length > project.tabs.length ? null : selectedOperation.id)
   }
 
   const bookletBusy = exportingBookletOperationId !== null && exportingBookletOperationId === selectedOperation?.id
@@ -1060,7 +1061,9 @@ export function CAMPanel({
     const root = operation.chainLink ? project.operations.find((candidate) => candidate.id === operation.chainLink?.rootId) : null
     // The operation's own setup, not the workspace's face: a reference picture
     // describes where this operation cuts.
-    const operationFace = setupFace(setupForOperation(project, operation) ?? currentSetup)
+    const operationSetup = setupForOperation(project, operation) ?? currentSetup
+    const operationFace = setupFace(operationSetup)
+    const otherLayer = !!project.bands && operationSetup.band !== currentSetup.band
     const operationTool = selectedOperationTool
       ? normalizeToolForProject(selectedOperationTool, project)
       : null
@@ -1271,9 +1274,14 @@ export function CAMPanel({
       tabs: () => showsMillingAuthoring(machine) ? (
         <div className="properties-field">
           <span>{camT('cam.operation.tabs')}</span>
-          <button className="feat-btn" type="button" onClick={handleAutoPlaceTabs}>
+          <button className="feat-btn" type="button" disabled={otherLayer} onClick={handleAutoPlaceTabs}>
             {camT('cam.operation.autoPlaceTabs')}
           </button>
+          {otherLayer ? (
+            <span className="cam-field-message" role="status">{camT('cam.bands.activateForTabs', { setup: operationSetup.name })}</span>
+          ) : noTabPlacement === operation.id && (
+            <span className="cam-field-message" role="status">{camT('cam.bands.noTabs')}</span>
+          )}
         </div>
       ) : null,
       tool: () => (
@@ -2563,14 +2571,14 @@ export function CAMPanel({
                     )}
                   </div>
                 ) : null}
-                {project.operations.length === 0 && !setupSections.grouped ? (
+                {project.operations.length === 0 && (!setupSections.grouped || !!project.bands) ? (
                   <div className="panel-empty">
                     {camT('cam.panel.operationsEmpty')}
                   </div>
                 ) : (
                   <div className="feature-tree-panel cam-operation-tree">
                     <div className="tree-list">
-                      {setupSections.sections.map((section) => (
+                      {setupSections.sections.filter(s => !project.bands || s.operations.length).map((section) => (
                         <CamSetupSectionView key={section.setup.id} section={section} grouped={setupSections.grouped} projectType={projectType(project)} selectedOperationId={selectedOperationId} openForWarning={section.operations.some((operation) => uncutWarnings.has(operation.id))} generating={section.operations.some((operation) => generatingOperationIds?.has(operation.id))} generationPaused={generationPaused} onExport={onExport} onProperties={() => setEditingSetupId(section.setup.id)} onToggleToolpaths={(visible) => setSetupOperationToolpathVisibility(section.setup.id, visible)}>
                         {section.operations.map((operation) => {
                         // An operation of a setup the workspace is not on is a

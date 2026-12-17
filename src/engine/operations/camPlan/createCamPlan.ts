@@ -726,7 +726,7 @@ function buildSharedTabs(builder: PlanBuilder): CamPlanSharedTabsDraft[] {
     const placementOperation = operations.find((operation) => operation.operation.toolRef === tools[0]?.id)?.operation
       ?? operations[0]?.operation
     const tabs: Tab[] = []
-    if (!reusedExistingTabs && placementOperation) {
+    if (!builder.project.bands && !reusedExistingTabs && placementOperation) {
       for (const feature of features) {
         tabs.push(...buildAutoTabsForFeature(
           feature,

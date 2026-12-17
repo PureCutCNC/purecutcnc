@@ -344,7 +344,8 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
   {
     id: 'tabs',
     group: 'target',
-    appliesTo: (operation) => operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside',
+    appliesTo: (operation) => operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside'
+      || ['rough_surface', 'finish_surface', 'finish_surface_cleanup'].includes(operation.kind),
   },
   // ── Tool.
   { id: 'tool', group: 'tool', appliesTo: always },

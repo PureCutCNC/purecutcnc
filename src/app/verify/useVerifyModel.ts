@@ -27,6 +27,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getActiveMachineDefinition } from '../../engine/gcode/definitions'
+import { precedingOperations } from '../../engine/simulation/combinedStock'
 import type { ToolpathResult } from '../../engine/toolpaths/types'
 import { activeSetup } from '../../store/helpers/activeFace'
 import type { Operation, Project } from '../../types/project'
@@ -121,7 +122,7 @@ export function useVerifyModel({ project, selectedOperationId, detailCells, requ
     setProgress({ done: 0, total: covered.length + 1 })
     void (async () => {
       try {
-        const entries = await Promise.all(covered.map(async (operation) => (
+        const entries = await Promise.all([...precedingOperations(ran.project, ranSetup), ...covered].map(async (operation) => (
           [operation.id, await acquire(operation.id, 'simulation', controller.signal)] as const
         )))
         if (controller.signal.aborted) return

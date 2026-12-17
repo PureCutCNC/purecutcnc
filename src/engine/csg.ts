@@ -369,10 +369,17 @@ function setCachedSTLTransformedGeometry(
  * Shares the same transformation logic as buildFeatureMesh, so the 3D
  * preview matches the toolpath geometry.
  */
+/** Already placed meshes on a transient layer view. Never serialized. */
+export const layerMeshes = Symbol('layer meshes')
+
 export function loadSTLTransformedGeometry(
   feature: STLTransformFeature,
   project: Project
 ): STLTransformedData | null {
+  if (layerMeshes in project) {
+    const meshes = project[layerMeshes] as ReadonlyMap<string, STLTransformedData | null>
+    if (meshes.has(feature.id)) return meshes.get(feature.id) ?? null
+  }
   if (feature.authoringFace === 'around') return null
   const asset = feature.kind === 'stl' ? featureModelAsset(project, feature) : null
   if (!asset) return null

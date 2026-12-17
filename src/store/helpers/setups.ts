@@ -113,7 +113,7 @@ export function decodeSetups(value: unknown): MachiningSetup[] | null {
     }
     if (seen.has(raw.id)) throw new Error(`Project setup ${raw.id} is defined more than once.`)
     seen.add(raw.id)
-    if (raw.kind !== undefined && raw.kind !== 'around') throw new Error(`Project setup ${raw.id} has an unsupported kind.`)
+    if (raw.kind !== undefined && raw.kind !== 'around' && raw.kind !== 'band') throw new Error(`Project setup ${raw.id} has an unsupported kind.`)
     if (raw.kind === 'around') {
       if (aroundSeen) throw new Error('Project has more than one Around setup.')
       aroundSeen = true
@@ -134,6 +134,7 @@ export function decodeSetups(value: unknown): MachiningSetup[] | null {
       throw new Error(`Project setup ${raw.id} has invalid operation ids.`)
     }
     return {
+      ...(raw.kind === 'band' ? { kind: 'band' as const, band: raw.band as number } : {}),
       ...(raw.kind === 'around' ? { kind: 'around' as const } : {}),
       id: raw.id,
       name: raw.name,
@@ -173,9 +174,10 @@ export function findSetupWithTurn(
   setups: readonly MachiningSetup[],
   orientation: SetupOrientation,
   kind?: MachiningSetup['kind'],
+  band?: number,
 ): MachiningSetup | undefined {
   return setups.find((setup) => (
-    setup.kind === kind && setup.orientation.angleDeg === orientation.angleDeg
+    setup.kind === kind && setup.band === band && setup.orientation.angleDeg === orientation.angleDeg
     // The axis of a 0° turn says nothing; for any other it is part of the turn.
     && ((kind !== 'around' && orientation.angleDeg === 0) || setup.orientation.axis === orientation.axis)
   ))

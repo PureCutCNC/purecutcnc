@@ -23,6 +23,8 @@
  * why (`setupGenerationBlock`).
  */
 
+import { validBandProject } from '../../engine/zBands'
+import { editBands, syncBandTabs } from '../helpers/bandEdits'
 import type { StateCreator } from 'zustand'
 import { uniqueName } from '../../import'
 import { isSupportedSetupOrientation, setupFace } from '../../engine/setupOrientation'
@@ -39,6 +41,7 @@ import type { ProjectStore, SelectionState } from '../types'
 
 export type SetupsSlice = Pick<
   ProjectStore,
+  | 'editBands'
   | 'createSetup'
   | 'renameSetup'
   | 'updateSetup'
@@ -84,7 +87,8 @@ export function withSetupSync<S extends { project: Project }>(
     const patch = typeof update === 'function' ? update(state) : update
     if (!patch.project) return patch
     const previous = state.project
-    const next = syncWorkspaceSetups(previous, patch.project)
+    const next = syncBandTabs(previous, syncWorkspaceSetups(previous, patch.project))
+    if (next.bands && !validBandProject(next)) return {}
     // Only a write that carried the clamps over is a stock re-aim. Undo and
     // redo restore a cloned project whose clamps already belong to its axis,
     // so transposing them there would undo the undo.
@@ -153,7 +157,9 @@ export function createSetupsSlice(
   }
 
   return {
+    editBands: edit => commit(project => editBands(project, edit)),
     createSetup: (input) => {
+      if (get().project.bands) return null
       if (!isSupportedSetupOrientation(input.orientation)) return null
       const project = get().project
       if (input.kind === 'around' && (aroundUnavailableReason(project) !== null
@@ -219,7 +225,7 @@ export function createSetupsSlice(
     // moved to another setup: that is a cross-face move, and a move needs the
     // validation an explicit Move action brings (#946).
     deleteSetup: (id) => commit((project) => {
-      if (project.setups.length <= 1 || !project.setups.some((setup) => setup.id === id)) return null
+      if (project.bands || project.setups.length <= 1 || !project.setups.some((setup) => setup.id === id)) return null
       return {
         ...project,
         setups: project.setups.filter((setup) => setup.id !== id),

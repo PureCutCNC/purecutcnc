@@ -51,6 +51,7 @@
 
 import { runPostProcessor } from '../../engine/gcode/postprocessor'
 import { planSetupPrograms } from '../../engine/gcode/setupPrograms'
+import { layerSupportWarnings } from '../../engine/simulation/layerSupport'
 import { machineExportDiagnostics } from '../../engine/gcode/types'
 import type { MachineDefinition, PostProcessorResult } from '../../engine/gcode/types'
 import type { MachineTemplateDiagnostic } from '../../engine/gcode/templateRules'
@@ -238,19 +239,45 @@ export async function prepareExport(
     return { status: 'blocked', token, reason: { kind: 'no-operations' } }
   }
 
+  // A single-program download still starts from the earlier operations
+  // planned on that blank. Request those paths for workholding only, never
+  // add them to the user's file selection or mix in another layer's cuts.
+  const requested = new Set(cutOperationIds)
+  const supportLayers = new Map<string, number>()
+  const unverified = new Set<number>()
+  token.project.bands?.layers.forEach((_, index) => {
+    const ordered = token.project.setups.filter(s => s.band === index)
+      .flatMap(s => token.project.operations.filter(o => o.setupId === s.id))
+    let end = ordered.length
+    while (end && !requested.has(ordered[end - 1].id)) end--
+    for (const op of ordered.slice(0, end)) {
+      if (!op.enabled || requested.has(op.id)) continue
+      if (!op.toolRef || !token.project.tools.some(tool => tool.id === op.toolRef)) unverified.add(index)
+      else supportLayers.set(op.id, index)
+    }
+  })
+
   // Requested together rather than in sequence: they are independent, and the
   // service's own queue decides the order work actually runs in. The assembled
   // rows below are put back into project order regardless, because the order
   // operations are posted in is the order they will be cut.
   const outcomes = await Promise.all(
-    cutOperationIds.map(async (operationId) => ({
+    [...cutOperationIds, ...supportLayers.keys()].map(async (operationId) => ({
       operationId,
       outcome: await service.request(context, operationId, { purpose: 'export', signal }),
     })),
   )
 
-  const prepared: PreparedOperation[] = []
+  const sequence: PreparedOperation[] = []
   for (const { operationId, outcome } of outcomes) {
+    // A missing support path makes the whole blank's support prediction
+    // incomplete. Never replay the remaining cuts as if that pass did nothing.
+    const layer = supportLayers.get(operationId)
+    if (layer !== undefined && (outcome.status === 'failed' ||
+      (outcome.status === 'completed' && outcome.result.warnings.some(w => warningSeverity(w.code) === 'error')))) {
+      unverified.add(layer)
+      continue
+    }
     if (outcome.status === 'failed') {
       return {
         status: 'blocked',
@@ -273,12 +300,14 @@ export async function prepareExport(
       return { status: 'blocked', token, reason: { kind: 'missing-tool', operationId } }
     }
 
-    prepared.push({
+    sequence.push({
       operation,
       tool: normalizeToolForProject(toolRecord, token.project),
       toolpath: outcome.result,
     })
   }
+
+  const prepared = sequence.filter(row => requested.has(row.operation.id))
 
   // A project whose type and machine disagree cannot be exported (issue
   // #1028). Every program of it carries the refusal as an **error** warning, so
@@ -326,6 +355,19 @@ export async function prepareExport(
       result: mismatchWarning
         ? { ...result, warnings: [...result.warnings, mismatchWarning] }
         : result,
+    }
+  })
+
+  token.project.bands?.layers.forEach((layer, index) => {
+    const last = programs.filter(p => token.project.setups.some(s => s.id === p.setupId && s.band === index)).at(-1)
+    if (!last) return
+    if (unverified.has(index)) {
+      last.result.warnings.push({ code: 'layerSupportIncomplete', params: { layer: layer.name } })
+      return
+    }
+    for (const { operationId, warning } of layerSupportWarnings(token.project, index, sequence)) {
+      const program = programs.find(p => p.operations.some(row => row.operation.id === operationId)) ?? last
+      program.result.warnings.push(warning)
     }
   })
 

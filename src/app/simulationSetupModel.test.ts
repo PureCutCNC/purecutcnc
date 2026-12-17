@@ -18,7 +18,7 @@
  * The simulation panel's setup wiring (issue #947; one face control since
  * issue #1112 F3): which setup is simulated, and that `useSimulationModel`
  * hands the unchanged heightfield engine that setup's operations in its own
- * frame, on fresh stock.
+ * frame, with a fresh or previously cut blank according to the mode.
  *
  * There is one setup choice now — the workspace face control — so the
  * simulation shows the setup of the face in view, and selecting an operation
@@ -48,8 +48,17 @@
  * Run with: npx tsx src/app/simulationSetupModel.test.ts
  */
 
+import { makeCountingService } from './toolpathGeneration/testSupport'
+import { selectNeededOperationIds } from './useToolpathGeneration'
+import { layerMeshes } from '../engine/csg'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { createSimulationGrid } from '../engine/simulation/grid'
+import { applyMoveToGrid } from '../engine/simulation/replay'
+import { editBands } from '../store/helpers/bandEdits'
+import { decodeProjectFormat } from '../store/helpers/projectFormat'
+import { convertProjectUnits } from '../utils/units'
+import { findSetupWithTurn } from '../store/helpers/setups'
 import { computeOperationToolpath } from '../engine/toolpaths/generateOperation'
 import type { ToolpathResult } from '../engine/toolpaths/types'
 import type { SimulationGrid } from '../engine/simulation'
@@ -116,8 +125,7 @@ function makeProject(): Project {
     ...withFeatures,
     operations: [
       operation('opTop', 'top-pocket', topId),
-      // A second Bottom-face operation listed after Top, so a playback that
-      // replayed every prior operation would carry Top's cut into Bottom.
+      // Through selected carries Top's cut into Bottom. Selected starts fresh.
       operation('opBottom', 'bottom-pocket', topId),
     ],
   })
@@ -142,14 +150,14 @@ function builtResult(project: Project): SimulationResultInput['setupInput'] {
   return buildSimulationSetupInput(project, activeSetup(project), paths)
 }
 
-async function selectedResult(project: Project, selectedId: string) {
+async function selectedResult(project: Project, selectedId: string, simulationMode: 'selected' | 'through' = 'selected') {
   const selected = project.operations.find((entry) => entry.id === selectedId)
   assert(selected, `fixture: ${selectedId} exists`)
   const setupInput = builtResult(project)
   const result = await computeSimulationResultAsync({
     setupInput,
     project,
-    simulationMode: 'selected',
+    simulationMode,
     simulationDetailCells: 240,
     selectedInSetup: selected,
     paths: new Map(),
@@ -373,14 +381,21 @@ async function testBottomSimulatesLocally(): Promise<void> {
     `the clamp sits where the turned stock puts it (got ${JSON.stringify(clamp)})`,
   )
 
-  // Playback runs the same local motion and starts from fresh stock: Top's
-  // cut, listed before it, is not part of Bottom's starting state.
-  const playback = result.simulationPlaybackInput
-  assert(playback, 'Bottom playback is available')
+  assert(!grid.bottomZ, 'Selected starts with a fresh underside even when all paths are available')
+  assert(result.simulationPlaybackInput, 'Selected does not wait on another program')
+  assert(!result.simulationPlaybackInput.getBaseGrid().bottomZ, 'Selected playback also starts fresh')
+  const cumulative = render({ ...selectedArgs(project, 'opBottom', bottomPath), simulationMode: 'through' })
+  assert(!cumulative.simulationPlaybackInput, 'Through selected playback waits for the preceding program')
+  const combined = (await selectedResult(project, 'opBottom', 'through')).grid
+  assert(combined.bottomZ && topZAt({ ...combined, topZ: combined.bottomZ }, topLocal.x, topLocal.y) === DEPTH,
+    'Through selected retains the cut on the previous face')
+  const input = builtResult(project)!
+  const playback = input.toolpaths.get('opBottom')!
   assert(playback.moves.every((move) => move.to.z <= STOCK.t + 8 + 1e-9), 'playback moves are setup-local, above the bed')
   assert(playback.moves.some((move) => move.kind === 'cut' && move.to.z > STOCK.t - DEPTH - 1e-9 && move.to.z < STOCK.t), 'and cut down from the top face')
-  const base = playback.getBaseGrid()
-  assert(Math.abs(topZAt(base, topLocal.x, topLocal.y) - STOCK.t) < 1e-6, 'Top\'s cut is not carried into Bottom playback')
+  const base = createSimulationGrid(input.project, { targetLongAxisCells: 240 })
+  assert(base.bottomZ && topZAt({ ...base, topZ: base.bottomZ }, topLocal.x, topLocal.y) === DEPTH, 'earlier pocket on the underside')
+
 }
 
 async function testTopIsUnchanged(): Promise<void> {
@@ -411,5 +426,138 @@ await testTheSetupIsNotRemembered()
 await testBottomSimulatesLocally()
 await testTopIsUnchanged()
 testSingleSetupHasNoNote()
+
+for (const axis of ['x', 'y'] as const) {
+  const project = onBottom(makeProject())
+  project.setups[1].orientation.axis = axis
+  const top = { x: TOP_RECT.x + 10, y: TOP_RECT.y + 6 }
+  const flipped = axis === 'x' ? flipY(top) : { x: 2 * STOCK.x + STOCK.w - top.x, y: top.y }
+  const local = builtResult(project)!
+  const grid = createSimulationGrid(local.project, { targetLongAxisCells: 240 })
+  assert(grid.bottomZ, 'the previous program leaves an underside')
+  assert(topZAt({ ...grid, topZ: grid.bottomZ }, flipped.x, flipped.y) === DEPTH, 'opposing pocket aligns after ' + axis)
+  const move = { from: { ...flipped, z: STOCK.t }, to: { ...flipped, z: DEPTH }, kind: 'plunge' as const }
+  applyMoveToGrid(grid, move, 2, 'flat_endmill', null)
+  assert(topZAt(grid, flipped.x, flipped.y) === 0, 'opposing passes break through')
+  const separate = editBands(project, { action: 'split', splits: [10] })!
+  const fresh = buildSimulationSetupInput(separate, activeSetup(separate), new Map([['opTop', generate(project, 'opTop')]]))!
+  assert(!(layerMeshes in fresh.project), 'replay a blank without projecting the model')
+  const blank = createSimulationGrid(fresh.project, { targetLongAxisCells: 240 })
+  assert(blank.stockBottomZ === 0 && blank.stockTopZ === 10, 'individual Bottom blank has its own interval')
+  assert(!blank.bottomZ && topZAt(blank, flipped.x, flipped.y) === 10, 'no cuts from another blank')
+}
+
+// A layered simulation is always in the blank's frame, including on Bottom.
+// Use unequal blanks so a stale origin from the previous setup cannot pass.
+{
+  const project = makeProject()
+  const source = generate(project, 'opTop')
+  const layered = editBands(project, { action: 'split', splits: [7] })!
+  for (const datum of ['surface', 'table'] as const) {
+    const bands = { ...layered.bands!, datum }
+    for (const setup of layered.setups) {
+      const current = { ...layered, bands, activeSetupId: setup.id }
+      const { simulationStock, simulationOrigin } = render(selectedArgs(current, 'opTop', source))
+      const height = setup.band === 0 ? 7 : 13
+      assert(simulationStock.thickness === height, 'stock matches the active blank')
+      assert(simulationOrigin.z === (datum === 'surface' ? height : 0), 'work zero follows the layer on either face')
+      assert(simulationOrigin.x === project.origin.x && simulationOrigin.y === project.origin.y, 'XY stays shared')
+    }
+  }
+  assert(layered.origin.z === STOCK.t, 'viewing a layer does not move the project origin')
+  assert(render(selectedArgs(project, 'opTop', source)).simulationOrigin.z === STOCK.t, 'one blank retains project zero')
+}
+
+// The two Top programs precede Bottom. Only the matching blank's hidden
+// pocket may appear on its underside, even with all three paths in hand.
+{
+  const project = makeProject()
+  const split = editBands(project, { action: 'split', splits: [10] })!
+  const [upper, lower, reverse] = split.setups
+  assert(upper.band !== lower.band && lower.band === reverse.band, 'fixture has two blanks and a flip')
+  const operations = [upper, lower, reverse].map((setup, i) => ({
+    ...operation('layer-' + i, 'top-pocket', setup.id), kind: 'rough_surface' as const, showToolpath: false,
+  }))
+  const layered = syncProjectSetups({ ...split, operations, activeSetupId: reverse.id })
+  const source = generate(project, 'opTop')
+  const paths = new Map(operations.map((op, i) => {
+    const x = 25 + 30 * i
+    const top = i === 0 ? 20 : 10
+    const from = { x, y: 25, z: i === 2 ? 0 : top }
+    const to = { ...from, z: i === 2 ? 2 : top - 2 }
+    return [op.id, { ...source, operationId: op.id, moves: [{ kind: 'plunge' as const, from, to }] }]
+  }))
+  const setupInput = buildSimulationSetupInput(layered, reverse, paths)!
+  const run = (simulationMode: SimulationResultInput['simulationMode']) => computeSimulationResultAsync({
+    project: layered, setupInput, simulationMode, paths, simulationDetailCells: 240, selectedInSetup: operations[2],
+  })
+  const selected = await run('selected')
+  const through = await run('through')
+  const visible = await run('visible')
+  assert(selected && through && visible, 'all three builds complete')
+  assert(!selected.grid.bottomZ && selected.stats.processedMoveCount === 1, 'Selected cuts one pass on a fresh layer')
+  assert(through.grid.bottomZ && through.stats.processedMoveCount === 1, 'Through selected also carries the first face')
+  assert(visible.stats.processedMoveCount === 0, 'Visible omits the hidden current pass')
+  const underside = { ...through.grid, topZ: through.grid.bottomZ }
+  assert(underside.stockTopZ === 10 && topZAt(underside, 55, flipY({ x: 55, y: 25 }).y) === 2, 'matching Top cut is retained')
+  assert(topZAt(underside, 25, flipY({ x: 25, y: 25 }).y) === 0, 'the other layer does not contribute cuts')
+}
+
+const shared = makeProject()
+shared.tabs = [{ id: 'hold', x: 5, y: 5, w: 10, h: 2, z_top: 2, z_bottom: 0, visible: true, name: 'tab' }]
+{
+  resetStore(shared)
+  const state = useProjectStore.getState
+  const split = (z: number) => state().editBands({ action: 'split', splits: [z] })
+  assert(split(10), 'enable Z bands')
+  assert(!split(20), 'reject empty band')
+  assert(split(8), 'move a split')
+  state().undo()
+  assert(state().project.bands?.splits[0] === 10, 'undo the split')
+  state().redo()
+  const [upper, lower, reverse] = state().project.setups
+  state().setActiveSetup(lower.id)
+  state().updateTab('hold', { w: 12 })
+  state().setActiveSetup(reverse.id)
+  assert(state().project.tabs[0]?.w === 12, 'both faces share tabs')
+  state().setActiveSetup(upper.id)
+  assert(!state().project.tabs.length, 'independent layer tabs')
+  const saved = JSON.parse(state().saveProject())
+  const reopened = decodeProjectFormat(saved).project
+  assert(reopened.version === '3.6' && reopened.bands?.splits[0] === 8, 'save and reopen')
+  assert(findSetupWithTurn(reopened.setups, upper.orientation, 'band', 0)?.id === lower.id, 'matching turns preserve band')
+  const metric = convertProjectUnits(convertProjectUnits(reopened, 'inch'), 'mm')
+  assert(Math.abs((metric.bands?.splits[0] ?? 0) - 8) < 1e-6, 'unit conversion')
+  assert(metric.bands?.layerTabs?.[0][0].w === 12, 'layer tab survives conversion')
+}
+
+{
+  const layered = editBands(shared, { action: 'split', splits: [10] })!
+  const operations = layered.setups.map(setup => ({
+    ...operation('op-' + setup.id, 'top-pocket', setup.id), kind: 'rough_surface' as const,
+  }))
+  resetStore(syncProjectSetups({ ...layered, operations }))
+  const state = useProjectStore.getState
+  const h = makeCountingService({ project: state().project, documentKey: 1 })
+  const refresh = async () => {
+    const ctx = { project: state().project, documentKey: 1 }
+    h.setContext(ctx)
+    h.service.setAutomaticDemand(ctx, selectNeededOperationIds(ctx.project, null), false)
+    for (let i = 0; i < 6; i++) await h.settle()
+  }
+  const [upper, lower, reverse] = layered.setups
+  await refresh()
+  assert(h.calls() === 4, 'one initial generation per layer and face')
+  for (const setup of [lower, reverse, upper, lower]) {
+    state().setActiveSetup(setup.id)
+    await refresh()
+    assert(h.calls() === 4, 'changing the visible blank or face preserves all four paths')
+  }
+  state().updateTab('hold', { w: 8 })
+  await refresh()
+  assert(h.calls() === 6 && [lower, reverse].every(s => h.order.slice(4).includes('op-' + s.id)),
+    'editing a tab regenerates only the two faces of its own blank')
+  h.service.dispose()
+}
 
 console.log('simulation setup model tests passed')

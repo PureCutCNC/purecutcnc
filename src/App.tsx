@@ -44,7 +44,7 @@ import { useLocalStorageState } from './hooks/useLocalStorageState'
 import { useToolpathGeneration } from './app/useToolpathGeneration'
 import { StatusBarExtras } from './components/layout/StatusBarExtras'
 import { useExecutorPreference } from './app/toolpathGeneration/useExecutorPreference'
-import { useSimulationModel } from './app/useSimulationModel'
+import { useSimulationModel, type SimulationMode } from './app/useSimulationModel'
 import { useVerifyModel } from './app/verify/useVerifyModel'
 import { useTreeContextMenu } from './app/useTreeContextMenu'
 import { useFeatureTreeActions } from './app/useFeatureTreeActions'
@@ -71,7 +71,7 @@ function App() {
   // turns the workspace over to that face (issue #1112 F3).
   const { selectedOperationId, selectOperation } = useOperationSelection()
   const [simulationDetailCells, setSimulationDetailCells] = useState(280)
-  const [simulationMode, setSimulationMode] = useState<'selected' | 'visible'>('selected')
+  const [simulationMode, setSimulationMode] = useState<SimulationMode>('selected')
   // Non-null opens the Export G-code dialog; operationIds narrows the
   // pre-checked set to specific operations (per-operation export, issue #274).
   const [exportDialogRequest, setExportDialogRequest] = useState<{ operationIds?: string[] } | null>(null)
@@ -251,7 +251,7 @@ function App() {
 
   const toolpathLevelSelection = useToolpathLevelSelection(selectedOperation, selectedToolpath)
 
-  const { simulationResult, simulationChainWarning, simulationOperationCount, simulationInputPending, simulationPlaybackInput, simulationSetup, simulationClamps, simulationStock, simulationBar, simulationFlatRoundBar } = useSimulationModel({
+  const { simulationResult, simulationChainWarning, simulationOperationCount, simulationInputPending, simulationPlaybackInput, simulationSetup, simulationClamps, simulationStock, simulationOrigin, simulationBar, simulationFlatRoundBar } = useSimulationModel({
     project,
     centerTab,
     simulationMode,
@@ -465,7 +465,7 @@ function App() {
             setup={simulationSetup}
             selectedClampId={selectedClampId}
             collidingClampIds={collidingClampIds}
-            origin={project.origin} units={project.meta.units} stock={simulationStock}
+            origin={simulationOrigin} units={project.meta.units} stock={simulationStock}
             stockColor={project.stock.color}
             stockHasProfile={!!project.stock.sourceFeatureId}
             zoomWindowActive={zoomWindowActive && centerTab === 'simulation'}

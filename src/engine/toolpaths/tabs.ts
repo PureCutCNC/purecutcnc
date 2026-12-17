@@ -292,7 +292,7 @@ function tabSpansCutZ(tab: PreservedObstacle, minZ: number, maxZ: number): boole
   return minZ < tab.zTop && maxZ >= tab.zBottom
 }
 
-function pointsBounds(points: Point[]): Bounds2D {
+export function pointsBounds(points: Point[]): Bounds2D {
   let minX = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
   let minY = Number.POSITIVE_INFINITY

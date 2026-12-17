@@ -42,6 +42,7 @@ import {
   type ExportPostOptions,
 } from './exportPreparation'
 import { makeOperation, makeResult, projectWith } from './testSupport'
+import { editBands } from '../../store/helpers/bandEdits'
 import { syncProjectSetups } from '../../store/helpers/setups'
 import { withBottomSetup } from '../../test/projectFixtures'
 import type { Operation, Project, Tool } from '../../types/project'
@@ -298,6 +299,68 @@ async function main(): Promise<void> {
     const broken = [top, { ...bottom, result: { ...bottom.result, warnings: [{ code: 'postSetupOperationRefused' as const }] } }]
     assert(exportHasError(broken), 'an error in one program blocks the whole export')
   })
+
+  function reverseProject() {
+    const base = withTools([])
+    const p = editBands(base, { action: 'split', splits: [base.stock.thickness / 2] })!
+    const [top, other, , reverse] = p.setups
+    p.operations = [top, other, reverse].map((setup, i) => ({
+      ...makeOperation(['first', 'unrelated', 'selected'][i]), kind: 'rough_surface', setupId: setup.id,
+    }))
+    return syncProjectSetups(p)
+  }
+
+  await test('a selected reverse layer export checks the earlier face but posts only the requested program', async () => {
+    const h = harness(reverseProject())
+    const token = createExportToken(1, h.context, ['selected'], definition, OPTIONS)
+    const pending = prepareExport(h.service, h.context, token, definition, OPTIONS)
+    for (const id of ['selected', 'first']) {
+      await flush()
+      assert(h.executor().inFlight.length === 1, 'acquire ' + id)
+      h.executor().release({ status: 'completed', result: makeResult(id, 4), raw: null })
+    }
+    const preparation = await pending
+    assert(preparation.status === 'ready' && preparation.programs.length === 1
+      && preparation.programs[0].operations.map(r => r.operation.id).join(',') === 'selected',
+    'the support prefix never becomes a second file')
+  })
+
+  for (const reason of ['failed', 'error', 'missing tool', 'no tool', 'cancelled']) {
+    await test('a support-only path is unavailable during selected export — ' + reason, async () => {
+      const p = reverseProject()
+      if (reason === 'missing tool') p.operations[0].toolRef = 'missing'
+      if (reason === 'no tool') p.operations[0].toolRef = null
+      const h = harness(p)
+      const token = createExportToken(1, h.context, ['selected'], definition, OPTIONS)
+      const pending = prepareExport(h.service, h.context, token, definition, OPTIONS)
+      await flush()
+      h.executor().release({ status: 'completed', result: makeResult('selected', 4), raw: null })
+      await flush()
+      if (reason === 'failed') {
+        h.executor().release({ status: 'failed', failure: { category: 'computation', message: 'bad geometry' } })
+      } else if (reason === 'error') {
+        const result = makeResult('first', 4)
+        result.warnings.push({ code: 'bandBlocked' })
+        h.executor().release({ status: 'completed', result, raw: null })
+      } else if (reason === 'cancelled') {
+        h.executor().release({ status: 'cancelled' })
+      } else {
+        assert(h.executor().inFlight.length === 0, 'no request without a usable tool')
+      }
+      const preparation = await pending
+      if (reason === 'cancelled') {
+        assert(preparation.status === 'blocked' && preparation.reason.kind === 'generation-cancelled', 'honour cancellation')
+        return
+      }
+      if (preparation.status !== 'ready') throw new Error(JSON.stringify(preparation))
+      const [program] = preparation.programs
+      assert(preparation.programs.length === 1 && program.operations.map(r => r.operation.id).join(',') === 'selected',
+        'only the requested operation is posted')
+      const warnings = program.result.warnings.filter(w => w.code === 'layerSupportIncomplete')
+      assert(warnings.length === 1 && warnings[0].params?.layer === p.bands!.layers[1].name, 'identify the affected blank once')
+      assert(!exportHasError(preparation.programs), 'an incomplete support check does not block the requested file')
+    })
+  }
 
   await test('an error code blocks the export and a warning does not', () => {
     assert(
