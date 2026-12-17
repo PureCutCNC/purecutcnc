@@ -39,6 +39,7 @@ export {
 } from './vectric/vectricImportClient'
 export {
   importCrv3dSheetProject,
+  primeCrv3dImportCaches,
   type Crv3dImportOptions,
   type Crv3dImportResult,
 } from './vectric/buildCrv3dProjects'

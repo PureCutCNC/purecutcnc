@@ -241,7 +241,7 @@ export function createProjectLifecycleSlice(
         }
       }),
 
-    loadProject: (p) =>
+    loadProject: (p, options) =>
       set((state) => {
         clearProjectMemoryCaches()
         const info = freshMigrationInfo()
@@ -262,13 +262,15 @@ export function createProjectLifecycleSlice(
           },
           origin: normalizedProject.origin ?? defaultOrigin(normalizedProject.stock ?? stockDefaults),
         }
-        clearProjectMemoryCaches()
         return {
           project: nextProject,
           machineLoadDiagnostics: info.machineDiagnostics,
           // Loading a document starts its export identity over, even though
           // the path it was loaded from is unrelated to any G-code file.
           lastExportPath: null,
+          ...(options?.filePath !== undefined ? { filePath: options.filePath } : {}),
+          ...(options?.markDirty !== undefined ? { dirty: options.markDirty } : {}),
+          ...(options !== undefined ? { loadWarning: options.loadWarning ?? null } : {}),
           pendingAdd: null,
           pendingMove: null,
           pendingTransform: null,

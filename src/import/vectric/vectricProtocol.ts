@@ -19,7 +19,9 @@
  * `vectricImportClient.ts`. Free of DOM and Three.js dependencies.
  */
 
-import type { FlatFace } from '../../types/project'
+import type { TriangleMeshChunkBuffer } from '../../engine/meshChunking'
+import type { ImportedMeshBounds } from '../../engine/persistedMeshCodec'
+import type { FlatFace, PersistedImportedMesh } from '../../types/project'
 import type { Units } from '../../utils/units'
 import type { Crv3dInspection, VectricCadSheet } from './crv3d'
 import type { VectricImportErrorPayload } from './errors'
@@ -29,6 +31,10 @@ export interface VectricMeshBodyTransfer {
   face: FlatFace
   positions: Float32Array
   index: Uint32Array
+  bounds?: ImportedMeshBounds
+  persistedMesh?: PersistedImportedMesh
+  chunkBuffers?: TriangleMeshChunkBuffer[]
+  meshInProjectSpace?: boolean
   appliedToleranceIn?: number
   resampledStepIn?: number
   silhouetteLoops?: Float32Array[]
@@ -62,6 +68,8 @@ export interface Crv3dSheetReliefWorkerRequest {
   maxCompositeCells?: number
   /** Pre-parsed sheet metadata from main thread so the worker can skip `2dDataV2`. */
   sheet?: VectricCadSheet
+  /** When set, normalizes meshes into project space, base64-encodes, and pre-chunks in the worker. */
+  targetUnits?: Units
 }
 
 export type VectricWorkerRequest =

@@ -334,6 +334,12 @@ export interface PendingSketchEdit {
   }
 }
 
+export interface LoadProjectOptions {
+  filePath?: string | null
+  markDirty?: boolean
+  loadWarning?: string | null
+}
+
 export interface ProjectStore {
   project: Project
   selection: SelectionState
@@ -410,7 +416,7 @@ export interface ProjectStore {
    * later library edit cannot change the project's exported G-code.
    */
   setProjectMachine: (definition: MachineDefinition | null) => void
-  loadProject: (p: Project) => void
+  loadProject: (p: Project, options?: LoadProjectOptions) => void
   saveProject: () => string
   /** Called after a successful open — records the file path and clears the session. Pass `markDirty: true` when importing an external project so it starts unsaved. */
   openProjectFromText: (content: string, path: string | null, options?: { markDirty?: boolean }) => void

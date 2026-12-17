@@ -17,7 +17,7 @@ Vectric Aspire (`.crv3d`), VCarve / Cut2D (`.crv`), and 3D clipart (`.3dClip`) b
 - `vectricProtocol.ts` — typed worker request/response messages (`clip3d-tessellate`, `crv3d-inspect`, `crv3d-sheet-reliefs`)
 - `vectric.worker.ts` — dedicated module Web Worker executing MS-CFB parsing, LZMA1 decompression, relief compositing, and heightfield meshing off the main thread
 - `vectricImportClient.ts` — main-thread worker client (`inspectCrv3dFile`, `tessellateCrv3dSheetReliefs`, `tessellateClip3dFile`) with `AbortSignal` → `worker.terminate()` cancellation and Node test fallback
-- `buildCrv3dProjects.ts` — single-sheet `.crv3d` → PureCutCNC `Project` assembler (`importCrv3dSheetProject`) returning `{ project, serializedCamj, report }`
+- `buildCrv3dProjects.ts` — single-sheet `.crv3d` → PureCutCNC `Project` assembler (`importCrv3dSheetProject`) returning `{ project, report, primedAssets }` plus `primeCrv3dImportCaches` and `serializeProjectAsCamj`
 
 ## Tests
 - `__fixtures__/example.3dClip` — self-created real multi-component `.3dClip` fixture

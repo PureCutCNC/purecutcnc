@@ -34,6 +34,7 @@ import { modelFeatures } from '../../store/helpers/featureRoles'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { applyClampHighlight, applyFeatureHighlights, applyTabHighlight, buildOriginTriad, buildScene } from '../../engine/csg'
 import { getStockBounds, rectProfile } from '../../types/project'
+import { convertLength } from '../../utils/units'
 import { getFeaturesWorldBounds } from '../canvas/scenePrimitives'
 import { getFeatureGeometryProfiles } from '../../text'
 import {
@@ -746,7 +747,9 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
     const centerX = stockBounds.minX + (stockBounds.maxX - stockBounds.minX) / 2
     const centerZ = stockBounds.minY + (stockBounds.maxY - stockBounds.minY) / 2
 
-    gridGroup.position.set(centerX, -0.05, centerZ)
+    // Keep the grid just below the stock to prevent z-fighting in either unit system.
+    const gridGap = convertLength(0.05, 'mm', project.meta.units)
+    gridGroup.position.set(centerX, -gridGap, centerZ)
     syncGridVisibility()
     if (!project.grid.visible) return
 
@@ -778,7 +781,7 @@ export const Viewport3D = forwardRef<Viewport3DHandle, Viewport3DProps>(function
     const majorGrid = new THREE.GridHelper(extent, majorDivisions, palette.gridMajorCenter, palette.gridMajor)
     configureGridMaterial(minorGrid.material)
     configureGridMaterial(majorGrid.material)
-    majorGrid.position.y = 0.001
+    majorGrid.position.y = convertLength(0.001, 'mm', project.meta.units)
 
     gridGroup.add(minorGrid)
     gridGroup.add(majorGrid)

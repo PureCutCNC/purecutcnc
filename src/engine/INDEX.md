@@ -41,7 +41,9 @@ Pure-logic CAM core. No React, no DOM. Everything here is testable in isolation.
 - `lineRendering.test.ts` — unit tests for `closeLinePolygonIfNeeded`: closed Line profiles append the first point for independent-segment closing; open profiles are unchanged
 - `lineBatcher.ts` — converts every visible open profile and closed operation=line profile (including multi-profile text) into at most two `LineSegments2` draw objects, preserving green/default and blue/Subtract colours without connector segments; an Around one (issue #395) is subdivided at 5° of turn and wrapped onto the bar at `z_top − R`
 - `lineBatcher.test.ts` — value/object-level tests for independent segment geometry, colours, closed-solid exclusion, multi-profile text, 2,980-contour batching, and GPU resource disposal
-- `importedMesh.ts` — STL/OBJ triangle mesh handling: parsing, axis swaps, post-import 3D orientation (`orientImportedMesh`), silhouette extraction, serialization
+- `importedMesh.ts` — STL/OBJ triangle mesh handling: parsing, axis swaps, post-import 3D orientation (`orientImportedMesh`), silhouette extraction, Three.js `BufferGeometry` chunking and cache priming (`primePersistedMeshCaches`)
+- `persistedMeshCodec.ts` — pure Three.js-free `PersistedImportedMesh` base64 codec (`encodeBytesToBase64`, `decodeBase64Data`, `serializeImportedMesh`, `deserializeImportedMesh`, `computeMeshBounds`) shared with `vectric.worker.ts`
+- `meshChunking.ts` — pure Three.js-free smooth vertex normal computation (`computeVertexNormalsArray`) and zero-GC `Uint16` mesh chunker (`chunkIndexedMeshBuffers`) shared between `importedMesh.ts` and `vectric.worker.ts`
 - `importedMesh.test.ts` — tests for the above
 - `importedModelTransform.ts` — shared strict instance-matrix adapter for imported-model preview, CSG, CAM, and export; `modelDataTurnedOver` / `isModelTurnedOver`, the unserializable mark a Bottom setup's read model puts on a model so the mesh loader turns it over (issue #946); plus the post-import 3D orientation math (`ModelOrientation` → matrix, X→Y→Z order, cache key)
 - `importedModelTransform.test.ts` — imported-model affine transform and consumer-alignment regressions
