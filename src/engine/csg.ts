@@ -210,6 +210,9 @@ export function buildStockMesh(stock: Stock, threePalette: ThreeThemePalette): T
     transparent: true,
     opacity: 0.35,
     side: THREE.DoubleSide,
+    // The see-through stock must not hide the tabs and clamps inside it:
+    // their sort order flips as the camera orbits (issue #1431).
+    depthWrite: false,
   })
   const mesh = new THREE.Mesh(geometry, material)
   mesh.scale.z = -1
