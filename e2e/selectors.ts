@@ -445,6 +445,11 @@ export const properties = {
   exactText: (page: Page, text: string) =>
     page.locator('.properties-panel').getByText(text, { exact: true }),
 
+  projectGroup: (page: Page, group: 'identity' | 'machine' | 'clearances') =>
+    page.getByTestId('project-properties').getByTestId(`project-${group}`),
+  projectSafeZ: (page: Page) =>
+    properties.projectGroup(page, 'clearances').getByRole('textbox', { name: 'Safe Z', exact: true }),
+
   /** Project Units custom-select trigger, visible when the project root is selected. */
   unitsTrigger: (page: Page) =>
     page.locator('.properties-panel .properties-field').filter({ hasText: 'Units' }).locator('.ui-select__trigger'),

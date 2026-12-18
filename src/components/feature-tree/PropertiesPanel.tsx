@@ -340,8 +340,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
 
   if (selection.selectedNode?.type === 'project') {
     return (
-      <div className="properties-panel">
-        <div className="properties-group">
+      <PropertiesLayout data-testid="project-properties">
+        <PropertiesGroup key="identity" title={t('featureTree.tree.project')} data-testid="project-identity">
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
             <DraftTextInput
@@ -350,6 +350,11 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               onCommit={setProjectName}
             />
           </label>
+          <div className="properties-field properties-field--project-type">
+            <span>{t('featureTree.properties.projectType')}</span>
+            {/* Chosen once, in the New project dialog, and stored (issue #1046). */}
+            <strong data-testid="project-type">{t(projectTypeLabelKey(currentProjectType))}</strong>
+          </div>
           <label className="properties-field">
             <span>{t('featureTree.properties.units')}</span>
             <Select
@@ -363,11 +368,6 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               }}
             />
           </label>
-          <div className="properties-field properties-field--project-type">
-            <span>{t('featureTree.properties.projectType')}</span>
-            {/* Chosen once, in the New project dialog, and stored (issue #1046). */}
-            <strong data-testid="project-type">{t(projectTypeLabelKey(currentProjectType))}</strong>
-          </div>
           <label className="properties-check">
             <input
               type="checkbox"
@@ -376,6 +376,66 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             />
             {t('featureTree.properties.showFeatureInfo')}
           </label>
+        </PropertiesGroup>
+        <PropertiesGroup key="machine" data-testid="project-machine">
+          <label className="properties-field properties-field--machine">
+            <span className="properties-layout-title" role="heading" aria-level={3}>
+              {t('featureTree.properties.machine')}
+            </span>
+            <Select
+              value={project.meta.selectedMachineId ?? ''}
+              options={machineOptions}
+              onChange={(value) => {
+                if (!value) {
+                  setProjectMachine(null)
+                  return
+                }
+                // Re-picking a machine that is only in the project keeps the
+                // embedded snapshot rather than clearing the selection.
+                const picked = machineOptionCandidates.find((definition) => definition.id === value)
+                  ?? (selectedMachine?.id === value ? selectedMachine : null)
+                setProjectMachine(picked)
+              }}
+            />
+          </label>
+          {selectedMachine ? (
+            <div className="properties-machine-status">
+              <span className={selectedMachine.builtin ? 'machine-manager-badge machine-manager-badge--builtin' : 'machine-manager-badge machine-manager-badge--custom'}>
+                {selectedMachine.builtin ? t('featureTree.properties.machine.builtin') : t('featureTree.properties.machine.custom')}
+              </span>
+              <span className="properties-machine-ext">.{selectedMachine.fileExtension}</span>
+              {machineStatus.kind === 'update-available' ? (
+                <span className="machine-manager-badge machine-manager-badge--update">
+                  {t('featureTree.properties.machine.updateAvailable')}
+                </span>
+              ) : null}
+              {machineStatus.kind === 'not-in-library' ? (
+                <span className="machine-manager-badge machine-manager-badge--missing">
+                  {t('featureTree.properties.machine.notInLibrary')}
+                </span>
+              ) : null}
+              {selectedMachine.builtin ? (
+                <span className="properties-machine-hint">{t('featureTree.properties.machine.duplicateHint')}</span>
+              ) : null}
+            </div>
+          ) : null}
+          {selectedMachine && rotaryProjectNeedsMm(project, selectedMachine) ? (
+            <div className="properties-field-message cam-field-message" role="note" data-testid="machine-rotary-mm-required">
+              {t('featureTree.properties.machine.rotaryMmRequired', { machine: selectedMachine.name })}
+            </div>
+          ) : null}
+          {machineMismatch ? (
+            <div className="properties-field-message cam-field-message" role="note" data-testid="machine-type-mismatch">
+              {t('featureTree.properties.machine.mismatch', { type: t(projectTypeLabelKey(machineMismatch.expected)) })}
+            </div>
+          ) : null}
+          <div className="properties-actions">
+            <button type="button" onClick={() => setShowManager(true)}>
+              {t('featureTree.properties.machine.manage')}
+            </button>
+          </div>
+        </PropertiesGroup>
+        <PropertiesGroup key="clearances" title={t('featureTree.properties.clearances')} startColumn data-testid="project-clearances">
           <label className="properties-field">
             <span>{t('featureTree.properties.safeZ')}</span>
             <DraftNumberInput
@@ -448,64 +508,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               onCommit={(next) => setProjectClearances({ maxSpoilboardCutDepth: next })}
             />
           </label>
-          <label className="properties-field properties-field--machine">
-            <div className="properties-field-label-row">
-              <span>{t("featureTree.properties.machine")}</span>
-            </div>
-            <Select
-              value={project.meta.selectedMachineId ?? ''}
-              options={machineOptions}
-              onChange={(value) => {
-                if (!value) {
-                  setProjectMachine(null)
-                  return
-                }
-                // Re-picking a machine that is only in the project keeps the
-                // embedded snapshot rather than clearing the selection.
-                const picked = machineOptionCandidates.find((definition) => definition.id === value)
-                  ?? (selectedMachine?.id === value ? selectedMachine : null)
-                setProjectMachine(picked)
-              }}
-            />
-          </label>
-          {selectedMachine ? (
-            <div className="properties-machine-status">
-              <span className={selectedMachine.builtin ? 'machine-manager-badge machine-manager-badge--builtin' : 'machine-manager-badge machine-manager-badge--custom'}>
-                {selectedMachine.builtin ? t('featureTree.properties.machine.builtin') : t('featureTree.properties.machine.custom')}
-              </span>
-              <span className="properties-machine-ext">.{selectedMachine.fileExtension}</span>
-              {machineStatus.kind === 'update-available' ? (
-                <span className="machine-manager-badge machine-manager-badge--update">
-                  {t('featureTree.properties.machine.updateAvailable')}
-                </span>
-              ) : null}
-              {machineStatus.kind === 'not-in-library' ? (
-                <span className="machine-manager-badge machine-manager-badge--missing">
-                  {t('featureTree.properties.machine.notInLibrary')}
-                </span>
-              ) : null}
-              {selectedMachine.builtin ? (
-                <span className="properties-machine-hint">{t('featureTree.properties.machine.duplicateHint')}</span>
-              ) : null}
-            </div>
-          ) : null}
-          {selectedMachine && rotaryProjectNeedsMm(project, selectedMachine) ? (
-            <div className="properties-field-message cam-field-message" role="note" data-testid="machine-rotary-mm-required">
-              {t('featureTree.properties.machine.rotaryMmRequired', { machine: selectedMachine.name })}
-            </div>
-          ) : null}
-          {machineMismatch ? (
-            <div className="properties-field-message cam-field-message" role="note" data-testid="machine-type-mismatch">
-              {t('featureTree.properties.machine.mismatch', { type: t(projectTypeLabelKey(machineMismatch.expected)) })}
-            </div>
-          ) : null}
-          <div className="properties-actions">
-            <button type="button" onClick={() => setShowManager(true)}>
-              {t('featureTree.properties.machine.manage')}
-            </button>
-          </div>
-        </div>
-      </div>
+        </PropertiesGroup>
+      </PropertiesLayout>
     )
   }
 
