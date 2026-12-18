@@ -21,6 +21,11 @@ import { PropertiesExpandedContext } from './propertiesExpandedContext'
 
 const { window, document } = parseHTML('<!doctype html><html><body></body></html>')
 Object.assign(globalThis, { window, document, React, HTMLElement: window.HTMLElement, Node: window.Node })
+// Node 20 (CI) has no global navigator; react-dom reads it on load.
+const globals = globalThis as { navigator?: unknown }
+if (typeof globals.navigator === 'undefined') {
+  globals.navigator = { language: 'en', languages: ['en'], userAgent: 'node', platform: '' }
+}
 Object.defineProperty(window, 'innerWidth', { value: 1024 })
 Object.defineProperty(window, 'matchMedia', { value: () => ({
   matches: true,
