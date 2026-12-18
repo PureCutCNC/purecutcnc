@@ -52,6 +52,8 @@ export const appShellDe: Record<keyof typeof appShellEn, string> = {
   'appShell.panel.showCam': 'CAM-Bereich einblenden',
   'appShell.panel.hideCam': 'CAM-Bereich ausblenden',
   'appShell.panel.close': 'Schließen',
+  'appShell.panel.scrollToTop': 'Nach oben scrollen',
+  'appShell.panel.scrollToBottom': 'Nach unten scrollen',
 
   // ── Drawer (tablet) ──
   'appShell.drawer.tools': 'Werkzeuge',

@@ -18,7 +18,7 @@ import * as React from 'react'
 import { parseHTML } from 'linkedom'
 import { PropertiesHost } from './PropertiesHost'
 import { PropertiesExpandedContext } from './propertiesExpandedContext'
-import { scrollFade } from './scrollEdges'
+import { scrollMore } from './scrollEdges'
 
 const { window, document } = parseHTML('<!doctype html><html><body></body></html>')
 Object.assign(globalThis, { window, document, React, HTMLElement: window.HTMLElement, Node: window.Node })
@@ -51,7 +51,7 @@ const root = createRoot(dock)
 function show(expanded: boolean) {
   flushSync(() => root.render(React.createElement(React.StrictMode, null,
     React.createElement(PropertiesHost, {
-      title: 'Stock', closeLabel: 'Close', expanded, onClose: () => {},
+      title: 'Stock', closeLabel: 'Close', scrollUpLabel: 'Up', scrollDownLabel: 'Down', expanded, onClose: () => {},
       children: React.createElement(Draft),
     }),
   )))
@@ -73,8 +73,8 @@ assert(original.getAttribute('data-expanded') === 'false' && original.value === 
 show(true)
 flushSync(() => root.unmount())
 assert(!document.querySelector('[role="dialog"], input'), 'unmounting an expanded panel removes both dialog and field')
-assert(scrollFade(0, 400, 400) === '', 'content that fits shows no fade')
-assert(scrollFade(0, 400, 900) === 'bottom', 'more content below fades the bottom edge')
-assert(scrollFade(200, 400, 900) === 'top bottom', 'mid-scroll fades both edges')
-assert(scrollFade(500, 400, 900) === 'top', 'the end of the content fades only the top edge')
+assert(scrollMore(0, 400, 400) === '', 'content that fits shows no button')
+assert(scrollMore(0, 400, 900) === 'bottom', 'more content below shows the down button')
+assert(scrollMore(200, 400, 900) === 'top bottom', 'mid-scroll shows both buttons')
+assert(scrollMore(500, 400, 900) === 'top', 'the end of the content shows only the up button')
 console.log('PropertiesHost tests passed')

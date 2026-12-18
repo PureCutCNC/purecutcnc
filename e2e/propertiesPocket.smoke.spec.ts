@@ -26,6 +26,14 @@ async function projectData(page: Page) {
   return { ...project, meta: { ...(project.meta as object), modified: null } }
 }
 
+// Click where the button is drawn. Playwright's scroll-into-view would move the
+// box first, which already hides a button that only shows with more to scroll.
+async function clickInPlace(page: Page, locator: Locator) {
+  await expect(locator).toBeVisible()
+  const box = (await locator.boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+}
+
 async function bounds(locator: Locator) {
   return locator.evaluate(el => {
     const { left, top, bottom, right } = el.getBoundingClientRect()
@@ -98,7 +106,7 @@ test('Pocket keeps one draft, breaks after Tool and keeps warnings above both co
   await expect(group('Speeds & feeds')).toContainText('17000')
 })
 
-test('properties fade the edge that has more content, docked and expanded (#1435)', async ({ app, ui }) => {
+test('properties show up and down buttons while there is more to scroll (#1435)', async ({ app, ui }) => {
   const { page } = app
   await page.setViewportSize({ width: 1280, height: 720 })
   await seedCamQuickOperationProjectWithLowTab(page)
@@ -106,24 +114,41 @@ test('properties fade the edge that has more content, docked and expanded (#1435
   await ui.contextMenu.item(menu, 'Create operation').hover()
   await clickMenuItem(ui.contextMenu.submenu(page), 'Create pocket')
   const docked = page.locator('.cam-section-body:has(.cam-operation-properties)')
-  await expect(docked).toHaveAttribute('data-scroll-fade', 'bottom')
-  await docked.evaluate(box => { box.scrollTop = box.scrollHeight })
-  await expect(docked).toHaveAttribute('data-scroll-fade', 'top')
+  const up = docked.getByTestId('properties-scroll-up')
+  const down = docked.getByTestId('properties-scroll-down')
+  await expect(docked).toHaveAttribute('data-scroll-more', 'bottom')
+  await expect(down).toBeVisible()
+  await expect(up).toBeHidden()
+  // The down button sits over the bottom of the box and jumps to the end.
+  const box = (await docked.boundingBox())!
+  const button = (await down.boundingBox())!
+  expect(button.y + button.height).toBeLessThanOrEqual(box.y + box.height)
+  expect(button.y + button.height).toBeGreaterThan(box.y + box.height - 60)
+  await clickInPlace(page, down)
+  await expect(docked).toHaveAttribute('data-scroll-more', 'top')
+  await expect(down).toBeHidden()
+  await expect(up).toBeVisible()
+  expect(await docked.evaluate(box => Math.abs(box.scrollTop + box.clientHeight - box.scrollHeight) <= 1)).toBe(true)
+  await clickInPlace(page, up)
+  await expect(docked).toHaveAttribute('data-scroll-more', 'bottom')
+  expect(await docked.evaluate(box => box.scrollTop)).toBe(0)
   await docked.evaluate(box => { box.scrollTop = 40 })
-  await expect(docked).toHaveAttribute('data-scroll-fade', 'top bottom')
+  await expect(docked).toHaveAttribute('data-scroll-more', 'top bottom')
 
   await page.getByRole('button', { name: 'Expand operation properties' }).click()
   const body = ui.properties.expandedDialog(page).locator('.dialog-body--panel-expand')
   await expect(body).toHaveAttribute('data-scroll-edges', '')
   const overflows = await body.evaluate(box => box.scrollHeight > box.clientHeight + 1)
-  if (overflows) await expect(body).toHaveAttribute('data-scroll-fade', 'bottom')
-  else await expect(body).not.toHaveAttribute('data-scroll-fade')
+  if (overflows) await expect(body).toHaveAttribute('data-scroll-more', 'bottom')
+  else await expect(body).not.toHaveAttribute('data-scroll-more')
   // Opening every group makes the dialog overflow; the fade follows the new height.
   const closed = body.locator('.disclosure-section__header[aria-expanded="false"]')
   while (await closed.count() > 0) await closed.first().click()
-  await expect(body).toHaveAttribute('data-scroll-fade', /bottom/)
-  await body.evaluate(box => { box.scrollTop = box.scrollHeight })
-  await expect(body).toHaveAttribute('data-scroll-fade', 'top')
+  await expect(body).toHaveAttribute('data-scroll-more', /bottom/)
+  await clickInPlace(page, body.getByTestId('properties-scroll-down'))
+  await expect(body).toHaveAttribute('data-scroll-more', 'top')
+  await expect(body.getByTestId('properties-scroll-up')).toBeVisible()
+  await expect(body.getByTestId('properties-scroll-down')).toHaveCount(1)
 })
 
 test.describe('Touch CAM properties', () => {

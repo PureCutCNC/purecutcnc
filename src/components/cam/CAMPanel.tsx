@@ -466,7 +466,7 @@ export function CAMPanel({
   // Subscribe to locale changes: camT() reads the i18n store without
   // subscribing, so this context read is what re-renders the panel (and its
   // in-file subcomponents) when the language switches.
-  useI18n()
+  const { t } = useI18n()
   const [selectedToolIdState, setSelectedToolId] = useState<string | null>(null)
   const [libraryTools, setLibraryTools] = useState<ToolLibraryEntry[]>([])
   const [libraryLoading, setLibraryLoading] = useState(false)
@@ -2897,6 +2897,8 @@ export function CAMPanel({
                     onClose={() => setExpandedCamSection(null)}
                     title={camT('cam.panel.operationProperties')}
                     closeLabel={camT('cam.panel.close')}
+                    scrollUpLabel={t('appShell.panel.scrollToTop')}
+                    scrollDownLabel={t('appShell.panel.scrollToBottom')}
                   >
                     {renderOperationProperties()}
                   </PropertiesHost>
@@ -3038,6 +3040,8 @@ export function CAMPanel({
                     onClose={() => setExpandedCamSection(null)}
                     title={camT('cam.panel.toolProperties')}
                     closeLabel={camT('cam.panel.close')}
+                    scrollUpLabel={t('appShell.panel.scrollToTop')}
+                    scrollDownLabel={t('appShell.panel.scrollToBottom')}
                   >
                     {renderToolProperties()}
                   </PropertiesHost>

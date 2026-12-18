@@ -540,6 +540,8 @@ export function AppShell({
                   expanded={expandedPanel === 'properties' && !workspaceDialogActive}
                   title={t('appShell.panel.properties')}
                   closeLabel={t('appShell.panel.close')}
+                  scrollUpLabel={t('appShell.panel.scrollToTop')}
+                  scrollDownLabel={t('appShell.panel.scrollToBottom')}
                   onClose={expandedPanelContextValue.closeExpandedPanel}
                 >
                   {propertiesPanel}

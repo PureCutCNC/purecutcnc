@@ -15,7 +15,7 @@
  */
 
 /** Which edges of a scroll box have content beyond them: 'top', 'bottom', both or ''. */
-export function scrollFade(scrollTop: number, clientHeight: number, scrollHeight: number): string {
+export function scrollMore(scrollTop: number, clientHeight: number, scrollHeight: number): string {
   const edges: string[] = []
   if (scrollTop > 1) edges.push('top')
   if (scrollTop + clientHeight < scrollHeight - 1) edges.push('bottom')
@@ -23,8 +23,8 @@ export function scrollFade(scrollTop: number, clientHeight: number, scrollHeight
 }
 
 /**
- * Mark a scroll box with `data-scroll-fade` while content lies above or below
- * its visible area, so CSS can fade that edge (#1435). Only data attributes
+ * Mark a scroll box with `data-scroll-more` while content lies above or below
+ * its visible area, so the scroll buttons for that edge can show (#1435). Only data attributes
  * are written: the box may be a React-owned element whose className React
  * would overwrite. Content can grow without the box resizing (a disclosure
  * opening), so subtree mutations are watched as well as size and scroll.
@@ -33,9 +33,9 @@ export function watchScrollEdges(box: HTMLElement): () => void {
   let frame = 0
   const update = () => {
     frame = 0
-    const fade = scrollFade(box.scrollTop, box.clientHeight, box.scrollHeight)
-    if (fade) box.setAttribute('data-scroll-fade', fade)
-    else box.removeAttribute('data-scroll-fade')
+    const more = scrollMore(box.scrollTop, box.clientHeight, box.scrollHeight)
+    if (more) box.setAttribute('data-scroll-more', more)
+    else box.removeAttribute('data-scroll-more')
   }
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(update)
@@ -53,6 +53,6 @@ export function watchScrollEdges(box: HTMLElement): () => void {
     resize?.disconnect()
     mutation?.disconnect()
     box.removeAttribute('data-scroll-edges')
-    box.removeAttribute('data-scroll-fade')
+    box.removeAttribute('data-scroll-more')
   }
 }

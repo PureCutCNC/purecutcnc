@@ -145,26 +145,98 @@
   }
 }
 
-/* Fade the edge of a properties scroll box while more content lies beyond it,
-   docked or expanded (#1435). Same mask as the creation rail. The scroll
-   padding keeps a field reached by Tab clear of the faded band. */
+/* Up and down buttons on a properties scroll box while more content lies
+   beyond that edge, docked or expanded (#1435). Each sits in a zero-height
+   sticky strip so it takes no layout space. Scroll padding keeps a field
+   reached by Tab clear of the buttons. */
 [data-scroll-edges] {
-  --properties-fade-top: 0px;
-  --properties-fade-bottom: 0px;
-  mask-image: linear-gradient(
-    180deg,
-    transparent 0,
-    #000 var(--properties-fade-top),
-    #000 calc(100% - var(--properties-fade-bottom)),
-    transparent 100%
-  );
-  scroll-padding-block: 32px;
+  scroll-padding-block: 48px;
 }
 
-[data-scroll-fade~='top'] {
-  --properties-fade-top: 32px;
+.properties-scroll-cue {
+  position: sticky;
+  z-index: 3;
+  height: 0;
+  display: flex;
+  pointer-events: none;
 }
 
-[data-scroll-fade~='bottom'] {
-  --properties-fade-bottom: 32px;
+.properties-scroll-cue--up {
+  top: 0;
+}
+
+.properties-scroll-cue--down {
+  bottom: 0;
+}
+
+/* The expanded body is a grid with a row gap; cancel the gap each strip adds. */
+.dialog-body--panel-expand > .properties-scroll-cue--up {
+  margin-bottom: -24px;
+}
+
+.dialog-body--panel-expand > .properties-scroll-cue--down {
+  margin-top: -24px;
+}
+
+.properties-scroll-cue > button {
+  position: absolute;
+  left: 50%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: 0 2px 8px var(--shadow-strong);
+  cursor: pointer;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+
+.properties-scroll-cue--up > button {
+  top: 6px;
+  translate: -50% 0;
+}
+
+.properties-scroll-cue--up > button svg {
+  transform: rotate(180deg);
+}
+
+.properties-scroll-cue--down > button {
+  bottom: 6px;
+  translate: -50% 0;
+}
+
+.properties-scroll-cue > button:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+[data-scroll-more~='top'] .properties-scroll-cue--up > button,
+[data-scroll-more~='bottom'] .properties-scroll-cue--down > button {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 120ms ease;
+}
+
+@media (pointer: coarse) {
+  .properties-scroll-cue > button {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .properties-scroll-cue > button {
+    transition: none;
+  }
 }

@@ -47,6 +47,8 @@ export const appShellEs: Record<keyof typeof appShellEn, string> = {
   'appShell.panel.showCam': 'Mostrar panel CAM',
   'appShell.panel.hideCam': 'Ocultar panel CAM',
   'appShell.panel.close': 'Cerrar',
+  'appShell.panel.scrollToTop': 'Desplazar al inicio',
+  'appShell.panel.scrollToBottom': 'Desplazar al final',
   'appShell.drawer.tools': 'Herramientas',
   'appShell.drawer.creationTools': 'Herramientas de creación',
   'appShell.status.stockDim': 'Material en bruto: {width} × {height} × {thickness} {units}',

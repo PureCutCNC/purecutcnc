@@ -57,6 +57,8 @@ export const appShellEn = {
   'appShell.panel.showCam': 'Show CAM panel',
   'appShell.panel.hideCam': 'Hide CAM panel',
   'appShell.panel.close': 'Close',
+  'appShell.panel.scrollToTop': 'Scroll to top',
+  'appShell.panel.scrollToBottom': 'Scroll to bottom',
 
   // ── Drawer (tablet) ──
   'appShell.drawer.tools': 'Tools',

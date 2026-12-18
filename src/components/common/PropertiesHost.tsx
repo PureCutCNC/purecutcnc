@@ -19,12 +19,15 @@ import { createPortal } from 'react-dom'
 import { useShellMode } from '../layout/useShellMode'
 import { keepFocusOnMouseDown, PropertiesExpandedContext } from './propertiesExpandedContext'
 import { watchScrollEdges } from './scrollEdges'
+import { Icon } from '../Icon'
 
 interface PropertiesHostProps {
   expanded: boolean
   onClose: () => void
   title: string
   closeLabel: string
+  scrollUpLabel: string
+  scrollDownLabel: string
   children: ReactNode
 }
 
@@ -70,7 +73,7 @@ function containTab(this: HTMLElement, event: KeyboardEvent) {
 // Keep the portal target stable: changing createPortal's container would
 // remount every draft field. Only the surrounding dialog comes and goes.
 // It lives outside the tablet drawer's transformed containing block.
-export function PropertiesHost({ expanded, title, closeLabel, children, onClose }: PropertiesHostProps) {
+export function PropertiesHost({ expanded, title, closeLabel, scrollUpLabel, scrollDownLabel, children, onClose }: PropertiesHostProps) {
   const [editor] = useState(() => {
     if (typeof document === 'undefined') return null
     const node = document.createElement('div')
@@ -116,12 +119,40 @@ export function PropertiesHost({ expanded, title, closeLabel, children, onClose 
   return (
     <>
       <div style={{ display: 'contents' }} ref={mountDock} />
-      {createPortal(<PropertiesExpandedContext.Provider value={expanded}>{children}</PropertiesExpandedContext.Provider>, editor)}
+      {createPortal(
+        <PropertiesExpandedContext.Provider value={expanded}>
+          <ScrollCue direction="up" label={scrollUpLabel} />
+          {children}
+          <ScrollCue direction="down" label={scrollDownLabel} />
+        </PropertiesExpandedContext.Provider>,
+        editor,
+      )}
       {expanded && createPortal(
         <ExpandedProperties title={title} closeLabel={closeLabel} onClose={onClose} mountDialog={mountDialog} />,
         document.body,
       )}
     </>
+  )
+}
+
+// Sticky in whichever box currently scrolls the editor, docked or expanded.
+// CSS shows each button only while that box has more content in its direction.
+// Out of the Tab order: keyboard users already scroll by moving focus.
+function ScrollCue({ direction, label }: { direction: 'up' | 'down'; label: string }) {
+  return (
+    <div className={`properties-scroll-cue properties-scroll-cue--${direction}`}>
+      <button type="button" tabIndex={-1} aria-label={label} title={label}
+        data-testid={`properties-scroll-${direction}`}
+        onPointerDown={keepFocusOnMouseDown}
+        onClick={(event) => {
+          const box = event.currentTarget.closest<HTMLElement>('[data-scroll-edges]')
+          if (!box) return
+          const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+          box.scrollTo({ top: direction === 'up' ? 0 : box.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+        }}>
+        <Icon id="chevron-down" size={18} />
+      </button>
+    </div>
   )
 }
 
