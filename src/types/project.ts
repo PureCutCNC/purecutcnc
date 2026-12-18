@@ -643,6 +643,8 @@ export interface ShapedStock {
   axis: StockAxis
   reverse: boolean
   offset: number
+  /** Keep a chosen alignment on resize. Absent for fixed offsets, including older files. */
+  align?: 'center' | 'right'
   /** Shared coordinate and Z, rebuilt from the editable sources on load. */
   section: Point[]
 }

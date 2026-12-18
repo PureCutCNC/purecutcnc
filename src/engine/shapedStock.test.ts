@@ -62,6 +62,24 @@ const gap = polygonProfile([[0,0],[100,0],[100,4],[50,4],[50,6],[100,6],[100,8],
 equal(shapeFromProfiles(p.stock.profile,gap,b,alignment),'gap')
 equal(shapeFromProfiles(p.stock.profile,rectProfile(0,0,80,20),b,alignment),'length')
 equal(shapeFromProfiles(p.stock.profile,{...gap,closed:false},b,alignment),'closed')
+// A resized side keeps the chosen end or center fixed, even after
+// reversing its profile. Older projects retain their exact numeric shift.
+for (const axis of ['x', 'y'] as const) {
+  const plan = axis === 'x' ? rectProfile(5, 5, 100, 20) : rectProfile(5, 5, 20, 100)
+  for (const reverse of [false, true]) {
+    for (const align of [undefined, 'center', 'right'] as const) {
+      const first = shapeFromProfiles(plan, rectProfile(8, 0, 120, 12), b, { axis, reverse, align, offset: -7 })
+      ok(typeof first !== 'string')
+      equal(first.shaped.offset, align === 'center' ? -10 : align === 'right' ? -20 : -7)
+      const resized = shapeFromProfiles(plan, rectProfile(8, 0, 150, 12), b, first.shaped)
+      ok(typeof resized !== 'string')
+      const left = align === 'center' ? -25 : align === 'right' ? -50 : -7
+      equal(resized.shaped.offset, left)
+      equal(Math.min(...resized.shaped.section.map(point => point.x)), 5 + left)
+      equal(shapeFromProfiles(plan, rectProfile(8, 0, 99, 12), b, first.shaped), 'length')
+    }
+  }
+}
 const yz = shapeFromProfiles(rectProfile(0,0,20,100),polygonProfile(side),b,{...alignment,axis:'y',reverse:true})
 ok(typeof yz !== 'string')
 deepStrictEqual(columnAt({...p.stock,profile:rectProfile(0,0,20,100),...yz},{x:10,y:15}),{low:5,high:13})
@@ -106,6 +124,30 @@ equal(saved.version,'3.7')
 equal(saved.stock,undefined)
 equal(decodeProjectFormat(saved).project.stock.shaped?.side.id,b.id)
 throws(() => decodeProjectFormat({...saved, shapedBlank: {...saved.shapedBlank,shaped:null}}))
+// A dragged segment opens a nested edit for its dimensions. Its snapshot
+// still contains the temporary source, which must never be accepted on disk.
+for (const source of [a, b]) {
+  store.enterStockSketchEdit(source.id)
+  const before = current().project
+  const draft = { ...saved, features: before.features }
+  throws(() => decodeProjectFormat(draft), /Invalid shaped stock sources/)
+  store.beginHistoryTransaction()
+  store.moveFeatureControl(source.id, { kind: 'anchor', index: 0 }, { x: -5, y: 0 })
+  store.commitHistoryTransaction()
+  const changed = current().project.featureDefinitions[source.definitionId]
+  store.beginHistoryTransaction()
+  store.moveFeatureControl(source.id, { kind: 'anchor', index: 0 }, { x: -8, y: 0 })
+  store.cancelHistoryTransaction()
+  deepStrictEqual(current().project.featureDefinitions[source.definitionId], changed)
+  store.undo()
+  deepStrictEqual(current().project.featureDefinitions[source.definitionId], before.featureDefinitions[source.definitionId])
+  store.redo()
+  deepStrictEqual(current().project.featureDefinitions[source.definitionId], changed)
+  store.cancelSketchEdit()
+  equal(current().sketchEditSession, null)
+  equal(current().project.features.length, 0)
+  deepStrictEqual(JSON.parse(store.saveProject()).shapedBlank, saved.shapedBlank)
+}
 store.enterStockSketchEdit(b.id)
 store.moveFeatureControl(b.id,{kind:'anchor',index:5},{x:100,y:11})
 deepStrictEqual(JSON.parse(store.saveProject()).shapedBlank,saved.shapedBlank)

@@ -52,8 +52,18 @@ export function createHistorySlice(
   // that made it — the face stays in view provisionally (issue #945).
   const restoreSnapshot = (
     snapshot: Project,
-    current: Project,
+    { project: current, sketchEditSession }: ProjectStore,
   ): { project: Project, diagnostics: MachineLoadDiagnostic[] } => {
+    const copy = { ...cloneProject(snapshot), activeSetupId: current.activeSetupId }
+    // While editing a shaped blank its source temporarily doubles as an
+    // editable feature. A segment's dimension transaction can even start
+    // on an unfinished profile. Only restore that draft inside its session.
+    const { shaped, sourceFeatureId } = snapshot.stock
+    const id = sketchEditSession?.entityId
+    if (shaped && sketchEditSession?.entityType === 'feature' &&
+        (id === sourceFeatureId || id === shaped.side.id) && snapshot.features.some(f => f.id === id)) {
+      return { project: keepWorkspaceFace(copy, current), diagnostics: [] }
+    }
     // A history snapshot is already compact, but running the same rescue seam
     // as a load means a machine it somehow still carries reaches My Machines
     // instead of being dropped when the snapshot is normalized. When the
@@ -65,10 +75,7 @@ export function createHistorySlice(
       rescuedMachineDefinitions: [],
       rescueMachineDefinitions: rescueMachinesToLibrary,
     }
-    const restored = normalizeProject(
-      { ...cloneProject(snapshot), activeSetupId: current.activeSetupId },
-      info,
-    )
+    const restored = normalizeProject(copy, info)
     return {
       project: keepWorkspaceFace(restored, current),
       diagnostics: info.machineDiagnostics,
@@ -89,7 +96,7 @@ export function createHistorySlice(
         if (!previous) {
           return {}
         }
-        const restored = restoreSnapshot(previous, state.project)
+        const restored = restoreSnapshot(previous, state)
         return {
           project: restored.project,
           ...diagnosticsPatch(restored.diagnostics),
@@ -112,7 +119,7 @@ export function createHistorySlice(
         if (!next) {
           return {}
         }
-        const restored = restoreSnapshot(next, state.project)
+        const restored = restoreSnapshot(next, state)
         return {
           project: restored.project,
           ...diagnosticsPatch(restored.diagnostics),
@@ -172,7 +179,7 @@ export function createHistorySlice(
         if (!transactionStart) {
           return {}
         }
-        const restored = restoreSnapshot(transactionStart, state.project)
+        const restored = restoreSnapshot(transactionStart, state)
         return {
           project: restored.project,
           ...diagnosticsPatch(restored.diagnostics),

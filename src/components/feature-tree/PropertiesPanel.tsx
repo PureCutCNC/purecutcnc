@@ -627,7 +627,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               <DraftTextInput value={sourceFeature.name} disabled />
             </label>}
             {!project.stock.shaped && thicknessField}
-            {currentProjectType === 'milling' && <ShapedStockFields key={JSON.stringify([project.stock.shaped?.axis, project.stock.shaped?.reverse, project.stock.shaped?.offset])} close={closeExpanded}/>}
+            {currentProjectType === 'milling' && <ShapedStockFields key={JSON.stringify([project.stock.shaped?.axis, project.stock.shaped?.reverse, project.stock.shaped?.offset, project.stock.shaped?.align])} close={closeExpanded}/>}
             {project.stock.shaped && <StockLayers />}
             <label className="properties-field">
               <span>{t("featureTree.properties.color")}</span>

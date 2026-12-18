@@ -17,7 +17,7 @@
 import { getProfileBounds, profileHasSelfIntersection, sampleProfilePoints } from '../types/project'
 import type { FeatureInstance, Point, ShapedStock, SketchProfile, Stock } from '../types/project'
 
-export type Alignment = Pick<ShapedStock, 'axis' | 'reverse' | 'offset'>
+export type Alignment = Pick<ShapedStock, 'axis' | 'reverse' | 'offset' | 'align'>
 export type ShapeError = 'closed' | 'intersection' | 'length' | 'gap' | 'layers' | 'source'
 
 const eps = 1e-7
@@ -48,15 +48,18 @@ export function shapeFromProfiles(top: SketchProfile, side: SketchProfile, sourc
     if (Math.abs(area) <= eps*eps) return 'intersection'
     if (profileHasSelfIntersection(profile)) return 'intersection'
   }
-  const { axis, reverse, offset } = alignment
-  if (!['x', 'y'].includes(axis) || typeof reverse !== 'boolean' || !Number.isFinite(offset)) return 'source'
+  const { axis, reverse, align } = alignment
+  if (align !== undefined && align !== 'center' && align !== 'right') return 'source'
+  if (!['x', 'y'].includes(axis) || typeof reverse !== 'boolean' || !Number.isFinite(alignment.offset)) return 'source'
   const t = getProfileBounds(top)
   const s = getProfileBounds(side)
   const start = axis === 'x' ? t.minX : t.minY
   const end = axis === 'x' ? t.maxX : t.maxY
+  const spare = (s.maxX - s.minX) - (end - start)
+  const offset = align === 'center' ? -spare / 2 : align === 'right' ? -spare : alignment.offset
   const thickness = s.maxY - s.minY
   if (![start, end, thickness, s.minX, s.maxX].every(Number.isFinite) || thickness <= eps ||
-      end - start <= eps || offset > eps || s.maxX - s.minX + offset < end - start - eps) return 'length'
+      end - start <= eps || spare < -eps || offset > eps || spare + offset < -eps) return 'length'
   if (splits.some(z => z >= thickness)) return 'layers'
   const section = sampleProfilePoints(side).map(p => ({
     x: start + offset + (reverse ? s.maxX - p.x : p.x - s.minX),
@@ -67,7 +70,7 @@ export function shapeFromProfiles(top: SketchProfile, side: SketchProfile, sourc
   for (let i = 1; i < xs.length; i++) {
     if (xs[i] - xs[i - 1] > eps && hits(section, (xs[i] + xs[i - 1]) / 2, 'x').length !== 2) return 'gap'
   }
-  return { shaped: { side: source, axis, reverse, offset, section }, thickness }
+  return { shaped: { side: source, axis, reverse, offset, ...(align && { align }), section }, thickness }
 }
 
 /** Return the physical column for a point already inside the XY mask. */

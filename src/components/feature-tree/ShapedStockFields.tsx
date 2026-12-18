@@ -21,11 +21,11 @@ import { useI18n } from '../../i18n/i18nContext'
 import { useProjectStore } from '../../store/projectStore'
 import { activeSetup } from '../../store/helpers/activeFace'
 import { pairedStock } from '../../store/helpers/shapedSource'
-import { resolveFeatureInstance, resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
-import { unsupportedRanges } from '../../engine/shapedStock'
+import { resolveFeatureInstance, resolveFeatureRow, resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
+import { type Alignment, unsupportedRanges } from '../../engine/shapedStock'
 import { bandFrame } from '../../engine/zBands'
 import { formatLength } from '../../utils/units'
-import { getStockBounds } from '../../types/project'
+import { getProfileBounds, getStockBounds } from '../../types/project'
 import { DraftNumberInput } from './DraftNumberInput'
 import { Select } from '../Select'
 
@@ -79,6 +79,8 @@ function Elevation({ project, start, length, zero }: {
   return <canvas ref={ref} width={640} height={180} style={{width:'100%',opacity:0.8}} aria-hidden="true" />
 }
 
+type Align = 'left' | 'center' | 'right' | 'custom'
+
 export function ShapedStockFields({ close }: { close: () => void }) {
   const project = useProjectStore(s => s.project)
   const setShapedStock = useProjectStore(s => s.setShapedStock)
@@ -91,12 +93,25 @@ export function ShapedStockFields({ close }: { close: () => void }) {
   const [b, setB] = useState('')
   const [axis, setAxis] = useState(pair?.axis ?? 'x')
   const [reverse, setReverse] = useState(pair?.reverse ?? false)
-  const [offset, setOffset] = useState(pair?.offset ?? 0)
+  const [custom, setCustom] = useState(pair?.offset ?? 0)
+  const [align, setAlign] = useState<Align>(pair?.align ?? (pair?.offset ? 'custom' : 'left'))
   const top = stock.sourceFeatureId ?? a
   const side = pair?.side.id ?? b
   const fmt = (n: number) => formatLength(n, units)
-  const next = useMemo(() => top && side ? pairedStock(project, top, side, { axis, reverse, offset }) : null,
-    [project, top, side, axis, reverse, offset])
+  const canAlign = useMemo(() => {
+    const plan = stock.sourceFeature ? resolveFeatureRow(project, stock.sourceFeature) : resolveFeatureInstance(project, top)
+    const elevation = pair ? resolveFeatureRow(project, pair.side) : resolveFeatureInstance(project, side)
+    if (!plan || !elevation) return false
+    const t = getProfileBounds(plan.sketch.profile)
+    const s = getProfileBounds(elevation.sketch.profile)
+    return s.maxX - s.minX > (axis === 'x' ? t.maxX - t.minX : t.maxY - t.minY) + 1e-7
+  }, [project, stock.sourceFeature, pair, top, side, axis])
+  const placement = useMemo<Alignment>(() => ({
+    axis, reverse, offset: canAlign && align === 'custom' ? custom : 0,
+    align: align === 'center' || align === 'right' ? align : undefined,
+  }), [axis, reverse, canAlign, align, custom])
+  const next = useMemo(() => top && side ? pairedStock(project, top, side, placement) : null,
+    [project, top, side, placement])
   if (!open && !pair) return <button type="button" className="feat-btn" data-testid="shaped-start"
     onClick={() => setOpen(true)}>{t('featureTree.shape.title')}</button>
   const options = project.features.filter(f => {
@@ -125,13 +140,27 @@ export function ShapedStockFields({ close }: { close: () => void }) {
   return <section className="stock-layers" data-testid="shaped-fields">
     <strong>{t('featureTree.shape.title')}</strong>
     {row(true)}{row(false)}
-    <label className="properties-field"><span>{t('featureTree.shape.side')}</span>
+    <label className="properties-field"><span>{t('featureTree.shape.plane')}</span>
       <Select<'x'|'y'> value={axis} options={[{value:'x',label:'XZ'}, {value:'y',label:'YZ'}]} onChange={setAxis}/>
     </label>
     <label className="properties-check"><input type="checkbox" checked={reverse} onChange={e => setReverse(e.target.checked)}/>
       {t('featureTree.shape.reverse')}</label>
-    <label className="properties-field"><span>{t('featureTree.shape.offset')}</span>
-      <DraftNumberInput key={offset} value={offset} units={units} onCommit={setOffset}/></label>
+    {canAlign && <div className="stock-layer" style={{ breakInside: 'avoid' }}>
+      <label className="properties-field" data-testid="shaped-align">
+        <span>{t('featureTree.shape.align')}</span>
+        <Select<Align> value={align} onChange={setAlign} options={[
+          { value: 'left', label: t('featureTree.shape.left') },
+          { value: 'center', label: t('featureTree.shape.center') },
+          { value: 'right', label: t('featureTree.shape.right') },
+          { value: 'custom', label: t('featureTree.shape.custom') },
+        ]}/>
+      </label>
+      {align === 'custom' && <>
+        <label className="properties-field"><span>{t('featureTree.shape.offset')}</span>
+          <DraftNumberInput key={custom} value={custom} units={units} onCommit={setCustom}/></label>
+        <span className="properties-hint">{t('featureTree.shape.offsetHint', { axis: axis.toUpperCase() })}</span>
+      </>}
+    </div>}
     {typeof next === 'string' && <span role="alert" className="cam-field-message">{t(`featureTree.shape.${next}`)}</span>}
     {preview && <>
       <Elevation project={preview} start={start} length={length} zero={frame.canonicalZero}/>
@@ -139,8 +168,8 @@ export function ShapedStockFields({ close }: { close: () => void }) {
       {gaps.length > 0 && <span role="alert" className="cam-field-message">{t('warnings.shapedSupport')} {axis.toUpperCase()} {gaps.map(([a,b]) => fmt(a)+'–'+fmt(b)).join(', ')} {units}</span>}
     </>}
     <button type="button" className="feat-btn" data-testid="shaped-apply" disabled={!preview ||
-      (!!pair && pair.axis === axis && pair.offset === offset && pair.reverse === reverse)}
-      onClick={() => setShapedStock(top, side, {axis, reverse, offset})}>{t('featureTree.modelPlacement.apply')}</button>
+      (!!pair && pair.axis === axis && pair.offset === preview?.stock.shaped?.offset && pair.align === placement.align && pair.reverse === reverse)}
+      onClick={() => setShapedStock(top, side, placement)}>{t('featureTree.modelPlacement.apply')}</button>
     {!pair && <button type="button" className="feat-btn" onClick={() => setOpen(false)}>{t('featureTree.modelPlacement.back')}</button>}
   </section>
 }

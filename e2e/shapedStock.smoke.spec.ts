@@ -31,11 +31,17 @@ test('paired stock keeps both sketches editable across save, cancel, invalid edi
     s.selectStock()
   })
   await page.getByTestId('shaped-start').click()
+  const fields = page.getByTestId('shaped-fields')
+  await expect(fields.getByText('Side', { exact: true })).toHaveCount(1)
+  const plane = fields.locator('label').filter({ hasText: 'Plane' })
+  await expect(plane).toContainText('XZ')
   for (const key of ['top','side']) {
     const field = page.getByTestId('shaped-'+key)
     await field.locator('.ui-select__trigger').click()
     await field.getByRole('option',{name:key === 'top' ? 'Neck plan' : 'Neck side'}).click()
   }
+  await expect(page.getByTestId('shaped-align')).toHaveCount(0)
+  await expect(fields.getByText('Axis offset', { exact: true })).toHaveCount(0)
   await page.getByTestId('shaped-apply').click()
   const initial = await save()
   expect(JSON.parse(initial).shapedBlank.thickness).toBe(12)
@@ -53,6 +59,35 @@ test('paired stock keeps both sketches editable across save, cancel, invalid edi
     await move(100,key === 'top' ? 2 : 36)
     await page.getByRole('button',{name:'Cancel editing',exact:true}).click()
     expect(JSON.parse(await save()).shapedBlank).toEqual(JSON.parse(initial).shapedBlank)
+  }
+  // A real segment drag opens the dimension editor and a second history
+  // transaction. Cancelling must discard both and close the whole panel.
+  for (const key of ['top', 'side']) {
+    await edit(key)
+    await page.getByRole('button', { name: 'Zoom to model', exact: true }).click()
+    const canvas = page.locator('canvas.sketch-canvas').first()
+    const start = await canvas.evaluate(async (node, y) => {
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+      const view = await window.__pcImport('/src/components/canvas/viewTransform.ts') as typeof import('../src/components/canvas/viewTransform')
+      const { project } = useProjectStore.getState()
+      const c = node as HTMLCanvasElement
+      const rect = c.getBoundingClientRect()
+      const fit = view.computeFitViewState(project, c.width, c.height)
+      const vt = view.computeSketchViewTransform(project, c.width, c.height, fit)
+      const point = view.worldToCanvas({ x: 25, y }, vt)
+      return { x: rect.left + point.cx * rect.width / c.width, y: rect.top + point.cy * rect.height / c.height }
+    }, key === 'top' ? 20 : 47)
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(start.x, start.y - 35, { steps: 6 })
+    await page.mouse.up()
+    await expect(page.getByText('Selected segment', { exact: true })).toBeVisible()
+    const cancel = page.getByRole('button', { name: 'Cancel editing', exact: true })
+    await cancel.click()
+    await expect(cancel).toHaveCount(0)
+    const restored = JSON.parse(await save())
+    expect(restored.shapedBlank).toEqual(JSON.parse(initial).shapedBlank)
+    expect(restored.featureDefinitions).toEqual(JSON.parse(initial).featureDefinitions)
   }
   await seedProject(page,initial)
   await edit('top')
@@ -89,6 +124,61 @@ test('paired stock keeps both sketches editable across save, cancel, invalid edi
   await ui.face.switchTo(page,'Bottom')
   await ui.tree.stockRow(page).click()
   await expect(page.getByTestId('shaped-side').locator('input')).toHaveValue('Neck side')
+})
+
+test('a longer side aligns by either end, its center or an exact custom offset', async ({ app, ui }) => {
+  const page = app.page
+  await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const s = useProjectStore.getState()
+    s.setUnits('mm', 'convert')
+    s.addRectFeature('Plan', 0, 0, 100, 40, 10)
+    s.addRectFeature('Side', 5, 50, 120, 12, 10)
+    const [top, side] = useProjectStore.getState().project.features
+    s.setShapedStock(top.id, side.id, { axis: 'x', reverse: false, offset: 0 })
+    s.selectStock()
+  })
+  const fields = page.getByTestId('shaped-fields')
+  const align = page.getByTestId('shaped-align')
+  const offset = fields.getByLabel('Axis offset', { exact: true })
+  const choose = async (name: string) => {
+    await align.locator('.ui-select__trigger').click()
+    await page.getByRole('option', { name, exact: true }).click()
+  }
+  const apply = async (amount: number) => {
+    await page.getByTestId('shaped-apply').click()
+    const json = await page.evaluate(async () => {
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+      return useProjectStore.getState().saveProject()
+    })
+    expect(JSON.parse(json).shapedBlank.shaped.offset).toBe(amount)
+    return json
+  }
+  await expect(align).toContainText('Left')
+  await expect(offset).toHaveCount(0)
+  await choose('Center')
+  const centered = await apply(-10)
+  await choose('Right')
+  await apply(-20)
+  await choose('Left')
+  await apply(0)
+  await choose('Custom')
+  await expect(fields).toContainText('earlier along X')
+  await offset.fill('-7')
+  await offset.press('Enter')
+  const custom = await apply(-7)
+  await seedProject(page, centered)
+  await ui.tree.stockRow(page).click()
+  await expect(align).toContainText('Center')
+  await fields.locator('label').filter({ hasText: 'Plane' }).locator('.ui-select__trigger').click()
+  await page.getByRole('option', { name: 'YZ', exact: true }).click()
+  await apply(-40)
+  await choose('Custom')
+  await expect(fields).toContainText('earlier along Y')
+  await seedProject(page, custom)
+  await ui.tree.stockRow(page).click()
+  await expect(align).toContainText('Custom')
+  await expect(offset).toHaveValue('-7')
 })
 
 test('single-outline stock still edits and resets independently', async ({ app, ui }) => {
