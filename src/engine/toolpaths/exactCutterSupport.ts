@@ -61,12 +61,12 @@ export interface ExactCutterSupport {
    */
   tipZAt(x: number, y: number, atLeast: number): number
   /**
-   * Conservative test: `true` if any mesh triangle within `radius` of
-   * `[x0..x1] x [y0..y1]` has its top above `threshold`.
+   * Fast conservative check whether any point along segment `(ax, ay) -> (bx, by)`
+   * lies near a cliff/crest cell AND overlaps a triangle bucket whose tallest
+   * triangle exceeds `minZLimit`. When `false`, `tipZAt` is guaranteed not to
+   * return a value above `minZLimit` anywhere on the segment.
    */
-  canExceedOnBox(x0: number, y0: number, x1: number, y1: number, threshold: number): boolean
-  /** True when `(x, y)` is inside `cliffReach` (so `tipZAt` may lift a finite `atLeast`). */
-  hasNear(x: number, y: number): boolean
+  canExceedOnSegment?(ax: number, ay: number, bx: number, by: number, minZLimit: number): boolean
 }
 
 interface SupportMesh {
@@ -154,8 +154,62 @@ export function buildExactCutterSupport(
   const seen = new Int32Array(triangleCount).fill(-1)
   const radiusSq = radius * radius
   let query = 0
+  const hmWidth = heightMap.width
+  const hmHeight = heightMap.height
+  const hmOriginX = heightMap.originX
+  const hmOriginY = heightMap.originY
+  const hmCellSize = heightMap.cellSize
+  const nearBlockCols = (hmWidth + 3) >> 2
+  let nearBlock: Uint8Array | null = null
 
   return {
+    canExceedOnSegment(ax: number, ay: number, bx: number, by: number, minZLimit: number): boolean {
+      if (nearBlock === null) {
+        const nb = new Uint8Array(nearBlockCols * ((hmHeight + 3) >> 2))
+        for (let r = 0; r < hmHeight; r += 1) {
+          const y = hmOriginY + (r + 0.5) * hmCellSize
+          const brOff = (r >> 2) * nearBlockCols
+          for (let c = 0; c < hmWidth; c += 1) {
+            if (nb[brOff + (c >> 2)] === 0 && near(hmOriginX + (c + 0.5) * hmCellSize, y)) {
+              nb[brOff + (c >> 2)] = 1
+            }
+          }
+        }
+        nearBlock = nb
+      }
+      const xLo = ax < bx ? ax : bx
+      const xHi = ax > bx ? ax : bx
+      const yLo = ay < by ? ay : by
+      const yHi = ay > by ? ay : by
+      const cMin = Math.floor((xLo - hmOriginX) / hmCellSize)
+      const cMax = Math.floor((xHi - hmOriginX) / hmCellSize)
+      const rMin = Math.floor((yLo - hmOriginY) / hmCellSize)
+      const rMax = Math.floor((yHi - hmOriginY) / hmCellSize)
+      let anyNear = cMin < 0 || rMin < 0 || cMax >= hmWidth || rMax >= hmHeight
+      if (!anyNear) {
+        for (let br = rMin >> 2; br <= (rMax >> 2) && !anyNear; br += 1) {
+          const brOff = br * nearBlockCols
+          for (let bc = cMin >> 2; bc <= (cMax >> 2); bc += 1) {
+            if (nearBlock[brOff + bc] === 1) {
+              anyNear = true
+              break
+            }
+          }
+        }
+      }
+      if (!anyNear) return false
+      const c0 = Math.max(0, Math.floor((xLo - radius - minX) / bucket))
+      const c1 = Math.min(cols - 1, Math.floor((xHi + radius - minX) / bucket))
+      const r0 = Math.max(0, Math.floor((yLo - radius - minY) / bucket))
+      const r1 = Math.min(rows - 1, Math.floor((yHi + radius - minY) / bucket))
+      for (let r = r0; r <= r1; r += 1) {
+        for (let col = c0; col <= c1; col += 1) {
+          const cell = r * cols + col
+          if (counts[cell] < counts[cell + 1] && triangleMaxZ[members[counts[cell]]] > minZLimit) return true
+        }
+      }
+      return false
+    },
     tipZAt(x: number, y: number, atLeast: number): number {
       if (Number.isFinite(atLeast) && !near(x, y)) return atLeast
       query += 1
@@ -196,21 +250,6 @@ export function buildExactCutterSupport(
       }
       return best
     },
-    canExceedOnBox(x0: number, y0: number, x1: number, y1: number, threshold: number): boolean {
-      const c0 = Math.max(0, Math.floor((x0 - radius - minX) / bucket))
-      const c1 = Math.min(cols - 1, Math.floor((x1 + radius - minX) / bucket))
-      const r0 = Math.max(0, Math.floor((y0 - radius - minY) / bucket))
-      const r1 = Math.min(rows - 1, Math.floor((y1 + radius - minY) / bucket))
-      for (let r = r0; r <= r1; r += 1) {
-        const base = r * cols
-        for (let col = c0; col <= c1; col += 1) {
-          const start = counts[base + col]
-          if (start < counts[base + col + 1] && triangleMaxZ[members[start]] > threshold) return true
-        }
-      }
-      return false
-    },
-    hasNear: near,
   }
 }
 

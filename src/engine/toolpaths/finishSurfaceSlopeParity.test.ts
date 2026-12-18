@@ -94,9 +94,9 @@ import type { Project } from '../../types/project'
 //
 // Two rows have moved since, deliberately, from #1375: `refineSurfacePathAtCliffs`
 // now probes equal-Z chords longer than one height-map cell instead of skipping
-// them whenever `|dz| <= tolerance`, accelerated via `checkHeightMapSegment`
-// with uncached interior Waterline probes so discarded probes do not collide
-// in `targetToolTipZCache`. `issue-401-cone-finish.camj` waterline (both ops):
+// them whenever `|dz| <= tolerance`, accelerated via `buildHeightMapCliffOracle`
+// with uncached interior cliff probes so discarded probes do not collide in
+// `targetToolTipZCache`. `issue-401-cone-finish.camj` waterline (both ops):
 // 5,481 -> 6,081 moves, lifting long nearly-level `projectedBand` chords across
 // the convex cone flank. Measured against a fine (`radius / 40`) height map
 // sampled every `radius / 10` along every cut move: sampled points with 3D ball

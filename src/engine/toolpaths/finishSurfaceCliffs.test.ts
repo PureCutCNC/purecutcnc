@@ -44,11 +44,10 @@
  */
 
 import { serializeImportedMesh } from '../importedMesh'
-import { generateFinishSurfaceToolpath } from './finishSurface'
-import { checkHeightMapSegment, refineSurfacePathAtCliffs } from './surfacePathCliffs'
 import { buildExactCutterSupport } from './exactCutterSupport'
-import { buildHeightMap, queryHeightMapTopZ, safeToolTipZAt, smoothToolTipZAt, type HeightMap } from './finishSurfaceParallel'
-import { normalizeToolForProject } from './geometry'
+import { generateFinishSurfaceToolpath } from './finishSurface'
+import { buildHeightMap, queryHeightMapTopZ, smoothToolTipZAt } from './finishSurfaceParallel'
+import { buildHeightMapCliffOracle, fastSafeToolTipZAt, refineSurfacePathAtCliffs } from './surfacePathCliffs'
 import { buildExpandedTabFootprints, tabTopZAtPoint } from './modelProtection'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
 import { projectWithFeatures } from '../../test/projectFixtures'
@@ -64,7 +63,7 @@ import {
   type Tab,
   type Tool,
 } from '../../types/project'
-import type { ToolpathMove, ToolpathPoint } from './types'
+import type { NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
 
 function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error('Assertion failed: ' + message)
@@ -429,197 +428,228 @@ function maxDipBelowRequired(
   console.log(`  ✓ angled parallel holding-tab corner: 0 cuts below z = ${tab.z_top} across ${checkedInsideTab} tab-footprint samples`)
 }
 
-// 6. Direct checkHeightMapSegment parity & flat-floor fast-skip
+// 6a. Differential parity of buildHeightMapCliffOracle + ExactCutterSupport.canExceedOnSegment
 {
-  const cellSize = 0.25
-  const width = 80
-  const height = 40
-  const flatData = new Float32Array(width * height).fill(3)
-  const flatMap: HeightMap = { data: flatData, width, height, originX: 0, originY: 0, cellSize }
-  const ridgeData = new Float32Array(flatData)
-  for (let r = 10; r < 30; r += 1) {
-    for (let c = 36; c < 44; c += 1) ridgeData[r * width + c] = 8
-  }
-  const ridgeMap: HeightMap = { data: ridgeData, width, height, originX: 0, originY: 0, cellSize }
-  const chord: ToolpathPoint[] = [{ x: 2, y: 5, z: 3 }, { x: 18, y: 5, z: 3 }]
+  const domeMesh = slopeTestMesh((x, y) => {
+    const r = Math.hypot(x - 20, y - 20)
+    if (r >= 16) return 2
+    if (Math.abs(x - 26) < 0.6 && Math.abs(y - 20) < 4) return 7.5
+    return 2 + 4 * Math.cos((r / 16) * (Math.PI / 2))
+  }, 40, 40, 0.25)
+  const hm = buildHeightMap(domeMesh.positions, domeMesh.index, { minX: 0, maxX: 40, minY: 0, maxY: 40 }, 0.25)
+  const tools: NormalizedTool[] = [
+    { type: 'ball_endmill', diameter: 4, radius: 2, vBitAngle: null } as NormalizedTool,
+    { type: 'flat_endmill', diameter: 2, radius: 1, vBitAngle: null } as NormalizedTool,
+    { type: 'v_bit', diameter: 3, radius: 1.5, vBitAngle: 60 } as NormalizedTool,
+  ]
 
-  const unitProject = newProject('cliff-oracle-parity', 'mm')
-  for (const spec of [
-    { label: 'ball_endmill', type: 'ball_endmill' as const, vBitAngle: undefined },
-    { label: 'flat_endmill', type: 'flat_endmill' as const, vBitAngle: undefined },
-    { label: 'v_bit 60°', type: 'v_bit' as const, vBitAngle: 60 },
-    { label: 'v_bit 90°', type: 'v_bit' as const, vBitAngle: 90 },
-  ]) {
-    const tool = normalizeToolForProject(
-      { ...defaultTool('mm'), type: spec.type, diameter: 2, ...(spec.vBitAngle ? { vBitAngle: spec.vBitAngle } : {}) },
-      unitProject,
-    )
-    let flatProbes = 0
-    const flatRefined = refineSurfacePathAtCliffs(
-      chord,
-      () => {
-        flatProbes += 1
-        return 3
-      },
-      cellSize,
-      false,
-      (a, b, tol, spacing) => checkHeightMapSegment(flatMap, a, b, tool, tol, spacing, 0, false, true),
-    )
-    assert(flatProbes === 0 && flatRefined === chord, `flat ${spec.label} invoked fallback probe ${flatProbes} times`)
-
-    const req = (x: number, y: number): number => safeToolTipZAt(x, y, ridgeMap, tool)
-    const baselineRefined = refineSurfacePathAtCliffs(chord, req, cellSize, false)
-    const accelRefined = refineSurfacePathAtCliffs(
-      chord,
-      req,
-      cellSize,
-      false,
-      (a, b, tol, spacing) => checkHeightMapSegment(ridgeMap, a, b, tool, tol, spacing, 0, false, true),
-    )
-    assert(
-      accelRefined.length === baselineRefined.length && accelRefined.length > 2,
-      `${spec.label} checkHeightMapSegment point count mismatch: ${accelRefined.length} vs ${baselineRefined.length}`,
-    )
-    for (let i = 0; i < baselineRefined.length; i += 1) {
+  let totalPlainProbes = 0
+  let totalOracleProbes = 0
+  let waterlinePlainProbes = 0
+  let waterlineOracleProbes = 0
+  for (const tool of tools) {
+    const support = buildExactCutterSupport(domeMesh, hm, tool)
+    if (support) {
+      assert(typeof support.canExceedOnSegment === 'function', 'ExactCutterSupport missing canExceedOnSegment')
       assert(
-        accelRefined[i].x === baselineRefined[i].x
-        && accelRefined[i].y === baselineRefined[i].y
-        && accelRefined[i].z === baselineRefined[i].z,
-        `${spec.label} checkHeightMapSegment vertex ${i} diverged from unaccelerated baseline`,
+        !support.canExceedOnSegment(1, 1, 5, 1, 2.5),
+        `${tool.type}: canExceedOnSegment should reject flat corner far from cliff/ridge`,
+      )
+      assert(
+        support.canExceedOnSegment(24, 20, 28, 20, 6.0),
+        `${tool.type}: canExceedOnSegment should detect tall ridge segment`,
       )
     }
-  }
-  console.log('  ✓ checkHeightMapSegment parity: 0 probes on flat floor, bit-exact lift on ball, flat, and V-bit ridge')
-}
 
-// 7. V-bit local-slope cone-dominance bound: 0-probe skip on gentle sloped relief + differential parity over ridge/cliff
-{
-  const unitProject = newProject('vbit-slope-parity', 'mm')
-  const gentleSlope = (x: number, y: number): number => 10 + 6 * Math.exp(-(((x - 20) / 14) ** 2 + ((y - 20) / 14) ** 2))
-  const gentleMesh = slopeTestMesh(gentleSlope, 40, 40, 0.8)
-  const gentleMap = buildHeightMap(gentleMesh.positions, gentleMesh.index, { minX: 0, maxX: 40, minY: 0, maxY: 40 }, 0.4)
-  const v60 = normalizeToolForProject({ ...defaultTool('mm'), type: 'v_bit', diameter: 4, vBitAngle: 60 }, unitProject)
-  const v90 = normalizeToolForProject({ ...defaultTool('mm'), type: 'v_bit', diameter: 4, vBitAngle: 90 }, unitProject)
-  const smoothPts: ToolpathPoint[] = []
-  for (let x = 8; x <= 32; x += 0.8) {
-    const z = Math.max(queryHeightMapTopZ(gentleMap, x, 20) ?? Number.NEGATIVE_INFINITY, smoothToolTipZAt(x, 20, gentleMap, v60))
-    smoothPts.push({ x, y: 20, z })
-  }
-  let smoothProbes = 0
-  const smoothOut = refineSurfacePathAtCliffs(
-    smoothPts,
-    (x, y) => {
-      smoothProbes += 1
-      return Math.max(queryHeightMapTopZ(gentleMap, x, y) ?? Number.NEGATIVE_INFINITY, smoothToolTipZAt(x, y, gentleMap, v60))
-    },
-    gentleMap.cellSize,
-    false,
-    (a, b, tol, sp) => checkHeightMapSegment(gentleMap, a, b, v60, tol, sp, 0, true, false),
-  )
-  assert(smoothProbes === 0 && smoothOut === smoothPts, `60° V-bit gentle slope invoked ${smoothProbes} probes`)
+    const basePointZ = (x: number, y: number): number => {
+      const mapped = smoothToolTipZAt(x, y, hm, tool)
+      const tip = support && Number.isFinite(mapped) ? support.tipZAt(x, y, mapped) : mapped
+      return Math.max(queryHeightMapTopZ(hm, x, y) ?? Number.NEGATIVE_INFINITY, tip)
+    }
+    const oracle = buildHeightMapCliffOracle({
+      heightMap: hm,
+      tool,
+      axialLeave: 0,
+      smooth: true,
+      includeRawTopZ: true,
+      support,
+      endpointsDominateTipZ: true,
+    })
 
-  const mixed = (x: number, y: number): number => {
-    const base = 10 + 10 * Math.exp(-(((x - 24) / 18) ** 2 + ((y - 24) / 18) ** 2))
-    const ridge = Math.abs(x - 24) < 2 && Math.abs(y - 24) < 10 ? 7 * (1 - Math.abs(x - 24) / 2) : 0
-    const step = x > 34 && y > 16 && y < 32 ? 6 : 0
-    return base + ridge + step
-  }
-  const mixedMesh = slopeTestMesh(mixed, 48, 48, 0.8)
-  const mixedMap = buildHeightMap(mixedMesh.positions, mixedMesh.index, { minX: 0, maxX: 48, minY: 0, maxY: 48 }, 0.4)
-  for (const tool of [v60, v90]) {
-    const support = buildExactCutterSupport(mixedMesh, mixedMap, tool)
-    for (const includeSmooth of [false, true]) {
-      const req = (x: number, y: number): number => {
-        if (includeSmooth) {
-          const mapped = smoothToolTipZAt(x, y, mixedMap, tool)
-          const tip = support ? support.tipZAt(x, y, mapped) : mapped
-          return Math.max(queryHeightMapTopZ(mixedMap, x, y) ?? Number.NEGATIVE_INFINITY, tip)
-        }
-        const mapped = safeToolTipZAt(x, y, mixedMap, tool)
-        return support ? support.tipZAt(x, y, mapped) : mapped
+    const waterlinePointZ = (x: number, y: number): number => {
+      const mapped = fastSafeToolTipZAt(x, y, hm, tool)
+      const tip = support && Number.isFinite(mapped) ? support.tipZAt(x, y, mapped) : mapped
+      return Number.isFinite(tip) ? Math.max(2, tip) : 4
+    }
+    const waterlineOracle = buildHeightMapCliffOracle({
+      heightMap: hm,
+      tool,
+      axialLeave: 0,
+      smooth: false,
+      includeRawTopZ: false,
+      support,
+      requireFiniteContactAlongChord: true,
+      constantFloorMax: 2,
+      endpointsDominateTipZ: true,
+    })
+
+    // Build open scanlines and a closed ring crossing flat floor, dome flank, and the narrow z = 7.5 ridge.
+    const paths: Array<{ points: ToolpathPoint[]; wlPoints: ToolpathPoint[]; closed: boolean }> = []
+    for (const y of [2, 10, 18, 20, 22, 34]) {
+      const pts: ToolpathPoint[] = []
+      const wlPts: ToolpathPoint[] = []
+      for (let x = 2; x <= 38; x += 1.5) {
+        pts.push({ x, y, z: basePointZ(x, y) })
+        wlPts.push({ x, y, z: waterlinePointZ(x, y) })
       }
-      for (const row of [12, 24, 36]) {
-        const pts: ToolpathPoint[] = []
-        for (let x = 4; x <= 44; x += 0.8) pts.push({ x, y: row, z: req(x, row) })
-        const base = refineSurfacePathAtCliffs(pts, req, mixedMap.cellSize, false)
-        const accel = refineSurfacePathAtCliffs(
-          pts, req, mixedMap.cellSize, false,
-          (a, b, tol, sp) => checkHeightMapSegment(mixedMap, a, b, tool, tol, sp, 0, includeSmooth, !includeSmooth, support),
-        )
+      paths.push({ points: pts, wlPoints: wlPts, closed: false })
+    }
+    const ringCoords: Array<[number, number]> = [[3, 3], [37, 3], [26, 14], [26, 26], [3, 37]]
+    paths.push({
+      points: ringCoords.map(([x, y]) => ({ x, y, z: basePointZ(x, y) })),
+      wlPoints: ringCoords.map(([x, y]) => ({ x, y, z: waterlinePointZ(x, y) })),
+      closed: true,
+    })
+
+    for (const { points, wlPoints, closed } of paths) {
+      const plain = refineSurfacePathAtCliffs(
+        points,
+        (x, y) => {
+          totalPlainProbes += 1
+          return basePointZ(x, y)
+        },
+        hm.cellSize,
+        closed,
+      )
+      const fast = refineSurfacePathAtCliffs(
+        points,
+        (x, y) => {
+          totalOracleProbes += 1
+          return basePointZ(x, y)
+        },
+        hm.cellSize,
+        closed,
+        oracle,
+      )
+      assert(
+        fast.length === plain.length,
+        `${tool.type} parallel oracle point-count mismatch: ${fast.length} vs ${plain.length}`,
+      )
+      for (let i = 0; i < plain.length; i += 1) {
         assert(
-          accel.length === base.length && base.every((p, i) => p.x === accel[i].x && p.y === accel[i].y && Math.abs(p.z - accel[i].z) <= 1e-12),
-          `V-bit ${tool.vBitAngle}° (smooth=${includeSmooth}, y=${row}) diverged from baseline (${accel.length} vs ${base.length})`,
+          Math.abs(fast[i].x - plain[i].x) <= 1e-12
+          && Math.abs(fast[i].y - plain[i].y) <= 1e-12
+          && Math.abs(fast[i].z - plain[i].z) <= 1e-12,
+          `${tool.type} parallel oracle vertex[${i}] mismatch`,
+        )
+      }
+
+      const wlPlain = refineSurfacePathAtCliffs(
+        wlPoints,
+        (x, y) => {
+          waterlinePlainProbes += 1
+          return waterlinePointZ(x, y)
+        },
+        hm.cellSize,
+        closed,
+      )
+      const wlFast = refineSurfacePathAtCliffs(
+        wlPoints,
+        (x, y) => {
+          waterlineOracleProbes += 1
+          return waterlinePointZ(x, y)
+        },
+        hm.cellSize,
+        closed,
+        waterlineOracle,
+        4,
+      )
+      assert(
+        wlFast.length === wlPlain.length,
+        `${tool.type} waterline oracle point-count mismatch: ${wlFast.length} vs ${wlPlain.length}`,
+      )
+      for (let i = 0; i < wlPlain.length; i += 1) {
+        assert(
+          Math.abs(wlFast[i].x - wlPlain[i].x) <= 1e-12
+          && Math.abs(wlFast[i].y - wlPlain[i].y) <= 1e-12
+          && Math.abs(wlFast[i].z - wlPlain[i].z) <= 1e-12,
+          `${tool.type} waterline oracle vertex[${i}] mismatch`,
         )
       }
     }
   }
-  console.log('  ✓ V-bit cone-dominance bound: 0 probes on gentle Parallel slope, exact parity across 60°/90° ridge + cliff')
+  assert(
+    totalOracleProbes * 2 < totalPlainProbes && waterlineOracleProbes * 5 < waterlinePlainProbes,
+    `cliff oracle did not prune probes effectively (parallel ${totalOracleProbes}/${totalPlainProbes}, waterline ${waterlineOracleProbes}/${waterlinePlainProbes})`,
+  )
+  console.log(
+    `  ✓ cliff oracle differential parity (parallel & waterline, ball/flat/V-bit + exact support): exact match `
+    + `(parallel ${totalPlainProbes} -> ${totalOracleProbes}, waterline ${waterlinePlainProbes} -> ${waterlineOracleProbes} probes)`,
+  )
 }
 
-// 8. Waterline mesh-safety pruning with intersecting add + adaptive bands, plus allowEndpointBoost=false
+// 6b. Bit-exact parity of fastSafeToolTipZAt across small and wide (> 7 cell) footprints
 {
-  // When endpoints are NOT guaranteed >= safeToolTipZAt (e.g. near-mesh-boundary
-  // Waterline vertices), allowEndpointBoost=false must not skip a ball chord that
-  // dips below an elevated cell.
-  const unitProject = newProject('allow-endpoint-boost', 'mm')
-  const ball = normalizeToolForProject({ ...defaultTool('mm'), type: 'ball_endmill', diameter: 4 }, unitProject)
-  const flatStep: HeightMap = {
-    originX: 0, originY: 0, cellSize: 0.25, width: 40, height: 40,
-    data: new Float32Array(40 * 40).fill(5),
-  }
-  const a: ToolpathPoint = { x: 4, y: 5, z: 4.5 }
-  const b: ToolpathPoint = { x: 5, y: 5, z: 4.5 }
-  assert(
-    checkHeightMapSegment(flatStep, a, b, ball, 0.1, 0.125, 0, false, false, null, undefined, false) === 'fallback',
-    'allowEndpointBoost=false must not falsely clear a ball chord sitting below the heightmap',
-  )
-
-  const { project: baseProject } = surfaceTestProject(slopeTestMesh(coneWithCavity, 40, 40, 0.25), TOOL_DIAMETER)
-  const addFeature: SketchFeature = {
-    id: 'intersecting-add',
-    name: 'Intersecting Add',
-    kind: 'rect',
-    folderId: null,
-    sketch: {
-      profile: rectProfile(2, 2, 10, 10),
-      origin: { x: 0, y: 0 },
-      orientationAngle: 0,
-      dimensions: [],
-      constraints: [],
-    },
-    operation: 'add',
-    z_top: 10,
-    z_bottom: 0,
-    visible: true,
-    locked: false,
-  }
-  const project = projectWithFeatures(baseProject, [...baseProject.features, addFeature])
-  project.tools[0] = { ...project.tools[0], type: 'ball_endmill' }
-  const operation: Operation = {
-    ...finishOperation(project, 'waterline', [project.features[0].id], 0),
-    waterlineAdaptiveRefinement: true,
-    waterlineMicroStepover: 0.5,
-  }
-  const moves = generateFinishSurfaceToolpath({ ...project, operations: [operation] }, operation).moves
-  const hasProjectedBand = moves.some((m) => m.kind === 'cut' && m.source === 'projectedBand')
-  assert(hasProjectedBand, 'intersecting-add adaptive Waterline should emit projectedBand moves')
-  // Check ball cutter tip stays above coneWithCavity across both coarse and projectedBand moves.
-  let worstUnder = 0
-  for (const m of moves) {
-    if (m.kind !== 'cut') continue
-    const steps = Math.max(1, Math.ceil(Math.hypot(m.to.x - m.from.x, m.to.y - m.from.y) / 0.1))
-    for (let s = 0; s <= steps; s += 1) {
-      const t = s / steps
-      const x = m.from.x + (m.to.x - m.from.x) * t
-      const y = m.from.y + (m.to.y - m.from.y) * t
-      const z = m.from.z + (m.to.z - m.from.z) * t
-      const ground = coneWithCavity(x, y)
-      if (Number.isFinite(ground) && ground - z > worstUnder) worstUnder = ground - z
+  const width = 48
+  const height = 48
+  const cellSize = 0.25
+  const data = new Float64Array(width * height)
+  for (let r = 0; r < height; r += 1) {
+    for (let c = 0; c < width; c += 1) {
+      if (r > 36 && c > 36) {
+        data[r * width + c] = Number.NEGATIVE_INFINITY
+      } else {
+        data[r * width + c] = 3 + 2.5 * Math.sin(c * 0.21) * Math.cos(r * 0.17) + (c === 22 && r === 24 ? 4 : 0)
+      }
     }
   }
-  assert(
-    worstUnder <= DEPTH_TOLERANCE,
-    `intersecting-add Waterline ball tip went ${worstUnder.toFixed(4)} mm below surface`,
-  )
-  console.log(`  ✓ Waterline intersecting-add mesh-safety pruning: projectedBand + coarse safe (worst under ${worstUnder.toFixed(4)} mm)`)
+  const hm = { data, width, height, originX: -2, originY: 1, cellSize }
+  const refUnpaddedTipZ = (x: number, y: number, tool: NormalizedTool): number => {
+    const reach = Math.ceil(tool.radius / cellSize)
+    const radiusSq = tool.radius * tool.radius
+    const isBall = tool.type === 'ball_endmill'
+    const cot = tool.type === 'v_bit' && tool.vBitAngle
+      ? 1 / Math.tan(((tool.vBitAngle / 2) * Math.PI) / 180)
+      : 0
+    const col = Math.floor((x - hm.originX) / cellSize)
+    const row = Math.floor((y - hm.originY) / cellSize)
+    let best = Number.NEGATIVE_INFINITY
+    for (let nr = Math.max(0, row - reach); nr <= Math.min(height - 1, row + reach); nr += 1) {
+      for (let nc = Math.max(0, col - reach); nc <= Math.min(width - 1, col + reach); nc += 1) {
+        const cz = data[nr * width + nc]
+        if (!Number.isFinite(cz)) continue
+        const dx = hm.originX + (nc + 0.5) * cellSize - x
+        const dy = hm.originY + (nr + 0.5) * cellSize - y
+        const dSq = dx * dx + dy * dy
+        if (dSq > radiusSq) continue
+        const z = isBall
+          ? cz - tool.radius + Math.sqrt(radiusSq - dSq)
+          : cot > 0
+            ? cz - Math.sqrt(dSq) * cot
+            : cz
+        if (z > best) best = z
+      }
+    }
+    return best
+  }
+
+  const tools: NormalizedTool[] = [
+    { type: 'ball_endmill', diameter: 2, radius: 1, vBitAngle: null } as NormalizedTool,     // reach = 4 (< 7)
+    { type: 'ball_endmill', diameter: 5, radius: 2.5, vBitAngle: null } as NormalizedTool,   // reach = 10 (>= 7, 4x4 pyramid)
+    { type: 'flat_endmill', diameter: 4.5, radius: 2.25, vBitAngle: null } as NormalizedTool, // reach = 9 (>= 7)
+    { type: 'v_bit', diameter: 5, radius: 2.5, vBitAngle: 60 } as NormalizedTool,             // reach = 10 (>= 7)
+  ]
+  for (const tool of tools) {
+    for (let xi = -4; xi <= 12; xi += 0.73) {
+      for (let yi = -1; yi <= 15; yi += 0.89) {
+        const fast = fastSafeToolTipZAt(xi, yi, hm, tool)
+        const ref = refUnpaddedTipZ(xi, yi, tool)
+        assert(
+          Object.is(fast, ref),
+          `fastSafeToolTipZAt(${xi.toFixed(2)}, ${yi.toFixed(2)}, ${tool.type} r=${tool.radius}) = ${fast} !== ${ref}`,
+        )
+      }
+    }
+  }
+  console.log('  ✓ fastSafeToolTipZAt bit-exact parity across <7 and >=7 cell footprints (ball/flat/V-bit + voids)')
 }
