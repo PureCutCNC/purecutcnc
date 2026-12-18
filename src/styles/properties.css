@@ -56,6 +56,22 @@
   font-weight: 600;
 }
 
+/* The machine label doubles as the group heading, leaving the full width
+   available for long machine names. */
+.properties-layout .properties-field--machine {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.properties-field--machine .properties-layout-title {
+  color: var(--text);
+}
+
+.properties-layout .properties-machine-status {
+  flex-wrap: wrap;
+}
+
 .properties-layout-group > :is(.disclosure-section, .stock-layers) {
   border-top: none;
   padding-top: 0;

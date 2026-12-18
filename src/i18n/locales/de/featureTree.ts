@@ -229,6 +229,7 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.expanded': 'Erweitert',
 
   // ── Properties: project-specific ──
+  'featureTree.properties.clearances': 'Sicherheitsabstände',
   'featureTree.properties.safeZ': 'Sicheres Z',
   'featureTree.properties.opClearZ': 'Op-Freifahr-Z',
   'featureTree.properties.modelAboveStock': 'Modell über Rohteil',

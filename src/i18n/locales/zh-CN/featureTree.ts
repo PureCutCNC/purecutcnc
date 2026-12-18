@@ -235,6 +235,7 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.expanded': '已展开',
 
   // ── Properties: project-specific ──
+  'featureTree.properties.clearances': '净空',
   'featureTree.properties.safeZ': '安全 Z',
   'featureTree.properties.opClearZ': '操作净空 Z',
   'featureTree.properties.modelAboveStock': '毛坯上方的模型',

@@ -194,6 +194,7 @@ export const featureTreeEs: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.font': 'Fuente',
   'featureTree.properties.sourceFeature': 'Elemento de origen',
   'featureTree.properties.expanded': 'Expandido',
+  'featureTree.properties.clearances': 'Holguras',
   'featureTree.properties.safeZ': 'Z segura',
   'featureTree.properties.opClearZ': 'Holgura Z de operación',
   'featureTree.properties.modelAboveStock': 'Modelo sobre el material',

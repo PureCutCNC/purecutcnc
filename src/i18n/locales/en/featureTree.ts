@@ -234,6 +234,7 @@ export const featureTreeEn = {
   'featureTree.properties.expanded': 'Expanded',
 
   // ── Properties: project-specific ──
+  'featureTree.properties.clearances': 'Clearances',
   'featureTree.properties.safeZ': 'Safe Z',
   'featureTree.properties.opClearZ': 'Op clear Z',
   'featureTree.properties.modelAboveStock': 'Model above stock',

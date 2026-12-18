@@ -194,6 +194,7 @@ export const featureTreeFr: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.font': 'Police',
   'featureTree.properties.sourceFeature': 'Entité source',
   'featureTree.properties.expanded': 'Développé',
+  'featureTree.properties.clearances': 'Dégagements',
   'featureTree.properties.safeZ': 'Z de sécurité',
   'featureTree.properties.opClearZ': 'Z de dégagement de l’opération',
   'featureTree.properties.modelAboveStock': 'Modèle au-dessus du brut',
