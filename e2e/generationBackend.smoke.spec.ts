@@ -236,6 +236,36 @@ test.describe('Generation execution backend smoke', () => {
     await expect(generation.gearStatus(app.page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
   })
 
+  test('operation properties show generation docked and expanded (#1435)', async ({ app }) => {
+    const { page } = app
+    const heavy = readFileSync(new URL('../src/engine/test-fixtures/trochoidal-249k.camj', import.meta.url), 'utf8')
+    void seedProject(page, heavy).catch(() => {})
+    await expect(generation.gearStatus(page)).toHaveAttribute('aria-label', /Generating/, { timeout: 20_000 })
+    await generation.backendTrigger(page).click()
+    await generation.stopButton(page).click()
+    await expect(generation.gearStatus(page)).toHaveAttribute('aria-label', /paused/, { timeout: 20_000 })
+
+    // The tree is the only place generation showed before; select the
+    // operation and its properties header carries the same badge.
+    await page.getByLabel('CAM panel').getByText('Edge route outside Rough', { exact: true }).click()
+    const docked = page.locator('.cam-section--properties .cam-section-header').getByTestId('operation-generation-status')
+    await expect(docked).toHaveAttribute('aria-label', 'Generation paused')
+    await expect(docked.locator('.cam-operation-badge--paused')).toBeVisible()
+
+    // The expanded dialog hides the tree, so its title says it in words.
+    await page.getByRole('button', { name: 'Expand operation properties' }).click()
+    const dialog = page.locator('.dialog--panel-expand')
+    const expanded = dialog.locator('.dialog-header').getByTestId('operation-generation-status')
+    await expect(expanded).toContainText('Generation paused')
+
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await generation.backendTrigger(page).click()
+    await generation.resumeButton(page).click()
+    await expect(generation.pendingOperationBadges(page)).toHaveCount(0, { timeout: 60_000 })
+    await expect(page.getByTestId('operation-generation-status')).toHaveCount(0)
+  })
+
   test('Stop interrupts a running worker generation', async ({ app }) => {
     // The claim this pins is the one the whole issue exists for, and the one
     // the main-thread backend cannot make at all: work already in flight can be

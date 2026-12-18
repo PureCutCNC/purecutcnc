@@ -240,3 +240,24 @@
     transition: none;
   }
 }
+
+/* Toolpath generation for the selected operation, beside its properties
+   title docked and expanded (#1435). The tree's spinner is hidden behind the
+   expanded dialog. */
+.cam-properties-generation {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline: 8px auto;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.dialog-header > .cam-properties-generation {
+  margin-inline-start: 12px;
+}

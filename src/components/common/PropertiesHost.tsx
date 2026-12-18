@@ -28,6 +28,8 @@ interface PropertiesHostProps {
   closeLabel: string
   scrollUpLabel: string
   scrollDownLabel: string
+  /** Live status beside the expanded dialog's title, such as toolpath generation. */
+  titleExtra?: ReactNode
   children: ReactNode
 }
 
@@ -73,7 +75,7 @@ function containTab(this: HTMLElement, event: KeyboardEvent) {
 // Keep the portal target stable: changing createPortal's container would
 // remount every draft field. Only the surrounding dialog comes and goes.
 // It lives outside the tablet drawer's transformed containing block.
-export function PropertiesHost({ expanded, title, closeLabel, scrollUpLabel, scrollDownLabel, children, onClose }: PropertiesHostProps) {
+export function PropertiesHost({ expanded, title, closeLabel, scrollUpLabel, scrollDownLabel, titleExtra, children, onClose }: PropertiesHostProps) {
   const [editor] = useState(() => {
     if (typeof document === 'undefined') return null
     const node = document.createElement('div')
@@ -128,7 +130,7 @@ export function PropertiesHost({ expanded, title, closeLabel, scrollUpLabel, scr
         editor,
       )}
       {expanded && createPortal(
-        <ExpandedProperties title={title} closeLabel={closeLabel} onClose={onClose} mountDialog={mountDialog} />,
+        <ExpandedProperties title={title} titleExtra={titleExtra} closeLabel={closeLabel} onClose={onClose} mountDialog={mountDialog} />,
         document.body,
       )}
     </>
@@ -156,7 +158,7 @@ function ScrollCue({ direction, label }: { direction: 'up' | 'down'; label: stri
   )
 }
 
-function ExpandedProperties({ title, closeLabel, onClose, mountDialog }: Pick<PropertiesHostProps, 'title' | 'closeLabel' | 'onClose'> & {
+function ExpandedProperties({ title, titleExtra, closeLabel, onClose, mountDialog }: Pick<PropertiesHostProps, 'title' | 'titleExtra' | 'closeLabel' | 'onClose'> & {
   mountDialog: React.RefCallback<HTMLDivElement>
 }) {
   const shellMode = useShellMode()
@@ -170,6 +172,7 @@ function ExpandedProperties({ title, closeLabel, onClose, mountDialog }: Pick<Pr
       <div className="dialog dialog--panel-expand" role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}>
         <div className="dialog-header">
           <h2 className="dialog-title">{title}</h2>
+          {titleExtra}
           <button className="dialog-close" onPointerDown={keepFocusOnMouseDown} onClick={onClose} aria-label={closeLabel} type="button">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M18 6L6 18M6 6l12 12" />

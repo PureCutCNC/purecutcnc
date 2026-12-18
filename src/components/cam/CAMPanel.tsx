@@ -581,6 +581,7 @@ export function CAMPanel({
   // operation target, so "region" reads as a filter rather than cut geometry.
   const selectedOperationTargetsRegion = !!selectedOperation && operationTargetsRegion(project, selectedOperation)
   const selectionKey = `${selection.selectedNode?.type ?? 'none'}:${selection.selectedFeatureIds.join(',')}`
+  const selectedOperationGenerating = !!selectedOperation && !!generatingOperationIds?.has(selectedOperation.id)
 
   useEffect(() => {
     if (selectedOperationId !== selectedOperationIdProp) {
@@ -2833,6 +2834,7 @@ export function CAMPanel({
             <section className="cam-section cam-section--properties">
               <div className="cam-section-header">
                 <span>{camT('cam.panel.properties')}</span>
+                {selectedOperationGenerating ? <GenerationStatus paused={generationPaused} /> : null}
                 <div className="cam-section-header-actions">
                   <button
                     className="tree-action-btn"
@@ -2896,6 +2898,7 @@ export function CAMPanel({
                     expanded={expandedCamSection === 'operation'}
                     onClose={() => setExpandedCamSection(null)}
                     title={camT('cam.panel.operationProperties')}
+                    titleExtra={selectedOperationGenerating ? <GenerationStatus paused={generationPaused} labelled /> : null}
                     closeLabel={camT('cam.panel.close')}
                     scrollUpLabel={t('appShell.panel.scrollToTop')}
                     scrollDownLabel={t('appShell.panel.scrollToBottom')}
@@ -3087,5 +3090,24 @@ export function CAMPanel({
       ) : null}
 
     </div>
+  )
+}
+
+/**
+ * Generation status for the selected operation's properties, docked and
+ * expanded (#1435). The tree's spinner is hidden behind the expanded dialog,
+ * so the editor carries the same badge. `labelled` adds the words where the
+ * dialog title has room for them.
+ */
+function GenerationStatus({ paused, labelled = false }: { paused: boolean; labelled?: boolean }) {
+  const label = paused ? camT('cam.treeRow.generationPaused') : camT('cam.treeRow.generating')
+  return (
+    <span className="cam-properties-generation" role="status" title={label} aria-label={labelled ? undefined : label}
+      data-testid="operation-generation-status">
+      <span className={`cam-operation-badge ${paused ? 'cam-operation-badge--paused' : 'cam-operation-badge--generating'}`} aria-hidden="true">
+        {paused ? <Icon id="pause" /> : <span className="cam-generating-spinner" />}
+      </span>
+      {labelled ? <span className="cam-properties-generation__label">{label}</span> : null}
+    </span>
   )
 }
