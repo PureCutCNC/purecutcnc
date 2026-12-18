@@ -973,3 +973,46 @@ test('imports a point-cutting roundover for Direct Follow Line and verifies its 
   await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-verify-overlay', 'cells')
   await page.screenshot({ path: testInfo.outputPath('point-roundover-verify.png') })
 })
+
+test('filters, imports, and edits a tapered ball endmill with section preview and unit conversion', async ({ app }) => {
+  const { page } = app
+  await page.getByRole('tab', { name: 'Tools' }).click()
+  await page.getByRole('button', { name: /Import from library/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Import tools from library' })
+  await expect(dialog).toBeVisible()
+
+  await dialog.locator('.tl-filter-selects .ui-select__trigger').first().click()
+  await dialog.getByRole('option', { name: 'Tapered ball endmill', exact: true }).click()
+  const row = dialog.locator('.tl-row').filter({ hasText: '1/16" Tip (R1/32") 5° Tapered Ball Endmill' })
+  await expect(row).toHaveCount(1)
+  await expect(row.locator('.tl-row__meta')).toContainText('R0.0313 in · 5°')
+  await row.getByRole('checkbox').check()
+  await dialog.getByRole('button', { name: 'Import tool', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  await page.locator('.cam-tool-tree .tree-row--feature').filter({ hasText: '1/16" Tip (R1/32") 5° Tapered Ball Endmill' }).click()
+  const toolPanel = page.locator('.cam-tool-properties')
+  await expect(toolPanel.getByRole('img', { name: 'Cutter section' })).toBeVisible()
+  await expect(toolPanel.getByLabel('Shank diameter', { exact: true })).toHaveValue('0.25')
+  await expect(toolPanel.getByLabel('Tip radius', { exact: true })).toHaveValue('0.0313')
+  await expect(toolPanel.getByLabel('Side taper angle (°)', { exact: true })).toHaveValue('5')
+  await expect(toolPanel.getByLabel('Cutting length', { exact: true })).toHaveValue('1.25')
+
+  const tipInput = toolPanel.getByLabel('Tip radius', { exact: true })
+  await tipInput.fill('0.0625')
+  await tipInput.press('Tab')
+  await expect.poll(async () => {
+    const tools = (await getProject(page)).tools as Array<Record<string, unknown>>
+    return tools.find((tool) => tool.type === 'tapered_ball_endmill')?.tipRadius
+  }).toBeCloseTo(0.0625, 9)
+
+  const unitsField = toolPanel.locator('.properties-field').filter({ has: page.getByText('Units', { exact: true }) })
+  await unitsField.locator('.ui-select__trigger').click()
+  await unitsField.getByRole('option', { name: 'Millimeters', exact: true }).click()
+  const converted = ((await getProject(page)).tools as Array<Record<string, unknown>>)
+    .find((tool) => tool.type === 'tapered_ball_endmill')!
+  expect(converted.units).toBe('mm')
+  expect(converted.tipRadius as number).toBeCloseTo(0.0625 * 25.4, 6)
+  expect(converted.taperAngle).toBe(5)
+  expect(converted.cuttingLength as number).toBeCloseTo(1.25 * 25.4, 6)
+})

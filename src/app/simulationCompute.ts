@@ -191,6 +191,7 @@ function replayItems(
       toolRadius: normalized.radius,
       vBitAngle: normalized.vBitAngle,
       ...(normalized.bowlTray ? { bowlTray: normalized.bowlTray } : {}),
+      ...(normalized.taperedBall ? { taperedBall: normalized.taperedBall } : {}),
       toolpath,
     }]
   })

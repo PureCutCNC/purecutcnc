@@ -33,6 +33,7 @@ export const warningsFr: Record<keyof typeof warningsEn, string> = {
   'warnings.finishScallopHeightOutOfRange': 'La hauteur de crête doit être supérieure à zéro et inférieure au rayon de la fraise boule. Aucun parcours généré.',
   'warnings.finishSlopeEmpty': 'Aucune surface accessible ne correspond à la plage de pente choisie.',
   'warnings.finishSlopeTooComplex': 'La limite de pente est trop complexe pour être résolue en sécurité. Aucun parcours généré.',
+  'warnings.taperedBallShankClearance': 'La fraise boule conique a été relevée là où des parois plus profondes dépassaient sa longueur de coupe afin de dégager la queue.',
   'warnings.debug': '{text}',
   'warnings.targetsMissingOrWrongRole': 'Certaines entités cibles sélectionnées sont absentes ou ne sont pas des entités {roles}',
   'warnings.closedProfilesOnly': 'Les opérations {operation} ne prennent en charge que des profils cibles fermés',

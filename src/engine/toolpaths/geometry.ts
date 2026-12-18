@@ -16,6 +16,7 @@
 
 import { bowlTrayGeometry } from '../../bowlTrayGeometry'
 import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
+import { taperedBallGeometry } from '../../taperedBallGeometry'
 import ClipperLib from 'clipper-lib'
 import { copyCurveChords, markCurveChord, offsetPathsWithCurves } from './curveChordEvidence'
 import type { ToolpathWarning } from './warningCodes'
@@ -167,6 +168,14 @@ export function cutterProfileToolError(project: Project, operation: Operation): 
     if (!supportsPointRoundover(project, operation)) return { code: 'pointRoundoverDirectOnly' }
     return Number.isFinite(operation.carveDepth) && operation.carveDepth > 0 ? null : { code: 'carveDepthPositive' }
   }
+  if (tool?.type === 'tapered_ball_endmill') {
+    if (!(tool.diameter > 0) || !Number.isFinite(tool.diameter)) return { code: 'toolDiameterPositive' }
+    if (!normalizeToolForProject(tool, project).taperedBall) return { code: 'toolDiameterPositive' }
+    if (project.meta.projectType !== 'milling' || !isToolCompatibleWithOperation(tool, operation.kind)) {
+      return { code: 'noToolAssigned' }
+    }
+    return null
+  }
   if (tool?.type !== 'bowl_tray') return null
   if (!normalizeToolForProject(tool, project).bowlTray) return { code: 'bowlTrayInvalidGeometry' }
   if (project.meta.projectType !== 'milling' || !isToolCompatibleWithOperation(tool, operation.kind)) {
@@ -184,7 +193,11 @@ export function normalizeToolForProject(tool: Tool, project: Project): Normalize
   const normalizedTool = tool.units === project.meta.units ? tool : convertToolUnits(tool, project.meta.units)
   const milling = normalizedTool.type !== 'plasma'
   const bowlTray = bowlTrayGeometry(normalizedTool)
+  const taperedBall = normalizedTool.type === 'tapered_ball_endmill'
+    ? taperedBallGeometry(normalizedTool)
+    : null
   const cuttingLength = bowlTray?.cuttingLength
+    ?? taperedBall?.cuttingLength
     ?? (normalizedTool.type === 'point_roundover' ? normalizedTool.cuttingLength : undefined)
   return {
     id: tool.id,
@@ -199,6 +212,7 @@ export function normalizeToolForProject(tool: Tool, project: Project): Normalize
       pierceDelay: normalizedTool.pierceDelay ?? 0, qtplasmacMaterialNumber: normalizedTool.qtplasmacMaterialNumber,
     } : {}),
     ...(bowlTray ? { bowlTray } : {}),
+    ...(taperedBall ? { taperedBall } : {}),
     ...(cuttingLength !== undefined ? { cuttingLength } : {}),
     vBitAngle: normalizedTool.type === 'v_bit' ? normalizedTool.vBitAngle ?? 60 : null,
     flutes: milling ? normalizedTool.flutes : 0,

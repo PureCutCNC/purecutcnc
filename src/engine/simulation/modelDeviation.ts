@@ -1651,12 +1651,17 @@ export function modelDeviationToleranceFloor(grid: Pick<SimulationGrid, 'cellSiz
  */
 export function expectedScallopHeight(
   operation: Pick<Operation, 'kind' | 'stepover' | 'finishScallopHeight'> | undefined,
-  item: Pick<SimulationReplayItem, 'toolType' | 'toolRadius'>,
+  item: Pick<SimulationReplayItem, 'toolType' | 'toolRadius' | 'taperedBall'>,
 ): number {
   if (!operation || (operation.kind !== 'finish_surface' && operation.kind !== 'finish_surface_cleanup')) return 0
-  if (item.toolType !== 'ball_endmill' || !(item.toolRadius > 0)) return 0
+  const tipRadius = item.toolType === 'tapered_ball_endmill'
+    ? item.taperedBall?.tipRadius ?? 0
+    : item.toolType === 'ball_endmill'
+      ? item.toolRadius
+      : 0
+  if (!(tipRadius > 0)) return 0
   if (operation.finishScallopHeight !== undefined && operation.finishScallopHeight > 0) return operation.finishScallopHeight
-  return spacingToScallopHeight(item.toolRadius, Math.max(0, operation.stepover) * item.toolRadius * 2) ?? 0
+  return spacingToScallopHeight(tipRadius, Math.max(0, operation.stepover) * tipRadius * 2) ?? 0
 }
 
 /**

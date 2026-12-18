@@ -38,6 +38,7 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.finishScallopHeightOutOfRange': 'Die Riefenhöhe muss größer als null und kleiner als der Radius des Kugelfräsers sein. Kein Werkzeugweg erzeugt.',
   'warnings.finishSlopeEmpty': 'Keine erreichbare Oberfläche entspricht dem gewählten Neigungsbereich.',
   'warnings.finishSlopeTooComplex': 'Die Neigungsgrenze ist zu komplex, um sie sicher aufzulösen. Kein Werkzeugweg erzeugt.',
+  'warnings.taperedBallShankClearance': 'Der konische Kugelfräser wurde an tieferen Wänden über seine Schneidenlänge hinaus angehoben, um den Schaft freizuhalten.',
   'warnings.debug': '{text}',
   // resolver
   'warnings.targetsMissingOrWrongRole': 'Einige ausgewählte Ziel-Features fehlen oder sind keine {roles}-Features',

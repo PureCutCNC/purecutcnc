@@ -84,7 +84,19 @@ export function toPyramidCutterProfile(tool: NormalizedTool): PyramidCutterProfi
   const cached = toolProfileCache.get(tool)
   if (cached !== undefined) return cached
   let profile: PyramidCutterProfile
-  if (tool.type === 'ball_endmill') {
+  if (tool.type === 'tapered_ball_endmill' && tool.taperedBall) {
+    const tb = tool.taperedBall
+    profile = {
+      kind: 'tapered_ball',
+      shankRadius: tb.outerRadius,
+      tipRadius: tb.tipRadius,
+      cotTaperAngle: tb.cotBeta,
+      cuttingLength: tb.cuttingLength,
+      tanRadius: tb.tanRadius,
+      fluteTopRadius: tb.fluteTopRadius,
+      coneOffset: tb.apexOffset,
+    }
+  } else if (tool.type === 'ball_endmill') {
     profile = { kind: 'ball', radius: tool.radius }
   } else if (tool.type === 'v_bit' && tool.vBitAngle && tool.vBitAngle > 0) {
     profile = {

@@ -38,6 +38,7 @@ export const warningsEn = {
   'warnings.finishScallopHeightOutOfRange': 'Scallop height must be greater than zero and smaller than the ball-endmill radius. No toolpath generated.',
   'warnings.finishSlopeEmpty': 'No reachable surface matches the selected slope range.',
   'warnings.finishSlopeTooComplex': 'The surface slope boundary is too complex to resolve safely. No toolpath generated.',
+  'warnings.taperedBallShankClearance': 'The tapered ball endmill was lifted where deeper walls exceeded its cutting length to keep the shank clear.',
   'warnings.debug': '{text}',
   // resolver
   'warnings.targetsMissingOrWrongRole': 'Some selected target features are missing or are not {roles} features',

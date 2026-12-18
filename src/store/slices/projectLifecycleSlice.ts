@@ -317,9 +317,11 @@ export function createProjectLifecycleSlice(
         // without understanding the corresponding boundary.
         operations: p.operations.map((operation) => {
           const type = operation.toolRef ? toolTypes.get(operation.toolRef) : undefined
-          if (type === 'bowl_tray' || type === 'point_roundover') return {
+          if (type === 'bowl_tray' || type === 'point_roundover' || type === 'tapered_ball_endmill') return {
             ...operation,
-            [type === 'bowl_tray' ? 'bowlTrayToolState' : 'pointRoundoverToolState']: {
+            [type === 'bowl_tray' ? 'bowlTrayToolState'
+              : type === 'point_roundover' ? 'pointRoundoverToolState'
+                : 'taperedBallToolState']: {
               toolRef: operation.toolRef, enabled: operation.enabled,
             },
             toolRef: null,

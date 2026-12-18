@@ -37,6 +37,7 @@ export const warningsZhCN: Record<keyof typeof warningsEn, string> = {
   'warnings.finishScallopHeightOutOfRange': '残脊高度必须大于零且小于球头铣刀半径。未生成刀具路径。',
   'warnings.finishSlopeEmpty': '没有可达曲面符合所选坡度范围。',
   'warnings.finishSlopeTooComplex': '曲面坡度边界过于复杂，无法安全解析。未生成刀具路径。',
+  'warnings.taperedBallShankClearance': '在深度超过切削长度的侧壁处已抬高锥度球头铣刀，以保持刀柄安全避让。',
   'warnings.debug': '{text}',
   'warnings.targetsMissingOrWrongRole': '部分选定的目标特征缺失，或不是{roles}特征',
   'warnings.closedProfilesOnly': '{operation}加工操作仅支持封闭的目标轮廓',

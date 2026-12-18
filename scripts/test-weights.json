@@ -26,6 +26,7 @@
         "src/engine/operations/camPlan/createCamPlan.test.ts": 8697,
         "src/engine/setupTargets.test.ts": 6105,
         "src/engine/simulation/squarePlayback.test.ts": 6205,
+        "src/engine/simulation/taperedBallSimulation.test.ts": 908,
         "src/engine/simulation/winnerShading.test.ts": 8865,
         "src/engine/simulation/wrappedCutterGeometry.test.ts": 5494,
         "src/engine/simulation/wrappedPlayback.test.ts": 11980,
@@ -78,11 +79,13 @@
         "src/engine/toolpaths/surfaceOperationValidation.test.ts": 6327,
         "src/engine/toolpaths/surfacePyramid.test.ts": 1250,
         "src/engine/toolpaths/surfaceStepdown3dDecimation.test.ts": 68919,
+        "src/engine/toolpaths/taperedBallToolpaths.test.ts": 4963,
         "src/engine/toolpaths/toolpaths.test.ts": 11776,
         "src/engine/toolpaths/trochoidalRingLinks.test.ts": 21813,
         "src/engine/toolpaths/vcarveMedial/vcarveMedial.test.ts": 7263,
         "src/plasmaTool.test.ts": 8934,
-        "src/store/helpers/projectType.test.ts": 8336
+        "src/store/helpers/projectType.test.ts": 8336,
+        "src/taperedBallGeometry.test.ts": 973
       }
     },
     "linux": {
@@ -99,6 +102,7 @@
         "src/engine/gcode/exportParity.matrix.test.ts": 36214,
         "src/engine/gcode/squareRotaryOutput.test.ts": 5290,
         "src/engine/setupReach.test.ts": 5212,
+        "src/engine/simulation/taperedBallSimulation.test.ts": 908,
         "src/engine/simulation/winnerShading.test.ts": 8165,
         "src/engine/simulation/wrappedPlayback.test.ts": 5364,
         "src/engine/toolpaths/camOperationSmoke.test.ts": 7273,
@@ -145,12 +149,14 @@
         "src/engine/toolpaths/surfacePyramid.test.ts": 1250,
         "src/engine/toolpaths/surfaceRetainedMaterial.test.ts": 5308,
         "src/engine/toolpaths/surfaceStepdown3dDecimation.test.ts": 23326,
+        "src/engine/toolpaths/taperedBallToolpaths.test.ts": 4963,
         "src/engine/toolpaths/toolpaths.test.ts": 15998,
         "src/engine/toolpaths/trochoidalPointBudget.test.ts": 6316,
         "src/engine/toolpaths/trochoidalRingLinks.test.ts": 15845,
         "src/engine/toolpaths/vcarveMedial/vcarveMedial.test.ts": 5900,
         "src/plasmaTool.test.ts": 5752,
-        "src/store/camPlanApply.test.ts": 16856
+        "src/store/camPlanApply.test.ts": 16856,
+        "src/taperedBallGeometry.test.ts": 973
       }
     },
     "win32": {
@@ -180,6 +186,7 @@
         "src/engine/modelOrientation.test.ts": 5090,
         "src/engine/nesting/defaults.test.ts": 5167,
         "src/engine/setupReach.test.ts": 7585,
+        "src/engine/simulation/taperedBallSimulation.test.ts": 908,
         "src/engine/simulation/winnerShading.test.ts": 13494,
         "src/engine/simulation/wrappedCutterGeometry.test.ts": 15172,
         "src/engine/simulation/wrappedPlayback.test.ts": 9762,
@@ -232,6 +239,7 @@
         "src/engine/toolpaths/surfaceOperationValidation.test.ts": 9797,
         "src/engine/toolpaths/surfacePyramid.test.ts": 1250,
         "src/engine/toolpaths/surfaceStepdown3dDecimation.test.ts": 44800,
+        "src/engine/toolpaths/taperedBallToolpaths.test.ts": 4963,
         "src/engine/toolpaths/toolpaths.test.ts": 21080,
         "src/engine/toolpaths/trochoidalPointBudget.test.ts": 5899,
         "src/engine/toolpaths/trochoidalRingLinks.test.ts": 16579,
@@ -239,6 +247,7 @@
         "src/plasmaTool.test.ts": 7091,
         "src/store/helpers/projectType.test.ts": 5983,
         "src/store/importBulk.test.ts": 5904,
+        "src/taperedBallGeometry.test.ts": 973,
         "tools/manual-impact/manualImpact.test.ts": 5082
       }
     }

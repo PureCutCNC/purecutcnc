@@ -23,6 +23,7 @@
 @import './styles/verify.css';
 @import './styles/tablet.css';
 @import './styles/live-filter.css';
+@import './components/cam/CAMPanel.css';
 
 :root {
   color-scheme: dark;

@@ -33,6 +33,7 @@ export const warningsEs: Record<keyof typeof warningsEn, string> = {
   'warnings.finishScallopHeightOutOfRange': 'La altura de cresta debe ser mayor que cero y menor que el radio de la fresa esférica. No se ha generado trayectoria.',
   'warnings.finishSlopeEmpty': 'Ninguna superficie accesible coincide con el intervalo de pendiente seleccionado.',
   'warnings.finishSlopeTooComplex': 'El límite de pendiente es demasiado complejo para resolverlo con seguridad. No se ha generado trayectoria.',
+  'warnings.taperedBallShankClearance': 'La fresa esférica cónica se elevó donde las paredes más profundas superaban su longitud de corte para mantener libre el vástago.',
   'warnings.debug': '{text}',
   'warnings.targetsMissingOrWrongRole': 'Faltan algunos elementos objetivo seleccionados o no son elementos {roles}',
   'warnings.closedProfilesOnly': 'Las operaciones de {operation} solo admiten perfiles objetivo cerrados',

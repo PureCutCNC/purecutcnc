@@ -15,6 +15,7 @@
  */
 
 import type { BowlTrayGeometry } from '../../bowlTrayGeometry'
+import type { TaperedBallProfile } from '../../taperedBallGeometry'
 import type { ToolType } from '../../types/project'
 import type { ToolpathMove } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
@@ -27,6 +28,7 @@ export interface PlaybackToolInfo {
   toolRadius: number
   vBitAngle: number | null
   bowlTray?: BowlTrayGeometry
+  taperedBall?: TaperedBallProfile
 }
 
 export interface PlaybackOptions {
@@ -432,6 +434,7 @@ export class PlaybackController {
             elapsedFractionOf(move, this.parents[this.moveIndex]),
             this.winnerIndexAt(this.moveIndex),
             this.tool.bowlTray,
+            this.tool.taperedBall,
           )
           // A winner or crossing can change with no height changing; the
           // dirty region carries those too, so it is what gets uploaded.
@@ -464,6 +467,7 @@ export class PlaybackController {
             elapsedFractionOf(move, this.parents[this.moveIndex]),
             this.winnerIndexAt(this.moveIndex),
             this.tool.bowlTray,
+            this.tool.taperedBall,
           )
           // A winner or crossing can change with no height changing; the
           // dirty region carries those too, so it is what gets uploaded.
@@ -499,6 +503,7 @@ export class PlaybackController {
             elapsedFractionOf(partial, this.parents[this.moveIndex]),
             this.winnerIndexAt(this.moveIndex),
             this.tool.bowlTray,
+            this.tool.taperedBall,
           )
           // A winner or crossing can change with no height changing; the
           // dirty region carries those too, so it is what gets uploaded.

@@ -44,6 +44,7 @@
  */
 
 import { serializeImportedMesh } from '../importedMesh'
+import { taperedBallGeometry } from '../../taperedBallGeometry'
 import { buildExactCutterSupport } from './exactCutterSupport'
 import { generateFinishSurfaceToolpath } from './finishSurface'
 import { buildHeightMap, queryHeightMapTopZ, smoothToolTipZAt } from './finishSurfaceParallel'
@@ -652,4 +653,95 @@ function maxDipBelowRequired(
     }
   }
   console.log('  ✓ fastSafeToolTipZAt bit-exact parity across <7 and >=7 cell footprints (ball/flat/V-bit + voids)')
+}
+
+// 6c. Tapered-ball cliff oracle detects narrow 15mm tower (never skipped as flat cylinder with directTipIsExact)
+{
+  const taperedBall = taperedBallGeometry({
+    type: 'tapered_ball_endmill',
+    diameter: 6.35,
+    tipRadius: 0.79375,
+    taperAngle: 5,
+    cuttingLength: 12.7,
+  })
+  assert(taperedBall !== null, 'expected valid tapered ball geometry')
+  const taperedTool: NormalizedTool = {
+    type: 'tapered_ball_endmill',
+    diameter: 6.35,
+    radius: 3.175,
+    taperedBall,
+    cuttingLength: 12.7,
+    vBitAngle: null,
+  } as NormalizedTool
+
+  const towerSurface: Surface = (x, y) => (
+    x >= 19.5 && x <= 20.5 && y >= 19.5 && y <= 20.5 ? 15.0 : 3.0
+  )
+  const towerMesh = slopeTestMesh(towerSurface, 40, 40, 0.25)
+  const hm = buildHeightMap(towerMesh.positions, towerMesh.index, { minX: 0, maxX: 40, minY: 0, maxY: 40 }, 0.25)
+  const support = buildExactCutterSupport(towerMesh, hm, taperedTool)
+
+  const waterlineZ = (x: number, y: number): number => fastSafeToolTipZAt(x, y, hm, taperedTool)
+  const waterlineOracle = buildHeightMapCliffOracle({
+    heightMap: hm,
+    tool: taperedTool,
+    axialLeave: 0,
+    smooth: false,
+    includeRawTopZ: false,
+    support: null,
+    endpointsDominateTipZ: true,
+  })
+  const chord: ToolpathPoint[] = [
+    { x: 10.125, y: 20.125, z: waterlineZ(10.125, 20.125) },
+    { x: 30.125, y: 20.125, z: waterlineZ(30.125, 20.125) },
+  ]
+  const wlPlain = refineSurfacePathAtCliffs(chord, waterlineZ, hm.cellSize, false)
+  const wlFast = refineSurfacePathAtCliffs(chord, waterlineZ, hm.cellSize, false, waterlineOracle)
+  const maxWlZ = Math.max(...wlFast.map((p) => p.z))
+  assert(wlFast.length > 2, `tapered-ball oracle skipped 15mm cliff tower (length=${wlFast.length})`)
+  assert(Math.abs(maxWlZ - 15.0) <= 1e-6, `tapered-ball oracle expected maxZ=15.0, got ${maxWlZ}`)
+  assert(
+    wlFast.length === wlPlain.length,
+    `tapered-ball waterline oracle point-count mismatch: ${wlFast.length} vs ${wlPlain.length}`,
+  )
+  for (let i = 0; i < wlPlain.length; i += 1) {
+    assert(
+      Math.abs(wlFast[i].x - wlPlain[i].x) <= 1e-12
+      && Math.abs(wlFast[i].y - wlPlain[i].y) <= 1e-12
+      && Math.abs(wlFast[i].z - wlPlain[i].z) <= 1e-12,
+      `tapered-ball waterline oracle vertex[${i}] mismatch`,
+    )
+  }
+
+  const parallelZ = (x: number, y: number): number => {
+    const mapped = smoothToolTipZAt(x, y, hm, taperedTool)
+    const tip = support && Number.isFinite(mapped) ? support.tipZAt(x, y, mapped) : mapped
+    return Math.max(queryHeightMapTopZ(hm, x, y) ?? Number.NEGATIVE_INFINITY, tip)
+  }
+  const parallelOracle = buildHeightMapCliffOracle({
+    heightMap: hm,
+    tool: taperedTool,
+    axialLeave: 0,
+    smooth: true,
+    includeRawTopZ: true,
+    support,
+    endpointsDominateTipZ: true,
+  })
+  const pPlain = refineSurfacePathAtCliffs(chord, parallelZ, hm.cellSize, false)
+  const pFast = refineSurfacePathAtCliffs(chord, parallelZ, hm.cellSize, false, parallelOracle)
+  const maxPZ = Math.max(...pFast.map((p) => p.z))
+  assert(Math.abs(maxPZ - 15.0) <= 1e-6, `tapered-ball parallel oracle expected maxZ=15.0, got ${maxPZ}`)
+  assert(
+    pFast.length === pPlain.length,
+    `tapered-ball parallel oracle point-count mismatch: ${pFast.length} vs ${pPlain.length}`,
+  )
+  for (let i = 0; i < pPlain.length; i += 1) {
+    assert(
+      Math.abs(pFast[i].x - pPlain[i].x) <= 1e-12
+      && Math.abs(pFast[i].y - pPlain[i].y) <= 1e-12
+      && Math.abs(pFast[i].z - pPlain[i].z) <= 1e-12,
+      `tapered-ball parallel oracle vertex[${i}] mismatch`,
+    )
+  }
+  console.log(`  ✓ tapered-ball cliff oracle detects 15mm cliff tower (maxZ=${maxWlZ.toFixed(1)}, parity ${wlFast.length}/${pFast.length} pts)`)
 }

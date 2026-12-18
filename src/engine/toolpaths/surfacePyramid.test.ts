@@ -38,6 +38,7 @@ import {
   queryBlockPyramidSmoothContact,
   safeToolTipZAtBruteForce,
   safeToolTipZAtWithPyramid,
+  taperedBallMinOffset,
   toPyramidCutterProfile,
 } from './surfacePyramid'
 import type { PyramidCutterProfile, PyramidHeightGrid, PyramidQueryStats } from './surfacePyramid'
@@ -264,6 +265,20 @@ function buildReliefCliffGrid(width = 180, height = 180, cellSize = 0.08): Pyram
     return normalizeToolForProject(tool, project)
   }
 
+  const taperedTool = makeTool({
+    type: 'tapered_ball_endmill',
+    diameter: 6.35,
+    tipRadius: 0.79375,
+    taperAngle: 5,
+    cuttingLength: 30,
+  })
+  const shortFluteTaperedTool = makeTool({
+    type: 'tapered_ball_endmill',
+    diameter: 6.35,
+    tipRadius: 0.79375,
+    taperAngle: 5,
+    cuttingLength: 6,
+  })
   const ballTool = makeTool({ type: 'ball_endmill', diameter: 3.0 })
   const flatTool = makeTool({ type: 'flat_endmill', diameter: 4.0 })
   const vBitTool = makeTool({ type: 'v_bit', diameter: 6.0, vBitAngle: 60 })
@@ -299,6 +314,19 @@ function buildReliefCliffGrid(width = 180, height = 180, cellSize = 0.08): Pyram
   }
 
   const toPyramidProfile = (tool: NormalizedTool): PyramidCutterProfile => {
+    if (tool.type === 'tapered_ball_endmill' && tool.taperedBall) {
+      const tb = tool.taperedBall
+      return {
+        kind: 'tapered_ball',
+        shankRadius: tb.outerRadius,
+        tipRadius: tb.tipRadius,
+        cotTaperAngle: tb.cotBeta,
+        cuttingLength: tb.cuttingLength,
+        tanRadius: tb.tanRadius,
+        fluteTopRadius: tb.fluteTopRadius,
+        coneOffset: tb.apexOffset,
+      }
+    }
     if (tool.type === 'ball_endmill') return { kind: 'ball', radius: tool.radius }
     if (tool.type === 'v_bit' && tool.vBitAngle) {
       return { kind: 'v_bit', radius: tool.radius, cotHalfAngle: 1 / Math.tan(((tool.vBitAngle / 2) * Math.PI) / 180) }
@@ -308,6 +336,8 @@ function buildReliefCliffGrid(width = 180, height = 180, cellSize = 0.08): Pyram
 
   const rng = mulberry32(0x1201_beef)
   const wiredTools: Array<{ name: string; tool: NormalizedTool; queries: number }> = [
+    { name: 'wired_tapered_ball_1_4_shank', tool: taperedTool, queries: 2000 },
+    { name: 'wired_tapered_ball_short_flute', tool: shortFluteTaperedTool, queries: 500 },
     { name: 'wired_ball', tool: ballTool, queries: 400 },
     { name: 'wired_flat', tool: flatTool, queries: 400 },
     { name: 'wired_vbit_60', tool: vBitTool, queries: 400 },
@@ -328,12 +358,15 @@ function buildReliefCliffGrid(width = 180, height = 180, cellSize = 0.08): Pyram
     }
   }
 
-  const smoothTools = [ballTool, flatTool, vBitTool]
+  // Also test smoothToolTipZAt on exact cell-boundary ties + smooth relief + short flute shank tracking.
+  const smoothTools = [taperedTool, shortFluteTaperedTool, ballTool, flatTool, vBitTool]
   for (const tool of smoothTools) {
     for (let i = 0; i < 200; i += 1) {
+      // Mix arbitrary continuous points with exact cell-edge coordinates to exercise tie-breaking.
       const x = i < 40 ? ((i % 20) + 10) * heightMap.cellSize : rng() * heightMap.width * heightMap.cellSize
       const y = i < 40 ? (Math.floor(i / 20) + 10) * heightMap.cellSize : rng() * heightMap.height * heightMap.cellSize
-      const smoothed = smoothToolTipZAt(x, y, heightMap, tool)
+      const tracker = { hit: false }
+      const smoothed = smoothToolTipZAt(x, y, heightMap, tool, tracker)
       const direct = safeToolTipZAt(x, y, heightMap, tool, 0)
       assert.ok(
         smoothed >= direct || (!Number.isFinite(smoothed) && !Number.isFinite(direct)),
@@ -342,12 +375,47 @@ function buildReliefCliffGrid(width = 180, height = 180, cellSize = 0.08): Pyram
     }
   }
 
+  // Verify shared surfacePyramid exports: cutterOuterRadius, taperedBallMinOffset,
+  // toPyramidCutterProfile, evaluateSmoothCutterCell, latticeDipBoundForProfile,
+  // safeToolTipZAtWithPyramid shankTracker, and queryBlockPyramidSmoothContact tie-breaks.
+  const shortProfile = toPyramidCutterProfile(shortFluteTaperedTool)
+  assert.equal(cutterOuterRadius(shortProfile), shortFluteTaperedTool.taperedBall!.outerRadius)
   assert.equal(cutterOuterRadius({ kind: 'ball', radius: 1.5 }), 1.5)
-  assert.ok(latticeDipBoundForProfile(0.08, toPyramidCutterProfile(ballTool)) > 0)
+  assert.ok(latticeDipBoundForProfile(0.08, shortProfile) > 0)
   assert.equal(latticeDipBoundForProfile(0.08, { kind: 'flat', radius: 2 }), 0)
+  assert.equal(
+    taperedBallMinOffset(0, shortProfile as Extract<PyramidCutterProfile, { kind: 'tapered_ball' }>),
+    0,
+  )
   assert.equal(evaluateSmoothCutterCell(5, 10, 4, { kind: 'ball', radius: 2 }), Number.NEGATIVE_INFINITY)
 
-  const flatPlateauGrid = {
+  // Verify shankTracker detects shank clearance hit vs flute-only contact.
+  const shankGrid: PyramidHeightGrid = {
+    data: new Float32Array(120 * 120).fill(0),
+    width: 120,
+    height: 120,
+    originX: 0,
+    originY: 0,
+    cellSize: 0.08,
+  }
+  // Raise one cell 2.5 mm from center (beyond fluteTopRadius ~ 1.25 mm for cuttingLength=6) by 10 mm.
+  const shankCellRow = 60
+  const shankCellCol = 60 + Math.round(2.5 / 0.08)
+  ;(shankGrid.data as Float32Array)[shankCellRow * 120 + shankCellCol] = 10
+  const shankPyr = buildHeightBlockPyramid(shankGrid.data, shankGrid.width, shankGrid.height)
+  const shankChords = computeCircularRowChords(cutterOuterRadius(shortProfile), shankGrid.cellSize)
+  const qxCenter = (60 + 0.5) * 0.08
+  const qyCenter = (60 + 0.5) * 0.08
+  const shankHit = { hit: false }
+  const shankTip = safeToolTipZAtWithPyramid(qxCenter, qyCenter, shankGrid, shankPyr, shortProfile, 0, shankChords, undefined, shankHit)
+  assert.equal(shankHit.hit, true, 'shankTracker should detect shank hit beyond fluteTopRadius')
+  assert.equal(shankTip, 10 - shortFluteTaperedTool.taperedBall!.cuttingLength)
+  const smoothHit = { hit: false }
+  const smoothContact = queryBlockPyramidSmoothContact(qxCenter, qyCenter, shankGrid, shankPyr, shortProfile, smoothHit)
+  assert.ok(smoothContact.bestShankDirect > smoothContact.bestFluteDirect + 1e-9)
+
+  // Tie-break check for queryBlockPyramidSmoothContact: flat plateau picks lowest (row, col).
+  const flatPlateauGrid: PyramidHeightGrid = {
     data: new Float32Array(16 * 16).fill(4),
     width: 16,
     height: 16,
@@ -361,7 +429,7 @@ function buildReliefCliffGrid(width = 180, height = 180, cellSize = 0.08): Pyram
   assert.equal(flatSmooth.contactRow, 6)
   assert.equal(flatSmooth.contactCol, 7)
 
-  console.log('wired safeToolTipZAt (all cutters, pad=0/cellSize) and smoothToolTipZAt: bit-exact parity')
+  console.log('wired safeToolTipZAt (2000 tapered + all cutters, pad=0/cellSize) and smoothToolTipZAt: bit-exact parity')
 }
 
 // ── 4. Opt-in CPU ratio gate (`PURECUT_PERF=1`) ────────────────────────────
