@@ -590,7 +590,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
       ? offeredShapes
       : [...offeredShapes, currentShape]
     const shapeLabelKey = (shape: 'block' | 'round' | 'square'): MessageKey => shape === 'block'
-      ? 'featureTree.properties.stock.block'
+      ? (currentProjectType === 'milling' ? 'featureTree.shape.rectangular' : 'featureTree.properties.stock.block')
       : shape === 'round'
         ? 'featureTree.properties.stock.roundBar'
         : 'featureTree.properties.stock.squareBlank'
@@ -622,13 +622,19 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               <span>{t('featureTree.properties.name')}</span>
               <DraftTextInput value={t('featureTree.properties.stock.nameDisabled')} disabled />
             </label>
+            {currentProjectType === 'milling' && <label className="properties-field">
+              <span>{t('featureTree.properties.shape')}</span>
+              <DraftTextInput disabled value={t(project.stock.shaped ? 'featureTree.shape.shaped' : 'featureTree.shape.outline')} />
+            </label>}
             {!project.stock.shaped && <label className="properties-field">
               <span>{t("featureTree.properties.sourceFeature")}</span>
               <DraftTextInput value={sourceFeature.name} disabled />
             </label>}
             {!project.stock.shaped && thicknessField}
             {currentProjectType === 'milling' && <ShapedStockFields key={JSON.stringify([project.stock.shaped?.axis, project.stock.shaped?.reverse, project.stock.shaped?.offset, project.stock.shaped?.align])} close={closeExpanded}/>}
-            {project.stock.shaped && <StockLayers />}
+            {currentProjectType === 'milling' && (project.stock.shaped
+              ? <span className="properties-hint">{t(project.bands ? 'featureTree.shape.existingLayers' : 'featureTree.shape.singleBlank')}</span>
+              : <StockLayers />)}
             <label className="properties-field">
               <span>{t("featureTree.properties.color")}</span>
               <input

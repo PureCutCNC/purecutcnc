@@ -114,17 +114,65 @@ test('paired stock keeps both sketches editable across save, cancel, invalid edi
     expect(JSON.parse(await save()).shapedBlank.thickness).toBe(action === 'undo' ? 12 : 15)
   }
   await ui.tree.stockRow(page).click()
-  await page.getByRole('button',{name:'Split into layers'}).click()
-  await page.getByRole('region',{name:'Layers',exact:true}).getByRole('button',{name:'Apply',exact:true}).click()
-  const split = JSON.parse(await save())
-  expect(split.bands.splits).toEqual([7.5])
-  expect(split.shapedBlank.shaped.side.id).toBe(after.shaped.side.id)
-  await seedProject(page,JSON.stringify(split))
+  const dialog = ui.properties.expandedDialog(page)
+  for (const view of [page, dialog]) {
+    if (view === dialog) await ui.properties.expandButton(page).click()
+    await expect(view.getByRole('textbox', { name: 'Shape', exact: true })).toHaveValue('Shaped')
+    await expect(view.getByText(/Shaped stock uses one blank/)).toBeVisible()
+    await expect(view.getByRole('region', { name: 'Layers', exact: true })).toHaveCount(0)
+  }
+  await page.keyboard.press('Escape')
+  await seedProject(page, await save())
   await ui.viewMenu.tab3d(page).click()
   await ui.face.switchTo(page,'Bottom')
   await ui.tree.stockRow(page).click()
   await expect(page.getByTestId('shaped-side').locator('input')).toHaveValue('Neck side')
 })
+
+for (const shape of ['Rectangular', 'Custom outline']) {
+  test(shape + ' can split and reopen while Shaped requires one blank', async ({ app, ui }) => {
+    const page = app.page
+    await page.evaluate(async shape => {
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+      const s = useProjectStore.getState()
+      s.setUnits('mm', 'convert')
+      if (shape === 'Custom outline') {
+        s.addPolygonFeature('Plan', [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 80, y: 50 }, { x: 0, y: 50 }], 10)
+        const id = useProjectStore.getState().project.features[0].id
+        s.updateFeature(id, { z_top: 10, z_bottom: 0 })
+        s.setStockSourceFeature(id)
+      }
+      s.selectStock()
+    }, shape)
+    const dialog = ui.properties.expandedDialog(page)
+    const layers = page.getByRole('region', { name: 'Layers', exact: true })
+    for (const view of [page, dialog]) {
+      if (view === dialog) await ui.properties.expandButton(page).click()
+      if (shape === 'Rectangular') await expect(view.getByTestId('stock-shape')).toContainText(shape)
+      else await expect(view.getByRole('textbox', { name: 'Shape', exact: true })).toHaveValue(shape)
+      await expect(view.getByRole('button', { name: 'Split into layers' })).toBeEnabled()
+    }
+    const expanded = dialog.getByRole('region', { name: 'Layers', exact: true })
+    await expanded.getByRole('button', { name: 'Split into layers' }).click()
+    await expanded.getByRole('button', { name: 'Apply', exact: true }).click()
+    await expect(dialog.getByText(/Return to one blank before/)).toBeVisible()
+    await expect(dialog.getByTestId('shaped-start')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    const json = await page.evaluate(async () => {
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+      return useProjectStore.getState().saveProject()
+    })
+    expect(JSON.parse(json).bands.splits[0]).toBeGreaterThan(0)
+    await seedProject(page, json)
+    await ui.tree.stockRow(page).click()
+    await expect(page.getByTestId('shaped-start')).toHaveCount(0)
+    await expect(page.getByText(/Return to one blank before/)).toBeVisible()
+    const upper = layers.getByRole('button', { name: /Layer 2/ })
+    await upper.click()
+    await expect(upper).toHaveAttribute('aria-pressed', 'true')
+    if (shape === 'Custom outline') await expect(layers).toContainText('Z 5–10')
+  })
+}
 
 test('a longer side aligns by either end, its center or an exact custom offset', async ({ app, ui }) => {
   const page = app.page

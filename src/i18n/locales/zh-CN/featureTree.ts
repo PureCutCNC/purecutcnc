@@ -282,6 +282,12 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.origin.bottomLeft': '左下角',
 
   // ── Properties: stock ──
+  'featureTree.shape.rectangular': '矩形',
+  'featureTree.shape.outline': '自定义轮廓',
+  'featureTree.shape.shaped': '异形',
+  'featureTree.shape.singleBlank': '异形毛坯为整块材料，无法分层。',
+  'featureTree.shape.layerConflict': '请先在分层设置中恢复为单块毛坯，再用两个草图创建异形毛坯。',
+  'featureTree.shape.existingLayers': '此异形毛坯已有保存的分层。请重置为矩形后再编辑分层。',
   'featureTree.shape.title': '用两个草图定义毛坯',
   'featureTree.shape.top': '顶面 (XY)',
   'featureTree.shape.side': '侧面',

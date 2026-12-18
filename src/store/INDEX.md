@@ -170,4 +170,4 @@ Zustand store. The single source of truth for the current `.camj` project. **All
 
 - `helpers/bandEdits.ts` — ordered setup creation, shared layer zero, active blank tab projection and shared preview/Apply conflict checks.
 
-- `helpers/shapedSource.ts` — assignment and revalidation of both editable stock sources.
+- `helpers/shapedSource.ts` — assignment and revalidation of both editable stock sources, preserving earlier projects and refusing new assignments on layered stock.

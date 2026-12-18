@@ -112,6 +112,7 @@ export function ShapedStockFields({ close }: { close: () => void }) {
   }), [axis, reverse, canAlign, align, custom])
   const next = useMemo(() => top && side ? pairedStock(project, top, side, placement) : null,
     [project, top, side, placement])
+  if (project.bands && !pair) return <span className="properties-hint">{t('featureTree.shape.layerConflict')}</span>
   if (!open && !pair) return <button type="button" className="feat-btn" data-testid="shaped-start"
     onClick={() => setOpen(true)}>{t('featureTree.shape.title')}</button>
   const options = project.features.filter(f => {

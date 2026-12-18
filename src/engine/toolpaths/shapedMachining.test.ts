@@ -81,6 +81,13 @@ function ramp(rows: SketchFeature[], tool: Tool = mill, low = 8): Project {
   return { ...p, origin: { ...p.origin, z: 0 }, stock: { ...p.stock, profile, ...blank } }
 }
 
+// Compatibility fixture for projects saved while the preview allowed both.
+function legacyLayers(project: Project, height: number): Project {
+  const flat = { ...project, stock: { ...project.stock, shaped: undefined } }
+  const layers = editBands(flat, { action: 'split', splits: [height] })!
+  return { ...layers, stock: project.stock, version: '3.7' }
+}
+
 function op(kind: Operation['kind'], changes: Partial<Operation> = {}): Operation {
   return { ...makeOperation('part'), kind, stepdown: 3, entryStrategy: 'plunge', ...changes }
 }
@@ -143,7 +150,7 @@ for (const pass of ['rough', 'finish'] as const) {
   const part = { ...feature('part', 20), authoringFace: 'bottom' as const }
   const p = withBottomSetup(ramp([part], { ...mill, diameter: 2 }))
   p.meta.maxSpoilboardCutDepth = 0.2
-  const split = editBands(p, { action: 'split', splits: [8] })!
+  const split = legacyLayers(p, 8)
   const setup = split.setups.find((s) => s.band === 0 && s.orientation.angleDeg === 180)!
   const { project, operation } = generate(split, { ...edge, setupId: setup.id, verticalOvercut: 0.1 })
   const tabs = suggestLayerTabs(project, operation)
@@ -304,7 +311,7 @@ close(drillSurface(blank.stock, { x: 99, y: 20 }, 3)!.high, 20)
 
 for (const axis of ['x', 'y'] as const) {
   const source = withBottomSetup(ramp([feature('body', 20), feature('part', 17, 80, 12)], drill), { axis })
-  const layers = editBands(source, { action: 'split', splits: [10] })!
+  const layers = legacyLayers(source, 10)
   for (const p of [source, layers]) {
     for (const setup of p.setups.filter((s) => !p.bands || s.band === 1)) {
       const project = {
@@ -389,10 +396,7 @@ ok(blocked.postWarnings.some((w) => warningSeverity(w.code) === 'error'))
 // Inspect a separate upper blank on both turning axes, with both datums.
 // A path from an old preview without warnings must still get a posted note.
 for (const axis of ['x', 'y'] as const) {
-  const p = editBands(withBottomSetup(ramp([feature('part', 17, undefined, 12)]), { axis }), {
-    action: 'split',
-    splits: [10],
-  })!
+  const p = legacyLayers(withBottomSetup(ramp([feature('part', 17, undefined, 12)]), { axis }), 10)
   for (const setup of p.setups.filter((s) => s.band === 1)) {
     const reverse = setup.orientation.angleDeg === 180
     for (const datum of ['surface', 'table'] as const) {

@@ -276,6 +276,12 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.origin.bottomLeft': 'Unten links',
 
   // ── Properties: stock ──
+  'featureTree.shape.rectangular': 'Rechteckig',
+  'featureTree.shape.outline': 'Eigene Kontur',
+  'featureTree.shape.shaped': 'Geformt',
+  'featureTree.shape.singleBlank': 'Ein geformter Rohling besteht aus einem Stück. Schichten sind nicht verfügbar.',
+  'featureTree.shape.layerConflict': 'Wechseln Sie unter Schichten zu einem einzelnen Rohling, bevor Sie einen geformten Rohling aus zwei Skizzen erstellen.',
+  'featureTree.shape.existingLayers': 'Dieser geformte Rohling hat gespeicherte Schichten. Zum Bearbeiten auf ein Rechteck zurücksetzen.',
   'featureTree.shape.title': 'Rohling aus zwei Skizzen',
   'featureTree.shape.top': 'Oben (XY)',
   'featureTree.shape.side': 'Seite',

@@ -80,4 +80,4 @@ React UI. Components are organized by feature area. Plain CSS for styling — no
 
 - `feature-tree/StockLayers.tsx`, `feature-tree/layerDraft.ts` and `viewport3d/BandPlanes.tsx` — Stock thickness validation against the highest split, layer draft, merge preview with conflict details, named layers, shared split planes and table-relative isolation. LayerOrigin and Stock share one Z0 selector for all blanks.
 
-- `feature-tree/ShapedStockFields.tsx` — Top and Side assignment, alignment preview, support gaps and stock sketch editing.
+- `feature-tree/ShapedStockFields.tsx` — Top and Side assignment for a single blank, layer conflict notice, alignment preview, support gaps and stock sketch editing.

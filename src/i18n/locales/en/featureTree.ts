@@ -281,6 +281,12 @@ export const featureTreeEn = {
   'featureTree.properties.origin.bottomLeft': 'Bottom left',
 
   // ── Properties: stock ──
+  'featureTree.shape.rectangular': 'Rectangular',
+  'featureTree.shape.outline': 'Custom outline',
+  'featureTree.shape.shaped': 'Shaped',
+  'featureTree.shape.singleBlank': 'Shaped stock uses one blank. Layers are unavailable.',
+  'featureTree.shape.layerConflict': 'Return to one blank before creating shaped stock from two sketches.',
+  'featureTree.shape.existingLayers': 'This shaped stock has saved layers. Reset to rectangle to edit the layers.',
   'featureTree.shape.title': 'Stock from two sketches',
   'featureTree.shape.top': 'Top (XY)',
   'featureTree.shape.side': 'Side',

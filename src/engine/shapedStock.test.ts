@@ -85,7 +85,16 @@ ok(typeof yz !== 'string')
 deepStrictEqual(columnAt({...p.stock,profile:rectProfile(0,0,20,100),...yz},{x:10,y:15}),{low:5,high:13})
 const crossing = polygonProfile([[0,0],[100,10],[100,0],[0,10]].map(([x,y]) => ({x,y})))
 equal(shapeFromProfiles(p.stock.profile,crossing,b,alignment),'intersection')
-const split = editBands(p,{action:'split',splits:[10]})!
+equal(editBands(p, { action: 'split', splits: [10] }), null)
+const beforeSplit = current().history
+store.editBands({ action: 'split', splits: [10] })
+equal(current().project, p)
+equal(current().history, beforeSplit)
+// Retain coverage for mixed files saved by earlier preview builds.
+const flat = editBands({ ...p, stock: { ...p.stock, shaped: undefined } }, { action: 'split', splits: [10] })!
+const split = { ...flat, stock: p.stock, version: p.version }
+equal(editBands(split, { action: 'split', splits: [9] }), null)
+
 for (const setup of split.setups) {
   const frame = setupFrame(setup.orientation,split.stock)
   const local = localBandFrame(split,setup,projectInSetupFrame(split,frame))
@@ -122,6 +131,9 @@ equal(after.stats.removedCellCount,0)
 const saved = JSON.parse(store.saveProject())
 equal(saved.version,'3.7')
 equal(saved.stock,undefined)
+const reopened = decodeProjectFormat({ ...saved, bands: split.bands, setups: split.setups, activeSetupId: split.activeSetupId }).project
+deepStrictEqual(reopened.bands, split.bands)
+equal(reopened.stock.shaped?.side.id, b.id)
 equal(decodeProjectFormat(saved).project.stock.shaped?.side.id,b.id)
 throws(() => decodeProjectFormat({...saved, shapedBlank: {...saved.shapedBlank,shaped:null}}))
 // A dragged segment opens a nested edit for its dimensions. Its snapshot
@@ -160,6 +172,25 @@ store.redo()
 deepStrictEqual(columnAt(current().project.stock,{x:85,y:5}),{low:4.5,high:13})
 store.setStockSourceFeature(null)
 equal(current().project.features.length,2)
+store.addRectFeature('Part', 1, 1, 10, 10, 5)
+const part = current().project.features.find(f => f.name === 'Part')!
+store.updateFeature(part.id, { operation: 'add', z_bottom: 0, z_top: 5 })
+ok(store.addOperation('edge_route_outside', 'rough', { source: 'features', featureIds: [part.id] }))
+const tab = { id: 'bridge', name: 'Bridge', x: 1, y: 1, w: 2, h: 2, z_top: 1, z_bottom: 0, visible: true }
+useProjectStore.setState({ project: { ...current().project, tabs: [tab] } })
+store.editBands({ action: 'split', splits: [4] })
+for (const outline of [false, true]) {
+  if (outline) store.setStockSourceFeature(a.id)
+  const before = current()
+  equal(before.project.stock.sourceFeatureId === a.id, outline)
+  deepStrictEqual(before.project.bands?.layerTabs[0], [tab])
+  equal(before.project.operations.length, 1)
+  const snapshot = structuredClone(before.project)
+  store.setShapedStock(a.id, b.id, alignment)
+  equal(current().project, before.project)
+  equal(current().history, before.history)
+  deepStrictEqual(current().project, snapshot)
+}
 await getManifoldModule()
 const mesh = buildStockMesh(p.stock, THEME_PALETTES.dark.three)
 mesh.geometry.computeBoundingBox()

@@ -21,6 +21,9 @@ import { originAfterStockEdit } from './stockShape'
 
 export function pairedStock(project: Project, topId: string, sideId: string, alignment: Alignment): Project | ShapeError {
   const { stock, features } = project
+  // Earlier previews could save both. Allow their existing sources to
+  // resolve on load, but never convert a stack of flat blanks to Shaped.
+  if (project.bands && !stock.shaped) return 'layers'
   const top = features.find(f => f.id === topId) ?? stock.sourceFeature
   const side = features.find(f => f.id === sideId) ?? stock.shaped?.side
   if (!top || !side || top.id !== topId || side.id !== sideId || topId === sideId ||
