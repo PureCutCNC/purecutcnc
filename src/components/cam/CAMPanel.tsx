@@ -2885,7 +2885,7 @@ export function CAMPanel({
                     title={camT('cam.panel.expandOperationProps')}
                     aria-label={camT('cam.panel.expandOperationProps')}
                     data-properties-expand
-                    onPointerDown={keepFocusOnMouseDown}
+                    onMouseDown={keepFocusOnMouseDown}
                     onClick={() => setExpandedCamSection('operation')}
                   >
                     <Icon id="expand" />
@@ -3030,7 +3030,7 @@ export function CAMPanel({
                   title={camT('cam.panel.expandToolProps')}
                   aria-label={camT('cam.panel.expandToolProps')}
                   data-properties-expand
-                  onPointerDown={keepFocusOnMouseDown}
+                  onMouseDown={keepFocusOnMouseDown}
                   onClick={() => setExpandedCamSection('tool')}
                 >
                   <Icon id="expand" />

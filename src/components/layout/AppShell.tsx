@@ -529,7 +529,7 @@ export function AppShell({
                   title={t('appShell.panel.expandProperties')}
                   aria-label={t('appShell.panel.expandProperties')}
                   data-properties-expand
-                  onPointerDown={keepFocusOnMouseDown}
+                  onMouseDown={keepFocusOnMouseDown}
                   onClick={() => setExpandedPanel('properties')}
                 >
                   <Icon id="expand" />

@@ -19,10 +19,10 @@ import { createContext } from 'react'
 export const PropertiesExpandedContext = createContext(false)
 
 /**
- * Keep a half-typed field focused while a mouse presses Expand or Close, so
- * the move does not blur and commit it. Touch is left alone: WebKit drops the
- * tap's click when its pointerdown is cancelled.
+ * A tap also dispatches mousedown before click. Cancel the focus change there
+ * so moving the editor cannot commit a draft on blur. Cancelling pointerdown
+ * instead can suppress the entire tap in WebKit.
  */
-export function keepFocusOnMouseDown(event: { pointerType: string; preventDefault: () => void }) {
-  if (event.pointerType === 'mouse') event.preventDefault()
+export function keepFocusOnMouseDown(event: { preventDefault: () => void }) {
+  event.preventDefault()
 }

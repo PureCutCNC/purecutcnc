@@ -145,7 +145,7 @@ function ScrollCue({ direction, label }: { direction: 'up' | 'down'; label: stri
     <div className={`properties-scroll-cue properties-scroll-cue--${direction}`}>
       <button type="button" tabIndex={-1} aria-label={label} title={label}
         data-testid={`properties-scroll-${direction}`}
-        onPointerDown={keepFocusOnMouseDown}
+        onMouseDown={keepFocusOnMouseDown}
         onClick={(event) => {
           const box = event.currentTarget.closest<HTMLElement>('[data-scroll-edges]')
           if (!box) return
@@ -166,14 +166,14 @@ function ExpandedProperties({ title, titleExtra, closeLabel, onClose, mountDialo
     <div
       className="dialog-backdrop"
       data-shell-mode={shellMode}
-      onPointerDown={event => { if (event.target === event.currentTarget) event.preventDefault() }}
+      onMouseDown={event => { if (event.target === event.currentTarget) keepFocusOnMouseDown(event) }}
       onClick={onClose}
     >
       <div className="dialog dialog--panel-expand" role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}>
         <div className="dialog-header">
           <h2 className="dialog-title">{title}</h2>
           {titleExtra}
-          <button className="dialog-close" onPointerDown={keepFocusOnMouseDown} onClick={onClose} aria-label={closeLabel} type="button">
+          <button className="dialog-close" onMouseDown={keepFocusOnMouseDown} onClick={onClose} aria-label={closeLabel} type="button">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M18 6L6 18M6 6l12 12" />
             </svg>

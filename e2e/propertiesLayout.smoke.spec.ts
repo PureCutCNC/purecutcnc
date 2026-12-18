@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
+import * as selectors from './selectors'
 
 // Exercise the production stylesheet with deliberately uneven
 // content. This exercises the browser's column balancer without app test seams.
@@ -47,20 +49,23 @@ test('whole groups balance unless a visible group requests a break (#1435)', asy
   expect(await layout(880, true, 0)).toEqual(['left', 'left', 'left', 'left', 'right'])
 })
 
-test('a half-typed Stock width follows its editor, with no project write (#1435)', async ({ app, ui }) => {
-  const { page } = app
-  await ui.tree.stockRow(page).click()
+async function checkStockDraft(page: Page, action: 'click' | 'tap') {
+  if (action === 'tap') await selectors.tree.openProjectPanelButton(page).tap()
+  await selectors.tree.stockRow(page)[action]()
   // Inspect object identity directly. Serialized project snapshots stamp a fresh modified date.
   const initial = await page.evaluateHandle(async () => {
     const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    return useProjectStore.getState().project
+    const { project, history } = useProjectStore.getState()
+    return { project, edits: history.past.length }
   })
-  const unchanged = () => initial.evaluate(async project => {
+  const unchanged = () => initial.evaluate(async before => {
     const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
-    return useProjectStore.getState().project === project
+    const { project, history } = useProjectStore.getState()
+    return project === before.project && history.past.length === before.edits
   })
   const stock = page.getByTestId('stock-properties')
   const width = stock.getByRole('textbox', { name: 'Width', exact: true })
+  await width[action]()
   await width.fill('123.')
   await width.press('ArrowLeft')
   const checkDraft = async () => {
@@ -70,15 +75,28 @@ test('a half-typed Stock width follows its editor, with no project write (#1435)
     expect(await width.evaluate(el => (el as HTMLInputElement).selectionStart)).toBe(3)
     expect(await unchanged()).toBe(true)
   }
-  await ui.properties.expandButton(page).click()
-  const dialog = ui.properties.expandedDialog(page)
+  await selectors.properties.expandButton(page)[action]()
+  const dialog = selectors.properties.expandedDialog(page)
   await expect(dialog).toBeVisible()
   await checkDraft()
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Close', exact: true })[action]()
   await expect(dialog).toHaveCount(0)
   await checkDraft()
   await width.press('Escape')
   expect(await unchanged()).toBe(true)
+  await initial.dispose()
+}
+
+test('a half-typed Stock width follows its editor, with no project write (#1435)', async ({ app }) => {
+  await checkStockDraft(app.page, 'click')
+})
+
+test.describe('tablet Properties drafts', () => {
+  test.use({ hasTouch: true, viewport: { width: 1024, height: 768 } })
+
+  test('tapping Expand and Close preserves the Stock width, caret and undo history (#1435)', async ({ app }) => {
+    await checkStockDraft(app.page, 'tap')
+  })
 })
 
 test.describe('translated tablet Properties', () => {
