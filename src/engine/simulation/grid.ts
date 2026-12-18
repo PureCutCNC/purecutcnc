@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { shapedColumn } from '../shapedStock'
+
 import { EDGE_CROSSING_STRIDE } from './edgeCrossings'
 import { createMoveTable, WINNER_NONE, WINNER_UNKNOWN, type SimulationMoveTable } from './moveTable'
 import type { Project, Point } from '../../types/project'
@@ -307,6 +309,27 @@ export function createSimulationGrid(
     topZ,
     ...crossingsFor(spec, options),
     ...winnersFor(spec, options, topZ),
+  }
+  if (project.stock.shaped) {
+    const { axis } = project.stock.shaped
+    const { cols, rows, originX, originY, cellSize } = spec
+    const alongX = axis === 'x'
+    const intervals = Array.from({length: alongX ? cols : rows}, (_, i) =>
+      shapedColumn(project.stock, (alongX ? originX : originY) + (i + 0.5) * cellSize))
+    const bottom = new Float32Array(cellCount)
+    for (let i = 0; i < cellCount; i++) {
+      if (!topZ[i]) continue
+      const material = intervals[alongX ? i % cols : Math.floor(i / cols)]
+      topZ[i] = material?.high ?? 0
+      bottom[i] = material?.low ?? 0
+    }
+    grid.originalTopZ = grid.initialTopZ = topZ.slice()
+    grid.originalBottomZ = bottom.slice()
+    grid.bottomZ = bottom
+    // Winner shading assumes a uniform floor.
+    delete grid.winners
+    delete grid.moveTable
+    delete grid.edgeCrossings
   }
   if (!options.freshStock && seedBlank in project && typeof project[seedBlank] === 'function') project[seedBlank](grid)
   return grid

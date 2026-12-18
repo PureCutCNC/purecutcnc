@@ -214,7 +214,7 @@ export function discardNestFromProject(project: Project, nestId: string): Projec
     features,
     featureFolders,
     featureTree: project.featureTree.filter((entry) => !(entry.type === 'feature' && copies.has(entry.featureId))),
-    featureDefinitions: gcOrphanedDefinitions(features, project.featureDefinitions, project.stock.sourceFeature).definitions,
+    featureDefinitions: gcOrphanedDefinitions(features, project.featureDefinitions, project.stock.sourceFeature, project.stock.shaped?.side).definitions,
     operations,
     meta: { ...project.meta, modified: new Date().toISOString() },
   }

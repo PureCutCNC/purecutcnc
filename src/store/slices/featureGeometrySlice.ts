@@ -612,7 +612,7 @@ export function createFeatureGeometrySlice(
         featureDefinitions: gcOrphanedDefinitions(
           nextProject.features,
           nextProject.featureDefinitions,
-          nextProject.stock.sourceFeature,
+          nextProject.stock.sourceFeature, nextProject.stock.shaped?.side,
         ).definitions,
       })
       nextProject = syncFeatureBasedStock(nextProject)

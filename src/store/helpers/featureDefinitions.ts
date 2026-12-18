@@ -256,6 +256,7 @@ export function gcOrphanedDefinitions(
   features: FeatureInstance[],
   definitions: Record<string, FeatureDefinition>,
   stockSource: FeatureInstance | null | undefined = null,
+  side?: FeatureInstance,
 ): { definitions: Record<string, FeatureDefinition>; removedIds: Set<string> } {
   const referenced = new Set<string>()
   for (const feature of features) {
@@ -264,6 +265,7 @@ export function gcOrphanedDefinitions(
       referenced.add(defId)
     }
   }
+  if (side) referenced.add(side.definitionId)
   if (stockSource && definitions[stockSource.definitionId]) {
     referenced.add(stockSource.definitionId)
   }

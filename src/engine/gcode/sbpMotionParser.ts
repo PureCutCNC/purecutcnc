@@ -114,6 +114,7 @@ export function parseSbpMotion(program: string): ParsedGcodeMotion {
     if (line.length === 0) continue
 
     if (/^END$/i.test(line)) break
+    if (/^PAUSE\s+\d+(?:\.\d+)?$/i.test(line)) continue
     if (LABEL.test(line) || VARIABLE_ASSIGNMENT.test(line) || UNITS_GUARD.test(line)) continue
 
     const [rawCommand, ...args] = line.split(',')

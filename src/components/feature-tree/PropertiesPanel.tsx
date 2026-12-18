@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { ShapedStockFields } from './ShapedStockFields'
+
 import { LayerOrigin, StockLayers, StockThicknessField } from './StockLayers'
 import { ModelPlacementButton } from './ModelPlacementButton'
 import { memo, useCallback, useContext, useMemo, useRef, useState } from 'react'
@@ -588,7 +590,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
       ? offeredShapes
       : [...offeredShapes, currentShape]
     const shapeLabelKey = (shape: 'block' | 'round' | 'square'): MessageKey => shape === 'block'
-      ? 'featureTree.properties.stock.block'
+      ? (currentProjectType === 'milling' ? 'featureTree.shape.rectangular' : 'featureTree.properties.stock.block')
       : shape === 'round'
         ? 'featureTree.properties.stock.roundBar'
         : 'featureTree.properties.stock.squareBlank'
@@ -620,11 +622,19 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               <span>{t('featureTree.properties.name')}</span>
               <DraftTextInput value={t('featureTree.properties.stock.nameDisabled')} disabled />
             </label>
-            <label className="properties-field">
+            {currentProjectType === 'milling' && <label className="properties-field">
+              <span>{t('featureTree.properties.shape')}</span>
+              <DraftTextInput disabled value={t(project.stock.shaped ? 'featureTree.shape.shaped' : 'featureTree.shape.outline')} />
+            </label>}
+            {!project.stock.shaped && <label className="properties-field">
               <span>{t("featureTree.properties.sourceFeature")}</span>
               <DraftTextInput value={sourceFeature.name} disabled />
-            </label>
-            {thicknessField}
+            </label>}
+            {!project.stock.shaped && thicknessField}
+            {currentProjectType === 'milling' && <ShapedStockFields key={JSON.stringify([project.stock.shaped?.axis, project.stock.shaped?.reverse, project.stock.shaped?.offset, project.stock.shaped?.align])} close={closeExpanded}/>}
+            {currentProjectType === 'milling' && (project.stock.shaped
+              ? <span className="properties-hint">{t(project.bands ? 'featureTree.shape.existingLayers' : 'featureTree.shape.singleBlank')}</span>
+              : <StockLayers />)}
             <label className="properties-field">
               <span>{t("featureTree.properties.color")}</span>
               <input
@@ -646,13 +656,13 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               <span>{t("featureTree.properties.visible")}</span>
             </label>
             <div className="properties-actions" style={{ display: 'flex', gap: '8px', marginTop: '12px', flexDirection: 'column' }}>
-              <button
+              {!project.stock.shaped && <button
                 className="feature-context-menu__item"
                 type="button"
                 onClick={() => { enterStockSketchEdit(sourceFeature.id); closeExpanded() }}
               >
                 {t('featureTree.properties.stock.editSketch')}
-              </button>
+              </button>}
               <button
                 className="feature-context-menu__item"
                 type="button"
@@ -858,7 +868,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               </label>
             </>
           )}
-          {currentProjectType === 'milling' && !round && !square && <StockLayers />}
+          {currentProjectType === 'milling' && !round && !square && <><ShapedStockFields close={closeExpanded}/><StockLayers /></>}
         </div>
       </div>
     )

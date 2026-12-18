@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+import { preparationWarning } from './surfacePreparation'
+import { unsupportedRanges } from '../shapedStock'
+
 /**
  * The one synchronous entry point into toolpath generation (issue #675).
  *
@@ -389,6 +392,9 @@ export function computeOperationToolpath(
   const envelope = generateInFrame(local)
   if (!envelope) return null
 
+  const preparation = preparationWarning(local, operation, envelope.result)
+  if (preparation) envelope.result.warnings.push(preparation)
+  if (unsupportedRanges(local.stock).length) envelope.result.warnings.push({ code: 'shapedSupport' })
   // Check in the same frame as generation, independently of any clamps.
   const modelTop = modelClearanceTopZ(local)
   const requiredZ = modelTop + getOperationClearance(local)
@@ -438,7 +444,7 @@ export async function computeOperationToolpathAsync(
 ): Promise<OperationToolpathEnvelope | null> {
   // Every non-rotary kind -- plasma's setup diagnosis, the Around unwrap, the
   // face and setup frames -- stays on the synchronous path untouched.
-  if (!isRotaryOperationKind(operation.kind) || operation.chainLink) return computeOperationToolpath(project, operation, options)
+  if (project.stock.shaped || !isRotaryOperationKind(operation.kind) || operation.chainLink) return computeOperationToolpath(project, operation, options)
   const block = setupGenerationBlock(project, operation)
   if (block) return blockedToolpath(project, operation, block)
   return {

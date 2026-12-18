@@ -459,6 +459,7 @@ export interface ProjectStore {
    * chuck and tailstock (#392 slice C, square blank #1016 C2-S2).
    */
   setStockShape: (shape: 'block' | 'round' | 'square') => void
+  setShapedStock: (top: string, side: string, alignment: import('../engine/shapedStock').Alignment) => void
   setStockSourceFeature: (featureId: string | null) => void
   enterStockSketchEdit: (featureId: string) => void
   /** Resize rectangular stock by changing width or height while holding one side fixed. */

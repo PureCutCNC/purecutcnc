@@ -14,6 +14,11 @@
  * limitations under the License.
  */
 
+import { computeOperationToolpath } from '../toolpaths/generateOperation'
+import { assessLayer } from '../simulation/layerSupport'
+
+import { columnAt } from '../shapedStock'
+
 import type { Operation, Point, Project, Tab } from '../../types/project'
 import { bandFrame } from '../zBands'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
@@ -57,8 +62,8 @@ function tabContacts(project: Project, operation: Operation, low: number, high: 
   return groups
 }
 
-/** Author in assembly XY on either face. Cutting order and remaining stock
- * belong to the separate support check, never to the placement decision. */
+/** Author in assembly XY on either face. For shaped stock the local
+ * underside and simulated connection also gate each suggestion. */
 export function suggestLayerTabs(project: Project, selected: Operation): Tab[] {
   const setup = selected.setupId === undefined ? project.setups[0] : project.setups.find(s => s.id === selected.setupId)
   if (!setup || selected.target.source !== 'features') return []
@@ -74,6 +79,18 @@ export function suggestLayerTabs(project: Project, selected: Operation): Tab[] {
         const draft = buildOutlineTabs(points, name ?? selected.name, project, selected, existing)
         for (const tab of draft) {
           if (existing.some(t => overlaps(t, tab))) continue
+          if (project.stock.shaped) {
+            const contact = columnAt(project.stock, { x: tab.x + tab.w / 2, y: tab.y + tab.h / 2 })
+            if (!contact) continue
+            const floor = Math.max(bottom, contact.low)
+            const ceiling = Math.min(high, contact.high)
+            if (ceiling <= floor + 1e-6) continue
+            if (floor > bottom && !touchesBase(tab, layerPieces(project, [operation], floor))) continue
+            created.push({ ...tab, z_bottom: Math.max(low, contact.low),
+              z_top: floor + Math.min(tab.z_top, (ceiling - floor) / 3) })
+            existing.push(tab)
+            continue
+          }
           // A split blank supports a raised foot from its physical floor.
           // The top must extend into the piece, even when its foot is higher.
           created.push({ ...tab, z_bottom: project.bands ? low : bottom,
@@ -94,5 +111,29 @@ export function suggestLayerTabs(project: Project, selected: Operation): Tab[] {
     }
     placed.push(...layout(base))
   }
-  return placed
+  if (!project.stock.shaped || !placed.length) return placed
+  // Recompute only on explicit placement. Removing an invalid bridge can
+  // uncover another one, so test the remaining proposals together again.
+  const index = setup.band ?? 0
+  const programs = new Set(project.setups.filter(s => (s.band ?? 0) === index).map(s => s.id))
+  const operations = project.operations.filter(op => op.enabled && programs.has(op.setupId ?? ''))
+  let candidates = placed
+  while (candidates.length) {
+    const trial = [...tabs, ...candidates]
+    const bands = project.bands && { ...project.bands,
+      layerTabs: project.bands.layerTabs.map((rows,i) => i === index ? trial : rows) }
+    const preview = { ...project, tabs: trial, bands }
+    const cuts = []
+    for (const operation of operations) {
+      const path = computeOperationToolpath(preview, operation)?.result
+      if (!path || path.warnings.some(w => w.code === 'bandBlocked')) return []
+      cuts.push({ operation, toolpath: path })
+    }
+    const support = assessLayer(preview, index, cuts)
+    if (!support) return []
+    const kept = candidates.filter(t => support.liveTabs.has(t.id))
+    if (kept.length === candidates.length) return kept
+    candidates = kept
+  }
+  return []
 }

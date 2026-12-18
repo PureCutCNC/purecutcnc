@@ -32,6 +32,7 @@ import type { ToolpathPoint } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
 import { cutterProfileToolError } from '../toolpaths/geometry'
 import { bandProblem, bandProgram } from '../zBands'
+import { postedPreparation, preparationComment } from '../toolpaths/surfacePreparation'
 import { bandSafeZ } from '../toolpaths/bandFrame'
 import { setupFrameForOperation, setupToCanonicalPoint } from '../setupOrientation'
 import { projectInSetupFrame } from '../setupFrameProject'
@@ -238,6 +239,14 @@ export function runPostProcessor(input: PostProcessorInput): PostProcessorResult
     const { operation, toolpath } = row
     const problem = bandProblem(input.project, operation)
     if (problem) warnings.push({ code: 'bandBlocked', params: { reason: problem } })
+    if (!problem && input.project.stock.shaped) {
+      const note = postedPreparation(input.project, operation, toolpath, row.tool.radius)
+      const kept = toolpath.warnings.filter(w => w.code !== 'surfacePreparation' && w.code !== 'surfacePreparationMultiple')
+      profileAdvisories.push(...kept.filter(w =>
+        w.code === 'shapedSupport' || w.code === 'drillSlopedEntry' || w.code === 'drillNoMaterial'))
+      if (note) profileAdvisories.push(note)
+      row = { ...row, toolpath: { ...toolpath, warnings: note ? [...kept, note] : kept } }
+    }
     if (input.project.bands) warnings.push(...toolpath.warnings.filter(w => w.code === 'bandBlocked'))
     const profileWarning = cutterProfileToolError(input.project, operation)
     if (profileWarning) warnings.push(profileWarning)
@@ -1469,6 +1478,8 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
     } else {
       emitLine(`${definition.program.commentPrefix} Operation: ${operationContext.operationName}${definition.program.commentSuffix}`)
     }
+    const preparation = preparationComment(toolpath)
+    if (preparation) emitLine(definition.program.commentPrefix + ' ' + safeCommentText(preparation, definition) + definition.program.commentSuffix)
     // An intentional spoilboard cut is said in the program too, where the
     // operator at the machine reads it (issue #834). No overcut, no line.
     const overcut = resolveVerticalOvercut(project, operation)
@@ -1493,6 +1504,10 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
       && toolpath.drillCycles
       && toolpath.drillCycles.length > 0
       && definition.cannedCycles
+      // Per-hole R planes can be below intervening stock. A G99 or
+      // unspecified return cannot guarantee a transfer at the initial Z.
+      && (!project.stock.shaped || (definition.cannedCycles.retractMode === 'G98'
+        && !toolpath.collidingClampIds?.length && !toolpath.warnings.some(w => w.code === 'drillPeckDepthPositive')))
       && rotaryBorrowedAxis(definition) === null
       // A canned cycle writes its hole position as X and Y whatever the axis
       // does (issue #1156), so a program that holds its cross axis by touch-off
@@ -1666,7 +1681,12 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
             emitMotionLine(definition.motion.rapidCommand, { x: firstMachineXY.x, y: firstMachineXY.y })
           }
         } else {
-          emitMotionLine(definition.motion.rapidCommand, { x: firstMachineXY.x, y: firstMachineXY.y, z: firstMachineXY.z })
+          if (project.stock.shaped) {
+            emitMotionLine(definition.motion.rapidCommand, { z: firstMachineXY.z })
+            emitMotionLine(definition.motion.rapidCommand, { x: firstMachineXY.x, y: firstMachineXY.y })
+          } else {
+            emitMotionLine(definition.motion.rapidCommand, { x: firstMachineXY.x, y: firstMachineXY.y, z: firstMachineXY.z })
+          }
         }
 
         // Retract mode (G98 / G99), once before the first canned line
@@ -1803,6 +1823,10 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
           emitRapid(d.point)
         } else {
           emitPlannedMove(d.point, directive)
+          if (project.stock.shaped && operation.kind === 'drilling' && operation.drillType === 'dwell'
+            && d.moveKind === 'plunge' && operation.dwellTime && operation.dwellTime > 0) {
+            emitLine('G4 P' + formatGCodeNumber(operation.dwellTime, definition, outputUnits))
+          }
         }
       })
 

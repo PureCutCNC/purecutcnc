@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { columnAt } from '../../engine/shapedStock'
+
 import type { StateCreator } from 'zustand'
 import { convertLength } from '../../utils/units'
 import type { Clamp, Segment, SketchFeature, Tab } from '../../types/project'
@@ -442,6 +444,12 @@ export function createPendingAddSlice(
           if (activeFace(state.project) === 'around') return
           const id = nextUniqueGeneratedId(state.project, 'tb')
           const { low, height: blankHeight } = bandFrame(state.project, activeSetup(state.project))
+          const column = state.project.stock.shaped
+            ? columnAt(state.project.stock, { x: x + width / 2, y: y + height / 2 }) : null
+          const floor = column ? Math.max(low, column.low) : low
+          const ceiling = column ? Math.min(low + blankHeight, column.high) : low + blankHeight
+          // An unsupported manual placement remains editable for correction.
+          const base = ceiling > floor ? floor : low
           const tabEntry: Tab = {
             id,
             name: `Tab ${state.project.tabs.length + 1}`,
@@ -449,10 +457,10 @@ export function createPendingAddSlice(
             y,
             w: width,
             h: height,
-            z_bottom: low,
-            z_top: low + Math.min(
+            z_bottom: base,
+            z_top: base + Math.min(
               Math.max(convertLength(3, 'mm', state.project.meta.units), minSize),
-              blankHeight,
+              ceiling > floor ? ceiling - floor : blankHeight,
             ),
             visible: true,
             shape: 'rect',

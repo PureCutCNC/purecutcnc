@@ -69,6 +69,7 @@ export type BandConflict =
 /** Preview and Apply run the same conversion. A blocked draft identifies
  * the original blanks and settings to correct before retrying. */
 export function previewBandEdit(project: Project, edit: Extract<BandEdit, { action: 'apply' | 'split' }>): Project | BandConflict | null {
+  if (project.stock.shaped) return null
   const { splits } = edit
   const old = project.bands
   const rows = edit.action === 'apply' ? edit.layers : layerRows(project)
@@ -185,7 +186,7 @@ export function previewBandEdit(project: Project, edit: Extract<BandEdit, { acti
   const datum = edit.action === 'apply' ? edit.datum : old?.datum ?? 'surface'
   const bands = { splits: [...splits], layers, layerTabs, datum }
   const next: Project = { ...project, setups, operations, activeSetupId: active, bands,
-    version: projectFormatVersion({ tools: project.tools, bands }) }
+    version: projectFormatVersion({ tools: project.tools, bands, stock: project.stock }) }
   return validBandProject(next) ? next : null
 }
 

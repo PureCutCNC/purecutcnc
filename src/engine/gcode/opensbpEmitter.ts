@@ -64,6 +64,7 @@ import { pinRotaryAxis } from './types'
 import type { ToolpathWarning } from '../toolpaths/warningCodes'
 import type { ToolpathPoint } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
+import { preparationComment } from '../toolpaths/surfacePreparation'
 import { resolveVerticalOvercut, verticalOvercutCommentText } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
 import { bandSafeZ } from '../toolpaths/bandFrame'
@@ -223,6 +224,8 @@ export function emitOpenSbpProgram(input: PostProcessorInput, linkedComments: re
       emitComment(`Description: ${descriptionLine}`)
     }
     emitComment(`Tool ${toolNumber}: ${commentText(tool.name)}`)
+    const preparation = preparationComment(toolpath)
+    if (preparation) emitComment(commentText(preparation))
     // An intentional spoilboard cut is said where the operator reads it (#834).
     const overcut = resolveVerticalOvercut(project, operation)
     if (overcut.kind === 'ok' && edgeRouteOvercutApplies(project, operation)) emitComment(commentText(verticalOvercutCommentText(overcut.amount, project.meta.units)))
@@ -359,6 +362,10 @@ export function emitOpenSbpProgram(input: PostProcessorInput, linkedComments: re
         }
       } else {
         emitMove(step.point, effectiveFeed(step.moveKind, step.feedScale, cutFeed, plungeFeed))
+        if (project.stock.shaped && operation.kind === 'drilling' && operation.drillType === 'dwell'
+          && step.moveKind === 'plunge' && operation.dwellTime && operation.dwellTime > 0) {
+          emit('PAUSE ' + formatNumber(operation.dwellTime))
+        }
       }
     }
 

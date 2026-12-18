@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { pairedStock } from '../helpers/shapedSource'
+
 import type { StateCreator } from 'zustand'
 import { convertProjectUnits } from '../../utils/units'
 import { rebuildCannedShapeModels } from '../../cannedShapes/model'
@@ -28,7 +30,7 @@ import {
   type Stock,
 } from '../../types/project'
 import { isSquareStock, normalizeSquareStock } from '../../types/barStock'
-import { originPlacementFromStock } from '../helpers/activeFace'
+import { activeFace, originPlacementFromStock } from '../helpers/activeFace'
 import { projectWithStockShape, toBlockStock } from '../helpers/stockShape'
 import type { ProjectStore } from '../types'
 import { nextPlacementSession } from '../helpers/ids'
@@ -42,6 +44,7 @@ export type WorkpieceSlice = Pick<
   | 'setStock'
   | 'setStockAndOrigin'
   | 'setStockShape'
+  | 'setShapedStock'
   | 'setStockSourceFeature'
   | 'enterStockSketchEdit'
   | 'setRectStockDimension'
@@ -221,6 +224,14 @@ export function createWorkpieceSlice(
         }
       }),
 
+    setShapedStock: (top, side, alignment) => set(s => {
+      const next = pairedStock(s.project, top, side, alignment)
+      if (typeof next === 'string') return {}
+      return { project: syncFeatureTreeProject(next), history: {
+        past: [...s.history.past, cloneProject(s.project)].slice(-100), future: [], transactionStart: null,
+      } }
+    }),
+
     /**
      * Set a feature as the stock source. The feature is removed from project.features
      * and its geometry is used as the stock profile/thickness.
@@ -248,6 +259,7 @@ export function createWorkpieceSlice(
           const nextStock = {
             ...toBlockStock(s.project.stock),
             profile: rectProfile(stockBounds.minX, stockBounds.minY, rectW, rectH),
+            shaped: undefined,
             sourceFeatureId: null as string | null | undefined,
             sourceFeature: null as FeatureInstance | null | undefined,
           }
@@ -255,7 +267,7 @@ export function createWorkpieceSlice(
           const nextProject = syncFeatureTreeProject({
             ...s.project,
             stock: nextStock,
-            features: [...s.project.features, restoredFeature],
+            features: [...s.project.features, restoredFeature, ...(s.project.stock.shaped ? [s.project.stock.shaped.side] : [])],
             meta: { ...s.project.meta, modified: new Date().toISOString() },
           })
 
@@ -275,6 +287,7 @@ export function createWorkpieceSlice(
           }
         }
 
+        if (s.project.stock.shaped) return {}
         // Set a feature as stock source
         const featureInstance = s.project.features.find((f) => f.id === featureId)
         const feature = resolveFeatureInstance(s.project, featureId)
@@ -340,16 +353,16 @@ export function createWorkpieceSlice(
     enterStockSketchEdit: (featureId: string) =>
       set((s) => {
         const stock = s.project.stock
-        if (stock.sourceFeatureId !== featureId || !stock.sourceFeature) {
-          return {}
-        }
-
-        const feature = stock.sourceFeature
+        const feature = stock.shaped?.side.id === featureId ? stock.shaped.side
+          : stock.sourceFeatureId === featureId ? stock.sourceFeature : null
+        if (!feature) return {}
 
         // Temporarily add the feature to features array and feature tree for editing
         const nextProject = syncFeatureTreeProject({
           ...s.project,
-          features: [...s.project.features, feature],
+          // Invalidate cached paths even before the first draft mutation.
+          stock: stock.shaped ? { ...stock } : stock,
+          features: [...s.project.features, stock.shaped ? { ...feature, authoringFace: activeFace(s.project) } : feature],
           featureTree: [...s.project.featureTree, { type: 'feature' as const, featureId: feature.id }],
         })
 

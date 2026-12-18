@@ -14,13 +14,16 @@
  * limitations under the License.
  */
 
+import { sectionStrips } from '../shapedStock'
+import { sampleProfilePoints } from '../../types/project'
+
 import { findOperationTool } from '../../toolPolicy'
 import { isBarStock } from '../../types/barStock'
 import type { CutDirection, Operation, Project, SketchFeature } from '../../types/project'
 import type { ClipperPath, NormalizedTool, PocketToolpathResult, ResolvedPocketRegion } from './types'
 import type { ToolpathWarning } from './warningCodes'
 import {
-  DEFAULT_CLIPPER_SCALE,
+  DEFAULT_CLIPPER_SCALE, toClipperPath,
   checkMaxCutDepthWarning,
   getOperationSafeZ,
   normalizeToolForProject,
@@ -884,6 +887,11 @@ export function resolve3DSurfaceStepdown(
       // material region, before the inset that carries the cutter radius, and
       // on the same shape `roughSurface.ts` insets for its safe-link domain, so
       // a link cannot be ruled safe across air the bar does not occupy.
+      if (project.stock.shaped) {
+        const strips = sectionStrips(project.stock, z).map(points => toClipperPath(points))
+        const plan = toClipperPath(sampleProfilePoints(project.stock.profile))
+        clearablePaths = strips.length ? intersectClipperPaths(intersectClipperPaths(clearablePaths, [plan]), strips) : []
+      }
       const section = barSectionAtZ(project, z)
       if (section) {
         clearablePaths = section.halfWidth <= 0 ? [] : clipPathsToBarSection(section, clearablePaths)

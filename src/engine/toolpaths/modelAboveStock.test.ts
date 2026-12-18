@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+import { shapeFromProfiles, columnAt } from '../shapedStock'
+import { polygonProfile } from '../../types/project'
+
 /**
  * A model taller than the stock (#1402).
  *
@@ -561,10 +564,54 @@ function neckMesh() {
   const safeReturn = { operation: reverse, toolpath: { ...empty, moves: [{
     kind: 'cut' as const, from: { x: 48, y: 20, z: 8 }, to: { x: 48, y: 60, z: 8 },
   }] } }
+  // Shaped stock preserves the support at both pieces but lifts the far
+  // end of the headstock off the table. The middle has no upper layer.
+  const plan = rectProfile(0,0,100,80)
+  const elevation = polygonProfile([[0,0],[32,0],[44,9],[54,9],[68,1],[84,1],[100,0],[100,10],[84,15],[0,15]]
+    .map(([x,y]) => ({x,y})))
+  const shape = shapeFromProfiles(plan, elevation, {...held.features[0],id:'sideSource'}, {axis:'x',reverse:false,offset:0})
+  ok(typeof shape !== 'string')
+  const shaped = { ...held, stock: { ...held.stock, ...shape, profile: plan } }
+  const shapedCuts = generated(shaped)
+  const shapedFree = { ...shaped, tabs: [], bands: { ...shaped.bands, layerTabs: [[], []] } }
+  const proposed = suggestLayerTabs(shapedFree, topRough)
+  ok(proposed.length > 0)
+  ok(proposed.every(t => t.z_bottom >= 7 && t.z_top > t.z_bottom))
+  equal(shapedFree.tabs.length, 0, 'suggestions never write the project')
+  for (const mode of [rough,cleanup,...finishes]) {
+    const op = {...mode,setupId:upper.id}
+    const result = computeOperationToolpath(shaped,op)!.result
+    ok(result.moves.some(m => m.kind === 'cut'),mode.kind+' has no material passes')
+    ok(!result.moves.some(m => m.kind === 'cut' && m.to.x > 46 && m.to.x < 52),'no cutting through the gap')
+  }
+  const shapedDrill = {...topRough,kind:'drilling' as const}
+  equal(bandProblem(shaped,shapedDrill), null)
+  ok(bandProblem(shaped, { ...shapedDrill, kind: 'plasma_profile' }))
+  const airTab = {...tabs[0],id:'air',x:49,y:45,w:2,h:2}
+  const withAir = {...shaped,bands:{...shaped.bands,layerTabs:[[],[...tabs,airTab]]}}
+  ok(!assessLayer(withAir,1,shapedCuts)!.liveTabs.has(airTab.id))
+  const support = assessLayer(shaped,1,shapedCuts)!
+  equal(support.liveTabs.size,tabs.length)
+  equal(assessLayer(shaped,1,[...shapedCuts,safeReturn])!.liveTabs.size,tabs.length)
+  equal(columnAt(shaped.stock,{x:92,y:40})!.low,2.5)
+  for (const cut of shapedCuts) {
+    const motion = exportOperationMotion({project:shaped,...cut,definition:BUNDLED_DEFINITIONS.find(d=>d.id==='grbl')!})
+    equal(motion.status,'verified')
+    ok(motion.moves.length)
+  }
+  const verification = await verifyAgainstModel({project:shaped,setup:upper,
+    items:shapedCuts.map(c=>internalReplayItem(shaped,c.operation,c.toolpath)!),detailCells:240})
+  ok(verification.status === 'verified')
+  const {grid} = verification
+  const mid = Math.floor((40-grid.originY)/grid.cellSize)*grid.cols + Math.floor((50-grid.originX)/grid.cellSize)
+  equal(grid.originalTopZ?.[mid],0)
+  equal(grid.topZ[mid],0)
+  equal(verification.cellClasses[mid],MODEL_DEVIATION_OK)
   const heldCuts = generated(held)
   equal(assessLayer(held, 1, [...heldCuts, safeReturn])!.liveTabs.size, tabs.length, 'a flip alone leaves tabs')
   const sever = { operation: reverse, toolpath: { ...empty, moves: cuts[1].toolpath.moves.filter(m => m.kind === 'cut').map(m =>
     ({ ...m, from: { ...m.from, z: 15 }, to: { ...m.to, z: 15 } })) } }
+  equal(assessLayer(shaped,1,[...shapedCuts,sever])!.released.size,2)
   const after = assessLayer(held, 1, [...heldCuts, sever])!
   equal(after.released.size, 2)
   ok([...after.released.values()].every(id => id === reverse.id), 'actual reverse cut severs the connections')

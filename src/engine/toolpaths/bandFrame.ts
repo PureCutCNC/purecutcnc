@@ -28,7 +28,10 @@ export function localBandFrame(project: Project, setup: Pick<MachiningSetup, 'ba
   return {
     ...local,
     meta: { ...local.meta, modelAboveStock: 'not_cut_yet' },
-    stock: { ...local.stock, thickness: height },
+    stock: { ...local.stock, thickness: height,
+      ...(local.stock.shaped && { shaped: { ...local.stock.shaped,
+        section: local.stock.shaped.section.map(p => ({ ...p, y: shift(p.y) })) } }),
+    },
     origin: { ...local.origin, z: datum },
     features: local.features.map(feature => {
       const limit = local.featureDefinitions[feature.definitionId]?.operation === 'model' ? shift : (z: number) => bound(shift(z))
@@ -69,6 +72,9 @@ export function translatePathZ(path: ToolpathResult, delta: number): ToolpathRes
   const { bounds } = path
   const levels = (path as { stepLevels?: number[] }).stepLevels
   return { ...path, moves: path.moves.map(m => ({ ...m, from: shift(m.from), to: shift(m.to) })),
+    ...(path.drillCycles && { drillCycles: path.drillCycles.map(cycle => ({
+      ...cycle, clearZ: cycle.clearZ + delta, bottomZ: cycle.bottomZ + delta, retractZ: cycle.retractZ + delta,
+    })) }),
     ...(levels && { stepLevels: levels.map(z => z + delta) }),
     bounds: bounds && { ...bounds, minZ: bounds.minZ + delta, maxZ: bounds.maxZ + delta } }
 }

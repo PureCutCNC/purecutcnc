@@ -15,6 +15,7 @@
  */
 
 import { findOperationTool } from '../../toolPolicy'
+import { sectionStrips } from '../shapedStock'
 import ClipperLib from 'clipper-lib'
 import { createCurveClipper, offsetPathsWithCurves } from './curveChordEvidence'
 import type { ToolpathWarning } from './warningCodes'
@@ -292,6 +293,7 @@ function buildSurfaceCoverageRegionsAtLevel(
   toolRadius: number,
   radialLeave: number,
   clipToBar = true,
+  ceiling = band.topZ,
 ): ResolvedPocketRegion[] {
   // The band's material is the target feature's footprint less what stands
   // above it. On a round bar that material only exists where the bar's section
@@ -303,6 +305,13 @@ function buildSurfaceCoverageRegionsAtLevel(
   // channel *fits* the band, which is a property of the pocket rather than of
   // the crown it happens to resolve against.
   let subjectPaths = band.subjectPaths
+  if (clipToBar && project.stock.shaped) {
+    const strips = sectionStrips(project.stock, z, ceiling).map(points => toClipperPath(points))
+    if (!strips.length) return []
+    const plan = flattenProfileToClipperPath(project.stock.profile)
+    subjectPaths = intersectClipperPaths(intersectClipperPaths(subjectPaths, [plan]), strips)
+    if (subjectPaths.length === 0) return []
+  }
   const section = clipToBar ? barSectionAtZ(project, z) : null
   if (section) {
     if (section.halfWidth <= 0) return []
@@ -582,7 +591,7 @@ function resolveSurfaceCleanRegions(
       ...protectedMaterialPaths(protectedFeatures, subtractFootprints, bottomZ),
       ...clampKeepOutPaths(project, { z: bottomZ, expansion: 0 }),
       ...(boundary?.reservedPaths ?? []),
-      ...(boundary ? buildExpandedTabFootprints(project, 0)
+      ...(boundary || project.stock.shaped ? buildExpandedTabFootprints(project, 0)
         .filter(({ topZ }) => topZ > bottomZ).flatMap(({ paths }) => paths) : []),
     ]
     subjectPaths = executeClipPaths(subjectPaths, protectedPaths, ClipperLib.ClipType.ctDifference)
@@ -715,7 +724,13 @@ function generateRoughBandMoves(
         modelKeepOutsByLevel.get(z) ?? [],
         toolRadius,
         radialLeave,
+        true,
+        stepLevels[levelIndex - 1] ?? band.topZ,
       )
+      if (project.stock.shaped && !coverageRegions.length) {
+        currentPosition = retractToSafe(moves, currentPosition, safeZ)
+        continue
+      }
       const roughRegions = coverageRegions.flatMap((region) => buildInsetRegions(region, initialInset))
       if (roughRegions.length === 0) {
         appendUniqueWarning(warnings, { code: 'surfaceNoCleanupRegion', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
@@ -742,7 +757,7 @@ function generateRoughBandMoves(
       )
       const levelEntryPolicy = withEntryStartZ(
         entryPolicy,
-        band.boundary?.restDomain ? safeZ
+        project.stock.shaped || band.boundary?.restDomain ? safeZ
           : levelIndex === 0
             ? barEntryStartZ(project, z, surfaceRegionLoops(roughRegions), entryClearance, safeZ, toolRadius)
           : Math.min(safeZ, stepLevels[levelIndex - 1] + entryClearance),
@@ -832,7 +847,7 @@ function generateRoughBandMoves(
     }
     : undefined
 
-  const buildOffsetPlan = (z: number) => {
+  const buildOffsetPlan = (z: number, ceiling: number) => {
     const coverageRegions = buildSurfaceCoverageRegionsAtLevel(
       project,
       band,
@@ -840,6 +855,8 @@ function generateRoughBandMoves(
       modelKeepOutsByLevel.get(z) ?? [],
       toolRadius,
       radialLeave,
+      true,
+      ceiling,
     )
     const centreRegions = coverageRegions.flatMap((region) =>
       buildInsetRegions(region, initialInset, ClipperLib.JoinType.jtMiter, islandJoinType))
@@ -912,13 +929,14 @@ function generateRoughBandMoves(
         band.regionMask !== null,
         (warning) => appendUniqueWarning(warnings, warning),
       )
-    return { entryPolicy, regionTrees, ringPerimeters, seedLeftovers, seedPlans, tangentLink, xyLeadPassOptions }
+    return { entryPolicy, regionTrees, ringPerimeters, seedLeftovers, seedPlans, tangentLink, xyLeadPassOptions,
+      emptySection: project.stock.shaped && coverageRegions.length === 0 }
   }
 
   for (let levelIndex = 0; levelIndex < stepLevels.length; levelIndex += 1) {
     const z = stepLevels[levelIndex]
-    const plan = buildOffsetPlan(z)
-    const levelEntryStartZ = band.boundary?.restDomain ? safeZ : levelIndex === 0
+    const plan = buildOffsetPlan(z, stepLevels[levelIndex - 1] ?? band.topZ)
+    const levelEntryStartZ = project.stock.shaped || band.boundary?.restDomain ? safeZ : levelIndex === 0
       ? barEntryStartZ(
         project,
         z,
@@ -940,7 +958,7 @@ function generateRoughBandMoves(
     )
 
     if (plan.regionTrees.length === 0) {
-      warnings.push({ code: 'surfaceNoOffsetContours', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
+      if (!plan.emptySection) warnings.push({ code: 'surfaceNoOffsetContours', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
       currentPosition = retractToSafe(moves, currentPosition, safeZ)
       continue
     }
@@ -1149,6 +1167,7 @@ function generateRoughBandMoves(
 function generateFinishBandMoves(
   project: Project,
   band: SurfaceCleanBand,
+  ceiling: number,
   operation: Operation,
   safeZ: number,
   stepdown: number,
@@ -1191,8 +1210,11 @@ function generateFinishBandMoves(
     modelKeepOutsByLevel.get(effectiveBottom) ?? [],
     toolRadius,
     radialLeave,
+    true,
+    ceiling,
   )
   if (coverageRegions.length === 0) {
+    if (project.stock.shaped) return { moves, stepLevels: [], warnings }
     return { moves, stepLevels: [], warnings: [{ code: 'surfaceNoFinishContours', params: { topZ: band.topZ, bottomZ: band.bottomZ } }] }
   }
   const finishDelta = radialLeave
@@ -1739,12 +1761,25 @@ function generateSurfaceCleanToolpathSingle(
     warnings.push(depthWarning)
   }
 
-  for (const band of resolved.bands) {
+  // An independent shaped finish cannot assume the floor has been
+  // roughed. Keep the original band top for cumulative model protection.
+  const passes = resolved.bands.flatMap(band => {
+    const bottom = resolveBandBottomZ(band, operation)
+    if (!project.stock.shaped || operation.pass !== 'finish' || bottom === null) {
+      return [{ band, pass: operation, ceiling: band.topZ }]
+    }
+    return generateStepLevels(band.topZ, bottom, operation.stepdown).map((z, i, levels) => ({
+      band: { ...band, bottomZ: z }, pass: { ...operation, stockToLeaveAxial: 0 },
+      ceiling: levels[i - 1] ?? band.topZ,
+    }))
+  })
+  for (const { band, pass, ceiling } of passes) {
     const result = operation.pass === 'finish'
       ? generateFinishBandMoves(
         project,
         band,
-        operation,
+        ceiling,
+        pass,
         safeZ,
         operation.stepdown,
         tool.radius,

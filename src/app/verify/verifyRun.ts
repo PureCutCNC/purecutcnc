@@ -262,7 +262,7 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
   if (input.operations.length === 0) return unverifiedRun(input, { code: 'noOperations' })
   const prior = precedingOperations(project, setup)
   if (prior.some(op => !input.toolpaths.has(op.id))
-    || (project.bands && [...prior, ...input.operations].some(op =>
+    || ((project.bands || project.stock.shaped) && [...prior, ...input.operations].some(op =>
       input.toolpaths.get(op.id)?.warnings.some(w => w.code === 'bandBlocked')))) {
     return unverifiedRun(input, { code: 'noToolpath' })
   }
@@ -368,14 +368,14 @@ export async function runVerification(input: VerifyRunInput, options: VerifyRunO
     result = await modelComparison(input, stage, comparison === 'modelExported' ? previousPosts : input.toolpaths, yieldNow, options.signal)
   }
   if (cancelled()) return null
-  if (result?.status === 'verified' && project.bands && setup.band !== undefined && !stage.unverifiedOperations.size) {
+  if (result?.status === 'verified' && (project.bands || project.stock.shaped) && !stage.unverifiedOperations.size) {
     // Use the paths actually shown in the result, including prior programs.
     const earlier = comparison === 'modelExported' ? previousPosts : input.toolpaths
     const cuts = prior.map(operation => ({ operation, toolpath: earlier.get(operation.id)! }))
     for (const [i, operation] of input.operations.entries()) {
       cuts.push({ operation, toolpath: stage.items[i].toolpath })
     }
-    result.supportWarnings = layerSupportWarnings(project, setup.band, cuts).map(entry => entry.warning)
+    result.supportWarnings = layerSupportWarnings(project, setup.band ?? 0, cuts).map(entry => entry.warning)
   }
   if (result) options.onProgress?.(total, total)
   return result

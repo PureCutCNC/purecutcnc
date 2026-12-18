@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { resolveVerticalOvercut } from './verticalOvercut'
+import { isEdgeRouteKind, resolveVerticalOvercut } from './verticalOvercut'
 import ClipperLib from 'clipper-lib'
 import type { Operation, Point, Project, Tab, TabShape } from '../../types/project'
 import { isTrochoidalEdgeRoughing, rectProfile, sampleProfilePoints, tabShape } from '../../types/project'
@@ -150,18 +150,21 @@ function expandObstacles(obstacles: PreservedObstacle[], delta: number): Preserv
   })
 }
 
-/**
- * A tab holds the levels from its own bottom up. A vertical overcut (issue
- * #834) puts the route's final level below the stock bottom a tab normally
- * stands on, and a level under a tab's bottom is not held by it — the cutter
- * would cross the footprint at full depth and sever the tab. Extending each
- * tab down by the overcut keeps every level the overcut moved still lifted
- * over it. Without an overcut the obstacles are returned untouched.
- */
-function reachOvercutLevels(obstacles: PreservedObstacle[], project: Project, operation: Operation): PreservedObstacle[] {
+// A tab can sit above the local table on a shaped blank. Even below its
+// base the cutter body would sever it on the way through. Extend only the
+// motion keep-out to the setup floor, leaving the physical tab for replay.
+function tabMotionFloor(tab: PreservedObstacle, project: Project, operation: Operation): number {
+  if (project.stock.shaped && isEdgeRouteKind(operation.kind) && tab.zTop > tab.zBottom) {
+    return Math.min(0, tab.zBottom)
+  }
+  return tab.zBottom
+}
+
+function reachCutLevels(obstacles: PreservedObstacle[], project: Project, operation: Operation): PreservedObstacle[] {
   const overcut = resolveVerticalOvercut(project, operation)
-  if (overcut.kind !== 'ok') return obstacles
-  return obstacles.map((obstacle) => ({ ...obstacle, zBottom: obstacle.zBottom - overcut.amount }))
+  const extra = overcut.kind === 'ok' ? overcut.amount : 0
+  if (!extra && !project.stock.shaped) return obstacles
+  return obstacles.map((tab) => ({ ...tab, zBottom: tabMotionFloor(tab, project, operation) - extra }))
 }
 
 function buildTabObstacles(project: Project): PreservedObstacle[] {
@@ -288,8 +291,8 @@ function rangesOverlap(minA: number, maxA: number, minB: number, maxB: number): 
  * one at its top is not. A plain interval overlap misses the first case, and a
  * finish edge route cuts only its final depth, where auto tabs start (#828).
  */
-function tabSpansCutZ(tab: PreservedObstacle, minZ: number, maxZ: number): boolean {
-  return minZ < tab.zTop && maxZ >= tab.zBottom
+function tabSpansCutZ(tab: PreservedObstacle, minZ: number, maxZ: number, project: Project, operation: Operation): boolean {
+  return minZ < tab.zTop && maxZ >= tabMotionFloor(tab, project, operation)
 }
 
 export function pointsBounds(points: Point[]): Bounds2D {
@@ -544,7 +547,7 @@ export function applyTabsToEdgeRoute(project: Project, operation: Operation, res
     ? normalizeToolForProject(toolRecord, project).radius + Math.max(0, operation.stockToLeaveRadial)
     : Math.max(0, operation.stockToLeaveRadial)
 
-  const obstacles = reachOvercutLevels(expandObstacles(buildTabObstacles(project), effectiveRadius), project, operation)
+  const obstacles = reachCutLevels(expandObstacles(buildTabObstacles(project), effectiveRadius), project, operation)
   if (obstacles.length === 0) {
     return result
   }
@@ -877,7 +880,7 @@ export function applyTabWarnings(
     }
 
     if (Number.isFinite(cutMinZ) && Number.isFinite(cutMaxZ)) {
-      const affectsCutDepth = tabSpansCutZ(tab, cutMinZ, cutMaxZ)
+      const affectsCutDepth = tabSpansCutZ(tab, cutMinZ, cutMaxZ, project, operation)
       if (!affectsCutDepth) {
         xyOnlyTabNames.push(tab.name)
         continue

@@ -48,6 +48,7 @@ export function comparisonUsesModel(comparison: VerifyComparison): boolean {
 
 /** Flat setups with a covered bowl/tray or point-cutting roundover cut also compare stock. */
 export function usesProfileStockComparison(project: Project, setup: MachiningSetup, operations: readonly Operation[]): boolean {
+  if (project.stock.shaped) return setup.kind !== 'around'
   return setup.kind !== 'around' && operations.some((operation) => {
     const type = findOperationTool(project, operation)?.type
     return type === 'bowl_tray' || type === 'point_roundover'
@@ -107,7 +108,7 @@ export function verifyOperations(
   if (index >= 0) {
     const id = setupOperations[index].setupId
     const setup = id === undefined ? project.setups[0] : project.setups.find(s => s.id === id)
-    if (project.bands || (setup && precedingOperations(project, setup).some(op => findOperationTool(project, op) !== null))) {
+    if (project.bands || project.stock.shaped || (setup && precedingOperations(project, setup).some(op => findOperationTool(project, op) !== null))) {
       return covered.filter(op => op.enabled && op.toolRef && findOperationTool(project, op) !== null)
     }
   }

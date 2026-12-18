@@ -462,6 +462,21 @@ so the stored bytes are preserved until the problem is resolved.
   setup transitions.
 - The preview and saved output are generated from the same result.
 
+### Shaped blanks (#1404)
+
+For each face and layer, Surface Clean intersects each depth interval with the
+blank before cutter compensation. Drilling references the highest point under
+the drill or helical bore. In a peck cycle the control measures Q from the
+local R plane. Expanded moves follow the same increments. A transfer that
+requires a clamp lift, or a machine without an explicit G98 return, uses
+expanded moves so the next hole is approached at clearance.
+
+Pocket, both Edge Routes, both V-carving modes, Follow Line and countersinking
+retain their designed work planes. CAM and posting check the original blank
+against the cutter sweep including leads. If clearance is uncertain, show
+the preparation advisory and write it before the cut in both dialects.
+Neither the file selection nor a preceding facing pass establishes clearance.
+
 ## Export UI contract
 
 The export surface must make these inputs visible before saving:

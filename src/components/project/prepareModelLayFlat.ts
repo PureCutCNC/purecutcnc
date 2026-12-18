@@ -144,7 +144,7 @@ async function prepareModelPose(
   const project = pruneUnusedModelAssets({
     ...source,
     features,
-    featureDefinitions: gcOrphanedDefinitions(features, featureDefinitions, source.stock.sourceFeature).definitions,
+    featureDefinitions: gcOrphanedDefinitions(features, featureDefinitions, source.stock.sourceFeature, source.stock.shaped?.side).definitions,
     modelAssets,
   })
   const placed = modelPlacementFeatures(project, ids)

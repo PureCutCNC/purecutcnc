@@ -311,6 +311,11 @@ function convertStock(stock: Stock, from: Units, to: Units): Stock {
     profile: convertProfile(stock.profile, from, to),
     thickness: convertLength(stock.thickness, from, to),
     origin: convertPoint(stock.origin, from, to),
+    ...(stock.shaped && { shaped: { ...stock.shaped,
+      offset: convertLength(stock.shaped.offset, from, to),
+      section: stock.shaped.section.map(p => convertPoint(p, from, to)),
+      side: convertFeatureInstance(stock.shaped.side, from, to),
+    } }),
     sourceFeature: stock.sourceFeature
       ? convertFeatureInstance(stock.sourceFeature, from, to)
       : stock.sourceFeature,
