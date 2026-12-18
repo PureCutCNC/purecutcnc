@@ -18,6 +18,7 @@ import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useShellMode } from '../layout/useShellMode'
 import { keepFocusOnMouseDown, PropertiesExpandedContext } from './propertiesExpandedContext'
+import { watchScrollEdges } from './scrollEdges'
 
 interface PropertiesHostProps {
   expanded: boolean
@@ -80,6 +81,9 @@ export function PropertiesHost({ expanded, title, closeLabel, children, onClose 
   const mountDock = useCallback((node: HTMLDivElement | null) => {
     dock.current = node
     if (node && editor) node.appendChild(editor)
+    // The docked panel's own scroll box shows which edges have more content.
+    const scrollBox = node?.parentElement
+    return scrollBox ? watchScrollEdges(scrollBox) : undefined
   }, [editor])
 
   // The callback ref cleanup runs before the dialog leaves the DOM. Moving
@@ -92,8 +96,10 @@ export function PropertiesHost({ expanded, title, closeLabel, children, onClose 
     const dialog = node.parentElement
     const close = dialog?.querySelector<HTMLElement>('.dialog-close')
     dialog?.addEventListener('keydown', containTab)
+    const unwatch = watchScrollEdges(node)
     if (!moveEditor(editor, node)) close?.focus({ preventScroll: true })
     return () => {
+      unwatch()
       dialog?.removeEventListener('keydown', containTab)
       if (!origin.isConnected) return
       const focused = moveEditor(editor, origin)

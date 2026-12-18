@@ -98,6 +98,34 @@ test('Pocket keeps one draft, breaks after Tool and keeps warnings above both co
   await expect(group('Speeds & feeds')).toContainText('17000')
 })
 
+test('properties fade the edge that has more content, docked and expanded (#1435)', async ({ app, ui }) => {
+  const { page } = app
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await seedCamQuickOperationProjectWithLowTab(page)
+  const menu = await openRowContextMenu(page, rowByName(page, 'Carve Target'))
+  await ui.contextMenu.item(menu, 'Create operation').hover()
+  await clickMenuItem(ui.contextMenu.submenu(page), 'Create pocket')
+  const docked = page.locator('.cam-section-body:has(.cam-operation-properties)')
+  await expect(docked).toHaveAttribute('data-scroll-fade', 'bottom')
+  await docked.evaluate(box => { box.scrollTop = box.scrollHeight })
+  await expect(docked).toHaveAttribute('data-scroll-fade', 'top')
+  await docked.evaluate(box => { box.scrollTop = 40 })
+  await expect(docked).toHaveAttribute('data-scroll-fade', 'top bottom')
+
+  await page.getByRole('button', { name: 'Expand operation properties' }).click()
+  const body = ui.properties.expandedDialog(page).locator('.dialog-body--panel-expand')
+  await expect(body).toHaveAttribute('data-scroll-edges', '')
+  const overflows = await body.evaluate(box => box.scrollHeight > box.clientHeight + 1)
+  if (overflows) await expect(body).toHaveAttribute('data-scroll-fade', 'bottom')
+  else await expect(body).not.toHaveAttribute('data-scroll-fade')
+  // Opening every group makes the dialog overflow; the fade follows the new height.
+  const closed = body.locator('.disclosure-section__header[aria-expanded="false"]')
+  while (await closed.count() > 0) await closed.first().click()
+  await expect(body).toHaveAttribute('data-scroll-fade', /bottom/)
+  await body.evaluate(box => { box.scrollTop = box.scrollHeight })
+  await expect(body).toHaveAttribute('data-scroll-fade', 'top')
+})
+
 test.describe('Touch CAM properties', () => {
   test.use({ hasTouch: true, viewport: { width: 1180, height: 820 } })
 

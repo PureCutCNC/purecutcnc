@@ -18,6 +18,7 @@ import * as React from 'react'
 import { parseHTML } from 'linkedom'
 import { PropertiesHost } from './PropertiesHost'
 import { PropertiesExpandedContext } from './propertiesExpandedContext'
+import { scrollFade } from './scrollEdges'
 
 const { window, document } = parseHTML('<!doctype html><html><body></body></html>')
 Object.assign(globalThis, { window, document, React, HTMLElement: window.HTMLElement, Node: window.Node })
@@ -72,4 +73,8 @@ assert(original.getAttribute('data-expanded') === 'false' && original.value === 
 show(true)
 flushSync(() => root.unmount())
 assert(!document.querySelector('[role="dialog"], input'), 'unmounting an expanded panel removes both dialog and field')
+assert(scrollFade(0, 400, 400) === '', 'content that fits shows no fade')
+assert(scrollFade(0, 400, 900) === 'bottom', 'more content below fades the bottom edge')
+assert(scrollFade(200, 400, 900) === 'top bottom', 'mid-scroll fades both edges')
+assert(scrollFade(500, 400, 900) === 'top', 'the end of the content fades only the top edge')
 console.log('PropertiesHost tests passed')

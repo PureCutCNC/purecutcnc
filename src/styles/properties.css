@@ -144,3 +144,27 @@
     min-height: var(--touch-target, 44px);
   }
 }
+
+/* Fade the edge of a properties scroll box while more content lies beyond it,
+   docked or expanded (#1435). Same mask as the creation rail. The scroll
+   padding keeps a field reached by Tab clear of the faded band. */
+[data-scroll-edges] {
+  --properties-fade-top: 0px;
+  --properties-fade-bottom: 0px;
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0,
+    #000 var(--properties-fade-top),
+    #000 calc(100% - var(--properties-fade-bottom)),
+    transparent 100%
+  );
+  scroll-padding-block: 32px;
+}
+
+[data-scroll-fade~='top'] {
+  --properties-fade-top: 32px;
+}
+
+[data-scroll-fade~='bottom'] {
+  --properties-fade-bottom: 32px;
+}
