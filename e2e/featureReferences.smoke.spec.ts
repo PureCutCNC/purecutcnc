@@ -273,14 +273,15 @@ test.describe('Feature references browser smoke', () => {
     await expect(ui.properties.expandedDialog(app.page)).toBeVisible()
     for (const header of await expanded.all()) await expect(header).toHaveAttribute('aria-expanded', 'true')
 
-    // Collapsing them in the dialog collapses the docked panel too, rather than
-    // leaving it showing open sections that the next expand opens collapsed.
+    // Only one editor exists. Closing returns the same collapsed sections to the dock.
+    await expect(docked).toHaveCount(0)
+    await expect(expanded).toHaveCount(2)
     for (const header of await expanded.all()) await header.click()
-    for (const header of await docked.all()) await expect(header).toHaveAttribute('aria-expanded', 'false')
 
-    // And reopening them in the docked panel carries into the next expand.
     await app.page.keyboard.press('Escape')
     await expect(ui.properties.expandedDialog(app.page)).toHaveCount(0)
+    await expect(docked).toHaveCount(2)
+    for (const header of await docked.all()) await expect(header).toHaveAttribute('aria-expanded', 'false')
     for (const header of await docked.all()) await header.click()
     await ui.properties.expandButton(app.page).click()
     await expect(expanded).toHaveCount(2)

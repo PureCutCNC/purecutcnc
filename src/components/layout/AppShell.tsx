@@ -16,6 +16,8 @@
 
 import { usePlasmaStartPointPick } from '../cam/plasmaStartPointPick'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { PropertiesHost } from '../common/PropertiesHost'
+import { keepFocusOnMouseDown } from '../common/propertiesExpandedContext'
 import { ExpandedPanelContext } from './expandedPanelContext'
 import { useProjectStore } from '../../store/projectStore'
 import { useLocalStorageState, type StorageCodec } from '../../hooks/useLocalStorageState'
@@ -526,12 +528,23 @@ export function AppShell({
                   type="button"
                   title={t('appShell.panel.expandProperties')}
                   aria-label={t('appShell.panel.expandProperties')}
+                  data-properties-expand
+                  onPointerDown={keepFocusOnMouseDown}
                   onClick={() => setExpandedPanel('properties')}
                 >
                   <Icon id="expand" />
                 </button>
               </div>
-              <div className="panel-content">{propertiesPanel}</div>
+              <div className="panel-content">
+                <PropertiesHost
+                  expanded={expandedPanel === 'properties' && !workspaceDialogActive}
+                  title={t('appShell.panel.properties')}
+                  closeLabel={t('appShell.panel.close')}
+                  onClose={expandedPanelContextValue.closeExpandedPanel}
+                >
+                  {propertiesPanel}
+                </PropertiesHost>
+              </div>
             </section>
           </PanelSplit>
           <div
@@ -954,24 +967,6 @@ export function AppShell({
       <CommandNoticeToast />
       <TextEditDialogHost />
 
-      {/* ── Expanded panel modal ── */}
-      {expandedPanel && !workspaceDialogActive && (
-        <div className="dialog-backdrop" onClick={() => setExpandedPanel(null)}>
-          <div className="dialog dialog--panel-expand" onClick={(event) => event.stopPropagation()}>
-            <div className="dialog-header">
-              <h2 className="dialog-title">{t('appShell.panel.properties')}</h2>
-              <button className="dialog-close" onClick={() => setExpandedPanel(null)} aria-label={t('appShell.panel.close')} type="button">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-            <div className="dialog-body dialog-body--panel-expand">
-              {propertiesPanel}
-            </div>
-          </div>
-        </div>
-      )}
         </div>
       </ExpandedPanelContext.Provider>
       {pendingUnits && pendingUnits !== project.meta.units ? (

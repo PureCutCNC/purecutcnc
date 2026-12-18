@@ -36,7 +36,6 @@ import type { DragEvent, ReactNode } from 'react'
 import { useI18n } from '../../i18n/i18nContext'
 import { toolpathWarningText } from '../../i18n/warningText'
 import type { ToolpathWarning } from '../../engine/toolpaths/warningCodes'
-import { createPortal } from 'react-dom'
 import type { SelectionState } from '../../store/types'
 import { useProjectStore } from '../../store/projectStore'
 import { loadBundledToolLibrary, serializeProjectToolLibrary, ToolLibraryFileError, type ToolLibraryEntry } from '../../toolLibrary'
@@ -52,6 +51,9 @@ import { flatBottomEnclosingPockets } from '../../engine/toolpaths/flatBottomVCa
 import { OperationNoteField } from './OperationNoteField'
 import { OperationParameterReference } from './OperationParameterReference'
 import { allToolpathsToggle, allToolpathsToggleEnabled } from './toolpathToggle'
+import { PropertiesHost } from '../common/PropertiesHost'
+import { keepFocusOnMouseDown } from '../common/propertiesExpandedContext'
+import { PropertiesGroup, PropertiesLayout } from '../common/PropertiesLayout'
 import { DisclosureSection } from '../common/DisclosureSection'
 import type {
   DrillType,
@@ -109,6 +111,7 @@ import {
   operationFieldsForGroup,
   resolvedEntryStrategy,
   stockRadialRefVariant,
+  type OperationFieldGroupId,
   type OperationFieldId,
 } from './operationFields'
 
@@ -1117,6 +1120,11 @@ export function CAMPanel({
     const countersinkExceedsTool = countersinkTool?.type === 'v_bit'
       && countersinkDiameter > countersinkTool.diameter
     const entryStrategy = resolvedEntryStrategy(operation)
+    const entryLabels = {
+      plunge: camT('cam.operation.entryPlunge'),
+      helix: camT('cam.operation.entryHelix'),
+      ramp: camT('cam.operation.entryRamp'),
+    }
     const flatBottomSettings = operation.flatBottomVCarve
     const flatBottomPocketChoices = flatBottomSettings ? flatBottomEnclosingPockets(project, operation.target) : []
     const flatBottomPass = flatBottomSettings || root?.flatBottomVCarve
@@ -1578,9 +1586,9 @@ export function CAMPanel({
           <Select<EntryStrategy>
             value={entryStrategy}
             options={[
-              { value: 'plunge', label: camT('cam.operation.entryPlunge') },
-              { value: 'helix', label: camT('cam.operation.entryHelix') },
-              ...(isTrochoidalOp ? [] : [{ value: 'ramp' as EntryStrategy, label: camT('cam.operation.entryRamp') }]),
+              { value: 'plunge', label: entryLabels.plunge },
+              { value: 'helix', label: entryLabels.helix },
+              ...(isTrochoidalOp ? [] : [{ value: 'ramp' as EntryStrategy, label: entryLabels.ramp }]),
             ]}
             onChange={(value) => updateOperation(operation.id, { entryStrategy: value })}
           />
@@ -2125,11 +2133,10 @@ export function CAMPanel({
     const hasWarnings = Boolean(toolpathWarnings && toolpathWarnings.length > 0)
     const showBookletMessage = bookletExportMessage?.operationId === operation.id
 
-    return (
-      <div key={`${operation.id}-${operation.toolRef ?? ''}`} className="properties-panel cam-tool-properties cam-operation-properties">
-        {/* Status, not properties. Pinned above the groups so what the
-            generator objected to is not something you scroll past between
-            "Stepdown" and "Feed". */}
+    const panelKey = `${operation.id}-${operation.toolRef ?? ''}`
+    const panelClass = 'cam-tool-properties cam-operation-properties'
+    const status = hasWarnings || showBookletMessage || rotaryHint || uncutWarning ? (
+      <>
         {hasWarnings || showBookletMessage ? (
           <div className="cam-operation-status">
             {showBookletMessage ? (
@@ -2157,80 +2164,111 @@ export function CAMPanel({
             stays listed and editable, and says in the user's terms why the
             current stock or face leaves it out. */}
         {uncutWarning ? <UncutWorkNote text={uncutWarning} /> : null}
+      </>
+    ) : null
+    const restRegions = (operation.chainLink || flatBottomSettings) && generatedRestRegions ? (
+      <GeneratedRestRegions key={operation.id} regions={generatedRestRegions} units={project.meta.units} />
+    ) : null
+    // The debug toggle belongs outside the editable groups (#559).
+    const debugToggle = typeof __PC_TEST_SEAM__ !== 'undefined' && __PC_TEST_SEAM__ ? (
+      <label className="properties-check cam-operation-dev-toggle">
+        <input
+          type="checkbox"
+          checked={operation.debugToolpath}
+          onChange={(event) => updateOperation(operation.id, { debugToolpath: event.target.checked })}
+        />
+        <span>{camT('cam.operation.debugToolpath')}</span>
+      </label>
+    ) : null
+
+    const visibleGroups = OPERATION_FIELD_GROUPS.map((group) => ({
+      group,
+      fields: operationFieldsForGroup(group.id, operation, selectedOperationTool)
+        .filter((field) => !(operation.chainLink || flatBottomPass)
+          || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
+        .filter((field) => !flatBottomPass || !['stockToLeaveRadial', 'stockToLeaveAxial', 'machiningOrder', 'arcFittingEnabled'].includes(field.id)),
+    })).filter(({ fields }) => fields.length > 0)
+
+    const pocket = operation.kind === 'pocket'
+    const summaries: Partial<Record<OperationFieldGroupId, string>> | null = pocket ? {
+      identity: operation.name,
+      tool: selectedOperationTool?.name ?? camT('cam.operation.noTool'),
+      depth: `${camT('cam.operation.stepdown')} · ${formatLength(operation.stepdown, project.meta.units)} ${toolUnitsLabel(project.meta.units)}`,
+      feeds: `${operation.rpm} ${camT('cam.operation.rpm')}`,
+      strategy: pocketPatternLabel(operation.pocketPattern),
+      entry: entryLabels[entryStrategy],
+    } : null
+    const groups = visibleGroups.map(({ group, fields }, index) => {
+      const content = (
+        <>
+          <DisclosureSection
+            title={camT(group.titleKey)}
+            storageKey={group.storageKey}
+            defaultOpen={group.defaultOpen}
+            collapsedSuffix={summaries?.[group.id]}
+          >
+            {fields.map((field) => (
+              <Fragment key={field.id}>
+                {fieldRenderers[field.id]()}
+                {field.id === 'tool' && selectedOperationTool && (
+                  <OperationPresetPicker
+                    key={`${operation.id}:${selectedOperationTool.id}`}
+                    operation={operation}
+                    tool={selectedOperationTool}
+                    units={project.meta.units}
+                    onApply={(patch) => updateOperation(operation.id, patch)}
+                  />
+                )}
+              </Fragment>
+            ))}
+          </DisclosureSection>
+          {group.id === 'target' && flatBottomSettings ? (
+            <DisclosureSection title={camT('cam.flatBottom.walls')} storageKey="cam-op-flat-bottom-walls" defaultOpen>
+              {flatBottomPreview?.walls.length ? (
+                <FlatBottomWallPicker
+                  walls={flatBottomPreview.walls.map((wall) => ({
+                    ...wall,
+                    bevel: wall.selectable && !flatBottomSettings.excludedWallIds?.includes(wall.id),
+                  }))}
+                  floor={generatedRestRegions?.[0]?.loops ?? []}
+                  onToggle={(wall) => {
+                    const excluded = new Set(flatBottomSettings.excludedWallIds ?? [])
+                    if (wall.bevel) excluded.add(wall.id)
+                    else excluded.delete(wall.id)
+                    updateFlatBottom({ excludedWallIds: [...excluded] })
+                  }}
+                />
+              ) : null}
+            </DisclosureSection>
+          ) : null}
+        </>
+      )
+      if (!pocket) return <Fragment key={group.id}>{content}</Fragment>
+      // The first applicable group after Tool begins the cutting column.
+      return (
+        <PropertiesGroup key={group.id} startColumn={visibleGroups[index - 1]?.group.id === 'tool'}>
+          {content}
+        </PropertiesGroup>
+      )
+    })
+
+    if (pocket) {
+      return (
+        <PropertiesLayout key={panelKey} className={panelClass} status={status} footer={debugToggle}>
+          {restRegions && <PropertiesGroup>{restRegions}</PropertiesGroup>}
+          {groups}
+        </PropertiesLayout>
+      )
+    }
+    return (
+      <div key={panelKey} className={`properties-panel ${panelClass}`}>
+        {status}
         {operation.kind === 'plasma_profile' ? <PlasmaOperationFields operation={operation} project={project} onChange={(patch) => updateOperation(operation.id, patch)} /> : null}
         <div className="properties-group">
-          {(operation.chainLink || flatBottomSettings) && generatedRestRegions ? (
-            <GeneratedRestRegions key={operation.id} regions={generatedRestRegions} units={project.meta.units} />
-          ) : null}
-          {OPERATION_FIELD_GROUPS.map((group) => {
-            const fields = operationFieldsForGroup(group.id, operation, selectedOperationTool)
-              .filter((field) => !(operation.chainLink || flatBottomPass)
-                || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
-              .filter((field) => !flatBottomPass || !['stockToLeaveRadial', 'stockToLeaveAxial', 'machiningOrder', 'arcFittingEnabled'].includes(field.id))
-            // A group with nothing to show for this operation kind is not an
-            // empty box — it does not render at all.
-            if (fields.length === 0) return null
-            return (
-              <Fragment key={group.id}>
-                <DisclosureSection
-                  title={camT(group.titleKey)}
-                  storageKey={group.storageKey}
-                  defaultOpen={group.defaultOpen}
-                >
-                  {fields.map((field) => (
-                    <Fragment key={field.id}>
-                      {fieldRenderers[field.id]()}
-                      {field.id === 'tool' && selectedOperationTool && (
-                        <OperationPresetPicker
-                          key={`${operation.id}:${selectedOperationTool.id}`}
-                          operation={operation}
-                          tool={selectedOperationTool}
-                          units={project.meta.units}
-                          onApply={(patch) => updateOperation(operation.id, patch)}
-                        />
-                      )}
-                    </Fragment>
-                  ))}
-                </DisclosureSection>
-                {group.id === 'target' && flatBottomSettings ? (
-                  <DisclosureSection title={camT('cam.flatBottom.walls')} storageKey="cam-op-flat-bottom-walls" defaultOpen>
-                    {flatBottomPreview?.walls.length ? (
-                      <FlatBottomWallPicker
-                        walls={flatBottomPreview.walls.map((wall) => ({
-                          ...wall,
-                          bevel: wall.selectable && !flatBottomSettings.excludedWallIds?.includes(wall.id),
-                        }))}
-                        floor={generatedRestRegions?.[0]?.loops ?? []}
-                        onToggle={(wall) => {
-                          const excluded = new Set(flatBottomSettings.excludedWallIds ?? [])
-                          if (wall.bevel) excluded.add(wall.id)
-                          else excluded.delete(wall.id)
-                          updateFlatBottom({ excludedWallIds: [...excluded] })
-                        }}
-                      />
-                    ) : null}
-                  </DisclosureSection>
-                ) : null}
-              </Fragment>
-            )
-          })}
+          {restRegions}
+          {groups}
         </div>
-        {/* Dev-only. The source-tag markers this draws are a debugging aid for
-            the toolpath generators, not a setting on the operation, so it sits
-            outside the groups and ships only where the test seam is on: the
-            dev server and the e2e bundle. `__PC_TEST_SEAM__` is a Vite define:
-            the `typeof` check keeps the operation panel renderable in a plain
-            Node render (unit tests), as in Icon.tsx. */}
-        {typeof __PC_TEST_SEAM__ !== 'undefined' && __PC_TEST_SEAM__ ? (
-          <label className="properties-check cam-operation-dev-toggle">
-            <input
-              type="checkbox"
-              checked={operation.debugToolpath}
-              onChange={(event) => updateOperation(operation.id, { debugToolpath: event.target.checked })}
-            />
-            <span>{camT('cam.operation.debugToolpath')}</span>
-          </label>
-        ) : null}
+        {debugToggle}
       </div>
     )
   }
@@ -2844,6 +2882,8 @@ export function CAMPanel({
                     type="button"
                     title={camT('cam.panel.expandOperationProps')}
                     aria-label={camT('cam.panel.expandOperationProps')}
+                    data-properties-expand
+                    onPointerDown={keepFocusOnMouseDown}
                     onClick={() => setExpandedCamSection('operation')}
                   >
                     <Icon id="expand" />
@@ -2852,7 +2892,14 @@ export function CAMPanel({
               </div>
               <div className="cam-section-content cam-section-content--stack">
                 <div className="cam-section-body">
-                {renderOperationProperties()}
+                  <PropertiesHost
+                    expanded={expandedCamSection === 'operation'}
+                    onClose={() => setExpandedCamSection(null)}
+                    title={camT('cam.panel.operationProperties')}
+                    closeLabel={camT('cam.panel.close')}
+                  >
+                    {renderOperationProperties()}
+                  </PropertiesHost>
                 </div>
               </div>
             </section>
@@ -2977,6 +3024,8 @@ export function CAMPanel({
                   type="button"
                   title={camT('cam.panel.expandToolProps')}
                   aria-label={camT('cam.panel.expandToolProps')}
+                  data-properties-expand
+                  onPointerDown={keepFocusOnMouseDown}
                   onClick={() => setExpandedCamSection('tool')}
                 >
                   <Icon id="expand" />
@@ -2984,36 +3033,20 @@ export function CAMPanel({
               </div>
               <div className="cam-section-content cam-section-content--stack">
                 <div className="cam-section-body">
-                  {renderToolProperties()}
+                  <PropertiesHost
+                    expanded={expandedCamSection === 'tool'}
+                    onClose={() => setExpandedCamSection(null)}
+                    title={camT('cam.panel.toolProperties')}
+                    closeLabel={camT('cam.panel.close')}
+                  >
+                    {renderToolProperties()}
+                  </PropertiesHost>
                 </div>
               </div>
             </section>
           </PanelSplit>
         </div>
       )}
-      {/* ── Expanded CAM section modal (portalled to body to escape
-           tablet-drawer transform containing block) ── */}
-      {expandedCamSection && createPortal(
-        <div className="dialog-backdrop" onClick={() => setExpandedCamSection(null)}>
-          <div className="dialog dialog--panel-expand" onClick={(event) => event.stopPropagation()}>
-            <div className="dialog-header">
-              <h2 className="dialog-title">
-                {expandedCamSection === 'operation' ? camT('cam.panel.operationProperties') : camT('cam.panel.toolProperties')}
-              </h2>
-              <button className="dialog-close" onClick={() => setExpandedCamSection(null)} aria-label={camT('cam.panel.close')} type="button">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-            <div className="dialog-body dialog-body--panel-expand">
-              {expandedCamSection === 'operation' ? renderOperationProperties() : renderToolProperties()}
-            </div>
-          </div>
-        </div>,
-        document.body,
-      )}
-
       {editingSetup ? <SetupPropertiesDialog key={editingSetup.id} setup={editingSetup} onClose={closeSetupProperties} /> : null}
 
       {libraryDialogDocument === documentKey && (

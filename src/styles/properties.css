@@ -1,0 +1,146 @@
+/**
+ * Copyright 2026 Franja (Frank) Povazanj
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* The legacy expanded panel splits individual fields. Opted-in panels split
+   only whole groups, with status and footer outside the column flow. */
+.properties-panel.properties-layout {
+  container: properties / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  columns: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dialog--panel-expand .properties-layout {
+  overflow: visible;
+  align-content: start;
+}
+
+.properties-layout-flow {
+  height: max-content;
+}
+
+.properties-layout .properties-layout-group {
+  display: flow-root;
+  break-inside: avoid;
+  margin: 0;
+  padding-block: 9px;
+}
+
+.properties-layout-group > * + * {
+  margin-top: 7px;
+}
+
+.properties-layout-group + .properties-layout-group {
+  border-top: 1px solid var(--line);
+}
+
+.properties-layout-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.properties-layout-group > :is(.disclosure-section, .stock-layers) {
+  border-top: none;
+  padding-top: 0;
+  margin: 0;
+}
+
+.properties-layout-group:has(> .disclosure-section) {
+  padding-block: 4px;
+}
+
+.properties-layout-group .disclosure-section__header {
+  color: var(--text);
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.properties-layout-actions,
+.properties-layout-source,
+.properties-layout-appearance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.properties-layout-source > label,
+.properties-layout-appearance > .properties-field {
+  min-width: 0;
+  flex: 1 1 174px;
+}
+
+.properties-layout-actions,
+.properties-layout-source {
+  justify-content: flex-end;
+}
+
+.properties-layout-actions > [role='status'] {
+  color: var(--accent-strong);
+  margin-right: auto;
+}
+
+.properties-layout .feat-btn {
+  min-height: 28px;
+  height: auto;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Two usable fields plus their labels and the gutter must fit the actual
+   panel, even when the window is wide but a drawer or scrollbar consumes it. */
+@container properties (min-width: 660px) {
+  .properties-layout[data-expanded='true'] > .properties-layout-flow:has(> .properties-layout-group ~ .properties-layout-group) {
+    columns: 2;
+    column-gap: 36px;
+    column-rule: 1px solid var(--line);
+  }
+
+  /* Without a preceding group, leave the browser free to balance the rest.
+     Applying at most the first marker also prevents an accidental third column. */
+  .properties-layout[data-expanded='true'] .properties-layout-group ~ [data-start-column]:not([data-start-column] ~ *) {
+    -webkit-column-break-before: always;
+    break-before: column;
+    border-top: none;
+  }
+}
+
+.properties-layout-group .disclosure-section__suffix {
+  margin-inline-start: auto;
+  color: var(--text-dim);
+  font-weight: 400;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.properties-layout-source input[readonly] {
+  color: var(--text-dim);
+  background: var(--surface-subtle);
+}
+
+/* The tablet control floor also applies outside the drawer in the portal. */
+@media (pointer: coarse) {
+  .properties-layout .disclosure-section__header,
+  .properties-layout .properties-check {
+    min-height: var(--touch-target, 44px);
+  }
+}

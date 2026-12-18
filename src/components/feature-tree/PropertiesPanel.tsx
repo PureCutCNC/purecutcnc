@@ -15,7 +15,7 @@
  */
 
 import { ShapedStockFields } from './ShapedStockFields'
-
+import { PropertiesGroup, PropertiesLayout } from '../common/PropertiesLayout'
 import { LayerOrigin, StockLayers, StockThicknessField } from './StockLayers'
 import { ModelPlacementButton } from './ModelPlacementButton'
 import { memo, useCallback, useContext, useMemo, useRef, useState } from 'react'
@@ -573,7 +573,9 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
   }
 
   if (selection.selectedNode?.type === 'stock') {
-    const isFeatureStock = !!project.stock.sourceFeatureId && !!project.stock.sourceFeature
+    const sourceFeature = project.stock.sourceFeatureId ? project.stock.sourceFeature : null
+    const pair = project.stock.shaped
+    const milling = currentProjectType === 'milling'
     const bounds = getStockBounds(project.stock)
     const width = bounds.maxX - bounds.minX
     const height = bounds.maxY - bounds.minY
@@ -613,90 +615,68 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
       project={project} minimum={minimumLength}
       onCommit={next => setStock({ ...project.stock, thickness: next })} />
 
-    if (isFeatureStock) {
-      const sourceFeature = project.stock.sourceFeature!
-      return (
-        <div className="properties-panel">
-          <div className="properties-group">
+    const canShape = milling && !round && !square
+    return (
+      <PropertiesLayout data-testid="stock-properties">
+        <PropertiesGroup key="appearance" title={t('featureTree.properties.stock.nameDisabled')}>
+          {sourceFeature ? milling && (
             <label className="properties-field">
-              <span>{t('featureTree.properties.name')}</span>
-              <DraftTextInput value={t('featureTree.properties.stock.nameDisabled')} disabled />
-            </label>
-            {currentProjectType === 'milling' && <label className="properties-field">
               <span>{t('featureTree.properties.shape')}</span>
-              <DraftTextInput disabled value={t(project.stock.shaped ? 'featureTree.shape.shaped' : 'featureTree.shape.outline')} />
-            </label>}
-            {!project.stock.shaped && <label className="properties-field">
-              <span>{t("featureTree.properties.sourceFeature")}</span>
-              <DraftTextInput value={sourceFeature.name} disabled />
-            </label>}
-            {!project.stock.shaped && thicknessField}
-            {currentProjectType === 'milling' && <ShapedStockFields key={JSON.stringify([project.stock.shaped?.axis, project.stock.shaped?.reverse, project.stock.shaped?.offset, project.stock.shaped?.align])} close={closeExpanded}/>}
-            {currentProjectType === 'milling' && (project.stock.shaped
-              ? <span className="properties-hint">{t(project.bands ? 'featureTree.shape.existingLayers' : 'featureTree.shape.singleBlank')}</span>
-              : <StockLayers />)}
+              <DraftTextInput disabled value={t(pair ? 'featureTree.shape.shaped' : 'featureTree.shape.outline')} />
+            </label>
+          ) : (
             <label className="properties-field">
-              <span>{t("featureTree.properties.color")}</span>
-              <input
-                type="color"
-                value={project.stock.color}
-                onChange={(event) => {
-                  setStock({ ...project.stock, color: event.target.value })
-                }}
-              />
+              <span>{t('featureTree.properties.shape')}</span>
+              <div data-testid="stock-shape">
+                <Select
+                  value={currentShape}
+                  options={shapeOptions.map((shape) => ({
+                    value: shape,
+                    label: t(shapeLabelKey(shape)),
+                  }))}
+                  onChange={(value) => setStockShape(value)}
+                  disabled={shapeOptions.length === 1}
+                />
+              </div>
+            </label>
+          )}
+          <div className="properties-layout-appearance">
+            <label className="properties-field">
+              <span>{t('featureTree.properties.color')}</span>
+              <input type="color" value={project.stock.color}
+                onChange={event => setStock({ ...project.stock, color: event.target.value })} />
             </label>
             <label className="properties-check">
-              <input
-                type="checkbox"
-                checked={project.stock.visible}
-                onChange={(event) => {
-                  setStock({ ...project.stock, visible: event.target.checked })
-                }}
-              />
-              <span>{t("featureTree.properties.visible")}</span>
+              <input type="checkbox" checked={project.stock.visible}
+                onChange={event => setStock({ ...project.stock, visible: event.target.checked })} />
+              <span>{t('featureTree.properties.visible')}</span>
             </label>
-            <div className="properties-actions" style={{ display: 'flex', gap: '8px', marginTop: '12px', flexDirection: 'column' }}>
-              {!project.stock.shaped && <button
-                className="feature-context-menu__item"
-                type="button"
-                onClick={() => { enterStockSketchEdit(sourceFeature.id); closeExpanded() }}
-              >
+          </div>
+          {pair && milling && <span className="properties-hint">
+            {t(project.bands ? 'featureTree.shape.existingLayers' : 'featureTree.shape.singleBlank')}
+          </span>}
+          {sourceFeature && <div className="properties-layout-actions">
+            <button className="feat-btn" type="button" onClick={() => { setStockSourceFeature(null); closeExpanded() }}>
+              {t('featureTree.properties.stock.resetToRect')}
+            </button>
+          </div>}
+        </PropertiesGroup>
+        {sourceFeature && !pair && (
+          <PropertiesGroup key="outline">
+            <div className="properties-layout-source">
+              <label className="properties-field">
+                <span>{t('featureTree.properties.sourceFeature')}</span>
+                <DraftTextInput value={sourceFeature.name} disabled />
+              </label>
+              <button type="button" className="feat-btn"
+                onClick={() => { enterStockSketchEdit(sourceFeature.id); closeExpanded() }}>
                 {t('featureTree.properties.stock.editSketch')}
-              </button>}
-              <button
-                className="feature-context-menu__item"
-                type="button"
-                onClick={() => { setStockSourceFeature(null); closeExpanded() }}
-              >
-                {t('featureTree.properties.stock.resetToRect')}
               </button>
             </div>
-          </div>
-        </div>
-      )
-    }
-
-    return (
-      <div className="properties-panel">
-        <div className="properties-group">
-          <label className="properties-field">
-            <span>{t('featureTree.properties.name')}</span>
-            <DraftTextInput value={t('featureTree.properties.stock.nameDisabled')} disabled />
-          </label>
-          <label className="properties-field">
-            <span>{t('featureTree.properties.shape')}</span>
-            <div data-testid="stock-shape">
-              <Select
-                value={currentShape}
-                options={shapeOptions.map((shape) => ({
-                  value: shape,
-                  label: t(shapeLabelKey(shape)),
-                }))}
-                onChange={(value) => setStockShape(value)}
-                disabled={shapeOptions.length === 1}
-              />
-            </div>
-          </label>
+            {thicknessField}
+          </PropertiesGroup>
+        )}
+        {!sourceFeature && <PropertiesGroup key="dimensions" title={t('featureTree.shape.dimensions')}>
           {round ? (
             <>
               <label className="properties-field">
@@ -735,27 +715,6 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                     onChange={(value) => commitRound({ axis: value })}
                   />
                 </div>
-              </label>
-              <label className="properties-field">
-                <span>{t("featureTree.properties.color")}</span>
-                <input
-                  type="color"
-                  value={project.stock.color}
-                  onChange={(event) => {
-                    // Keep the bar: rebuild only the colour, never defaultStock.
-                    setStock({ ...project.stock, color: event.target.value })
-                  }}
-                />
-              </label>
-              <label className="properties-check">
-                <input
-                  type="checkbox"
-                  checked={project.stock.visible}
-                  onChange={(event) => {
-                    setStock({ ...project.stock, visible: event.target.checked })
-                  }}
-                />
-                <span>{t("featureTree.properties.visible")}</span>
               </label>
             </>
           ) : square ? (
@@ -797,27 +756,6 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                   />
                 </div>
               </label>
-              <label className="properties-field">
-                <span>{t("featureTree.properties.color")}</span>
-                <input
-                  type="color"
-                  value={project.stock.color}
-                  onChange={(event) => {
-                    // Keep the blank: rebuild only the colour, never defaultStock.
-                    setStock({ ...square, color: event.target.value })
-                  }}
-                />
-              </label>
-              <label className="properties-check">
-                <input
-                  type="checkbox"
-                  checked={project.stock.visible}
-                  onChange={(event) => {
-                    setStock({ ...square, visible: event.target.checked })
-                  }}
-                />
-                <span>{t("featureTree.properties.visible")}</span>
-              </label>
             </>
           ) : (
             <>
@@ -846,31 +784,14 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                 />
               </label>
               {thicknessField}
-              <label className="properties-field">
-                <span>{t("featureTree.properties.color")}</span>
-                <input
-                  type="color"
-                  value={project.stock.color}
-                  onChange={(event) => {
-                    setStock({ ...project.stock, color: event.target.value })
-                  }}
-                />
-              </label>
-              <label className="properties-check">
-                <input
-                  type="checkbox"
-                  checked={project.stock.visible}
-                  onChange={(event) => {
-                    setStock({ ...project.stock, visible: event.target.checked })
-                  }}
-                />
-                <span>{t("featureTree.properties.visible")}</span>
-              </label>
             </>
           )}
-          {currentProjectType === 'milling' && !round && !square && <><ShapedStockFields close={closeExpanded}/><StockLayers /></>}
-        </div>
-      </div>
+        </PropertiesGroup>}
+        {canShape && <ShapedStockFields
+          key={JSON.stringify([project.stock.sourceFeatureId, pair?.side.id, pair?.axis, pair?.reverse, pair?.offset, pair?.align])}
+          close={closeExpanded} />}
+        {canShape && !pair && <PropertiesGroup key="layers"><StockLayers /></PropertiesGroup>}
+      </PropertiesLayout>
     )
   }
 
