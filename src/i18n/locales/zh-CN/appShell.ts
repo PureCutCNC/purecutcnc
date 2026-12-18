@@ -58,6 +58,8 @@ export const appShellZhCN: Record<keyof typeof appShellEn, string> = {
   'appShell.panel.showCam': '显示 CAM 面板',
   'appShell.panel.hideCam': '隐藏 CAM 面板',
   'appShell.panel.close': '关闭',
+  'appShell.panel.scrollToTop': '滚动到顶部',
+  'appShell.panel.scrollToBottom': '滚动到底部',
 
   // ── Drawer (tablet) ──
   'appShell.drawer.tools': '工具',

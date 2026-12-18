@@ -28,6 +28,7 @@ import { formatLength } from '../../utils/units'
 import { getProfileBounds, getStockBounds } from '../../types/project'
 import { DraftNumberInput } from './DraftNumberInput'
 import { Select } from '../Select'
+import { PropertiesGroup } from '../common/PropertiesLayout'
 
 // Project the actual model triangles into the side sketch. Keeping the
 // canvas local means a draft reversal never changes the project or CAM.
@@ -94,7 +95,8 @@ export function ShapedStockFields({ close }: { close: () => void }) {
   const [axis, setAxis] = useState(pair?.axis ?? 'x')
   const [reverse, setReverse] = useState(pair?.reverse ?? false)
   const [custom, setCustom] = useState(pair?.offset ?? 0)
-  const [align, setAlign] = useState<Align>(pair?.align ?? (pair?.offset ? 'custom' : 'left'))
+  const savedAlign = pair?.align ?? (pair?.offset ? 'custom' : 'left')
+  const [align, setAlign] = useState<Align>(savedAlign)
   const top = stock.sourceFeatureId ?? a
   const side = pair?.side.id ?? b
   const fmt = (n: number) => formatLength(n, units)
@@ -112,14 +114,30 @@ export function ShapedStockFields({ close }: { close: () => void }) {
   }), [axis, reverse, canAlign, align, custom])
   const next = useMemo(() => top && side ? pairedStock(project, top, side, placement) : null,
     [project, top, side, placement])
-  if (project.bands && !pair) return <span className="properties-hint">{t('featureTree.shape.layerConflict')}</span>
-  if (!open && !pair) return <button type="button" className="feat-btn" data-testid="shaped-start"
-    onClick={() => setOpen(true)}>{t('featureTree.shape.title')}</button>
+  if (project.bands && !pair) return <PropertiesGroup key="layer-conflict">
+    <span className="properties-hint">{t('featureTree.shape.layerConflict')}</span>
+  </PropertiesGroup>
+  if (!open && !pair) return <PropertiesGroup key="start">
+    <button type="button" className="feat-btn" data-testid="shaped-start"
+      onClick={() => setOpen(true)}>{t('featureTree.shape.title')}</button>
+  </PropertiesGroup>
   const options = project.features.filter(f => {
     const row = resolveFeatureInstance(project, f.id)
     return row && row.kind !== 'stl' && row.sketch.profile.closed
   }).map(f => ({ value: f.id, label: f.name }))
   const preview = next && typeof next !== 'string' ? next : null
+  // Compare the resolved offset: Center and Right derive it from the sketch lengths.
+  // A rejected placement still needs a way back to the saved shape.
+  const pending = !!pair && (pair.axis !== axis || pair.reverse !== reverse || pair.align !== placement.align ||
+    pair.offset !== (preview?.stock.shaped?.offset ?? placement.offset))
+  const canApply = !!preview && (!pair || pending)
+  function discard() {
+    if (!pair) return
+    setAxis(pair.axis)
+    setReverse(pair.reverse)
+    setAlign(savedAlign)
+    setCustom(pair.offset)
+  }
   const bounds = preview && getStockBounds(preview.stock)
   const start = bounds ? axis === 'x' ? bounds.minX : bounds.minY : 0
   const length = bounds ? (axis === 'x' ? bounds.maxX : bounds.maxY) - start : 0
@@ -128,49 +146,62 @@ export function ShapedStockFields({ close }: { close: () => void }) {
   const row = (isTop: boolean) => {
     const current = isTop ? stock.sourceFeature : pair?.side
     const label = t(isTop ? 'featureTree.shape.top' : 'featureTree.shape.side')
-    return <div data-testid={isTop ? 'shaped-top' : 'shaped-side'}>
+    return <div className={current && pair ? 'properties-layout-source' : undefined}
+      data-testid={isTop ? 'shaped-top' : 'shaped-side'}>
       <label className="properties-field"><span>{label}</span>
-        {current ? <input value={current.name} disabled /> : <Select value={isTop ? top : side}
+        {current ? <input value={current.name} title={current.name} readOnly /> : <Select value={isTop ? top : side}
           options={[{value:'', label:'—'}, ...options.filter(f => f.value !== (isTop ? side : top))]}
           onChange={isTop ? setA : setB} />}
       </label>
-      {pair && current && <button type="button" className="feature-context-menu__item"
+      {pair && current && <button type="button" className="feat-btn"
+        aria-label={t('featureTree.shape.editSource', { name: current.name })}
         onClick={() => { enterStockSketchEdit(current.id); close() }}>{t('featureTree.properties.stock.editSketch')}</button>}
     </div>
   }
-  return <section className="stock-layers" data-testid="shaped-fields">
-    <strong>{t('featureTree.shape.title')}</strong>
-    {row(true)}{row(false)}
-    <label className="properties-field"><span>{t('featureTree.shape.plane')}</span>
-      <Select<'x'|'y'> value={axis} options={[{value:'x',label:'XZ'}, {value:'y',label:'YZ'}]} onChange={setAxis}/>
-    </label>
-    <label className="properties-check"><input type="checkbox" checked={reverse} onChange={e => setReverse(e.target.checked)}/>
-      {t('featureTree.shape.reverse')}</label>
-    {canAlign && <div className="stock-layer" style={{ breakInside: 'avoid' }}>
-      <label className="properties-field" data-testid="shaped-align">
-        <span>{t('featureTree.shape.align')}</span>
-        <Select<Align> value={align} onChange={setAlign} options={[
-          { value: 'left', label: t('featureTree.shape.left') },
-          { value: 'center', label: t('featureTree.shape.center') },
-          { value: 'right', label: t('featureTree.shape.right') },
-          { value: 'custom', label: t('featureTree.shape.custom') },
-        ]}/>
+  return <>
+    <PropertiesGroup key="sources" title={t('featureTree.shape.sources')} data-testid="shaped-sources">
+      {row(true)}{row(false)}
+    </PropertiesGroup>
+    <PropertiesGroup key="alignment" title={t('featureTree.shape.alignment')} data-testid="shaped-fields">
+      <label className="properties-field"><span>{t('featureTree.shape.plane')}</span>
+        <Select<'x'|'y'> value={axis} options={[{value:'x',label:'XZ'}, {value:'y',label:'YZ'}]} onChange={setAxis}/>
       </label>
-      {align === 'custom' && <>
-        <label className="properties-field"><span>{t('featureTree.shape.offset')}</span>
-          <DraftNumberInput key={custom} value={custom} units={units} onCommit={setCustom}/></label>
-        <span className="properties-hint">{t('featureTree.shape.offsetHint', { axis: axis.toUpperCase() })}</span>
-      </>}
-    </div>}
-    {typeof next === 'string' && <span role="alert" className="cam-field-message">{t(`featureTree.shape.${next}`)}</span>}
-    {preview && <>
-      <Elevation project={preview} start={start} length={length} zero={frame.canonicalZero}/>
-      <span className="properties-hint">{axis.toUpperCase()} {fmt(start)} → {fmt(start+length)} ({fmt(length)} {units}) · Z0 {fmt(frame.canonicalZero)} · H {fmt(preview.stock.thickness)} {units}</span>
-      {gaps.length > 0 && <span role="alert" className="cam-field-message">{t('warnings.shapedSupport')} {axis.toUpperCase()} {gaps.map(([a,b]) => fmt(a)+'–'+fmt(b)).join(', ')} {units}</span>}
-    </>}
-    <button type="button" className="feat-btn" data-testid="shaped-apply" disabled={!preview ||
-      (!!pair && pair.axis === axis && pair.offset === preview?.stock.shaped?.offset && pair.align === placement.align && pair.reverse === reverse)}
-      onClick={() => setShapedStock(top, side, placement)}>{t('featureTree.modelPlacement.apply')}</button>
-    {!pair && <button type="button" className="feat-btn" onClick={() => setOpen(false)}>{t('featureTree.modelPlacement.back')}</button>}
-  </section>
+      <label className="properties-check"><input type="checkbox" checked={reverse} onChange={e => setReverse(e.target.checked)}/>
+        {t('featureTree.shape.reverse')}</label>
+      {canAlign && <div className="stock-layer" style={{ breakInside: 'avoid' }}>
+        <label className="properties-field" data-testid="shaped-align">
+          <span>{t('featureTree.shape.align')}</span>
+          <Select<Align> value={align} onChange={setAlign} options={[
+            { value: 'left', label: t('featureTree.shape.left') },
+            { value: 'center', label: t('featureTree.shape.center') },
+            { value: 'right', label: t('featureTree.shape.right') },
+            { value: 'custom', label: t('featureTree.shape.custom') },
+          ]}/>
+        </label>
+        {align === 'custom' && <>
+          <label className="properties-field"><span>{t('featureTree.shape.offset')}</span>
+            <DraftNumberInput key={custom} value={custom} units={units} onCommit={setCustom}/></label>
+          <span className="properties-hint">{t('featureTree.shape.offsetHint', { axis: axis.toUpperCase() })}</span>
+        </>}
+      </div>}
+      {typeof next === 'string' && <span role="alert" className="cam-field-message">{t(`featureTree.shape.${next}`)}</span>}
+      <div className="properties-layout-actions">
+        {pending && <span className="properties-hint" role="status">{t('featureTree.shape.pending')}</span>}
+        {pair
+          ? <button type="button" className="feat-btn" disabled={!pending} onClick={discard}>{t('featureTree.shape.discard')}</button>
+          : <button type="button" className="feat-btn" onClick={() => setOpen(false)}>{t('featureTree.modelPlacement.back')}</button>}
+        <button type="button" className="feat-btn feat-btn--primary" data-testid="shaped-apply" disabled={!canApply}
+          onClick={() => setShapedStock(top, side, placement)}>
+          {t(pair ? 'featureTree.shape.apply' : 'featureTree.modelPlacement.apply')}
+        </button>
+      </div>
+    </PropertiesGroup>
+    {preview && (
+      <PropertiesGroup key="side-view" startColumn title={t('featureTree.shape.sideView')} data-testid="shaped-preview">
+        <Elevation project={preview} start={start} length={length} zero={frame.canonicalZero}/>
+        <span className="properties-hint">{axis.toUpperCase()} {fmt(start)} → {fmt(start+length)} ({fmt(length)} {units}) · Z0 {fmt(frame.canonicalZero)} · H {fmt(preview.stock.thickness)} {units}</span>
+        {gaps.length > 0 && <span role="alert" className="cam-field-message">{t('warnings.shapedSupport')} {axis.toUpperCase()} {gaps.map(([a,b]) => fmt(a)+'–'+fmt(b)).join(', ')} {units}</span>}
+      </PropertiesGroup>
+    )}
+  </>
 }

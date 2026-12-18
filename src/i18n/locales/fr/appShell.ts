@@ -47,6 +47,8 @@ export const appShellFr: Record<keyof typeof appShellEn, string> = {
   'appShell.panel.showCam': 'Afficher le panneau FAO',
   'appShell.panel.hideCam': 'Masquer le panneau FAO',
   'appShell.panel.close': 'Fermer',
+  'appShell.panel.scrollToTop': 'Défiler vers le haut',
+  'appShell.panel.scrollToBottom': 'Défiler vers le bas',
   'appShell.drawer.tools': 'Outils',
   'appShell.drawer.creationTools': 'Outils de création',
   'appShell.status.stockDim': 'Brut : {width} × {height} × {thickness} {units}',
