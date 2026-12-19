@@ -308,7 +308,7 @@ function closestCut(moves: ToolpathMove[], box: Box): number {
   assert(nearDeep.length > 0, 'the fixture must cut beside the deeper model')
   const closest = Math.min(...nearDeep.map((point) => distanceToBox(point, DEEP)))
   // 0.02, not 1e-3: the round-joined keep-out is approximated to 0.01 mm
-  // (`MAX_ROUND_JOIN_ARC_TOLERANCE`), and this is a boundary sample.
+  // (`roundJoinArcTolerance`), and this is a boundary sample.
   assert(closest >= R - 0.02,
     `the shallower model's route reached ${(R - closest).toFixed(3)} mm into the deeper model it is next to`)
   console.log(`  ✓ model target as neighbour: cutter body ${(closest - R).toFixed(3)} mm off the deeper model`)

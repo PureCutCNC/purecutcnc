@@ -353,8 +353,9 @@ test('places exactly the pre-#664 arrows on the real 249,663-move fixture', () =
     }
   }
   // Guards the guard: if the fixture ever stopped placing arrows this would
-  // pass vacuously. 9,899 per pass at scale 155.5, twice.
-  assert(arrowsSeen === 19_798, `expected 19,798 arrows across the matrix, got ${arrowsSeen}`)
+  // pass vacuously. 9,896 per pass at scale 155.5, twice (9,899 before #1227
+  // tightened inch round joins and moved the guide slightly).
+  assert(arrowsSeen === 19_792, `expected 19,792 arrows across the matrix, got ${arrowsSeen}`)
 })
 
 console.log(`\ntoolpathArrows: ${passed} passed, ${failed} failed`)

@@ -289,7 +289,7 @@ function seededRegions(testCase: Case): SeededRegion[] {
     : ClipperLib.JoinType.jtMiter
   const resolved = resolvePocketRegions(project, operation)
   const centreRegions = resolved.bands.flatMap((band) => band.regions.flatMap((region) =>
-    buildInsetRegions(region, TOOL_RADIUS + leave, ClipperLib.JoinType.jtMiter, islandJoinType)))
+    buildInsetRegions(region, TOOL_RADIUS + leave, project.meta.units, ClipperLib.JoinType.jtMiter, islandJoinType)))
   const startRadius = seedStartRadius(operation, TOOL_RADIUS)
   const seeded: SeededRegion[] = []
   for (const region of centreRegions) {
@@ -298,6 +298,7 @@ function seededRegions(testCase: Case): SeededRegion[] {
     const built = buildOffsetRegionTree(
       { ...region, islands: [...region.islands, ...plans.map((plan) => plan.island)] },
       stepover,
+      project.meta.units,
       islandJoinType,
     )
     const tree = { region, children: built.children }
@@ -311,7 +312,7 @@ function seededRegions(testCase: Case): SeededRegion[] {
       smoothRadius,
       direction,
       excursions: planRegionSeedLeftovers(
-        tree, plans, stepover, TOOL_RADIUS, islandJoinType, direction, smoothRadius,
+        tree, plans, stepover, project.meta.units, TOOL_RADIUS, islandJoinType, direction, smoothRadius,
       ),
     })
   }
@@ -394,7 +395,7 @@ function testTheProbeFiresAndTheStreamNeedsIt(): void {
     const baseline = regions.flatMap((entry) => [
       ...entry.plans.flatMap((plan) => seedCircleContours(plan, entry.stepover)),
       ...seedLeftoverCandidates(
-        entry.region, entry.plans, entry.stepover, ClipperLib.JoinType.jtMiter, 'conventional',
+        entry.region, entry.plans, entry.stepover, 'mm', ClipperLib.JoinType.jtMiter, 'conventional',
       ),
     ])
     const without = samplesLost(baseline, emitted, testCase.width, testCase.height)

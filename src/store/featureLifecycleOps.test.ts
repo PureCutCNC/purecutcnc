@@ -467,11 +467,11 @@ test('autoPlaceTabsForOperation measures a circle against its real toolpath', ()
 
     const project = getProject()
     const resolved = resolveFeatureInstance(project, feat.id)!
-    const contours = toolCentreContours(flattenProfile(resolved.sketch.profile).points, -6.35 / 2)
+    const contours = toolCentreContours(flattenProfile(resolved.sketch.profile).points, -6.35 / 2, project.meta.units)
     return {
       count: project.tabs.length,
       size: project.tabs[0]?.w ?? 0,
-      free: tabLayoutFreeFraction(contours, project.tabs, 6.35 / 2),
+      free: tabLayoutFreeFraction(contours, project.tabs, 6.35 / 2, project.meta.units),
     }
   }
 
@@ -513,14 +513,14 @@ test('autoPlaceTabsForOperation anchors every tab to a triangular edge route', (
   const project = getProject()
   const resolved = resolveFeatureInstance(project, feature.id)!
   const toolRadius = tool.diameter / 2
-  const contours = toolCentreContours(flattenProfile(resolved.sketch.profile).points, toolRadius)
+  const contours = toolCentreContours(flattenProfile(resolved.sketch.profile).points, toolRadius, project.meta.units)
   assert(project.tabs.length > 0, 'the triangular profile receives tabs')
   assert(
-    project.tabs.every((tab) => 1 - tabLayoutFreeFraction(contours, [tab], toolRadius) > 1e-6),
+    project.tabs.every((tab) => 1 - tabLayoutFreeFraction(contours, [tab], toolRadius, project.meta.units) > 1e-6),
     'every automatic tab intersects the triangular tool-centre route',
   )
   assert(
-    tabLayoutFreeFraction(contours, project.tabs, toolRadius) >= 0.15,
+    tabLayoutFreeFraction(contours, project.tabs, toolRadius, project.meta.units) >= 0.15,
     'the triangular layout retains the minimum cut-through fraction',
   )
 })
@@ -574,11 +574,11 @@ function autoTabsOnAddText(kind: 'edge_route_outside' | 'edge_route_inside'): vo
   const expected = inside ? 1 : 2
   assert(routed.length === expected, `"Xo" resolves to ${expected} routed shape(s), got ${routed.length}`)
   for (const [index, shape] of routed.entries()) {
-    const contours = toolCentreContours(flattenProfile(shape.profile).points, inside ? -toolRadius : toolRadius)
-    const onShape = project.tabs.filter((tab) => 1 - tabLayoutFreeFraction(contours, [tab], toolRadius) > 1e-6)
+    const contours = toolCentreContours(flattenProfile(shape.profile).points, inside ? -toolRadius : toolRadius, project.meta.units)
+    const onShape = project.tabs.filter((tab) => 1 - tabLayoutFreeFraction(contours, [tab], toolRadius, project.meta.units) > 1e-6)
     assert(onShape.length >= 2, `shape ${index} gets its own tabs, got ${onShape.length}`)
     assert(
-      tabLayoutFreeFraction(contours, onShape, toolRadius) >= 0.15,
+      tabLayoutFreeFraction(contours, onShape, toolRadius, project.meta.units) >= 0.15,
       `shape ${index} keeps the minimum cut-through fraction`,
     )
   }

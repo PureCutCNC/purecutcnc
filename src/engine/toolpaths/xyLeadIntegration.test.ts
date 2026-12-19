@@ -187,7 +187,7 @@ function pocketDomainCheck(project: Project, operation: Operation): (x: number, 
   assert(toolRecord !== undefined, 'the fixture has its tool')
   const tool = normalizeToolForProject(toolRecord, project)
   const regions = resolved.bands.flatMap((band) => band.regions
-    .flatMap((region) => buildInsetRegions(region, tool.radius + Math.max(0, operation.stockToLeaveRadial))))
+    .flatMap((region) => buildInsetRegions(region, tool.radius + Math.max(0, operation.stockToLeaveRadial), project.meta.units)))
   assert(regions.length > 0, 'the fixture resolves a clearable domain')
   return buildOffsetDomainCheck(regions)
 }

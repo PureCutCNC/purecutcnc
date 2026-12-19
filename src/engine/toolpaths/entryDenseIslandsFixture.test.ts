@@ -38,8 +38,8 @@
  *
  *     operation                    ms on main   ms with #812   moves
  *     Drill                                 1              1     679
- *     Edge route inside (rough)         3,534          1,168  45,882
- *     Edge route inside (finish)        7,070            852  14,241
+ *     Edge route inside (rough)         3,534          1,168  45,882 (45,889 since #1227)
+ *     Edge route inside (finish)        7,070            852  14,241 (14,251 since #1227)
  *     Edge route outside (rough)          245            167   5,049
  *     Edge route outside (finish)         109             59   1,115
  *     total                            10,959          2,247
@@ -59,6 +59,12 @@
  * uncut. The inside routes' hashes also pin #916's tab keep-out framing:
  * emptying the keep-out moved both (45,882 -> 54,931 and 14,241 -> 27,429
  * moves), so a helix that lost a nearby tab would show here.
+ *
+ * The inside routes and the posted program were re-recorded for #1227, which
+ * draws the round joins of an inch project to 0.01 mm instead of 0.01 in. The
+ * tab keep-outs the helix is placed against became that much truer, so some
+ * entries moved, by at most 0.025 in. The cut, plunge and lead-out counts are
+ * unchanged, and so are the warnings; #812's search was not touched.
  *
  * Run with: npx tsx src/engine/toolpaths/entryDenseIslandsFixture.test.ts
  */
@@ -134,12 +140,12 @@ const EXPECTED: Expectation[] = [
   },
   {
     id: 'op0627', kind: 'edge_route_inside', label: 'Edge route inside (rough)',
-    moves: 45_882, hash: '310dbd8e10ffce22',
+    moves: 45_889, hash: '645b693a74de4c7f',
     warnings: { edgeNoInsideContour: 21, entryStrategyFallback: 12, entryHelixDiameterClamped: 4, tabNoIntersect: 10 },
   },
   {
     id: 'op0628', kind: 'edge_route_inside', label: 'Edge route inside (finish)',
-    moves: 14_241, hash: '51c11f6c824f7326',
+    moves: 14_251, hash: '0b2f05f5818fe1c6',
     warnings: { edgeNoInsideContour: 12, entryStrategyFallback: 17, entryHelixDiameterClamped: 3, tabNoIntersect: 10 },
   },
   {
@@ -153,7 +159,7 @@ const EXPECTED: Expectation[] = [
 ]
 
 /** Posted through the bundled `grbl` definition; the moves are what #812 touches, not the dialect. */
-const EXPECTED_GCODE_BYTES = 1_544_924
+const EXPECTED_GCODE_BYTES = 1_545_392
 
 /**
  * sha256 of the posted program, with the generation stamp normalised away.
@@ -170,7 +176,7 @@ const EXPECTED_GCODE_BYTES = 1_544_924
  * segment-deviation check. The individual move hashes and the program with
  * arc fitting disabled match the previous export.
  */
-const EXPECTED_GCODE_HASH = '8448ca971f5bc741'
+const EXPECTED_GCODE_HASH = 'df56276035dfb0c9'
 
 /** The one environment-dependent line of the program, replaced by a placeholder. */
 function withoutGeneratedStamp(gcode: string): string {

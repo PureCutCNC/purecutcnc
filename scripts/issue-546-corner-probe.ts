@@ -194,8 +194,8 @@ function report(file: string, overrides: Partial<Operation>): void {
     if (request > 0) {
       const resolved = resolvePocketRegions(project, operation)
       const trees = resolved.bands.flatMap((band) => band.regions
-        .flatMap((region) => buildInsetRegions(region, toolRadius, ClipperLib.JoinType.jtMiter, ClipperLib.JoinType.jtRound))
-        .map((region) => buildOffsetRegionTree(region, stepover, ClipperLib.JoinType.jtRound)))
+        .flatMap((region) => buildInsetRegions(region, toolRadius, project.meta.units, ClipperLib.JoinType.jtMiter, ClipperLib.JoinType.jtRound))
+        .map((region) => buildOffsetRegionTree(region, stepover, project.meta.units, ClipperLib.JoinType.jtRound)))
       let transitions = 0
       let broad = 0
       let starved = 0

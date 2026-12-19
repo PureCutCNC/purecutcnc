@@ -251,8 +251,8 @@ function ringPolylines(project: Project, operation: Operation): Poly[] {
   }
   for (const band of resolved.bands) {
     for (const region of band.regions) {
-      const trees = buildInsetRegions(region, toolRadius + radialLeave, ClipperLib.JoinType.jtMiter, islandJoinType)
-        .map((tree) => buildOffsetRegionTree(tree, stepoverDistance, islandJoinType))
+      const trees = buildInsetRegions(region, toolRadius + radialLeave, project.meta.units, ClipperLib.JoinType.jtMiter, islandJoinType)
+        .map((tree) => buildOffsetRegionTree(tree, stepoverDistance, project.meta.units, islandJoinType))
       for (const tree of trees) visit(tree, 0)
     }
   }
@@ -311,8 +311,8 @@ function productionGateOptions(project: Project, operation: Operation): TangentL
   const stepoverDistance = tool.diameter * operation.stepover
   const resolved = resolvePocketRegions(project, operation)
   const regionTrees = resolved.bands
-    .flatMap((band) => band.regions.flatMap((region) => buildInsetRegions(region, toolRadius)))
-    .map((region) => buildOffsetRegionTree(region, stepoverDistance))
+    .flatMap((band) => band.regions.flatMap((region) => buildInsetRegions(region, toolRadius, project.meta.units)))
+    .map((region) => buildOffsetRegionTree(region, stepoverDistance, project.meta.units))
   return pocketTangentLinkOptions(true, tool.diameter, regionTrees.map((tree) => tree.region))
 }
 
@@ -516,7 +516,7 @@ function testWallAndIslandDomainRespected() {
   // expanded by the same — exactly what buildInsetRegions produces.
   const resolved = resolvePocketRegions(project, operation)
   const domainRegions = resolved.bands.flatMap((band) =>
-    band.regions.flatMap((region) => buildInsetRegions(region, tool.diameter / 2)),
+    band.regions.flatMap((region) => buildInsetRegions(region, tool.diameter / 2, project.meta.units)),
   )
   assert(domainRegions.length > 0, 'domain regions resolved')
   const pointToPoly = (p: Point[]): number[] => {

@@ -251,7 +251,7 @@ function generateVCarveToolpathSingle(project: Project, operation: Operation): T
 
     for (const region of sortedRegions) {
       let currentDepth = Math.min(stepoverDistance / slope, maxBandDepth)
-      let currentRegions = buildInsetRegions(region, currentDepth * slope, vcarveJoinType)
+      let currentRegions = buildInsetRegions(region, currentDepth * slope, project.meta.units, vcarveJoinType)
 
       while (currentRegions.length > 0 && currentDepth <= maxBandDepth + 1e-9) {
         const rawContours = buildContourLoops(currentRegions)
@@ -284,7 +284,7 @@ function generateVCarveToolpathSingle(project: Project, operation: Operation): T
         if (currentDepth > maxBandDepth + 1e-9) {
           break
         }
-        currentRegions = currentRegions.flatMap((r) => buildInsetRegions(r, stepoverDistance, vcarveJoinType))
+        currentRegions = currentRegions.flatMap((r) => buildInsetRegions(r, stepoverDistance, project.meta.units, vcarveJoinType))
       }
       // Retract once after completing all depth levels for this region.
       currentPosition = retractToSafe(moves, currentPosition, safeZ)

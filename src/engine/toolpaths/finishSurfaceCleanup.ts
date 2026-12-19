@@ -15,6 +15,7 @@
  */
 
 import type { Operation, Point, Project } from '../../types/project'
+import type { Units } from '../../utils/units'
 import type { PocketToolpathResult, ResolvedPocketRegion, ToolpathBounds, ToolpathMove, ToolpathPoint } from './types'
 import { DEFAULT_CLIPPER_SCALE, applyContourDirection, normalizeWinding, toClipperPath } from './geometry'
 import {
@@ -401,6 +402,7 @@ interface CleanupFloorRegion {
 function buildCleanupFloorOffsetPasses(
   regions: readonly CleanupFloorRegion[],
   stepoverDistance: number,
+  units: Units,
   suppressedBoundarySegments: ReadonlySet<string>,
 ): CleanupFloorOffsetPasses {
   const uniqueContours = new Map<string, Point[]>()
@@ -434,7 +436,7 @@ function buildCleanupFloorOffsetPasses(
     const insetSource = seedIslands.length === 0
       ? region
       : { ...region, islands: [...region.islands, ...seedIslands] }
-    for (const child of buildInsetRegions(insetSource, stepoverDistance)) {
+    for (const child of buildInsetRegions(insetSource, stepoverDistance, units)) {
       visitRegion(child, depth + 1, [])
     }
   }
@@ -475,6 +477,7 @@ interface CleanupFloorSeededRegion {
 function planCleanupFloorSeedLeftovers(
   seeded: readonly CleanupFloorSeededRegion[],
   stepoverDistance: number,
+  units: Units,
   suppressedBoundarySegments: ReadonlySet<string>,
   toolRadius: number,
   direction: Operation['cutDirection'],
@@ -497,6 +500,7 @@ function planCleanupFloorSeedLeftovers(
       seedIslands: entry.plans.map((plan) => seedBaselineIsland(plan, stepoverDistance)),
     })),
     stepoverDistance,
+    units,
     suppressedBoundarySegments,
   )
   // Deepest first. The stock an enlarged island strands sits between the seed
@@ -900,6 +904,7 @@ export function generateFinishSurfaceCleanupToolpath(
           seedIslands: entry.plans.map((plan) => plan.island),
         })),
         resolved.effectiveStepover,
+        project.meta.units,
         suppressedWallSegments,
       )
       : { contours: [], segments: [] }
@@ -1021,6 +1026,7 @@ export function generateFinishSurfaceCleanupToolpath(
     const seedLeftovers = planCleanupFloorSeedLeftovers(
       seededFloorRegions,
       resolved.effectiveStepover,
+      project.meta.units,
       suppressedWallSegments,
       resolved.tool.radius,
       resolved.direction,

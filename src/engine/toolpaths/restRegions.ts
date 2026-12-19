@@ -27,6 +27,7 @@ import {
   type RegionMaskMode,
   type SketchFeature,
 } from '../../types/project'
+import type { Units } from '../../utils/units'
 import { expandFeatureGeometry, featureHasClosedGeometry } from '../../text'
 import {
   DEFAULT_CLIPPER_SCALE,
@@ -446,6 +447,7 @@ function generateAreaRestRegionDrafts(
   resolved: ResolvedPocketResult,
   operation: Operation,
   toolRadius: number,
+  units: Units,
   sourceMask: RegionMask | null = null,
 ): RestRegionDraft[] {
   const sourceAreaPaths: ClipperPath[] = []
@@ -461,7 +463,7 @@ function generateAreaRestRegionDrafts(
         .filter((island) => island.length >= 3)
         .map((island) => toClipperPath(normalizeWinding(island, false), DEFAULT_CLIPPER_SCALE)))
 
-      const centerRegions = buildInsetRegions(region, centerInset)
+      const centerRegions = buildInsetRegions(region, centerInset, units)
       const centerAreaPaths = centerRegions.flatMap(pocketRegionToAreaPaths)
       appendAll(reachableAreaPaths, offsetClosedPaths(centerAreaPaths, toolRadius, ClipperLib.JoinType.jtRound))
     }
@@ -614,7 +616,7 @@ export function generatePocketRestRegionDrafts(project: Project, operation: Oper
       resolveTrochoidalGeometry(operation, tool.diameter).cutWidth / 2 + tool.diameter * 0.01,
     )
     : tool.radius
-  const drafts = generateAreaRestRegionDrafts(resolved, operation, toolRadius)
+  const drafts = generateAreaRestRegionDrafts(resolved, operation, toolRadius, project.meta.units)
 
   return {
     drafts,
@@ -712,7 +714,7 @@ export function generateEdgeRestRegionDrafts(project: Project, operation: Operat
     ? splitFeatureTargets(gated, operation.target.featureIds)
     : null
   const regionMask = splitTargets ? buildRegionMask(splitTargets.regionFeatures) : null
-  const drafts = generateAreaRestRegionDrafts(resolved, operation, tool.radius, regionMask)
+  const drafts = generateAreaRestRegionDrafts(resolved, operation, tool.radius, project.meta.units, regionMask)
 
   return {
     drafts,

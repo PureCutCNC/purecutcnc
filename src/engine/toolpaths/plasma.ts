@@ -150,7 +150,7 @@ export function generatePlasmaProfileToolpath(authoritativeProject: Project, ope
     const inside = operation.plasmaSide === 'inside' || ((operation.plasmaSide ?? 'auto') === 'auto' && target.operation === 'subtract')
     const outLength = operation.plasmaLeadOutLength ?? (inside ? 0 : tool.diameter)
     // Separate calls per target: ClipperOffset must never orient a hole from an outside contour (#909).
-    const offset = offsetKeepOutPaths([toClipperPath(normalizeWinding(shape.ring, true))], (inside ? -1 : 1) * tool.radius * DEFAULT_CLIPPER_SCALE)
+    const offset = offsetKeepOutPaths([toClipperPath(normalizeWinding(shape.ring, true))], (inside ? -1 : 1) * tool.radius * DEFAULT_CLIPPER_SCALE, project.meta.units)
     if (offset.length !== 1) { warn('plasmaNoLead', target.name); continue }
     let ring = fromClipperPath(offset[0])
     // Positive shoelace in Y-down is clockwise when viewed above the physical sheet.

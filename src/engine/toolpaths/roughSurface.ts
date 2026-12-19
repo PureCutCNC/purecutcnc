@@ -388,6 +388,7 @@ function generateRoughSurfaceToolpathSingle(
     const levelTrochoidalPlan = coverage.trochoidal
       ? resolveTrochoidalClearing({
         operation,
+        units: project.meta.units,
         toolRadius: resolved.tool.radius,
         radialLeave,
         regions: level.insetRegions,
@@ -424,6 +425,7 @@ function generateRoughSurfaceToolpathSingle(
           level.z,
           resolved.safeZ,
           resolved.effectiveStepover,
+          project.meta.units,
           resolved.maxLinkDistance,
           from,
           resolved.direction,
@@ -446,14 +448,16 @@ function generateRoughSurfaceToolpathSingle(
         for (const guideRegion of buildInsetRegions(
           region,
           levelTrochoidalPlan.inset,
+          project.meta.units,
           ClipperLib.JoinType.jtMiter,
           islandJoinType,
         )) {
-          const tree = buildOffsetRegionTree(guideRegion, levelTrochoidalPlan.stepover, islandJoinType)
+          const tree = buildOffsetRegionTree(guideRegion, levelTrochoidalPlan.stepover, project.meta.units, islandJoinType)
           appendResidualCoreGuides(
             tree,
             levelTrochoidalPlan.channelWidth,
             resolved.tool.diameter,
+            project.meta.units,
             islandJoinType,
           )
           currentPosition = cutOffsetRegionNode(
@@ -528,6 +532,7 @@ function generateRoughSurfaceToolpathSingle(
       const seededTree = buildOffsetRegionTree(
         { ...region, islands: [...region.islands, ...plans.map((plan) => plan.island)] },
         resolved.effectiveStepover,
+        project.meta.units,
         islandJoinType,
       )
       currentPosition = cutOffsetRegionNode(
