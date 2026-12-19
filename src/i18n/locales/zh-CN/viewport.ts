@@ -67,6 +67,7 @@ export const viewportZhCN: Record<keyof typeof viewportEn, string> = {
   'viewport.sim.pause': '暂停',
   'viewport.sim.stop': '停止并重置',
   'viewport.sim.progressAria': '播放进度',
+  'viewport.sim.speedAndStep': '速度和步长',
   'viewport.sim.speedLabel': '速度',
   'viewport.sim.speedTooltipFeed': '操作进给速度倍数（{feed} = 1×）。当前：{multiplier}',
   'viewport.sim.speedTooltipFallback': '默认进给速度倍数（{feed} = 1×）。当前：{multiplier}',

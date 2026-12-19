@@ -65,6 +65,7 @@ export const viewportEn = {
   'viewport.sim.pause': 'Pause',
   'viewport.sim.stop': 'Stop & reset',
   'viewport.sim.progressAria': 'Playback progress',
+  'viewport.sim.speedAndStep': 'Speed and step',
   'viewport.sim.speedLabel': 'Speed',
   'viewport.sim.speedTooltipFeed': 'Speed multiplier of operation feed ({feed} = 1×). Current: {multiplier}',
   'viewport.sim.speedTooltipFallback': 'Speed multiplier of fallback feed ({feed} = 1×). Current: {multiplier}',

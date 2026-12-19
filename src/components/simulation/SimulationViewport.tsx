@@ -45,6 +45,7 @@ import type { Clamp, MachineOrigin, Operation, Stock, ToolType } from '../../typ
 import type { Units } from '../../utils/units'
 import { useTheme } from '../../theme/themeContext'
 import { useI18n } from '../../i18n/i18nContext'
+import { PlaybackSpeedButton } from './PlaybackSpeedButton'
 import { SimulationSetupInfo } from './SimulationSetupInfo'
 import type { VerifyModel } from '../../app/verify/useVerifyModel'
 import type { VerifyFinding } from '../../app/verify/verifyRun'
@@ -217,11 +218,9 @@ function multiplierToSliderPosition(multiplier: number): number {
   return Math.round(t * PLAYBACK_SLIDER_STEPS)
 }
 
+/** Always one decimal, so the label keeps its width while the slider moves (issue #1441). */
 function formatMultiplierLabel(multiplier: number): string {
-  if (multiplier >= 10) {
-    return `${Math.round(multiplier)}×`
-  }
-  return `${Number(multiplier.toFixed(1))}×`
+  return `${multiplier.toFixed(1)}×`
 }
 
 /**
@@ -522,7 +521,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   const mountRef = useRef<HTMLDivElement>(null)
 
   // Playback bar drag state — simple pointer-based dragging
-  const [barPosition, setBarPosition] = useState<{ x: number; y: number } | null>(null)
+  const [barPosition, setBarPosition] = useState<{ x: number; y: number; width: number } | null>(null)
   const barDragRef = useRef<{ pointerId: number; startX: number; startY: number; startBarX: number; startBarY: number } | null>(null)
 
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
@@ -1602,7 +1601,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       {playbackEnabled && playbackInput && (
         <div
           className={`simulation-playback-bar${barPosition ? ' simulation-playback-bar--dragged' : ''}`}
-          style={barPosition ? { left: barPosition.x, top: barPosition.y } : undefined}
+          style={barPosition ? { left: barPosition.x, top: barPosition.y, width: barPosition.width } : undefined}
         >
           <div
             className="simulation-playback-bar__handle"
@@ -1624,9 +1623,11 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
               const drag = barDragRef.current
               if (!drag || drag.pointerId !== event.pointerId) return
               event.preventDefault()
+              const { width, height } = event.currentTarget.parentElement!.getBoundingClientRect()
               setBarPosition({
-                x: Math.max(0, Math.min(window.innerWidth - 200, drag.startBarX + event.clientX - drag.startX)),
-                y: Math.max(0, Math.min(window.innerHeight - 40, drag.startBarY + event.clientY - drag.startY)),
+                width,
+                x: Math.max(0, Math.min(window.innerWidth - width, drag.startBarX + event.clientX - drag.startX)),
+                y: Math.max(0, Math.min(window.innerHeight - height, drag.startBarY + event.clientY - drag.startY)),
               })
             }}
             onPointerUp={(event) => {
@@ -1680,41 +1681,47 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
               aria-label={t('viewport.sim.progressAria')}
             />
           </div>
-          <label
-            className="simulation-playback-bar__speed simulation-playback-bar__speed--slider"
-            title={
-              playbackInput.feedPerSecond && playbackInput.feedPerSecond > 0
-                ? t('viewport.sim.speedTooltipFeed', { feed: formatSpeedLabel(baseSpeed, playbackUnits), multiplier: formatMultiplierLabel(playbackMultiplier) })
-                : t('viewport.sim.speedTooltipFallback', { feed: formatSpeedLabel(baseSpeed, playbackUnits), multiplier: formatMultiplierLabel(playbackMultiplier) })
-            }
+          <PlaybackSpeedButton
+            multiplier={formatMultiplierLabel(playbackMultiplier)}
+            disabled={playbackControlsDisabled}
           >
-            <span>{t('viewport.sim.speedLabel')}</span>
-            <input
-              type="range"
-              min={0}
-              max={PLAYBACK_SLIDER_STEPS}
-              step={1}
-              value={multiplierToSliderPosition(playbackMultiplier)}
-              onChange={(event) => setPlaybackMultiplier(sliderPositionToMultiplier(Number(event.target.value)))}
-              disabled={playbackControlsDisabled}
-              aria-label={t('viewport.sim.speedAria')}
-            />
-          </label>
-          <label
-            className="simulation-playback-bar__speed"
-            title={t('viewport.sim.stepTooltip')}
-          >
-            <span>{t('viewport.sim.stepLabel')}</span>
-            <select
-              value={playbackMaxStep}
-              onChange={(event) => setPlaybackMaxStep(Number(event.target.value))}
-              disabled={playbackControlsDisabled}
+            <label
+              className="simulation-playback-bar__speed simulation-playback-bar__speed--slider"
+              title={
+                playbackInput.feedPerSecond && playbackInput.feedPerSecond > 0
+                  ? t('viewport.sim.speedTooltipFeed', { feed: formatSpeedLabel(baseSpeed, playbackUnits), multiplier: formatMultiplierLabel(playbackMultiplier) })
+                  : t('viewport.sim.speedTooltipFallback', { feed: formatSpeedLabel(baseSpeed, playbackUnits), multiplier: formatMultiplierLabel(playbackMultiplier) })
+              }
             >
-              {stepSizes.map((value) => (
-                <option key={value} value={value}>{value} {playbackUnits}</option>
-              ))}
-            </select>
-          </label>
+              <span>{t('viewport.sim.speedLabel')}</span>
+              <input
+                type="range"
+                min={0}
+                max={PLAYBACK_SLIDER_STEPS}
+                step={1}
+                value={multiplierToSliderPosition(playbackMultiplier)}
+                onChange={(event) => setPlaybackMultiplier(sliderPositionToMultiplier(Number(event.target.value)))}
+                disabled={playbackControlsDisabled}
+                aria-label={t('viewport.sim.speedAria')}
+              />
+              <span className="simulation-playback-speed__value">{formatMultiplierLabel(playbackMultiplier)}</span>
+            </label>
+            <label
+              className="simulation-playback-bar__speed"
+              title={t('viewport.sim.stepTooltip')}
+            >
+              <span>{t('viewport.sim.stepLabel')}</span>
+              <select
+                value={playbackMaxStep}
+                onChange={(event) => setPlaybackMaxStep(Number(event.target.value))}
+                disabled={playbackControlsDisabled}
+              >
+                {stepSizes.map((value) => (
+                  <option key={value} value={value}>{value} {playbackUnits}</option>
+                ))}
+              </select>
+            </label>
+          </PlaybackSpeedButton>
           <div className="simulation-playback-bar__xyz">
             <div className="simulation-playback-bar__coord">
               <span className="simulation-playback-bar__coord-label">X</span>

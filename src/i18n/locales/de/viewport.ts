@@ -61,6 +61,7 @@ export const viewportDe: Record<keyof typeof viewportEn, string> = {
   'viewport.sim.pause': 'Pause',
   'viewport.sim.stop': 'Stopp & Zurücksetzen',
   'viewport.sim.progressAria': 'Wiedergabefortschritt',
+  'viewport.sim.speedAndStep': 'Geschwindigkeit und Schritt',
   'viewport.sim.speedLabel': 'Geschwindigkeit',
   'viewport.sim.speedTooltipFeed': 'Geschwindigkeitsfaktor des Operationsvorschubs ({feed} = 1×). Aktuell: {multiplier}',
   'viewport.sim.speedTooltipFallback': 'Geschwindigkeitsfaktor des Ersatzvorschubs ({feed} = 1×). Aktuell: {multiplier}',
