@@ -2128,7 +2128,7 @@ function cross2d(a: Point, b: Point, c: Point): number {
   return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 }
 
-function onSegment(a: Point, b: Point, p: Point, epsilon = 1e-9): boolean {
+function onSegment(a: Point, b: Point, p: Point, epsilon: number): boolean {
   return (
     Math.min(a.x, b.x) - epsilon <= p.x &&
     p.x <= Math.max(a.x, b.x) + epsilon &&
@@ -2137,7 +2137,7 @@ function onSegment(a: Point, b: Point, p: Point, epsilon = 1e-9): boolean {
   )
 }
 
-function segmentsIntersect(a1: Point, a2: Point, b1: Point, b2: Point, epsilon = 1e-9): boolean {
+function segmentsIntersect(a1: Point, a2: Point, b1: Point, b2: Point, epsilon: number): boolean {
   const d1 = cross2d(a1, a2, b1)
   const d2 = cross2d(a1, a2, b2)
   const d3 = cross2d(b1, b2, a1)
@@ -2167,20 +2167,30 @@ export function profileHasSelfIntersection(profile: SketchProfile): boolean {
     return false
   }
 
+  // Sweep the sampled edges left to right. Preserve the original ring indices
+  // for adjacency and pad bounds so onSegment can still accept near touches.
+  const epsilon = 1e-9
+  const edges = points.map((start, index) => {
+    const end = points[(index + 1) % count]
+    return {
+      start, end, index,
+      minX: Math.min(start.x, end.x) - epsilon,
+      maxX: Math.max(start.x, end.x) + epsilon,
+      minY: Math.min(start.y, end.y) - epsilon,
+      maxY: Math.max(start.y, end.y) + epsilon,
+    }
+  })
+  edges.sort((a, b) => a.minX - b.minX)
+
   for (let i = 0; i < count; i += 1) {
-    const a1 = points[i]
-    const a2 = points[(i + 1) % count]
-
+    const a = edges[i]
     for (let j = i + 1; j < count; j += 1) {
-      if (j === i) continue
-      if (j === i + 1) continue
-      if (i === 0 && j === count - 1) continue
-
-      const b1 = points[j]
-      const b2 = points[(j + 1) % count]
-      if (segmentsIntersect(a1, a2, b1, b2)) {
-        return true
-      }
+      const b = edges[j]
+      if (b.minX > a.maxX) break
+      if (b.minY > a.maxY || a.minY > b.maxY) continue
+      const distance = Math.abs(a.index - b.index)
+      if (distance === 1 || distance === count - 1) continue
+      if (segmentsIntersect(a.start, a.end, b.start, b.end, epsilon)) return true
     }
   }
 

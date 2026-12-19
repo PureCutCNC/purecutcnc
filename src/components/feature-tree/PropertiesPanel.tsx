@@ -31,7 +31,7 @@ import { ChuckProperties } from './ChuckProperties'
 import { DraftTextInput } from './DraftTextInput'
 import { DraftNumberInput } from './DraftNumberInput'
 import { getStockBounds, isRoundStock, profileExceedsStock, profileHasSelfIntersection, rectProfile, roundStockDiameter, roundStockLength, tabShape } from '../../types/project'
-import type { StockAxis, TabShape } from '../../types/project'
+import type { SketchProfile, StockAxis, TabShape } from '../../types/project'
 import { barLength, isBarStock, isSquareStock } from '../../types/barStock'
 import { useProjectStore } from '../../store/projectStore'
 import { originAfterStockEdit, resizeRoundStock, resizeSquareStock } from '../../store/helpers/stockShape'
@@ -78,6 +78,14 @@ import { AuthoringFaceRow } from './FaceChip'
 import { FaceZRange } from './FaceZRange'
 import { FindCavitiesSection } from '../modelRecognition/FindCavitiesSection'
 import { rotaryProjectNeedsMm } from '../export/rotaryUnitsNotice'
+
+// Resolved profiles keep their identity across selection and hover updates.
+// Recheck when an edit, transform or undo replaces the resolved geometry.
+const SelfIntersectionWarning = memo(function SelfIntersectionWarning({ profile }: { profile: SketchProfile }) {
+  const { t } = useI18n()
+  if (!profileHasSelfIntersection(profile)) return null
+  return <div className="properties-warning">{t('featureTree.properties.warning.selfIntersect')}</div>
+})
 
 /**
  * Memoised because `App` subscribes to the whole store without a selector and
@@ -1531,7 +1539,6 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
   const cannedShapesOpen = isCannedShape
     ? getFeatureGeometryProfiles(selectedFeature).some((profile) => !profile.closed)
     : !selectedFeature.sketch.profile.closed
-  const hasSelfIntersection = isTextFeature || isCannedShape ? false : profileHasSelfIntersection(selectedFeature.sketch.profile)
   const exceedsStock = isTextFeature || isCannedShape ? false : profileExceedsStock(selectedFeature.sketch.profile, project.stock)
   const textPathRefresh = isTextFeature ? textPathRefreshState(project, selectedFeature) : null
   const textPathRefreshReason = textPathRefresh?.canRefresh === false ? textPathRefresh.reason : null
@@ -1913,11 +1920,9 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             </div>
           ) : null}
         </DisclosureSection>
-        {hasSelfIntersection ? (
-          <div className="properties-warning">
-            {t('featureTree.properties.warning.selfIntersect')}
-          </div>
-        ) : null}
+        {isTextFeature || isCannedShape ? null : (
+          <SelfIntersectionWarning profile={selectedFeature.sketch.profile} />
+        )}
         {exceedsStock ? (
           <div className="properties-warning">
             {t('featureTree.properties.warning.exceedsStock')}

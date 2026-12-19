@@ -42,6 +42,42 @@ import {
 // ── Spec ────────────────────────────────────────────────────────────
 
 test.describe('Feature references browser smoke', () => {
+  test('self-intersection warning follows linked geometry through edit, selection and undo (#1443)', async ({ app, ui }) => {
+    const { page } = app
+    await seedLinkedProject(page)
+    const a = ui.tree.rowByName(page, 'Linked A')
+    const b = ui.tree.rowByName(page, 'Linked B')
+    const warning = ui.properties.text(page, /This profile self-intersects/)
+    await a.click()
+    await expect(a).toHaveClass(/tree-row--selected/)
+    await expect(warning).toBeHidden()
+    await page.evaluate(async () => {
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+      const { project, updateFeature } = useProjectStore.getState()
+      const { profile, dimensions } = project.featureDefinitions['def-linked']
+      // Swap the first two corners of the rectangle to make a bow tie.
+      const [first, second, ...rest] = profile.segments
+      updateFeature('f-linked-a', {
+        kind: 'composite',
+        sketch: {
+          profile: { ...profile, segments: [second, first, ...rest] },
+          origin: { x: 0, y: 0 }, orientationAngle: 0, dimensions, constraints: [],
+        },
+      })
+    })
+    await expect(warning).toBeVisible()
+    await b.click()
+    await expect(b).toHaveClass(/tree-row--selected/)
+    await expect(warning).toBeVisible()
+    await page.evaluate(async () => {
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+      useProjectStore.getState().undo()
+    })
+    await b.click()
+    await expect(b).toHaveClass(/tree-row--selected/)
+    await expect(warning).toBeHidden()
+  })
+
   // ── 1. Boots clean and feature-tree drag ──────────────────────
 
   test('HTML5 drag reorders project features and folders', async ({ app, ui }) => {
