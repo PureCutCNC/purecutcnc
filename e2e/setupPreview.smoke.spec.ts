@@ -272,11 +272,14 @@ test('Light opens on demand in Simulation and 3D and shares brightness both ways
   await expect(light).toBeInViewport({ ratio: 1 })
   const toolbar = ui.simSetup.viewport(page).locator('.viewport-presets')
   const layout = await toolbar.boundingBox()
-  const chevron = light.locator('svg')
+  const chevron = light.locator('.viewport-light__chevron')
+  const bulb = light.locator('svg').first()
+  await expect(bulb.locator('use')).toHaveAttribute('href', /#light$/)
   await expect(chevron.locator('use')).toHaveAttribute('href', /#chevron-down$/)
   await expect(chevron).toHaveCSS('transform', 'none')
   await light.press('Enter')
   await expect(chevron).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)')
+  await expect(bulb).toHaveCSS('transform', 'none')
   await expect(light).toHaveAttribute('aria-expanded', 'true')
   await expect(slider).toBeInViewport({ ratio: 1 })
   expect(await toolbar.boundingBox()).toEqual(layout)
@@ -322,6 +325,71 @@ test('Light opens on demand in Simulation and 3D and shares brightness both ways
   await light.click()
   await expect(slider).toHaveValue('0.95')
 })
+
+for (const [theme, width] of [['light', 1100], ['dark', 1100], ['light', 1600], ['dark', 1600]] as const) {
+  test.describe(`${theme} desktop at ${width}`, () => {
+    test.use({ viewport: { width, height: 800 }, preferences: { 'purecutcnc.appearance.theme': theme } })
+    test(`toolbar icons keep their names, states and layout`, async ({ app, ui }, testInfo) => {
+      const { page } = app
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+      await seedTwoSetups(page, false)
+      await ui.operations.rowByName(page, 'Top pass').click()
+      await ui.viewMenu.tabSimulation(page).click()
+      const { modeSelected, modeThrough, modeVisible, playTool } = ui.simSetup
+      const verify = ui.verify.modeButton(page)
+      const light = page.getByRole('button', { name: 'Light', exact: true })
+      const buttons: [Locator, string, string, RegExp][] = [
+        [modeSelected(page), 'Selected', 'sim-selected', /^Selected: Show only the selected/],
+        [modeThrough(page), 'Through selected', 'sim-through', /^Through selected: Include earlier/],
+        [modeVisible(page), 'Visible', 'sim-visible', /^Visible: Show visible/],
+        [verify, 'Verify', 'verify', /^Verify the path/],
+        [playTool(page), 'Play tool', 'play-tool', /^Play tool: Toggle/],
+        [light, 'Light', 'light', /^Light$/],
+      ]
+      await expect(playTool(page)).toBeEnabled({ timeout: 30_000 })
+      let right = 0
+      const top = (await modeSelected(page).boundingBox())!
+      for (const [button, name, icon, tooltip] of buttons) {
+        await expect(button).toHaveAccessibleName(name)
+        await expect(button).toHaveText('')
+        await expect(button).toHaveAttribute('title', tooltip)
+        await expect(button.locator('use').first()).toHaveAttribute('href', new RegExp(`#${icon}$`))
+        await expect(button).toBeInViewport({ ratio: 1 })
+        // One row, left to right, with nothing overlapping.
+        const box = (await button.boundingBox())!
+        expect(box.x).toBeGreaterThanOrEqual(right)
+        expect(Math.abs(box.y + box.height / 2 - top.y - top.height / 2)).toBeLessThanOrEqual(1)
+        right = box.x + box.width
+      }
+
+      // Every control is in the tab order and shows a focus ring.
+      await modeSelected(page).focus()
+      await page.keyboard.press('Tab')
+      await expect(modeThrough(page)).toBeFocused()
+      await expect(modeThrough(page)).toHaveCSS('outline-style', 'solid')
+      await page.keyboard.press('Space')
+      await expect(modeThrough(page)).toHaveAttribute('aria-pressed', 'true')
+      await expect(modeSelected(page)).toHaveAttribute('aria-pressed', 'false')
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Enter')
+      await expect(modeVisible(page)).toHaveAttribute('aria-pressed', 'true')
+      await expect(playTool(page)).toBeDisabled()
+      await expect(playTool(page)).toHaveAttribute('title', /^Play tool: Switch to selected/)
+      await page.keyboard.press('Tab')
+      await expect(verify).toBeFocused()
+      await expect(verify).toHaveCSS('outline-style', 'solid')
+      await modeSelected(page).click()
+      await expect(playTool(page)).toBeEnabled({ timeout: 30_000 })
+      await playTool(page).press('Enter')
+      await expect(playTool(page)).toHaveAttribute('aria-pressed', 'true')
+      await ui.simSetup.viewport(page).locator('.viewport-presets').screenshot({ path: testInfo.outputPath('toolbar.png') })
+      await page.screenshot({ path: testInfo.outputPath('simulation.png') })
+      await ui.viewMenu.tab3d(page).click()
+      await expect(light).toBeInViewport({ ratio: 1 })
+      await page.screenshot({ path: testInfo.outputPath('view-3d.png') })
+    })
+  })
+}
 
 for (const width of [1024, 860]) {
   test.describe('touch simulation at ' + width, () => {
@@ -380,7 +448,7 @@ for (const width of [1024, 860]) {
       await expect(light).toBeInViewport({ ratio: 1 })
       const lightBox = (await light.boundingBox())!
       expect(Math.min(lightBox.width, lightBox.height)).toBeGreaterThanOrEqual(44)
-      await expect(light.locator('svg')).toBeVisible()
+      await expect(light.locator('svg')).toHaveCount(2)
       expect(lightBox.y).toBeCloseTo(playBox.y, 0)
       expect(lightBox.height).toBe(playBox.height)
       expect(lightBox.height).toBe(verifyBox.height)

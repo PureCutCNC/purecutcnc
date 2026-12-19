@@ -52,6 +52,7 @@ import type { VerifyFinding } from '../../app/verify/verifyRun'
 import { createCellTintTexture, writeCellTint } from '../../engine/simulation/cellTint'
 import { VerifyPanel } from './VerifyPanel'
 import { createSceneLightRig } from '../../engine/sceneLighting'
+import { Icon } from '../Icon'
 import { LightButton } from '../viewport3d/LightControl'
 import { useLightExposure } from '../viewport3d/lightExposure'
 import { useVerifySceneObjects, verifyFindingBox, verifyKindColours, verifyTintColours } from './verifyScene'
@@ -1501,23 +1502,24 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
         ) : null}
         <div className="simulation-mode-toggle" role="group" aria-label={t('viewport.sim.modeLabel')}>
           {([
-            ['selected', 'viewport.sim.modeSelected', 'viewport.sim.selectedHint'],
-            ['through', 'viewport.sim.modeThrough', 'viewport.sim.throughHint'],
-            ['visible', 'viewport.sim.modeVisible', 'viewport.sim.visibleHint'],
-          ] as const).map(([value, label, hint]) => (
+            ['selected', 'sim-selected', 'viewport.sim.modeSelected', 'viewport.sim.selectedHint'],
+            ['through', 'sim-through', 'viewport.sim.modeThrough', 'viewport.sim.throughHint'],
+            ['visible', 'sim-visible', 'viewport.sim.modeVisible', 'viewport.sim.visibleHint'],
+          ] as const).map(([value, icon, label, hint]) => (
             <button
               key={value}
               className={`simulation-mode-toggle__btn ${mode === value && !verifyActive ? 'simulation-mode-toggle__btn--active' : ''}`}
               type="button"
               data-simulation-mode={value}
               aria-pressed={mode === value && !verifyActive}
-              title={t(hint)}
+              aria-label={t(label)}
+              title={t('viewport.buttonTooltip', { name: t(label), hint: t(hint) })}
               onClick={() => {
                 verify?.setActive(false)
                 onModeChange(value)
               }}
             >
-              {t(label)}
+              <Icon id={icon} size={20} />
             </button>
           ))}
         </div>
@@ -1527,13 +1529,14 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
             type="button"
             data-simulation-mode="verify"
             aria-pressed={verifyActive}
+            aria-label={t('verify.mode')}
             title={t('verify.modeTitle')}
             onClick={() => {
               if (playbackEnabled) handlePlaybackToggle()
               verify.setActive(!verifyActive)
             }}
           >
-            {t('verify.mode')}
+            <Icon id="verify" size={20} />
           </button>
         )}
         <label className="simulation-detail-control" title={t('viewport.sim.detailTitle')}>
@@ -1555,13 +1558,17 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           type="button"
           onClick={handlePlaybackToggle}
           disabled={verifyActive || mode === 'visible' || !playbackInput || webglStatus === 'unavailable'}
-          title={mode === 'visible'
-            ? t('viewport.sim.playToolDisabledMode')
-            : !playbackInput
-              ? t('viewport.sim.playToolDisabledNoOp')
-              : t('viewport.sim.playToolToggle')}
+          aria-label={t('viewport.sim.playTool')}
+          title={t('viewport.buttonTooltip', {
+            name: t('viewport.sim.playTool'),
+            hint: mode === 'visible'
+              ? t('viewport.sim.playToolDisabledMode')
+              : !playbackInput
+                ? t('viewport.sim.playToolDisabledNoOp')
+                : t('viewport.sim.playToolToggle'),
+          })}
         >
-          {t('viewport.sim.playTool')}
+          <Icon id="play-tool" size={20} />
         </button>
         <div className="viewport-presets__group viewport-presets__group--views">
           <LightButton />

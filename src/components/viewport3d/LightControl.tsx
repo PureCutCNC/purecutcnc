@@ -74,12 +74,14 @@ export function LightButton() {
         type="button"
         ref={trigger}
         className="simulation-toolbar-toggle"
+        aria-label={t('viewport.lightLabel')}
+        title={t('viewport.lightLabel')}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen(previous => !previous)}
       >
-        {t('viewport.lightLabel')}
-        <Icon id="chevron-down" size={14} />
+        <Icon id="light" size={20} />
+        <Icon id="chevron-down" size={14} className="viewport-light__chevron" />
       </button>
       {open && (
         <div className="viewport-light__panel" id={panelId}>

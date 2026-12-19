@@ -44,6 +44,7 @@ export const viewportFr: Record<keyof typeof viewportEn, string> = {
   'viewport.sim.modeVisible': 'Visible',
   'viewport.sim.detailLabel': 'Détail',
   'viewport.sim.detailTitle': 'Détail de la simulation',
+  'viewport.buttonTooltip': '{name} : {hint}',
   'viewport.lightLabel': 'Lumière',
   'viewport.lightTitle': 'Luminosité de la scène dans les vues 3D et Simulation. Double-cliquez pour réinitialiser.',
   'viewport.sim.freshStockNote': '{setup} est simulé sur un brut neuf : la matière enlevée par les autres montages n’est pas affichée.',
