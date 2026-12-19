@@ -317,6 +317,7 @@ function currentFeedPerSecond(
 }
 
 export const SimulationViewport = forwardRef<SimulationViewportHandle, SimulationViewportProps>(function SimulationViewport({
+  operation,
   simulation,
   detailCells,
   onDetailCellsChange,
@@ -1215,20 +1216,19 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   }, [playbackEnabled, toReadoutPose, syncPlaybackStats])
 
   useEffect(() => {
-    if (playbackEnabled && (mode === 'visible' || !playbackInput)) {
+    // Switching to Through selected can briefly leave us waiting for prior paths.
+    if (playbackEnabled && (mode !== 'through' || (!playbackInput && !isComputing))) {
       setPlaybackEnabled(false)
     }
-  }, [mode, playbackEnabled, playbackInput])
+  }, [mode, playbackEnabled, playbackInput, isComputing])
 
   const handlePlaybackToggle = useCallback(() => {
-    setPlaybackEnabled((current) => {
-      const next = !current
-      // Flip the spinner on synchronously so React paints it before the
-      // playback-init useEffect runs the heavy mesh build on the next tick.
-      if (next) setIsPlaybackBuilding(true)
-      return next
-    })
-  }, [])
+    if (!playbackEnabled) {
+      if (mode === 'selected') onModeChange('through')
+      setIsPlaybackBuilding(true)
+    }
+    setPlaybackEnabled(!playbackEnabled)
+  }, [mode, onModeChange, playbackEnabled])
 
   const playbackControlsDisabled = isPlaybackBuilding || !isPlaybackReady || webglStatus !== 'ok'
 
@@ -1557,7 +1557,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           aria-pressed={playbackEnabled}
           type="button"
           onClick={handlePlaybackToggle}
-          disabled={verifyActive || mode === 'visible' || !playbackInput || webglStatus === 'unavailable'}
+          disabled={verifyActive || mode === 'visible' || !operation?.enabled || !playbackInput || webglStatus === 'unavailable'}
           aria-label={t('viewport.sim.playTool')}
           title={t('viewport.buttonTooltip', {
             name: t('viewport.sim.playTool'),
