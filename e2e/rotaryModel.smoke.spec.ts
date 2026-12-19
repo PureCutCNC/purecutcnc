@@ -1495,18 +1495,13 @@ test('square playback starts from the prior rough, follows the finish and resets
   expect(coverage.outsideCells, 'the blank leaves cells beyond the requested band').toBeGreaterThan(0)
   expect(coverage.keptOutsideCells, 'the cut never reaches the blank beyond the requested band').toBe(coverage.outsideCells)
 
-  // Selected starts from the untouched square. Through selected carries
-  // the rough into the same finish's playback.
+  // Play tool switches the isolated finish to Through selected in one click.
+  await expect(ui.simSetup.modeSelected(page)).toHaveAttribute('aria-pressed', 'true')
   await expect(ui.simSetup.playTool(page)).toBeEnabled({ timeout: 60_000 })
   await ui.simSetup.playTool(page).click()
-  await expect(viewport).toHaveAttribute('data-simulation-playback-removed-cells', '0')
-  await ui.simSetup.playTool(page).click()
-  await ui.simSetup.modeThrough(page).click()
   await expect(ui.simSetup.modeThrough(page)).toHaveAttribute('aria-pressed', 'true')
 
   // ── Playback starts from the prior rough, not virgin stock ──
-  await expect(ui.simSetup.playTool(page)).toBeEnabled({ timeout: 60_000 })
-  await ui.simSetup.playTool(page).click()
   await expect(ui.simSetup.progress(page)).toBeVisible()
   await expect(viewport).toHaveAttribute('data-simulation-playback-surface', 'heightfield')
   await expect.poll(async () => (await playbackEvidence(page, ui)).progress, { timeout: 60_000 }).toBe(0)
