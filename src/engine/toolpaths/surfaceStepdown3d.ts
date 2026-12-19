@@ -905,7 +905,7 @@ export function resolve3DSurfaceStepdown(
 
     if (clearablePaths.length > 0) {
       const baseRegions = polyTreeToRegions(executeDifference(clearablePaths, []), [], [])
-      const insetRegions = baseRegions.flatMap((baseRegion) => buildInsetRegions(baseRegion, initialInset))
+      const insetRegions = baseRegions.flatMap((baseRegion) => buildInsetRegions(baseRegion, initialInset, project.meta.units))
       const isCriticalFloorLevel = criticalLevels.some((criticalLevel) => sameZ(criticalLevel, z))
       if (insetRegions.length === 0) {
         if (isCriticalFloorLevel) {

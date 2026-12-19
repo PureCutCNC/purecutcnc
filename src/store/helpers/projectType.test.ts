@@ -298,13 +298,15 @@ function postOperations(
 const BASE_HASHES = {
   plasma: '434b37ddb9dfaf24',
   // #1253 retains line segments that a fitted arc would deviate from.
-  // Both pocket programs still match their previous exports with fitting off.
-  'pocket-feed-reduction.camj': '09423730cb684d16',
+  // Both pocket programs still matched their previous exports with fitting off.
+  // #1227 recaptured both: an inch project's round joins are now drawn to
+  // 0.01 mm, so rings around islands gain chords. The cleared area is the same
+  // to within 0.0015 in.
+  'pocket-feed-reduction.camj': '7779ca0d3c9feb5d',
   'v-carve-noise-test.camj': '24623f98ba01c484',
   // Its four Bézier edges now carry sampling allowances, so runs of their
-  // short chords fit as arcs. With fitting off it still matches its previous
-  // export (2d329ad3961f65f4).
-  'another-pocket-test.camj': '89fccd2d7ccc1742',
+  // short chords fit as arcs.
+  'another-pocket-test.camj': '176c43ea48b9bbea',
   // #1177 recaptured the `around` pair: the fixture's ball reads the exact
   // sphere drop, so the rough's layers are level and merge (1465 -> 407
   // moves, the same cut length). The non-rotary rows are untouched.

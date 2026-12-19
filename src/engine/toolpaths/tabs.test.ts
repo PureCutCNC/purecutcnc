@@ -164,7 +164,7 @@ test('path in the miter-only corner band is left free', () => {
   assert(nearest > 3, `loop clears the round envelope, nearest corner at ${nearest.toFixed(3)}`)
   assert(furthest < 3 * Math.SQRT2, `loop stays inside the miter square, furthest corner at ${furthest.toFixed(3)}`)
 
-  const free = tabLayoutFreeFraction([loop], [{ x: 0, y: 0, w: 10, h: 10 }], 3)
+  const free = tabLayoutFreeFraction([loop], [{ x: 0, y: 0, w: 10, h: 10 }], 3, 'mm')
   assert(free > 0.999, `path is fully free of the tab, got free fraction ${free.toFixed(3)}`)
 })
 
@@ -180,7 +180,7 @@ test('path within the tool radius of a tab is still claimed', () => {
     { x: centre - half, y: centre + half },
   ]
 
-  const free = tabLayoutFreeFraction([loop], [{ x: 0, y: 0, w: 10, h: 10 }], 3)
+  const free = tabLayoutFreeFraction([loop], [{ x: 0, y: 0, w: 10, h: 10 }], 3, 'mm')
   assert(free < 0.001, `path is fully covered by the tab, got free fraction ${free.toFixed(3)}`)
 })
 
@@ -321,7 +321,7 @@ console.log('\nTab coverage is measured on the tool-centre path')
 
 test('a circle\'s inside path is shorter than its bounding box suggests', () => {
   const points = flattenProfile(circleProfile(60, 60, 12.7)).points
-  const contours = toolCentreContours(points, -TOOL_RADIUS)
+  const contours = toolCentreContours(points, -TOOL_RADIUS, 'mm')
   assert(contours.length === 1, `one inside contour, got ${contours.length}`)
   let length = 0
   const contour = contours[0]
@@ -342,23 +342,23 @@ test('four tabs cover a circle that the same four leave open on a square', () =>
     { x: 60 + 12.7 - 3.96875, y: 60 - 3.96875, w: 7.9375, h: 7.9375 },
   ]
   const radius = 6.35 / 2
-  const circle = toolCentreContours(flattenProfile(circleProfile(60, 60, 12.7)).points, -radius)
-  const square = toolCentreContours(flattenProfile(rectProfile(60 - 12.7, 60 - 12.7, 25.4, 25.4)).points, -radius)
+  const circle = toolCentreContours(flattenProfile(circleProfile(60, 60, 12.7)).points, -radius, 'mm')
+  const square = toolCentreContours(flattenProfile(rectProfile(60 - 12.7, 60 - 12.7, 25.4, 25.4)).points, -radius, 'mm')
 
-  const circleFree = tabLayoutFreeFraction(circle, rects, radius)
-  const squareFree = tabLayoutFreeFraction(square, rects, radius)
+  const circleFree = tabLayoutFreeFraction(circle, rects, radius, 'mm')
+  const squareFree = tabLayoutFreeFraction(square, rects, radius, 'mm')
   assert(circleFree < 0.05, `circle is all but covered, free fraction ${circleFree.toFixed(3)}`)
   assert(squareFree > 0.2, `square keeps real cut-through, free fraction ${squareFree.toFixed(3)}`)
 })
 
 test('two tabs leave a small circle usable', () => {
   const radius = 6.35 / 2
-  const circle = toolCentreContours(flattenProfile(circleProfile(60, 60, 12.7)).points, -radius)
+  const circle = toolCentreContours(flattenProfile(circleProfile(60, 60, 12.7)).points, -radius, 'mm')
   const rects = [
     { x: 60 - 3.96875, y: 60 - 12.7 - 3.96875, w: 7.9375, h: 7.9375 },
     { x: 60 - 3.96875, y: 60 + 12.7 - 3.96875, w: 7.9375, h: 7.9375 },
   ]
-  const free = tabLayoutFreeFraction(circle, rects, radius)
+  const free = tabLayoutFreeFraction(circle, rects, radius, 'mm')
   assert(free > 0.4, `two tabs leave most of the path free, got ${free.toFixed(3)}`)
 })
 

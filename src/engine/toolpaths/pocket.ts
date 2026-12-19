@@ -24,6 +24,7 @@ import { addOpenSubject, openPathsFromPolyTree } from '../clipperOpenPaths'
 import { loadSTLTransformedGeometry } from '../csg'
 import { isTrochoidalPocket } from '../../types/project'
 import type { CutDirection, Operation, Point, Project } from '../../types/project'
+import type { Units } from '../../utils/units'
 import {
   createEntryPolicy,
   findLargestClearanceCircle,
@@ -46,6 +47,7 @@ import type {
 } from './types'
 import {
   DEFAULT_CLIPPER_SCALE,
+  roundJoinArcTolerance,
   applyContourDirection,
   applyContourDirectionBySide,
   cutterProfileToolError,
@@ -147,9 +149,6 @@ import {
   TROCHOIDAL_MIN_WIDTH_RATIO,
 } from './trochoidalPath'
 import type { TrochoidalOperationBudget } from './trochoidalPath'
-
-const MAX_ROUND_JOIN_ARC_TOLERANCE = DEFAULT_CLIPPER_SCALE * 0.01
-const ROUND_JOIN_ARC_TOLERANCE_RATIO = 0.01
 
 /** Guide offset safety allowance (1 % of D). Same contract as edge routes:
  *  the orbit is emitted as a polyline and the allowance covers the sagitta
@@ -304,18 +303,15 @@ function cleanClipperPath(path: ClipperPath, minDist: number): ClipperPath {
 function offsetPaths(
   paths: ClipperPath[],
   delta: number,
+  units: Units,
   joinType: number = ClipperLib.JoinType.jtMiter,
 ): ClipperPath[] {
   if (paths.length === 0) {
     return []
   }
 
-  const arcTolerance = Math.max(
-    1,
-    Math.min(MAX_ROUND_JOIN_ARC_TOLERANCE, Math.abs(delta) * ROUND_JOIN_ARC_TOLERANCE_RATIO),
-  )
   // Filter near-duplicate vertices (threshold: 1 Clipper unit ≈ 1/scale project units)
-  return offsetPathsWithCurves(paths, delta, joinType, arcTolerance).map(path => cleanClipperPath(path, 1.0))
+  return offsetPathsWithCurves(paths, delta, joinType, roundJoinArcTolerance(delta, units)).map(path => cleanClipperPath(path, 1.0))
 }
 
 export function executeDifference(subjectPaths: ClipperPath[], clipPaths: ClipperPath[]): PolyTreeNode {
@@ -1485,6 +1481,7 @@ export function updateBounds(bounds: ToolpathBounds | null, point: ToolpathPoint
 export function buildInsetRegions(
   region: ResolvedPocketRegion,
   delta: number,
+  units: Units,
   outerJoinType: number = ClipperLib.JoinType.jtMiter,
   islandJoinType: number = outerJoinType,
 ): ResolvedPocketRegion[] {
@@ -1492,12 +1489,12 @@ export function buildInsetRegions(
   const outerPath = toClipperPath(normalizeWinding(region.outer, false), scale)
   const islandPaths = region.islands.map((island) => toClipperPath(normalizeWinding(island, false), scale))
 
-  const insetOuterPaths = offsetPaths([outerPath], -delta * scale, outerJoinType)
+  const insetOuterPaths = offsetPaths([outerPath], -delta * scale, units, outerJoinType)
   if (insetOuterPaths.length === 0) {
     return []
   }
 
-  const expandedIslandPaths = offsetPaths(islandPaths, delta * scale, islandJoinType)
+  const expandedIslandPaths = offsetPaths(islandPaths, delta * scale, units, islandJoinType)
   const clipped = executeDifference(insetOuterPaths, expandedIslandPaths)
   return polyTreeToRegions(clipped, region.targetFeatureIds, region.islandFeatureIds, scale)
     .filter((nextRegion) => nextRegion.outer.length >= 3)
@@ -1524,12 +1521,13 @@ export function buildContourLoops(regions: ResolvedPocketRegion[]): Point[][] {
 function buildExpandedIslandContours(
   regions: ResolvedPocketRegion[],
   delta: number,
+  units: Units,
   joinType: number,
 ): Point[][] {
   const scale = DEFAULT_CLIPPER_SCALE
   return regions.flatMap((region) => {
     const islandPaths = region.islands.map((island) => toClipperPath(normalizeWinding(island, false), scale))
-    return offsetPaths(islandPaths, delta * scale, joinType)
+    return offsetPaths(islandPaths, delta * scale, units, joinType)
       .map((path) => restoreHoleWinding(fromClipperPath(path, scale)))
       .filter((island) => island.length >= 3)
   })
@@ -1600,12 +1598,14 @@ function applyIslandCleanupRunDirection(runs: Point[][], direction: CutDirection
 function buildWallCentreDomain(
   regions: ResolvedPocketRegion[],
   delta: number,
+  units: Units,
   joinType: number,
 ): ClipperPath[] {
   const scale = DEFAULT_CLIPPER_SCALE
   return regions.flatMap((region) => offsetPaths(
     [toClipperPath(normalizeWinding(region.outer, false), scale)],
     -delta * scale,
+    units,
     joinType,
   ))
 }
@@ -1727,7 +1727,7 @@ function extractRoundedCornerSegment(contour: Point[], corner: Point, delta: num
   return segment.length >= 2 ? segment : []
 }
 
-function buildAcuteIslandCornerCleanupSegments(regions: ResolvedPocketRegion[], delta: number): Point[][] {
+function buildAcuteIslandCornerCleanupSegments(regions: ResolvedPocketRegion[], delta: number, units: Units): Point[][] {
   const scale = DEFAULT_CLIPPER_SCALE
   const segments: Point[][] = []
   for (const region of regions) {
@@ -1737,7 +1737,7 @@ function buildAcuteIslandCornerCleanupSegments(regions: ResolvedPocketRegion[], 
       if (acuteCorners.length === 0) continue
 
       const islandPath = toClipperPath(normalizeWinding(sourcePoints, false), scale)
-      const offsetContours = offsetPaths([islandPath], delta * scale, ClipperLib.JoinType.jtRound)
+      const offsetContours = offsetPaths([islandPath], delta * scale, units, ClipperLib.JoinType.jtRound)
         .map((path) => fromClipperPath(path, scale))
         .filter((contour) => contour.length >= 3)
       for (const corner of acuteCorners) {
@@ -1763,16 +1763,17 @@ export function buildPocketFloorContours(
   regions: ResolvedPocketRegion[],
   initialInset: number,
   stepoverDistance: number,
+  units: Units,
 ): Point[][] {
   const contours: Point[][] = []
   const minStepover = 1 / DEFAULT_CLIPPER_SCALE
   const effectiveStepover = Math.max(stepoverDistance, minStepover)
-  let currentRegions = regions.flatMap((region) => buildInsetRegions(region, initialInset))
+  let currentRegions = regions.flatMap((region) => buildInsetRegions(region, initialInset, units))
 
   // Floor cleanup should not implicitly double as a wall-finish contour.
   // Start one stepover inside the finish boundary so "Finish floor" can be
   // used independently from "Finish walls".
-  currentRegions = currentRegions.flatMap((region) => buildInsetRegions(region, effectiveStepover))
+  currentRegions = currentRegions.flatMap((region) => buildInsetRegions(region, effectiveStepover, units))
 
   while (currentRegions.length > 0) {
     const loops = buildOuterContours(currentRegions)
@@ -1781,7 +1782,7 @@ export function buildPocketFloorContours(
     }
 
     appendAll(contours, loops)
-    currentRegions = currentRegions.flatMap((region) => buildInsetRegions(region, effectiveStepover))
+    currentRegions = currentRegions.flatMap((region) => buildInsetRegions(region, effectiveStepover, units))
   }
 
   return contours
@@ -2382,12 +2383,13 @@ export interface OffsetRegionNode {
 export function buildOffsetRegionTree(
   region: ResolvedPocketRegion,
   stepoverDistance: number,
+  units: Units,
   islandJoinType: number = ClipperLib.JoinType.jtMiter,
 ): OffsetRegionNode {
-  const childRegions = buildInsetRegions(region, stepoverDistance, ClipperLib.JoinType.jtMiter, islandJoinType)
+  const childRegions = buildInsetRegions(region, stepoverDistance, units, ClipperLib.JoinType.jtMiter, islandJoinType)
   return {
     region,
-    children: childRegions.map((child) => buildOffsetRegionTree(child, stepoverDistance, islandJoinType)),
+    children: childRegions.map((child) => buildOffsetRegionTree(child, stepoverDistance, units, islandJoinType)),
   }
 }
 
@@ -2423,11 +2425,12 @@ export function appendResidualCoreGuides(
   node: OffsetRegionNode,
   channelWidth: number,
   toolDiameter: number,
+  units: Units,
   islandJoinType: number,
 ): void {
   if (node.children.length > 0) {
     for (const child of node.children) {
-      appendResidualCoreGuides(child, channelWidth, toolDiameter, islandJoinType)
+      appendResidualCoreGuides(child, channelWidth, toolDiameter, units, islandJoinType)
     }
     return
   }
@@ -2437,7 +2440,7 @@ export function appendResidualCoreGuides(
   if (!deepest) return
   const shortfall = deepest.radius - sweptHalfWidth
   if (!(shortfall > 0)) return
-  const extra = buildInsetRegions(node.region, shortfall, ClipperLib.JoinType.jtMiter, islandJoinType)
+  const extra = buildInsetRegions(node.region, shortfall, units, ClipperLib.JoinType.jtMiter, islandJoinType)
   node.children = extra.map((region) => ({ region, children: [] }))
 }
 
@@ -2472,23 +2475,25 @@ function warnTrochoidalTightSpots(
   guideInset: number,
   channelWidth: number,
   cutterInset: number,
+  units: Units,
   warnings: ToolpathWarning[],
 ): void {
   const scale = DEFAULT_CLIPPER_SCALE
   const sweptPaths: ClipperPath[] = []
   for (const region of regions) {
-    for (const guide of buildInsetRegions(region, guideInset)) {
+    for (const guide of buildInsetRegions(region, guideInset, units)) {
       // The channel this guide sweeps: its own domain grown by the half-width.
       appendAll(sweptPaths, offsetPaths(
         [toClipperPath(normalizeWinding(guide.outer, false), scale)],
         (channelWidth / 2) * scale,
+        units,
         ClipperLib.JoinType.jtRound,
       ))
     }
   }
   const reachablePaths: ClipperPath[] = []
   for (const region of regions) {
-    for (const reachable of buildInsetRegions(region, cutterInset)) {
+    for (const reachable of buildInsetRegions(region, cutterInset, units)) {
       reachablePaths.push(toClipperPath(normalizeWinding(reachable.outer, false), scale))
     }
   }
@@ -2500,7 +2505,7 @@ function warnTrochoidalTightSpots(
     // Ignore slivers thinner than the Clipper tolerance: an exact difference of
     // two offsets always leaves hairlines along the shared boundary, and those
     // are an artefact of the comparison rather than uncut stock.
-    if (buildInsetRegions(piece, MIN_TIGHT_SPOT_HALF_WIDTH).length === 0) continue
+    if (buildInsetRegions(piece, MIN_TIGHT_SPOT_HALF_WIDTH, units).length === 0) continue
     let x = 0
     let y = 0
     for (const point of piece.outer) { x += point.x; y += point.y }
@@ -3333,6 +3338,7 @@ export interface TrochoidalClearingPlan {
  */
 export function resolveTrochoidalClearing(params: {
   operation: Operation
+  units: Units
   toolRadius: number
   radialLeave: number
   /** Regions to scan for tight spots, on the caller's own inset basis. */
@@ -3343,7 +3349,7 @@ export function resolveTrochoidalClearing(params: {
   budget: TrochoidalOperationBudget | null
   warnings: ToolpathWarning[]
 }): TrochoidalClearingPlan | null {
-  const { operation, toolRadius, radialLeave, regions, regionsInsetBy = 0, budget, warnings } = params
+  const { operation, units, toolRadius, radialLeave, regions, regionsInsetBy = 0, budget, warnings } = params
   const toolDiameter = toolRadius * 2
   const geometry = resolveTrochoidalGeometry(operation, toolDiameter)
   if (!checkTrochoidalCutWidth(geometry.cutWidth, toolDiameter, warnings)) return null
@@ -3357,6 +3363,7 @@ export function resolveTrochoidalClearing(params: {
     guideInset,
     geometry.cutWidth,
     rawCutterInset - regionsInsetBy,
+    units,
     warnings,
   )
   // A region too narrow to hold a guide anywhere is a tight spot in its
@@ -3367,7 +3374,7 @@ export function resolveTrochoidalClearing(params: {
   // the failure mode #609 and #789 each shipped once. Named per region, by the
   // same code and the same centre the scan uses.
   if (guideInset > 0 && regions.length > 0
-    && regions.every((region) => buildInsetRegions(region, guideInset).length === 0)) {
+    && regions.every((region) => buildInsetRegions(region, guideInset, units).length === 0)) {
     for (const region of regions) {
       if (region.outer.length < 3) continue
       let x = 0
@@ -3685,6 +3692,7 @@ export function cutOffsetRegionRecursive(
   z: number,
   safeZ: number,
   stepoverDistance: number,
+  units: Units,
   maxLinkDistance: number,
   currentPosition: ToolpathPoint | null,
   direction: CutDirection = 'conventional',
@@ -3700,7 +3708,7 @@ export function cutOffsetRegionRecursive(
 ): ToolpathPoint | null {
   return cutOffsetRegionNode(
     moves,
-    buildOffsetRegionTree(region, stepoverDistance, islandJoinType),
+    buildOffsetRegionTree(region, stepoverDistance, units, islandJoinType),
     z,
     safeZ,
     maxLinkDistance,
@@ -3784,6 +3792,7 @@ export function seedLeftoverCandidates(
   region: ResolvedPocketRegion,
   plans: readonly SeedCirclePlan[],
   stepover: number,
+  units: Units,
   islandJoinType: number,
   direction: CutDirection,
 ): Point[][] {
@@ -3793,6 +3802,7 @@ export function seedLeftoverCandidates(
       islands: [...region.islands, ...plans.map((plan) => seedBaselineIsland(plan, stepover))],
     },
     stepover,
+    units,
     islandJoinType,
   )
   // Deepest first. The stock an enlarged island strands sits between the seed
@@ -3817,6 +3827,7 @@ export function planRegionSeedLeftovers(
   tree: OffsetRegionNode,
   plans: readonly SeedCirclePlan[],
   stepover: number,
+  units: Units,
   toolRadius: number,
   islandJoinType: number,
   direction: CutDirection,
@@ -3825,7 +3836,7 @@ export function planRegionSeedLeftovers(
   if (plans.length === 0) return []
   if (!plans.some((plan) => plan.islandRadius > plan.lastRadius)) return []
   return planSeedLeftovers(
-    seedLeftoverCandidates(tree.region, plans, stepover, islandJoinType, direction),
+    seedLeftoverCandidates(tree.region, plans, stepover, units, islandJoinType, direction),
     [
       ...plans.flatMap((plan) => seedCircleContours(plan, stepover)),
       ...treeCutContours(tree, { direction, smoothRadius, toolRadius }),
@@ -3937,6 +3948,7 @@ function generateRoughBandMoves(
   const trochoidalPlan = isTrochoidal
     ? resolveTrochoidalClearing({
       operation,
+      units: project.meta.units,
       toolRadius,
       radialLeave,
       // Resolved against the band's own footprint, not the bar-clipped level:
@@ -3974,7 +3986,7 @@ function generateRoughBandMoves(
       const z = stepLevels[levelIndex]
       const levelRegions = pocketRegionsAtLevelClipped(project, band, z, modelKeepOutsByLevel.get(z) ?? [])
       const roughRegions = filterCentres(z, levelRegions,
-        levelRegions.flatMap((region) => buildInsetRegions(region, initialInset)))
+        levelRegions.flatMap((region) => buildInsetRegions(region, initialInset, project.meta.units)))
       if (roughRegions.length === 0) {
         appendUniqueWarning(warnings, { code: 'pocketNoFloorRegion', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
         currentPosition = retractToSafe(moves, currentPosition, safeZ)
@@ -4089,16 +4101,16 @@ function generateRoughBandMoves(
   const buildOffsetPlan = (z: number) => {
     const eligible = pocketRegionsAtLevelClipped(project, band, z, modelKeepOutsByLevel.get(z) ?? [])
     const centreRegions = filterCentres(z, eligible, eligible
-      .flatMap((region) => buildInsetRegions(region, initialInset, ClipperLib.JoinType.jtMiter, islandJoinType)))
+      .flatMap((region) => buildInsetRegions(region, initialInset, project.meta.units, ClipperLib.JoinType.jtMiter, islandJoinType)))
     const seedPlans = new Map<OffsetRegionNode, SeedCirclePlan[]>()
     const regionTrees = centreRegions.map((region) => {
       const plans = seedStart > 0
         ? planSeedCircles(region, seedStart, effectiveStepover, toolRadius * 2, radialLeave)
         : []
       if (plans.length === 0) {
-        const tree = buildOffsetRegionTree(region, effectiveStepover, islandJoinType)
+        const tree = buildOffsetRegionTree(region, effectiveStepover, project.meta.units, islandJoinType)
         if (trochoidalPlan) {
-          appendResidualCoreGuides(tree, trochoidalPlan.channelWidth, toolRadius * 2, islandJoinType)
+          appendResidualCoreGuides(tree, trochoidalPlan.channelWidth, toolRadius * 2, project.meta.units, islandJoinType)
         }
         return tree
       }
@@ -4106,6 +4118,7 @@ function generateRoughBandMoves(
       const seeded = buildOffsetRegionTree(
         { ...region, islands: [...region.islands, ...plans.map((plan) => plan.island)] },
         effectiveStepover,
+        project.meta.units,
         islandJoinType,
       )
       const tree: OffsetRegionNode = { region, children: seeded.children }
@@ -4116,6 +4129,7 @@ function generateRoughBandMoves(
       tree,
       seedPlans.get(tree) ?? [],
       effectiveStepover,
+      project.meta.units,
       toolRadius,
       islandJoinType,
       direction,
@@ -4445,6 +4459,7 @@ function generateRoughBandMoves(
 function continuingWallContours(
   nextBandRegions: ResolvedPocketRegion[] | null,
   finishDelta: number,
+  units: Units,
   rounded: boolean,
 ): ClipperPath[] {
   if (!nextBandRegions || nextBandRegions.length === 0) {
@@ -4459,10 +4474,11 @@ function continuingWallContours(
     ? buildOuterContours(nextBandRegions.flatMap((region) => buildInsetRegions(
       region,
       finishDelta,
+      units,
       ClipperLib.JoinType.jtMiter,
       ClipperLib.JoinType.jtRound,
     )))
-    : buildContourLoops(nextBandRegions.flatMap((region) => buildInsetRegions(region, finishDelta)))
+    : buildContourLoops(nextBandRegions.flatMap((region) => buildInsetRegions(region, finishDelta, units)))
   return contours.map((contour) => toClipperPath(normalizeWinding(contour, false), scale))
 }
 
@@ -4561,7 +4577,7 @@ function generateFinishBandMoves(
   const shouldRoundPocketWalls = operation.kind === 'pocket' && operation.finishWalls && operation.roundOutsideCorners
   const needsMiterFinishRegions = operation.finishFloor || operation.finishWalls
   const finishRegions = needsMiterFinishRegions
-    ? regions.flatMap((region) => buildInsetRegions(region, finishDelta))
+    ? regions.flatMap((region) => buildInsetRegions(region, finishDelta, project.meta.units))
     : []
   const slotScale = resolveSlotFeedScale(operation)
   const entryPolicy = withEntryHandoffFeedScale(
@@ -4603,6 +4619,7 @@ function generateFinishBandMoves(
       const roundedWallRegions = regions.flatMap((region) => buildInsetRegions(
         region,
         finishDelta,
+        project.meta.units,
         ClipperLib.JoinType.jtMiter,
         ClipperLib.JoinType.jtRound,
       ))
@@ -4614,14 +4631,14 @@ function generateFinishBandMoves(
       // gouges the wall. Keep only what stays inside the wall's own tool-centre
       // domain, and say so rather than quietly leave the island wall
       // unfinished (issue #746).
-      const wallCentreDomain = buildWallCentreDomain(regions, finishDelta, ClipperLib.JoinType.jtMiter)
+      const wallCentreDomain = buildWallCentreDomain(regions, finishDelta, project.meta.units, ClipperLib.JoinType.jtMiter)
       const islandRings = passesInsideWallDomain(
-        buildExpandedIslandContours(regions, finishDelta, ClipperLib.JoinType.jtRound),
+        buildExpandedIslandContours(regions, finishDelta, project.meta.units, ClipperLib.JoinType.jtRound),
         wallCentreDomain,
         true,
       )
       const acuteCornerCleanup = passesInsideWallDomain(
-        buildAcuteIslandCornerCleanupSegments(regions, islandCleanupDelta),
+        buildAcuteIslandCornerCleanupSegments(regions, islandCleanupDelta, project.meta.units),
         wallCentreDomain,
         false,
       )
@@ -4635,7 +4652,7 @@ function generateFinishBandMoves(
     }
     // Drop the walls that carry on into the band below — they are finished
     // there, at their true bottom, in one pass (#751 §5).
-    const continuing = continuingWallContours(protectedNextBandRegions, finishDelta, shouldRoundPocketWalls === true)
+    const continuing = continuingWallContours(protectedNextBandRegions, finishDelta, project.meta.units, shouldRoundPocketWalls === true)
     if (continuing.length > 0) {
       // Outer wall contours only. An island ring (`wallFinalContours`) is built
       // by `buildExpandedIslandContours`, a different construction again, and
@@ -4696,6 +4713,7 @@ function generateFinishBandMoves(
   const floorTrochoidalPlan = isTrochoidalFloor
     ? resolveTrochoidalClearing({
       operation,
+      units: project.meta.units,
       toolRadius,
       radialLeave,
       regions,
@@ -4750,8 +4768,8 @@ function generateFinishBandMoves(
   const floorSeedPlans = new Map<OffsetRegionNode, SeedCirclePlan[]>()
   const floorRoots = operation.finishFloor && !isParallelPocket
     ? finishRegions
-      .flatMap((region) => buildInsetRegions(region, 0))
-      .flatMap((region) => buildInsetRegions(region, floorStepover, ClipperLib.JoinType.jtMiter, floorIslandJoin))
+      .flatMap((region) => buildInsetRegions(region, 0, project.meta.units))
+      .flatMap((region) => buildInsetRegions(region, floorStepover, project.meta.units, ClipperLib.JoinType.jtMiter, floorIslandJoin))
     : []
   const floorReach = floorTrochoidalPlan ? floorTrochoidalPlan.channelWidth / 2 : toolRadius
   const floorTrees = restrictFloorRoots(floorRoots, floorCoverageArea, floorReach).flatMap((region) => {
@@ -4759,15 +4777,16 @@ function generateFinishBandMoves(
       ? planSeedCircles(region, floorSeedStart, floorStepover, toolRadius * 2, radialLeave)
       : []
     if (plans.length === 0) {
-      const tree = buildOffsetRegionTree(region, floorStepover, floorIslandJoin)
+      const tree = buildOffsetRegionTree(region, floorStepover, project.meta.units, floorIslandJoin)
       if (floorTrochoidalPlan) {
-        appendResidualCoreGuides(tree, floorTrochoidalPlan.channelWidth, toolRadius * 2, floorIslandJoin)
+        appendResidualCoreGuides(tree, floorTrochoidalPlan.channelWidth, toolRadius * 2, project.meta.units, floorIslandJoin)
       }
       return [tree]
     }
     const seeded = buildOffsetRegionTree(
       { ...region, islands: [...region.islands, ...plans.map((plan) => plan.island)] },
       floorStepover,
+      project.meta.units,
       floorIslandJoin,
     )
     const tree: OffsetRegionNode = { region, children: seeded.children }
@@ -4780,6 +4799,7 @@ function generateFinishBandMoves(
     tree,
     floorSeedPlans.get(tree) ?? [],
     floorStepover,
+    project.meta.units,
     toolRadius,
     floorIslandJoin,
     direction,
@@ -5176,6 +5196,7 @@ function appendPocketCornerRelief(
   bands: Array<{ band: ResolvedPocketBand; effectiveBottom: number }>,
   operation: Operation,
   toolRadius: number,
+  units: Units,
   reliefStepdown: number,
   safeZ: number,
 ): void {
@@ -5197,7 +5218,7 @@ function appendPocketCornerRelief(
     // The cleared region is the nominal region eroded by the radial stock this
     // pass leaves, so the relief is sized to the wall this pass really produces.
     const clearedRegions = radialLeave > 0
-      ? band.regions.flatMap((region) => buildInsetRegions(region, radialLeave))
+      ? band.regions.flatMap((region) => buildInsetRegions(region, radialLeave, units))
       : band.regions
     const clearedLoops: ReliefLoop[] = clearedRegions.flatMap((region) => [
       { points: region.outer, clearedInside: true },
@@ -5209,6 +5230,7 @@ function appendPocketCornerRelief(
     const wallLoops = buildContourLoops(band.regions.flatMap((region) => buildInsetRegions(
       region,
       wallInset,
+      units,
       ClipperLib.JoinType.jtMiter,
       islandJoinType,
     )))
@@ -5590,6 +5612,7 @@ function generatePocketToolpathSingle(
       reliefBands,
       operation,
       tool.radius,
+      project.meta.units,
       reliefStepdown,
       safeZ,
     )

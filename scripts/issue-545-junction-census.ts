@@ -232,7 +232,7 @@ function ringsForBand(
 
   if (operation.pass === 'finish') {
     const finishDelta = toolRadius + radialLeave
-    const finishRegions = regions.flatMap((region) => buildInsetRegions(region, finishDelta))
+    const finishRegions = regions.flatMap((region) => buildInsetRegions(region, finishDelta, project.meta.units))
     // The wall-finish tool-centre path is the domain boundary for floor links.
     for (const region of finishRegions) {
       for (const contour of applyContourDirection([region.outer], direction)) {
@@ -253,15 +253,15 @@ function ringsForBand(
       const floorStepover = Math.max(stepoverDistance, minStepover)
       const floorSmoothRadius = cornerSmoothingRadius(operation.roundOutsideCorners, toolRadius, floorStepover)
       const floorTrees = finishRegions
-        .flatMap((region) => buildInsetRegions(region, 0))
-        .flatMap((region) => buildInsetRegions(region, floorStepover))
-        .map((region) => buildOffsetRegionTree(region, floorStepover))
+        .flatMap((region) => buildInsetRegions(region, 0, project.meta.units))
+        .flatMap((region) => buildInsetRegions(region, floorStepover, project.meta.units))
+        .map((region) => buildOffsetRegionTree(region, floorStepover, project.meta.units))
       for (const tree of floorTrees) collectRingPolylinesOuterOnly(tree, 0, floorSmoothRadius, polys)
     }
     if (operation.finishWalls) {
       if (operation.roundOutsideCorners) {
         const roundedWallRegions = regions.flatMap((region) => buildInsetRegions(
-          region, finishDelta, ClipperLib.JoinType.jtMiter, ClipperLib.JoinType.jtRound,
+          region, finishDelta, project.meta.units, ClipperLib.JoinType.jtMiter, ClipperLib.JoinType.jtRound,
         ))
         for (const contour of applyContourDirection(buildOuterContours(roundedWallRegions), direction)) {
           const poly: number[] = []
@@ -289,8 +289,8 @@ function ringsForBand(
     ? ClipperLib.JoinType.jtRound
     : ClipperLib.JoinType.jtMiter
   const regionTrees = regions
-    .flatMap((region) => buildInsetRegions(region, initialInset, ClipperLib.JoinType.jtMiter, islandJoinType))
-    .map((region) => buildOffsetRegionTree(region, effectiveStepover, islandJoinType))
+    .flatMap((region) => buildInsetRegions(region, initialInset, project.meta.units, ClipperLib.JoinType.jtMiter, islandJoinType))
+    .map((region) => buildOffsetRegionTree(region, effectiveStepover, project.meta.units, islandJoinType))
   const smoothRadius = cornerSmoothingRadius(operation.roundOutsideCorners, toolRadius, effectiveStepover)
   for (const tree of regionTrees) {
     collectRingPolylines(tree, 0, smoothRadius, polys, wallOuters, islandBoundaries)

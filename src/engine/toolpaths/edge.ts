@@ -20,6 +20,7 @@ import ClipperLib from 'clipper-lib'
 import type { ToolpathWarning } from './warningCodes'
 import { appendUniqueWarning } from './warningDedup'
 import type { Operation, Point, Project, SketchFeature, Tab } from '../../types/project'
+import type { Units } from '../../utils/units'
 import { isTrochoidalEdgeRoughing, tabShape } from '../../types/project'
 import { expandFeatureGeometry, featureHasClosedGeometry } from '../../text'
 import type { ClipperPath, ResolvedPocketRegion, ToolpathBounds, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
@@ -681,11 +682,11 @@ function activeTabsAtZ(tabs: Tab[], z: number): Tab[] {
   return tabs.filter((tab) => z < tab.z_top - TROCHOIDAL_TAB_EPSILON)
 }
 
-function tabCutterPathsAtZ(tabs: Tab[], z: number, cutterClearance: number): ClipperPath[] {
-  return expandedTabPaths(activeTabsAtZ(tabs, z), cutterClearance)
+function tabCutterPathsAtZ(tabs: Tab[], z: number, cutterClearance: number, units: Units): ClipperPath[] {
+  return expandedTabPaths(activeTabsAtZ(tabs, z), cutterClearance, units)
 }
 
-function tabTopForGuideFragment(fragment: Point[], tabs: Tab[], tabGuideClearance: number): number | null {
+function tabTopForGuideFragment(fragment: Point[], tabs: Tab[], tabGuideClearance: number, units: Units): number | null {
   const length = polylineLength(fragment)
   if (!(length > 0)) return null
   let remainingLength = length / 2
@@ -702,7 +703,7 @@ function tabTopForGuideFragment(fragment: Point[], tabs: Tab[], tabGuideClearanc
     remainingLength -= segmentLength
   }
   if (!probe) return null
-  const covered = tabs.filter((tab) => pointInAnyPath(probe, expandedTabPaths([tab], tabGuideClearance)))
+  const covered = tabs.filter((tab) => pointInAnyPath(probe, expandedTabPaths([tab], tabGuideClearance, units)))
   return covered.length > 0 ? Math.max(...covered.map((tab) => tab.z_top)) : null
 }
 
@@ -721,6 +722,7 @@ export function createTrochoidalFragmentPlanner(
   staticForbiddenPaths: ClipperPath[],
   tabGuideClearance: number,
   toolDiameter: number,
+  units: Units,
   operation: Operation,
   warnings: ToolpathWarning[],
   regionMask: RegionMask | null = null,
@@ -729,7 +731,7 @@ export function createTrochoidalFragmentPlanner(
 ): TrochoidalFragmentPlanner {
   return (contour, z, previousZ, orbitRadius) => {
     const activeTabs = activeTabsAtZ(tabs, z)
-    const tabPaths = expandedTabPaths(activeTabs, tabGuideClearance)
+    const tabPaths = expandedTabPaths(activeTabs, tabGuideClearance, units)
     const forbidden = unionPaths([...staticForbiddenPaths, ...tabPaths])
     let depthFragments = splitClosedGuideByForbiddenPaths(contour, forbidden)
 
@@ -789,7 +791,7 @@ export function createTrochoidalFragmentPlanner(
 
     const shallowFragments = splitClosedGuideByForbiddenPaths(
       contour,
-      expandedTabPaths(crossingTabs, tabGuideClearance),
+      expandedTabPaths(crossingTabs, tabGuideClearance, units),
       'inside',
     )
     const regionFilteredShallow = regionMask
@@ -801,7 +803,7 @@ export function createTrochoidalFragmentPlanner(
       // ones. Where a short tab overlaps a taller one, the taller top wins —
       // taking the crossing tab's own top would machine the taller tab away
       // across the overlap.
-      const tabTop = tabTopForGuideFragment(fragment.points, tabs, tabGuideClearance)
+      const tabTop = tabTopForGuideFragment(fragment.points, tabs, tabGuideClearance, units)
       if (tabTop === null || polylineLength(fragment.points) < minimumSpanLength) {
         appendUniqueTrochoidalWarning(warnings, {
           code: 'edgeTrochoidalSkippedSpan',
@@ -814,7 +816,7 @@ export function createTrochoidalFragmentPlanner(
       // tabs). Skip those spans with their location rather than emitting a cut
       // that the verification backstop would then fail the whole operation on:
       // a tight spot interrupts the cut, it does not cancel the job.
-      const blocking = expandedTabPaths(activeTabsAtZ(tabs, tabTop), tabGuideClearance)
+      const blocking = expandedTabPaths(activeTabsAtZ(tabs, tabTop), tabGuideClearance, units)
       if (!polylineOutsideForbiddenPaths(fragment.points, blocking)) {
         appendUniqueTrochoidalWarning(warnings, {
           code: 'edgeTrochoidalSkippedSpan',
@@ -1192,16 +1194,16 @@ interface EdgeReliefSpan {
  * relieved corners then come out as the concave corners of the part outline
  * without this code ever naming the operation kind.
  */
-function outsideClearedLoops(paths: ClipperPath[], radialLeave: number): ReliefLoop[] {
-  return offsetPaths(paths, Math.max(0, radialLeave) * DEFAULT_CLIPPER_SCALE, ClipperLib.JoinType.jtMiter)
+function outsideClearedLoops(paths: ClipperPath[], radialLeave: number, units: Units): ReliefLoop[] {
+  return offsetPaths(paths, Math.max(0, radialLeave) * DEFAULT_CLIPPER_SCALE, units, ClipperLib.JoinType.jtMiter)
     .map((path) => fromClipperPath(path))
     .filter((points) => points.length >= 3)
     .map((points) => ({ points, clearedInside: signedArea(points) < 0 }))
 }
 
 /** The tool-centre path an outside route follows, as plain loops. */
-function outsideWallLoops(paths: ClipperPath[], wallOffset: number, joinType: number): Point[][] {
-  return offsetPaths(paths, wallOffset * DEFAULT_CLIPPER_SCALE, joinType)
+function outsideWallLoops(paths: ClipperPath[], wallOffset: number, units: Units, joinType: number): Point[][] {
+  return offsetPaths(paths, wallOffset * DEFAULT_CLIPPER_SCALE, units, joinType)
     .map((path) => fromClipperPath(path))
     .filter((points) => points.length >= 3)
 }
@@ -1219,6 +1221,7 @@ function appendEdgeCornerRelief(
   spans: EdgeReliefSpan[],
   operation: Operation,
   toolRadius: number,
+  units: Units,
   reliefStepdown: number,
   safeZ: number,
   tabs: Tab[],
@@ -1227,7 +1230,7 @@ function appendEdgeCornerRelief(
   const style = operation.cornerRelief ?? 'none'
   if (style === 'none' || spans.length === 0) return
 
-  const keepOut = expandedTabFootprints(tabs, toolRadius + radialLeave)
+  const keepOut = expandedTabFootprints(tabs, toolRadius + radialLeave, units)
     .map((path) => fromClipperPath(path))
     .filter((points) => points.length >= 3)
   const mainPathMoves = [...moves]
@@ -1593,7 +1596,7 @@ function generateEdgeRouteToolpathSingle(
       const key = active.map((tab) => indexOfTab.get(tab)).join(',')
       let loops = byActiveSet.get(key)
       if (!loops) {
-        loops = expandedTabPaths(active, tabKeepOutClearance).map((path) => fromClipperPath(path))
+        loops = expandedTabPaths(active, tabKeepOutClearance, project.meta.units).map((path) => fromClipperPath(path))
         byActiveSet.set(key, loops)
       }
       return loops
@@ -1807,6 +1810,7 @@ function generateEdgeRouteToolpathSingle(
       mask = buildMaskFromClipperPaths(offsetPaths(
         activePaths,
         tool.radius * DEFAULT_CLIPPER_SCALE,
+        project.meta.units,
         ClipperLib.JoinType.jtRound,
       ))
     }
@@ -1904,6 +1908,7 @@ function generateEdgeRouteToolpathSingle(
     return unionPaths(offsetPaths(
       activePaths,
       clearance * DEFAULT_CLIPPER_SCALE,
+      project.meta.units,
       ClipperLib.JoinType.jtRound,
     ))
   }
@@ -1949,7 +1954,7 @@ function generateEdgeRouteToolpathSingle(
         continue
       }
 
-      const insetRegions = band.regions.flatMap((region) => buildInsetRegions(region, insideInset))
+      const insetRegions = band.regions.flatMap((region) => buildInsetRegions(region, insideInset, project.meta.units))
       // An inside route shares the pocket's domain: the tool-centre region the
       // contour was inset from. The arc sweeps into the cavity, which is the
       // material this route is removing.
@@ -2010,7 +2015,7 @@ function generateEdgeRouteToolpathSingle(
         // The wall path is the tool-centre offset, which for trochoidal roughing
         // is not the guide the orbits were built from.
         const clearedRegions = radialLeave > 0
-          ? band.regions.flatMap((region) => buildInsetRegions(region, radialLeave))
+          ? band.regions.flatMap((region) => buildInsetRegions(region, radialLeave, project.meta.units))
           : band.regions
         reliefSpans.push({
           clearedLoops: clearedRegions
@@ -2018,7 +2023,7 @@ function generateEdgeRouteToolpathSingle(
             .filter((points) => points.length >= 3)
             .map((points) => ({ points, clearedInside: true })),
           wallLoops: isTrochoidal
-            ? buildOuterContours(band.regions.flatMap((region) => buildInsetRegions(region, reliefWallOffset)))
+            ? buildOuterContours(band.regions.flatMap((region) => buildInsetRegions(region, reliefWallOffset, project.meta.units)))
             : rawContours,
           topZ: band.topZ,
           bottomZ: effectiveBottom,
@@ -2029,6 +2034,7 @@ function generateEdgeRouteToolpathSingle(
         const safeRegions = prepareSafetyRegions(band.regions.flatMap((region) => buildInsetRegions(
           region,
           tool.radius + radialLeave,
+          project.meta.units,
         )))
         // The orbit centre has to keep a whole cut width off a clamp, and the
         // link moves between orbits have to keep the cutter off it. Same two
@@ -2051,7 +2057,7 @@ function generateEdgeRouteToolpathSingle(
             && segmentOutsideForbiddenPaths(
               from,
               to,
-              tabCutterPathsAtZ(trochoidalTabs, z, trochoidalTabCutterClearance),
+              tabCutterPathsAtZ(trochoidalTabs, z, trochoidalTabCutterClearance, project.meta.units),
             ),
           trochoidalBudget,
           createTrochoidalFragmentPlanner(
@@ -2059,6 +2065,7 @@ function generateEdgeRouteToolpathSingle(
             clampGuidePaths,
             trochoidalTabGuideClearance,
             tool.diameter,
+            project.meta.units,
             operation,
             warnings,
             regionMask,
@@ -2128,6 +2135,7 @@ function generateEdgeRouteToolpathSingle(
         reliefSpans,
         operation,
         tool.radius,
+        project.meta.units,
         reliefStepdown,
         safeZ,
         project.tabs,
@@ -2181,7 +2189,7 @@ function generateEdgeRouteToolpathSingle(
     : ClipperLib.JoinType.jtMiter
 
   function resolveContourPaths(paths: ClipperPath[]): Point[][] {
-    const offset = offsetPaths(paths, offsetDistance * DEFAULT_CLIPPER_SCALE, outsideJoinType)
+    const offset = offsetPaths(paths, offsetDistance * DEFAULT_CLIPPER_SCALE, project.meta.units, outsideJoinType)
     return offset.map((entry) => fromClipperPath(entry)).filter((points) => points.length >= 3)
   }
 
@@ -2203,6 +2211,7 @@ function generateEdgeRouteToolpathSingle(
     const wall = unionPaths(offsetPaths(
       targetPaths,
       Math.max(0, tool.radius + radialLeave - WALL_PATH_TOUCH_TOLERANCE) * DEFAULT_CLIPPER_SCALE,
+      project.meta.units,
       ClipperLib.JoinType.jtRound,
     )).map((path) => fromClipperPath(path))
     const obstacles = retainedObstaclePathsForSpan(topZ, bottomZ, tool.radius + radialLeave)
@@ -2314,8 +2323,8 @@ function generateEdgeRouteToolpathSingle(
 
         if (reliefStepdown !== null) {
           reliefSpans.push({
-            clearedLoops: outsideClearedLoops(combinedPaths, radialLeave),
-            wallLoops: outsideWallLoops(combinedPaths, reliefWallOffset, outsideJoinType),
+            clearedLoops: outsideClearedLoops(combinedPaths, radialLeave, project.meta.units),
+            wallLoops: outsideWallLoops(combinedPaths, reliefWallOffset, project.meta.units, outsideJoinType),
             topZ: run.topZ,
             bottomZ: run.bottomZ,
           })
@@ -2325,6 +2334,7 @@ function generateEdgeRouteToolpathSingle(
           const retainedWall = offsetPaths(
             combinedPaths,
             (tool.radius + radialLeave) * DEFAULT_CLIPPER_SCALE,
+            project.meta.units,
             ClipperLib.JoinType.jtRound,
           )
           const obstacles = retainedObstaclePathsForSpan(
@@ -2357,7 +2367,7 @@ function generateEdgeRouteToolpathSingle(
               && segmentOutsideForbiddenPaths(
                 from,
                 to,
-                tabCutterPathsAtZ(trochoidalTabs, z, trochoidalTabCutterClearance),
+                tabCutterPathsAtZ(trochoidalTabs, z, trochoidalTabCutterClearance, project.meta.units),
               ),
             trochoidalBudget,
             createTrochoidalFragmentPlanner(
@@ -2365,6 +2375,7 @@ function generateEdgeRouteToolpathSingle(
               guideObstacles,
               trochoidalTabGuideClearance,
               tool.diameter,
+              project.meta.units,
               operation,
               warnings,
               regionMask,
@@ -2412,8 +2423,8 @@ function generateEdgeRouteToolpathSingle(
 
       if (reliefStepdown !== null) {
         reliefSpans.push({
-          clearedLoops: outsideClearedLoops(target.contourPaths, radialLeave),
-          wallLoops: outsideWallLoops(target.contourPaths, reliefWallOffset, outsideJoinType),
+          clearedLoops: outsideClearedLoops(target.contourPaths, radialLeave, project.meta.units),
+          wallLoops: outsideWallLoops(target.contourPaths, reliefWallOffset, project.meta.units, outsideJoinType),
           topZ: target.topZ,
           bottomZ: target.bottomZ,
         })
@@ -2423,6 +2434,7 @@ function generateEdgeRouteToolpathSingle(
         const retainedWall = offsetPaths(
           target.contourPaths,
           (tool.radius + radialLeave) * DEFAULT_CLIPPER_SCALE,
+          project.meta.units,
           ClipperLib.JoinType.jtRound,
         )
         const obstacles = retainedObstaclePathsForSpan(
@@ -2452,7 +2464,7 @@ function generateEdgeRouteToolpathSingle(
             && segmentOutsideForbiddenPaths(
               from,
               to,
-              tabCutterPathsAtZ(trochoidalTabs, z, trochoidalTabCutterClearance),
+              tabCutterPathsAtZ(trochoidalTabs, z, trochoidalTabCutterClearance, project.meta.units),
             ),
           trochoidalBudget,
           createTrochoidalFragmentPlanner(
@@ -2460,6 +2472,7 @@ function generateEdgeRouteToolpathSingle(
             guideObstacles,
             trochoidalTabGuideClearance,
             tool.diameter,
+            project.meta.units,
             operation,
             warnings,
             regionMask,
@@ -2496,6 +2509,7 @@ function generateEdgeRouteToolpathSingle(
       reliefSpans,
       operation,
       tool.radius,
+      project.meta.units,
       reliefStepdown,
       safeZ,
       project.tabs,

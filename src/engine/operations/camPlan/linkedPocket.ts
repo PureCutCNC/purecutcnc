@@ -18,6 +18,7 @@ import ClipperLib from 'clipper-lib'
 import { activeSetup } from '../../../store/helpers/activeFace'
 import { defaultOperationForTarget } from '../../../store/helpers/operationDefaults'
 import { defaultTool, isTrochoidalPocket, type Operation, type Project } from '../../../types/project'
+import type { Units } from '../../../utils/units'
 import { translate } from '../../../i18n/store'
 import { isFlatBottomVCarveTarget, linkedRestSettings } from '../operationChains'
 import { setupFace } from '../../setupOrientation'
@@ -201,14 +202,14 @@ function restDraft(
 
 // Compare reachable stock per resolved depth band. Tracing every move here
 // would make opening CAM Plan cost as much as generating all candidate paths.
-function pocketCoverage(bands: ResolvedPocketBand[], operation: Operation, candidate: CamPlanTool): ClipperPath[][] {
+function pocketCoverage(bands: ResolvedPocketBand[], operation: Operation, candidate: CamPlanTool, units: Units): ClipperPath[][] {
   const { diameter } = candidate.tool
   const radius = isTrochoidalPocket(operation)
     ? Math.max(diameter / 2, resolveTrochoidalGeometry(operation, diameter).cutWidth / 2 + diameter * 0.01)
     : diameter / 2
   return bands.map((band) => {
     if (band.bottomZ + operation.stockToLeaveAxial >= band.topZ) return []
-    const centres = band.regions.flatMap((region) => buildInsetRegions(region, radius + operation.stockToLeaveRadial))
+    const centres = band.regions.flatMap((region) => buildInsetRegions(region, radius + operation.stockToLeaveRadial, units))
     const reachable = offsetPathsWithCurves(pathsForRegions(centres), radius * DEFAULT_CLIPPER_SCALE, ClipperLib.JoinType.jtRound)
     return intersectClipperPaths(reachable, pathsForRegions(band.regions))
   })
@@ -240,7 +241,7 @@ export function reconcileLinkedPocket(project: Project, plan: CamPlanDraft, root
   if (root.enabled && !root.hardError && (!finish || finish.operation.toolRef) && sourceTool) {
     const face = setupFace(activeSetup(project))
     const bands = finish ? [] : resolvePocketRegions(withoutUnreachableSubtracts(setupProject, face), root.operation).bands
-    let covered = finish ? [] : pocketCoverage(bands, root.operation, sourceTool)
+    let covered = finish ? [] : pocketCoverage(bands, root.operation, sourceTool, project.meta.units)
     const canClear = !!finish || covered.some((paths) => paths.length > 0)
     for (let index = 0; sourceTool && canClear; index += 1) {
       const key = `${rootKey}:rest:${index + 1}`
@@ -269,7 +270,7 @@ export function reconcileLinkedPocket(project: Project, plan: CamPlanDraft, root
           const path = preview(context, root, [...passes.filter(({ enabled }) => enabled), test, ...flatDrafts], test)
           if (!pathCuts(path) || !path.generatedRestRegions?.length) continue
         } else {
-          const next = pocketCoverage(bands, linkedRestSettings(root.operation, test.operation), candidate)
+          const next = pocketCoverage(bands, linkedRestSettings(root.operation, test.operation), candidate, project.meta.units)
           if (!addsPocketCoverage(covered, next)) continue
           covered = covered.map((paths, band) => unionClipperPaths([...paths, ...next[band]]))
         }

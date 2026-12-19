@@ -287,14 +287,14 @@ function testSharedTabsFollowNonRectangularEdges(): void {
   assert(selectedTool, 'the planned triangular tool resolves in the project')
 
   const toolRadius = selectedTool.diameter / 2
-  const contours = toolCentreContours(flattenProfile(triangle.sketch.profile).points, toolRadius)
+  const contours = toolCentreContours(flattenProfile(triangle.sketch.profile).points, toolRadius, 'inch')
   assert(tabs.tabs.length > 0, 'the shared draft proposes tabs for the triangular route')
   assert(
-    tabs.tabs.every((tab) => 1 - tabLayoutFreeFraction(contours, [tab], toolRadius) > 1e-6),
+    tabs.tabs.every((tab) => 1 - tabLayoutFreeFraction(contours, [tab], toolRadius, 'inch') > 1e-6),
     'every CAM Plan tab intersects the triangular tool-centre route',
   )
   assert(
-    tabLayoutFreeFraction(contours, tabs.tabs, toolRadius) >= 0.15,
+    tabLayoutFreeFraction(contours, tabs.tabs, toolRadius, 'inch') >= 0.15,
     'the CAM Plan layout retains the minimum cut-through fraction',
   )
 
@@ -303,7 +303,7 @@ function testSharedTabsFollowNonRectangularEdges(): void {
   if (!applied.ok) return
   assert(applied.project.tabs.length === tabs.tabs.length, 'the shared triangular tabs materialize once')
   assert(
-    applied.project.tabs.every((tab) => 1 - tabLayoutFreeFraction(contours, [tab], toolRadius) > 1e-6),
+    applied.project.tabs.every((tab) => 1 - tabLayoutFreeFraction(contours, [tab], toolRadius, 'inch') > 1e-6),
     'materialized CAM Plan tabs remain on the triangular route',
   )
 }

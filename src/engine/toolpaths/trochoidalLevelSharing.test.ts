@@ -232,7 +232,7 @@ function run(options: {
   }
   const tabs = options.tabs ?? []
   const planner = tabs.length > 0
-    ? createTrochoidalFragmentPlanner(tabs, [], TAB_GUIDE_CLEARANCE, TOOL_DIAMETER, op, warnings)
+    ? createTrochoidalFragmentPlanner(tabs, [], TAB_GUIDE_CLEARANCE, TOOL_DIAMETER, 'mm', op, warnings)
     : null
   const finalPosition = appendTrochoidalContoursAtLevels(
     moves,
@@ -331,7 +331,7 @@ test('a deep cut with no tabs generates one path for every level', () => {
 function plannedFragments(tabs: Tab[], levels: number[]): TrochoidalGuideFragment[] {
   const warnings: ToolpathWarning[] = []
   const planner = createTrochoidalFragmentPlanner(
-    tabs, [], TAB_GUIDE_CLEARANCE, TOOL_DIAMETER, operation(), warnings,
+    tabs, [], TAB_GUIDE_CLEARANCE, TOOL_DIAMETER, 'mm', operation(), warnings,
   )
   const collected: TrochoidalGuideFragment[] = []
   let previousZ = TOP_Z
@@ -351,7 +351,7 @@ test('a tab activating partway down does not share a signature across its z_top'
   }]
   const levels = [-1, -2, -3, -4, -5]
   assert(
-    expandedTabFootprints(tabs, TAB_GUIDE_CLEARANCE).length > 0,
+    expandedTabFootprints(tabs, TAB_GUIDE_CLEARANCE, 'mm').length > 0,
     'the fixture tab must produce a footprint that can interrupt the guide',
   )
 

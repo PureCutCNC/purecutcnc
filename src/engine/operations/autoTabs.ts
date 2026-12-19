@@ -17,7 +17,7 @@
 import { findMillingOperationTool } from '../../toolPolicy'
 import type { Bounds2D, Operation, Point, Project, SketchFeature, Tab } from '../../types/project'
 import { getProfileBounds } from '../../types/project'
-import { convertLength } from '../../utils/units'
+import { convertLength, type Units } from '../../utils/units'
 import { expandFeatureGeometry, isTextFeature } from '../../text'
 import { nextUniqueGeneratedId } from '../../store/helpers/ids'
 import { flattenProfile } from '../toolpaths/geometry'
@@ -102,12 +102,12 @@ export function tabRectsAt(
   }))
 }
 
-function layoutSafelyBlocksRoute(contours: Point[][], rects: TabRect[], toolRadius: number): boolean {
-  if (rects.length === 0 || tabLayoutFreeFraction(contours, rects, toolRadius) < MIN_FREE_PATH_FRACTION) {
+function layoutSafelyBlocksRoute(contours: Point[][], rects: TabRect[], toolRadius: number, units: Units): boolean {
+  if (rects.length === 0 || tabLayoutFreeFraction(contours, rects, toolRadius, units) < MIN_FREE_PATH_FRACTION) {
     return false
   }
   return rects.every((rect) => (
-    1 - tabLayoutFreeFraction(contours, [rect], toolRadius) > MIN_TAB_ROUTE_COVERAGE_FRACTION
+    1 - tabLayoutFreeFraction(contours, [rect], toolRadius, units) > MIN_TAB_ROUTE_COVERAGE_FRACTION
   ))
 }
 
@@ -151,6 +151,7 @@ export function buildOutlineTabs(
   const contours = toolCentreContours(
     profilePoints,
     operation.kind === 'edge_route_inside' ? -toolRadius : toolRadius,
+    project.meta.units,
   )
   const widthIsLongest = width >= height
   const candidates: Array<{ count: 2 | 4; size: number }> = [
@@ -165,7 +166,7 @@ export function buildOutlineTabs(
       candidate,
       rects: tabRectsAt(candidate.count, candidate.size, profilePoints, bounds, cx, cy, widthIsLongest),
     }))
-    .find(({ candidate, rects }) => rects.length === candidate.count && layoutSafelyBlocksRoute(contours, rects, toolRadius))
+    .find(({ candidate, rects }) => rects.length === candidate.count && layoutSafelyBlocksRoute(contours, rects, toolRadius, project.meta.units))
     ?.rects
     ?? []
 

@@ -29,7 +29,7 @@ import {
 } from './geometry'
 import { unionClipperPaths } from './modelProtection'
 import { planSmoothTabMotion, splitCutMoveWithSmoothTabs } from './tabSmoothing'
-import { convertLength } from '../../utils/units'
+import { convertLength, type Units } from '../../utils/units'
 import { appendAll } from './appendAll'
 
 interface Bounds2D {
@@ -100,7 +100,7 @@ const SMOOTH_TAB_CHORD_TOLERANCE_MM = 0.01
 // where the cutter would never have reached the tab.
 const TAB_FOOTPRINT_JOIN_TYPE = ClipperLib.JoinType.jtRound
 
-function offsetObstaclePoints(points: Point[], delta: number): Point[] {
+function offsetObstaclePoints(points: Point[], delta: number, units: Units): Point[] {
   if (!(delta > 1e-9) || points.length < 3) {
     return points
   }
@@ -108,6 +108,7 @@ function offsetObstaclePoints(points: Point[], delta: number): Point[] {
   const expanded = offsetKeepOutPaths(
     [toClipperPath(normalizeWinding(points, false), DEFAULT_CLIPPER_SCALE)],
     delta * DEFAULT_CLIPPER_SCALE,
+    units,
     TAB_FOOTPRINT_JOIN_TYPE,
   )[0]
   return expanded ? fromClipperPath(expanded, DEFAULT_CLIPPER_SCALE) : points
@@ -125,7 +126,7 @@ function offsetObstaclePoints(points: Point[], delta: number): Point[] {
  * on is the footprint shape or the offset tolerance, which is why both come
  * through here rather than each re-deriving the rectangle.
  */
-export function expandedTabFootprints(tabs: Tab[], clearance: number): ClipperPath[] {
+export function expandedTabFootprints(tabs: Tab[], clearance: number, units: Units): ClipperPath[] {
   if (tabs.length === 0) {
     return []
   }
@@ -134,18 +135,18 @@ export function expandedTabFootprints(tabs: Tab[], clearance: number): ClipperPa
     DEFAULT_CLIPPER_SCALE,
   ))
   const grown = clearance > 1e-9
-    ? offsetKeepOutPaths(footprints, clearance * DEFAULT_CLIPPER_SCALE, TAB_FOOTPRINT_JOIN_TYPE)
+    ? offsetKeepOutPaths(footprints, clearance * DEFAULT_CLIPPER_SCALE, units, TAB_FOOTPRINT_JOIN_TYPE)
     : footprints
   return unionClipperPaths(grown)
 }
 
-function expandObstacles(obstacles: PreservedObstacle[], delta: number): PreservedObstacle[] {
+function expandObstacles(obstacles: PreservedObstacle[], delta: number, units: Units): PreservedObstacle[] {
   if (!(delta > 1e-9)) {
     return obstacles
   }
 
   return obstacles.map((obstacle) => {
-    const points = offsetObstaclePoints(obstacle.points, delta)
+    const points = offsetObstaclePoints(obstacle.points, delta, units)
     return { ...obstacle, points, bounds: pointsBounds(points) }
   })
 }
@@ -547,7 +548,7 @@ export function applyTabsToEdgeRoute(project: Project, operation: Operation, res
     ? normalizeToolForProject(toolRecord, project).radius + Math.max(0, operation.stockToLeaveRadial)
     : Math.max(0, operation.stockToLeaveRadial)
 
-  const obstacles = reachCutLevels(expandObstacles(buildTabObstacles(project), effectiveRadius), project, operation)
+  const obstacles = reachCutLevels(expandObstacles(buildTabObstacles(project), effectiveRadius, project.meta.units), project, operation)
   if (obstacles.length === 0) {
     return result
   }
@@ -678,7 +679,7 @@ export interface TabRect {
  * measured against — a feature's bounding box says nothing useful about it, least of
  * all for a circle, whose offset path is `pi/4` of the box perimeter.
  */
-export function toolCentreContours(profilePoints: Point[], offsetDelta: number): Point[][] {
+export function toolCentreContours(profilePoints: Point[], offsetDelta: number, units: Units): Point[][] {
   if (profilePoints.length < 3) {
     return []
   }
@@ -690,6 +691,7 @@ export function toolCentreContours(profilePoints: Point[], offsetDelta: number):
   return offsetKeepOutPaths(
     [toClipperPath(normalizeWinding(profilePoints, true), DEFAULT_CLIPPER_SCALE)],
     offsetDelta * DEFAULT_CLIPPER_SCALE,
+    units,
     TAB_FOOTPRINT_JOIN_TYPE,
   )
     .map((path) => fromClipperPath(path, DEFAULT_CLIPPER_SCALE))
@@ -706,9 +708,10 @@ export function tabLayoutFreeFraction(
   contours: Point[][],
   tabRects: TabRect[],
   toolRadius: number,
+  units: Units,
 ): number {
   const obstacles = tabRects.map((rect) =>
-    offsetObstaclePoints(sampleProfilePoints(rectProfile(rect.x, rect.y, rect.w, rect.h)), Math.max(0, toolRadius)),
+    offsetObstaclePoints(sampleProfilePoints(rectProfile(rect.x, rect.y, rect.w, rect.h)), Math.max(0, toolRadius), units),
   )
 
   let pathLength = 0

@@ -98,7 +98,7 @@ function planSeeds(project: Project, operation: Operation, toolRadius: number, s
     : ClipperLib.JoinType.jtMiter
   const centreRegions = resolved.bands.flatMap((band) =>
     band.regions.flatMap((region) =>
-      buildInsetRegions(region, toolRadius, ClipperLib.JoinType.jtMiter, islandJoinType),
+      buildInsetRegions(region, toolRadius, project.meta.units, ClipperLib.JoinType.jtMiter, islandJoinType),
     ),
   )
   const startRadius = seedStartRadius(operation, toolRadius)
@@ -121,12 +121,13 @@ function leftoverVertexKeys(project: Project, operation: Operation, toolRadius: 
   const keys = new Set<string>()
   for (const band of resolved.bands) {
     for (const region of band.regions.flatMap((candidate) =>
-      buildInsetRegions(candidate, toolRadius, ClipperLib.JoinType.jtMiter, islandJoinType))) {
+      buildInsetRegions(candidate, toolRadius, project.meta.units, ClipperLib.JoinType.jtMiter, islandJoinType))) {
       const plans = planSeedCircles(region, startRadius, stepover, toolRadius * 2)
       if (plans.length === 0) continue
       const seeded = buildOffsetRegionTree(
         { ...region, islands: [...region.islands, ...plans.map((plan) => plan.island)] },
         stepover,
+        project.meta.units,
         islandJoinType,
       )
       const tree = { region, children: seeded.children }
@@ -134,6 +135,7 @@ function leftoverVertexKeys(project: Project, operation: Operation, toolRadius: 
         tree,
         plans,
         stepover,
+        project.meta.units,
         toolRadius,
         islandJoinType,
         operation.cutDirection ?? 'conventional',

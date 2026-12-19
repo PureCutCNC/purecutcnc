@@ -424,6 +424,7 @@ function testHandoffLandsOneStepoverOutsideTheIsland(): void {
   const tree = buildOffsetRegionTree(
     { ...region, islands: [...region.islands, plan.island] },
     stepover,
+    'mm',
   )
   // The schedule always grows until it touches the inscribed radius, so the
   // seed reaches the wall somewhere and there is no closed ring around it —
@@ -546,6 +547,7 @@ function testSeedCircleTransitionsUseTangentSLinks(): void {
   const region = buildInsetRegions(
     { outer: [{ x: 0, y: 0 }, { x: 70, y: 0 }, { x: 70, y: 50 }, { x: 0, y: 50 }], islands: [], targetFeatureIds: [], islandFeatureIds: [] },
     3,
+    'mm',
   )[0]
   const stepover = 2.4
   const plan = planLargest(region, seedStartRadius(base, 3), stepover, 6)
@@ -589,6 +591,7 @@ function testSeedIsNotCutTwice(): void {
   const region = buildInsetRegions(
     { outer: [{ x: 0, y: 0 }, { x: 70, y: 0 }, { x: 70, y: 50 }, { x: 0, y: 50 }], islands: [], targetFeatureIds: [], islandFeatureIds: [] },
     3,
+    'mm',
   )[0]
   const plan = planLargest(region, seedStartRadius(
     pocketOperation('helix', [], { entryStrategy: 'helix', entryHelixDiameterPercent: 80 }), 3,
@@ -690,7 +693,7 @@ function testNearestQueueMixesSeedAndOffsetSections(): void {
   const stepover = 2.4
   const startRadius = seedStartRadius(operation, toolRadius)
   const resolved = resolvePocketRegions(project, operation)
-  const centreRegions = resolved.bands[0].regions.flatMap((region) => buildInsetRegions(region, toolRadius))
+  const centreRegions = resolved.bands[0].regions.flatMap((region) => buildInsetRegions(region, toolRadius, project.meta.units))
   assert(centreRegions.length === 2, `the fixture must resolve to two pockets, got ${centreRegions.length}`)
   const plans = centreRegions.flatMap((region) => planSeedCircles(region, startRadius, stepover, toolRadius * 2))
   assert(plans.length === 2, `the fixture must create one seed per pocket, got ${plans.length}`)

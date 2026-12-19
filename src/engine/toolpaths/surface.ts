@@ -682,6 +682,7 @@ function generateRoughBandMoves(
   const trochoidalPlan = roughCoverage.trochoidal
     ? resolveTrochoidalClearing({
       operation,
+      units: project.meta.units,
       toolRadius,
       radialLeave,
       regions: stepLevels.length > 0
@@ -731,7 +732,7 @@ function generateRoughBandMoves(
         currentPosition = retractToSafe(moves, currentPosition, safeZ)
         continue
       }
-      const roughRegions = coverageRegions.flatMap((region) => buildInsetRegions(region, initialInset))
+      const roughRegions = coverageRegions.flatMap((region) => buildInsetRegions(region, initialInset, project.meta.units))
       if (roughRegions.length === 0) {
         appendUniqueWarning(warnings, { code: 'surfaceNoCleanupRegion', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
         currentPosition = retractToSafe(moves, currentPosition, safeZ)
@@ -859,19 +860,19 @@ function generateRoughBandMoves(
       ceiling,
     )
     const centreRegions = coverageRegions.flatMap((region) =>
-      buildInsetRegions(region, initialInset, ClipperLib.JoinType.jtMiter, islandJoinType))
+      buildInsetRegions(region, initialInset, project.meta.units, ClipperLib.JoinType.jtMiter, islandJoinType))
     const seedPlans = new Map<OffsetRegionNode, SeedCirclePlan[]>()
     const regionTrees = centreRegions.map((region) => {
       const plans = seedStart > 0
         ? planSeedCircles(region, seedStart, effectiveStepover, toolRadius * 2, radialLeave)
         : []
       if (plans.length === 0) {
-        const tree = buildOffsetRegionTree(region, effectiveStepover, islandJoinType)
+        const tree = buildOffsetRegionTree(region, effectiveStepover, project.meta.units, islandJoinType)
         // A trochoidal tree stops one PITCH short while each guide only sweeps
         // half a CHANNEL, so the innermost ring can leave a bar on the medial
         // axis. Same correction the pocket tree takes.
         if (trochoidalPlan) {
-          appendResidualCoreGuides(tree, trochoidalPlan.channelWidth, toolRadius * 2, islandJoinType)
+          appendResidualCoreGuides(tree, trochoidalPlan.channelWidth, toolRadius * 2, project.meta.units, islandJoinType)
         }
         return tree
       }
@@ -879,6 +880,7 @@ function generateRoughBandMoves(
       const seeded = buildOffsetRegionTree(
         { ...region, islands: [...region.islands, ...plans.map((plan) => plan.island)] },
         effectiveStepover,
+        project.meta.units,
         islandJoinType,
       )
       // The tree must OFFSET around the seed islands but must not CUT them:
@@ -894,6 +896,7 @@ function generateRoughBandMoves(
       tree,
       seedPlans.get(tree) ?? [],
       effectiveStepover,
+      project.meta.units,
       toolRadius,
       islandJoinType,
       direction,
@@ -1218,7 +1221,7 @@ function generateFinishBandMoves(
     return { moves, stepLevels: [], warnings: [{ code: 'surfaceNoFinishContours', params: { topZ: band.topZ, bottomZ: band.bottomZ } }] }
   }
   const finishDelta = radialLeave
-  const finishRegions = coverageRegions.flatMap((region) => buildInsetRegions(region, finishDelta))
+  const finishRegions = coverageRegions.flatMap((region) => buildInsetRegions(region, finishDelta, project.meta.units))
   const slotScale = resolveSlotFeedScale(operation)
   const entryPolicy = withEntryHandoffFeedScale(
     createEntryPolicy(
@@ -1297,6 +1300,7 @@ function generateFinishBandMoves(
   const floorTrochoidalPlan = finishCoverage.trochoidal && operation.finishFloor
     ? resolveTrochoidalClearing({
       operation,
+      units: project.meta.units,
       toolRadius,
       radialLeave,
       regions: coverageRegions,
@@ -1328,22 +1332,23 @@ function generateFinishBandMoves(
   const floorSeedPlans = new Map<OffsetRegionNode, SeedCirclePlan[]>()
   const floorTrees = operation.finishFloor && !isParallelPocket
     ? finishRegions
-      .flatMap((region) => buildInsetRegions(region, 0))
-      .flatMap((region) => buildInsetRegions(region, floorStepover, ClipperLib.JoinType.jtMiter, floorIslandJoin))
+      .flatMap((region) => buildInsetRegions(region, 0, project.meta.units))
+      .flatMap((region) => buildInsetRegions(region, floorStepover, project.meta.units, ClipperLib.JoinType.jtMiter, floorIslandJoin))
       .flatMap((region) => {
         const plans = floorSeedStart > 0
           ? planSeedCircles(region, floorSeedStart, floorStepover, toolRadius * 2, radialLeave)
           : []
         if (plans.length === 0) {
-          const tree = buildOffsetRegionTree(region, floorStepover, floorIslandJoin)
+          const tree = buildOffsetRegionTree(region, floorStepover, project.meta.units, floorIslandJoin)
           if (floorTrochoidalPlan) {
-            appendResidualCoreGuides(tree, floorTrochoidalPlan.channelWidth, toolRadius * 2, floorIslandJoin)
+            appendResidualCoreGuides(tree, floorTrochoidalPlan.channelWidth, toolRadius * 2, project.meta.units, floorIslandJoin)
           }
           return [tree]
         }
         const seeded = buildOffsetRegionTree(
           { ...region, islands: [...region.islands, ...plans.map((plan) => plan.island)] },
           floorStepover,
+          project.meta.units,
           floorIslandJoin,
         )
         // The tree must OFFSET around the seed islands but must not CUT them:
@@ -1362,6 +1367,7 @@ function generateFinishBandMoves(
     tree,
     floorSeedPlans.get(tree) ?? [],
     floorStepover,
+    project.meta.units,
     toolRadius,
     floorIslandJoin,
     direction,

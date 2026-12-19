@@ -40,7 +40,7 @@ for (let d = 0; d < 20; d++) {
   const currentZ = topZ - Math.min(maxDepth, totalOffset / slope)
   const nextOffset = totalOffset + stepSize
   const nextZ = topZ - Math.min(maxDepth, nextOffset / slope)
-  const nextRegions = buildInsetRegions(currentRegion, stepSize, ClipperLib.JoinType.jtRound)
+  const nextRegions = buildInsetRegions(currentRegion, stepSize, project.meta.units, ClipperLib.JoinType.jtRound)
 
   // Detect corners on current contour
   // (simplified: just count vertices as proxy for corner detection)
