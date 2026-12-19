@@ -50,6 +50,7 @@ export const viewportZhCN: Record<keyof typeof viewportEn, string> = {
   'viewport.sim.modeVisible': '可见',
   'viewport.sim.detailLabel': '细节',
   'viewport.sim.detailTitle': '仿真细节',
+  'viewport.buttonTooltip': '{name}：{hint}',
   'viewport.lightLabel': '光照',
   'viewport.lightTitle': '3D 视图和仿真视图的场景亮度。双击重置。',
   'viewport.sim.freshStockNote': '{setup} 在全新毛坯上仿真：不显示其他装夹已去除的材料。',
