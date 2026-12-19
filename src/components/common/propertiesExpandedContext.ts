@@ -17,6 +17,8 @@
 import { createContext } from 'react'
 
 export const PropertiesExpandedContext = createContext(false)
+/** Reveal the searchable fields of folded sections without writing their saved state. */
+export const PropertiesFilteringContext = createContext(false)
 
 /**
  * A tap also dispatches mousedown before click. Cancel the focus change there

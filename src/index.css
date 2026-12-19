@@ -22,6 +22,7 @@
 @import './styles/model-recognition.css';
 @import './styles/verify.css';
 @import './styles/tablet.css';
+@import './styles/live-filter.css';
 
 :root {
   color-scheme: dark;

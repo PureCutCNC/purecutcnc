@@ -515,6 +515,7 @@ export function CAMPanel({
   const selectionUpdateConfirmTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const {
     project,
+    projectKey,
     selection,
     selectFeatures,
     selectStock,
@@ -2879,6 +2880,7 @@ export function CAMPanel({
                         stage text in the status strip may be scrolled away. */}
                     {bookletBusy ? <span className="cam-generating-spinner" /> : <Icon id="booklet" />}
                   </button>
+                  <span data-properties-filter-slot />
                   <button
                     className="tree-action-btn"
                     type="button"
@@ -2894,7 +2896,8 @@ export function CAMPanel({
               </div>
               <div className="cam-section-content cam-section-content--stack">
                 <div className="cam-section-body">
-                  <PropertiesHost
+                  <PropertiesHost key="operation"
+                    filterKey={JSON.stringify([projectKey, selectedOperationId])}
                     expanded={expandedCamSection === 'operation'}
                     onClose={() => setExpandedCamSection(null)}
                     title={camT('cam.panel.operationProperties')}
@@ -3024,6 +3027,7 @@ export function CAMPanel({
             <section className="cam-section cam-section--properties">
               <div className="cam-section-header">
                 <span>{camT('cam.panel.properties')}</span>
+                <span data-properties-filter-slot />
                 <button
                   className="tree-action-btn"
                   type="button"
@@ -3038,7 +3042,8 @@ export function CAMPanel({
               </div>
               <div className="cam-section-content cam-section-content--stack">
                 <div className="cam-section-body">
-                  <PropertiesHost
+                  <PropertiesHost key="tool"
+                    filterKey={JSON.stringify([projectKey, selectedToolId])}
                     expanded={expandedCamSection === 'tool'}
                     onClose={() => setExpandedCamSection(null)}
                     title={camT('cam.panel.toolProperties')}

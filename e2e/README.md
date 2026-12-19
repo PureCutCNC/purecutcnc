@@ -89,6 +89,7 @@ Current smoke targets:
 - `camOperations.smoke.spec.ts` — feature-row quick operation wiring into CAM operation state.
 - `creationTargets.smoke.spec.ts` — dedicated Line creation target wiring, active drawing badge, and landscape-tablet availability.
 - `setupPreview.smoke.spec.ts` — setup-aware preview and simulation (#947; one face control since #1112 F3): the three modes work on desktop and tablet (#1406). Through selected includes hidden earlier cuts but skips disabled and later work. The simulation follows the face in view, cuts Bottom from the top of the flipped stock, and explains earlier cuts on two-sided flat stock behind an info button; mirrored, muted GPU drawing matches Canvas; the GPU renderer keeps a Bottom view; a face switch waits for the new setup's held acquisition before offering playback (through `setupSimulationProbe.ts`, a browser-side render of the real `useSimulationModel`).
+- `liveFilters.smoke.spec.ts` — independent Features and Regions filters, fold restoration, bulk scope, Project drafts, Pocket warnings and Tool properties.
 - `propertiesLayout.smoke.spec.ts` — preferred and automatic group breaks, mouse and touch draft continuity across expansion, and translated tablet controls.
 - `propertiesPocket.smoke.spec.ts` — Pocket tool and cutting groups, warnings, presets, drafts, scroll buttons and tablet entry settings.
 - `propertiesProject.smoke.spec.ts` — Project column order, machine warnings, keyboard navigation and tablet clearance drafts across expansion.

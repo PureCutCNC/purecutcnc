@@ -60,6 +60,8 @@ globals.document = document
 globals.HTMLElement = window.HTMLElement
 globals.Element = window.Element
 globals.Node = window.Node
+// React checks for input events before the first render. linkedom omits this property.
+if (!('oninput' in document)) Object.defineProperty(document, 'oninput', { value: null })
 if (typeof globals.navigator === 'undefined') globals.navigator = { language: 'en', languages: ['en'], userAgent: 'node', platform: '' }
 // `useShellMode` asks for a coarse pointer and the viewport width on mount.
 ;(window as unknown as { matchMedia: (query: string) => unknown }).matchMedia = () => ({
@@ -226,6 +228,45 @@ async function renderTree(project: Project): Promise<string> {
   const html = await renderTree(projectOn('around', true))
   assert(html.includes('data-face-layer="bottom"'), 'a Bottom section with content stays while Around is current')
   assert(html.includes('data-face-state="ghost"'), 'that section is the ghost heading of the other face')
+}
+
+// Search reveals hidden folder contents in place without making a ghost editable
+// or saving a change to the folder, including when two instances share a name.
+{
+  const project = projectOn('around', true)
+  const feature = { ...project.features[0], folderId: 'bolts', visible: false, locked: true }
+  project.features = [feature, { ...feature, id: 'second' }, { ...feature, id: 'slot', name: 'Slot' }]
+  project.featureFolders = [{ id: 'bolts', name: 'Bolts', collapsed: true, section: 'features' }]
+  project.featureTree = [{ type: 'folder', folderId: 'bolts' }]
+  useProjectStore.setState({ project })
+  const { createRoot } = await import('react-dom/client')
+  const { flushSync } = await import('react-dom')
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  flushSync(() => root.render(createElement(I18nProvider, null, createElement(FeatureTree))))
+  const toggle = host.querySelector<HTMLButtonElement>('[data-filter-toggle="features"]')
+  assert(toggle && !host.querySelector('.tree-row--feature'), 'the folded ghost folder starts closed')
+  flushSync(() => toggle.click())
+  const input = host.querySelector<HTMLInputElement>('[data-live-filter="features"] input')
+  const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+  assert(input && setValue, 'the Features filter opened')
+  setValue.call(input, 'POCKET bottom')
+  flushSync(() => input.dispatchEvent(new window.Event('input', { bubbles: true })))
+  assert(!host.querySelector('[data-face-layer="around"]'), 'search hides even the active face without matches')
+  const bottom = host.querySelector('[data-face="bottom"]')
+  assert(bottom && bottom.querySelector('.tree-row--folder')?.textContent?.includes('Bolts'), 'matches retain their folder and face')
+  const rows = bottom.querySelectorAll('.tree-row--feature')
+  assert(rows.length === 2 && [...rows].every(row =>
+    row.getAttribute('data-ghost') === 'true' && row.textContent?.includes('Bottom pocket')),
+    'both matching instances remain ghosts and the nonmatching sibling is hidden')
+  flushSync(() => toggle.click())
+  assert(!host.querySelector('.tree-row--feature') && host.querySelector('[data-face-layer="around"]'),
+    'closing the search restores the previous folds and active face')
+  assert(useProjectStore.getState().project === project && project.featureFolders[0].collapsed,
+    'the search never writes the stored folder')
+  flushSync(() => root.unmount())
+  host.remove()
 }
 
 // ── An imported model is listed once, in the layer being worked on (#1112 I) ──

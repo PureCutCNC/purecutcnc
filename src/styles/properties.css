@@ -45,7 +45,7 @@
   margin-top: 7px;
 }
 
-.properties-layout-group + .properties-layout-group {
+.properties-layout-group:not([data-filter-hidden]) ~ .properties-layout-group {
   border-top: 1px solid var(--line);
 }
 
@@ -125,7 +125,7 @@
 /* Two usable fields plus their labels and the gutter must fit the actual
    panel, even when the window is wide but a drawer or scrollbar consumes it. */
 @container properties (min-width: 660px) {
-  .properties-layout[data-expanded='true'] > .properties-layout-flow:has(> .properties-layout-group ~ .properties-layout-group) {
+  .properties-layout[data-expanded='true'] > .properties-layout-flow:has(> .properties-layout-group:not([data-filter-hidden]) ~ .properties-layout-group:not([data-filter-hidden])) {
     columns: 2;
     column-gap: 36px;
     column-rule: 1px solid var(--line);
@@ -133,7 +133,7 @@
 
   /* Without a preceding group, leave the browser free to balance the rest.
      Applying at most the first marker also prevents an accidental third column. */
-  .properties-layout[data-expanded='true'] .properties-layout-group ~ [data-start-column]:not([data-start-column] ~ *) {
+  .properties-layout[data-expanded='true'] .properties-layout-group:not([data-filter-hidden]) ~ [data-start-column]:not([data-start-column]:not([data-filter-hidden]) ~ *) {
     -webkit-column-break-before: always;
     break-before: column;
     border-top: none;
@@ -276,4 +276,62 @@
 
 .dialog-header > .cam-properties-generation {
   margin-inline-start: 12px;
+}
+
+/* Search hides a whole field or group without unmounting its draft input. */
+.properties-panel [data-filter-hidden] {
+  display: none !important;
+}
+
+[data-properties-filter-slot] {
+  display: contents;
+}
+
+.panel-properties .live-filter-toggle,
+.cam-section-header > [data-properties-filter-slot] .live-filter-toggle {
+  margin-inline: auto 4px;
+}
+
+.cam-section--properties .cam-section-header {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.cam-section--properties .cam-section-header-actions {
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.dialog--panel-expand .live-filter-toggle {
+  margin-inline-start: auto;
+  margin-inline-end: 6px;
+}
+
+.live-filter[data-live-filter='properties'] {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--line);
+}
+
+[data-scroll-edges]:has([data-live-filter='properties']) {
+  scroll-padding-block-start: 92px;
+}
+
+[data-live-filter='properties'] ~ .properties-scroll-cue--up {
+  top: 70px;
+}
+
+.dialog--panel-expand .dialog-body--panel-expand:has([data-live-filter]) {
+  align-content: start;
+  row-gap: 0;
+}
+
+.dialog-body--panel-expand [data-live-filter] ~ .properties-scroll-cue {
+  margin: 0;
+}
+
+.properties-panel .disclosure-section__header[aria-disabled='true'] {
+  cursor: default;
 }
