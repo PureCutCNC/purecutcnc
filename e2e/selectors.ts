@@ -964,6 +964,9 @@ export const simSetup = {
   detail: (page: Page) => page.locator('#workspace-panel-simulation .simulation-detail-control__slider'),
   /** The playback progress range (0..1000), aria-labelled "Playback progress". */
   progressSlider: (page: Page) => page.locator('#workspace-panel-simulation .simulation-playback-bar__progress input[type="range"]'),
+  /** The button naming the current multiplier; opens the Speed and Step popout (issue #1441). */
+  speedButton: (page: Page) => page.locator('#workspace-panel-simulation').getByRole('button', { name: /^Speed and step/ }),
+  speedPanel: (page: Page) => page.locator('#workspace-panel-simulation .simulation-playback-speed__panel'),
   /** Stop & reset — the playback teardown that restores the starting stock. */
   stop: (page: Page) => page.locator('#workspace-panel-simulation .simulation-playback-bar__btn[title="Stop & reset"]'),
 }
