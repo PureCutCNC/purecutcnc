@@ -24,6 +24,7 @@ Application source. React + TypeScript + Zustand. Tauri-wrapped for desktop.
 - [machine/](machine/INDEX.md) — app-local machine library: bundled definitions from the build plus a persistent **My Machines** list; a project embeds only its selected snapshot
 - [commands/](commands/INDEX.md) — shared desktop/tablet command descriptors and store-backed command predicates
 - [types/](types/) — core data model. `project.ts` is the canonical `.camj` schema; `barStock.ts` adds the shape-agnostic bar geometry beside the round helpers — the square blank (`squareStock`, `normalizeSquareStock`) and `barCentre`/`barLength`/`barPivotZ`/`barInscribedRadius`/`barMaxRadius`/`barSurfaceRadius` (#1016 C2-S1)
+- `types/profileSelfIntersection.test.ts` — checks the sampled edge sweep in `profileHasSelfIntersection` against the original all-pairs check and exercises dense contours (#1443)
 - [utils/](utils/) — units, analytics, icons, version, misc helpers
 - [platform/](platform/) — platform abstraction (web vs Tauri), including touch-only `.camj.json` save compatibility, desktop integration, feature clipboard helpers (a paste onto a square blank's Around sheet is refused before its history transaction opens, #1016 C2-U1), and hidden-iframe HTML printing (`printDocument.ts`)
 - `styles/live-filter.css` — shared filter icon, search field and result count for the tree and Properties (#1439).
