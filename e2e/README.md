@@ -94,6 +94,7 @@ Current smoke targets:
 - `propertiesLayout.smoke.spec.ts` — preferred and automatic group breaks, mouse and touch draft continuity across expansion, and translated tablet controls.
 - `propertiesPocket.smoke.spec.ts` — Pocket tool and cutting groups, warnings, presets, drafts, scroll buttons and tablet entry settings.
 - `propertiesProject.smoke.spec.ts` — Project column order, machine warnings, keyboard navigation and tablet clearance drafts across expansion.
+- `propertiesSettings.smoke.spec.ts` — Grid spacing validation and draft continuity, Origin placement and layer Z0, Backdrop image replacement, filtering and transforms.
 - `shapedStock.smoke.spec.ts` — stock source editing, alignment, layer availability and reopening in both Properties views, CAM and export warnings (#1404).
 - `setupCam.smoke.spec.ts` — CAM setup grouping, provisional Bottom Add, explicit cross-face targets, reach, Move/delete confirmation, setup properties and separate G-code/SBP downloads (#946).
 - `setupFaces.smoke.spec.ts` — Top / Bottom faces (issue #945): a Top-only project shows only the switch; switching to Bottom, drawing a pocket and dimensioning it from the bottom; the ghost toggle and a ghost that cannot be picked or dragged; the confirmed authoring-face change; keyboard operation of the switch; the 3D Top/Bottom preset following the face; landscape-tablet tap targets.

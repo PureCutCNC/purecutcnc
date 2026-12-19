@@ -284,6 +284,7 @@ export const featureTreeEn = {
   'featureTree.properties.machine.rotaryMmRequired': '{machine} turns the rotary in millimetres only. Change the project units to mm to export rotary operations.',
 
   // ── Properties: origin ──
+  'featureTree.properties.origin.placement': 'Placement',
   'featureTree.properties.origin.placeOrigin': 'Place origin',
   'featureTree.properties.origin.presets': 'Presets',
   'featureTree.properties.origin.topLeft': 'Top left',
@@ -337,6 +338,7 @@ export const featureTreeEn = {
   'featureTree.properties.axis.y': 'Y',
 
   // ── Properties: backdrop ──
+  'featureTree.properties.backdrop.sizeAndPosition': 'Size and position',
   'featureTree.properties.backdrop.noImage': 'No image loaded',
   'featureTree.properties.backdrop.loadImage': 'Load image',
   'featureTree.properties.backdrop.replaceImage': 'Replace image',

@@ -273,6 +273,9 @@ export const tree = {
   /** Project root row. */
   projectRow: (page: Page) => page.locator('.tree-row--project'),
 
+  settingsRow: (page: Page, kind: 'grid' | 'origin' | 'backdrop') =>
+    page.locator(`.tree-row--${kind}`),
+
   /** Stock row (opens the stock properties, #392). */
   stockRow: (page: Page) => page.locator('.tree-row--stock'),
 
@@ -459,6 +462,10 @@ export const properties = {
   /** Exact text match within the panel. */
   exactText: (page: Page, text: string) =>
     page.locator('.properties-panel').getByText(text, { exact: true }),
+
+  gridGroups: (page: Page) => page.getByTestId('grid-properties').locator('.properties-layout-group'),
+  settingsGroup: (page: Page, group: 'origin-settings' | 'origin-placement' | 'backdrop-image' | 'backdrop-transform') =>
+    page.getByTestId(group),
 
   projectGroup: (page: Page, group: 'identity' | 'machine' | 'clearances') =>
     page.getByTestId('project-properties').getByTestId(`project-${group}`),

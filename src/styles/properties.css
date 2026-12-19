@@ -30,6 +30,11 @@
   align-content: start;
 }
 
+/* Keep a short, single-group editor readable in the wide dialog. */
+.dialog--panel-expand:has(.properties-layout-compact) {
+  max-width: 480px;
+}
+
 .properties-layout-flow {
   height: max-content;
 }

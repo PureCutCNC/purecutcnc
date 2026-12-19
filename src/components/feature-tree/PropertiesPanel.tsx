@@ -297,6 +297,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
 
       const image = new Image()
       image.onload = () => {
+        // The canvas only finishes loading when its image URL changes.
+        const sameImage = useProjectStore.getState().project.backdrop?.imageDataUrl === dataUrl
         loadBackdropImage({
           name: file.name.replace(/\.[^.]+$/, '') || 'Backdrop',
           mimeType: file.type || 'image/png',
@@ -304,6 +306,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
           intrinsicWidth: image.naturalWidth || image.width || 1,
           intrinsicHeight: image.naturalHeight || image.height || 1,
         })
+        if (sameImage) setBackdropImageLoading(false)
         event.target.value = ''
       }
       image.onerror = () => {
@@ -523,8 +526,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
 
   if (selection.selectedNode?.type === 'grid') {
     return (
-      <div className="properties-panel">
-        <div className="properties-group">
+      <PropertiesLayout className="properties-layout-compact" data-testid="grid-properties">
+        <PropertiesGroup key="grid" title={t('featureTree.tree.grid')}>
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
             <DraftTextInput value={t('featureTree.properties.name.grid')} disabled />
@@ -579,8 +582,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             />
             <span>{t("featureTree.properties.visible")}</span>
           </label>
-        </div>
-      </div>
+        </PropertiesGroup>
+      </PropertiesLayout>
     )
   }
 
@@ -813,8 +816,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
       setOrigin({ ...project.origin, x, y, z: project.bands ? project.origin.z : z })
 
     return (
-      <div className="properties-panel">
-        <div className="properties-group">
+      <PropertiesLayout data-testid="origin-properties">
+        <PropertiesGroup key="settings" title={t('featureTree.tree.origin')} data-testid="origin-settings">
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
             <DraftTextInput
@@ -842,41 +845,41 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             />
             <span>{t("featureTree.properties.visible")}</span>
           </label>
-        </div>
-
-        <div className="properties-actions">
-          <button className="feat-btn" type="button" onClick={() => { startPlaceOrigin(); closeExpanded() }}>
-            {t('featureTree.properties.origin.placeOrigin')}
-          </button>
-        </div>
-
-        <div className="properties-group">
-          <span className="dialog-section-title" style={{ fontSize: '11px', marginBottom: '4px', display: 'block' }}>{project.bands && 'XY · '}{t('featureTree.properties.origin.presets')}</span>
+        </PropertiesGroup>
+        <PropertiesGroup key="placement" title={t('featureTree.properties.origin.placement')} startColumn data-testid="origin-placement">
           <div className="properties-actions">
-            <button 
-              className="feat-btn" 
-              type="button"
-              onClick={() => placePreset(bounds.minX, bounds.minY, project.stock.thickness)}
-            >
-              {t('featureTree.properties.origin.topLeft')}
-            </button>
-            <button 
-              className="feat-btn" 
-              type="button"
-              onClick={() => placePreset((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, project.stock.thickness)}
-            >
-              {t('featureTree.properties.origin.centerTop')}
-            </button>
-            <button 
-              className="feat-btn" 
-              type="button"
-              onClick={() => placePreset(bounds.minX, bounds.maxY, 0)}
-            >
-              {t('featureTree.properties.origin.bottomLeft')}
+            <button className="feat-btn" type="button" onClick={() => { startPlaceOrigin(); closeExpanded() }}>
+              {t('featureTree.properties.origin.placeOrigin')}
             </button>
           </div>
-        </div>
-      </div>
+          <div className="properties-group">
+            <span className="properties-section-title">{project.bands && 'XY · '}{t('featureTree.properties.origin.presets')}</span>
+            <div className="properties-actions">
+              <button
+                className="feat-btn"
+                type="button"
+                onClick={() => placePreset(bounds.minX, bounds.minY, project.stock.thickness)}
+              >
+                {t('featureTree.properties.origin.topLeft')}
+              </button>
+              <button
+                className="feat-btn"
+                type="button"
+                onClick={() => placePreset((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, project.stock.thickness)}
+              >
+                {t('featureTree.properties.origin.centerTop')}
+              </button>
+              <button
+                className="feat-btn"
+                type="button"
+                onClick={() => placePreset(bounds.minX, bounds.maxY, 0)}
+              >
+                {t('featureTree.properties.origin.bottomLeft')}
+              </button>
+            </div>
+          </div>
+        </PropertiesGroup>
+      </PropertiesLayout>
     )
   }
 
@@ -884,117 +887,122 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
     const backdrop = project.backdrop
 
     return (
-      <div className="properties-panel">
-        <div className="properties-group">
-          <label className="properties-field">
-            <span>{t('featureTree.properties.name')}</span>
-            <DraftTextInput
-              key={`backdrop-name-${backdrop?.name ?? 'Backdrop'}`}
-              value={backdrop?.name ?? 'Backdrop'}
-              disabled={!backdrop}
-              onCommit={(next) => backdrop && updateBackdrop({ name: next || 'Backdrop' })}
-            />
-          </label>
+      <PropertiesLayout className={backdrop ? undefined : 'properties-layout-compact'} data-testid="backdrop-properties"
+        footer={backdrop && (
+          <div className="properties-actions properties-layout-actions">
+            <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteBackdrop(); closeExpanded() }} disabled={backdropImageLoading}>
+              {t('featureTree.properties.backdrop.delete')}
+            </button>
+          </div>
+        )}>
+        <PropertiesGroup key="image" title={t('featureTree.tree.backdrop')} data-testid="backdrop-image">
+          {backdrop && (
+            <label className="properties-field">
+              <span>{t('featureTree.properties.name')}</span>
+              <DraftTextInput
+                key={`backdrop-name-${backdrop.name}`}
+                value={backdrop.name}
+                onCommit={(next) => updateBackdrop({ name: next || 'Backdrop' })}
+              />
+            </label>
+          )}
           <label className="properties-field">
             <span>{t("featureTree.properties.image")}</span>
             <DraftTextInput
-              key={`backdrop-image-${backdrop?.imageDataUrl ?? 'none'}-${backdrop?.intrinsicWidth ?? 0}-${backdrop?.intrinsicHeight ?? 0}`}
               value={backdrop ? `${backdrop.name} (${backdrop.intrinsicWidth} × ${backdrop.intrinsicHeight})` : t('featureTree.properties.backdrop.noImage')}
               disabled
             />
           </label>
-          <label className="properties-check">
-            <input
-              type="checkbox"
-              checked={backdrop?.visible ?? false}
-              disabled={!backdrop}
-              onChange={(event) => updateBackdrop({ visible: event.target.checked })}
-            />
-            <span>{t("featureTree.properties.visible")}</span>
-          </label>
-          <label className="properties-field">
-            <span>{t("featureTree.properties.opacity")}</span>
-            <input
-              type="range"
-              min="5"
-              max="100"
-              step="1"
-              value={Math.round((backdrop?.opacity ?? 0.6) * 100)}
-              disabled={!backdrop}
-              onChange={(event) => updateBackdrop({ opacity: Number(event.target.value) / 100 })}
-            />
-          </label>
-          <label className="properties-field">
-            <span>{t("featureTree.properties.width")}</span>
-            <DraftNumberInput
-              key={`backdrop-width-${backdrop?.width ?? 0}`}
-              value={backdrop?.width ?? 0}
-              units={units}
-              min={minimumLength}
-              disabled={!backdrop}
-              onCommit={(next) => updateBackdrop({ width: next })}
-            />
-          </label>
-          <label className="properties-field">
-            <span>{t("featureTree.properties.height")}</span>
-            <DraftNumberInput
-              key={`backdrop-height-${backdrop?.height ?? 0}`}
-              value={backdrop?.height ?? 0}
-              units={units}
-              min={minimumLength}
-              disabled={!backdrop}
-              onCommit={(next) => updateBackdrop({ height: next })}
-            />
-          </label>
-          <label className="properties-field">
-            <span>{t("featureTree.properties.angle")}</span>
-            <DraftTextInput
-              key={`backdrop-angle-${backdrop?.orientationAngle ?? 90}-${workspaceFace}`}
-              // Shown as the backdrop points on the face in view; stored in stock space (#945).
-              value={String(Math.round(face.direction(backdrop?.orientationAngle ?? 90) * 1000) / 1000)}
-              disabled={!backdrop}
-              onCommit={(next) => {
-                const parsed = Number(next)
-                if (Number.isFinite(parsed)) {
-                  updateBackdrop({ orientationAngle: face.direction(parsed) })
-                }
-              }}
-            />
-          </label>
-        </div>
-
-        <div className="properties-actions">
-          <button className="feat-btn" type="button" onClick={() => backdropFileInputRef.current?.click()} disabled={backdropImageLoading}>
-            {backdropImageLoading ? t('featureTree.properties.backdrop.loading') : backdrop ? t('featureTree.properties.backdrop.replaceImage') : t('featureTree.properties.backdrop.loadImage')}
-          </button>
-          <button className="feat-btn" type="button" onClick={() => { startMoveBackdrop(); closeExpanded() }} disabled={!backdrop || backdropImageLoading}>
-            {t('featureTree.properties.backdrop.move')}
-          </button>
-          <button className="feat-btn" type="button" onClick={() => { startResizeBackdrop(); closeExpanded() }} disabled={!backdrop || backdropImageLoading}>
-            {t('featureTree.properties.backdrop.resize')}
-          </button>
-          <button className="feat-btn" type="button" onClick={() => { startRotateBackdrop(); closeExpanded() }} disabled={!backdrop || backdropImageLoading}>
-            {t('featureTree.properties.backdrop.rotate')}
-          </button>
-          <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteBackdrop(); closeExpanded() }} disabled={!backdrop || backdropImageLoading}>
-            {t('featureTree.properties.backdrop.delete')}
-          </button>
-        </div>
-        {backdropImageLoading ? (
-          <div className="properties-inline-status" role="status" aria-live="polite">
-            <span className="inline-spinner" aria-hidden="true" />
-            {t('featureTree.properties.backdrop.decoding')}
+          <div className="properties-actions properties-layout-actions">
+            {backdropImageLoading ? (
+              <div className="properties-inline-status" role="status" aria-live="polite">
+                <span className="inline-spinner" aria-hidden="true" />
+                {t('featureTree.properties.backdrop.decoding')}
+              </div>
+            ) : null}
+            <button className="feat-btn" type="button" onClick={() => backdropFileInputRef.current?.click()} disabled={backdropImageLoading}>
+              {backdropImageLoading ? t('featureTree.properties.backdrop.loading') : backdrop ? t('featureTree.properties.backdrop.replaceImage') : t('featureTree.properties.backdrop.loadImage')}
+            </button>
           </div>
-        ) : null}
-
-        <input
-          ref={backdropFileInputRef}
-          type="file"
-          accept=".png,.jpg,.jpeg,image/png,image/jpeg"
-          style={{ display: 'none' }}
-          onChange={handleBackdropFileChange}
-        />
-      </div>
+          <input
+            ref={backdropFileInputRef}
+            type="file"
+            accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+            style={{ display: 'none' }}
+            onChange={handleBackdropFileChange}
+          />
+          {backdrop && <>
+            <label className="properties-check">
+              <input
+                type="checkbox"
+                checked={backdrop.visible}
+                onChange={(event) => updateBackdrop({ visible: event.target.checked })}
+              />
+              <span>{t("featureTree.properties.visible")}</span>
+            </label>
+            <label className="properties-field">
+              <span>{t("featureTree.properties.opacity")}</span>
+              <input
+                type="range"
+                min="5"
+                max="100"
+                step="1"
+                value={Math.round(backdrop.opacity * 100)}
+                onChange={(event) => updateBackdrop({ opacity: Number(event.target.value) / 100 })}
+              />
+            </label>
+          </>}
+        </PropertiesGroup>
+        {backdrop && (
+          <PropertiesGroup key="transform" title={t('featureTree.properties.backdrop.sizeAndPosition')} startColumn data-testid="backdrop-transform">
+            <label className="properties-field">
+              <span>{t("featureTree.properties.width")}</span>
+              <DraftNumberInput
+                key={`backdrop-width-${backdrop.width}`}
+                value={backdrop.width}
+                units={units}
+                min={minimumLength}
+                onCommit={(next) => updateBackdrop({ width: next })}
+              />
+            </label>
+            <label className="properties-field">
+              <span>{t("featureTree.properties.height")}</span>
+              <DraftNumberInput
+                key={`backdrop-height-${backdrop.height}`}
+                value={backdrop.height}
+                units={units}
+                min={minimumLength}
+                onCommit={(next) => updateBackdrop({ height: next })}
+              />
+            </label>
+            <label className="properties-field">
+              <span>{t("featureTree.properties.angle")}</span>
+              <DraftTextInput
+                key={`backdrop-angle-${backdrop.orientationAngle}-${workspaceFace}`}
+                // Shown as the backdrop points on the face in view; stored in stock space (#945).
+                value={String(Math.round(face.direction(backdrop.orientationAngle) * 1000) / 1000)}
+                onCommit={(next) => {
+                  const parsed = Number(next)
+                  if (Number.isFinite(parsed)) {
+                    updateBackdrop({ orientationAngle: face.direction(parsed) })
+                  }
+                }}
+              />
+            </label>
+            <div className="properties-actions">
+              <button className="feat-btn" type="button" onClick={() => { startMoveBackdrop(); closeExpanded() }} disabled={backdropImageLoading}>
+                {t('featureTree.properties.backdrop.move')}
+              </button>
+              <button className="feat-btn" type="button" onClick={() => { startResizeBackdrop(); closeExpanded() }} disabled={backdropImageLoading}>
+                {t('featureTree.properties.backdrop.resize')}
+              </button>
+              <button className="feat-btn" type="button" onClick={() => { startRotateBackdrop(); closeExpanded() }} disabled={backdropImageLoading}>
+                {t('featureTree.properties.backdrop.rotate')}
+              </button>
+            </div>
+          </PropertiesGroup>
+        )}
+      </PropertiesLayout>
     )
   }
 
