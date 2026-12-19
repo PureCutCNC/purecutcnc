@@ -60,6 +60,7 @@ export const viewportEs: Record<keyof typeof viewportEn, string> = {
   'viewport.sim.pause': 'Pausa',
   'viewport.sim.stop': 'Detener y restablecer',
   'viewport.sim.progressAria': 'Progreso de la reproducción',
+  'viewport.sim.speedAndStep': 'Velocidad y paso',
   'viewport.sim.speedLabel': 'Velocidad',
   'viewport.sim.speedTooltipFeed': 'Multiplicador de velocidad de avance de operación ({feed} = 1×). Actual: {multiplier}',
   'viewport.sim.speedTooltipFallback': 'Multiplicador de velocidad de alimentación alternativa ({feed} = 1×). Actual: {multiplier}',

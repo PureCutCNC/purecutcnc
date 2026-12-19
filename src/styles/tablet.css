@@ -386,6 +386,12 @@
     min-width: var(--touch-target, 44px);
   }
 
+  .simulation-playback-bar :is(button, input, select, .simulation-playback-bar__handle) {
+    min-width: var(--touch-target, 44px);
+    min-height: var(--touch-target, 44px);
+    justify-content: center;
+  }
+
   /* The command bar's Operations entry is a tablet's stand-in for the desktop
      `»` panel handle — the tablet shell draws no panel handle at all — so it
      is a surface control in its own right and follows the touch token instead

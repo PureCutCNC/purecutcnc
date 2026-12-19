@@ -1317,12 +1317,13 @@
 
 .simulation-playback-bar {
   position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
+  inset: auto 0 16px;
+  width: min(820px, calc(100% - 16px));
+  margin-inline: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 6px 14px;
   padding: 8px 14px;
   border: 1px solid var(--line-strong);
   border-radius: 10px;
@@ -1330,7 +1331,6 @@
   color: var(--text);
   font-size: 12px;
   box-shadow: 0 8px 24px var(--shadow);
-  min-width: 460px;
   pointer-events: auto;
 }
 
@@ -1385,6 +1385,7 @@
 
 .simulation-playback-bar__progress input[type='range'] {
   flex: 1;
+  width: 80px;
   accent-color: var(--accent);
 }
 
@@ -1406,7 +1407,8 @@
 }
 
 .simulation-playback-bar__speed--slider input[type='range'] {
-  width: 90px;
+  flex: 1;
+  width: 100px;
   accent-color: var(--accent);
 }
 
@@ -1418,6 +1420,63 @@
   background: var(--surface-sheen-soft);
   color: var(--text);
   font-size: 11px;
+}
+
+/* The speed button and its Speed / Step popout (issue #1441). The popout is
+   placed against the whole bar, which grows when the A axis is shown. */
+.simulation-playback-speed {
+  display: inline-flex;
+}
+
+.simulation-playback-bar .simulation-playback-speed__button {
+  width: auto;
+  gap: 4px;
+  padding: 0 7px;
+}
+
+.simulation-playback-speed__button[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Sized for the longest label, "32.0×", so nothing moves with the slider. */
+.simulation-playback-speed__value {
+  flex: none;
+  width: 5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Points the way the popout opens: up, then back down to close. */
+.simulation-playback-speed__chevron {
+  transform: rotate(180deg);
+}
+
+[aria-expanded='true'] > .simulation-playback-speed__chevron {
+  transform: none;
+}
+
+.simulation-playback-speed__panel {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  z-index: 100;
+  display: grid;
+  gap: 8px;
+  width: max-content;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-popover);
+  box-shadow: 0 12px 28px var(--shadow-strong);
+}
+
+.simulation-playback-speed__panel[data-side='below'] {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+
+.simulation-playback-speed__panel select {
+  flex: 1;
 }
 
 .simulation-playback-bar__move-kind {
@@ -1433,6 +1492,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-left: auto;
   padding: 0 10px;
   border-left: 1px solid var(--line-strong);
   font-size: 11px;
@@ -1499,9 +1559,9 @@
 /* When dragged, switch to fixed positioning */
 .simulation-playback-bar--dragged {
   position: fixed;
-  left: auto;
-  bottom: auto;
-  transform: none;
+  inset: auto;
+  /* Above the workspace tabs and panel dividers it can be dragged over. */
+  z-index: 11;
 }
 
 /* Stacked X, Y, Z coordinates in a single column */
@@ -1529,7 +1589,7 @@
 
 .simulation-playback-bar__coord-value {
   color: var(--text);
-  width: 5.5em;
+  width: 6em;
   text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
