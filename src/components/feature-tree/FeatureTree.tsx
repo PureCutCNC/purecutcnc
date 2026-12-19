@@ -46,7 +46,7 @@ import { useFeatureEffectWarnings } from '../../app/featureEffect/useFeatureEffe
 function useTreeFilter(scope: 'features' | 'regions', projectKey: number, panel: RefObject<HTMLDivElement | null>) {
   const filter = useLiveFilter(scope, projectKey)
   const { open, active, input } = filter
-  const origin = useRef<{ projectKey: number; top: number; searched: boolean } | null>(null)
+  const origin = useRef<{ projectKey: number; top: number; searched: boolean; picked?: string } | null>(null)
 
   function toggle() {
     // Capture before focusing a new field can scroll a short panel.
@@ -55,15 +55,27 @@ function useTreeFilter(scope: 'features' | 'regions', projectKey: number, panel:
     filter.toggle()
   }
 
+  function rememberSelection(id: string) {
+    if (origin.current) origin.current.picked = id
+  }
+
   useLayoutEffect(() => {
     const saved = origin.current
     if (!saved || saved.projectKey !== projectKey) return
     if (!open || (saved.searched && !active)) {
-      panel.current?.parentElement?.scrollTo?.({ top: saved.top, behavior: 'instant' })
+      // A deliberate choice takes precedence over the pre-search scroll position.
+      // Check again after unfiltering, when unrelated rows have returned.
+      const id = saved.picked
+      const row = id && useProjectStore.getState().selection.selectedFeatureIds.includes(id)
+        ? panel.current?.querySelector(`[data-feature-id="${CSS.escape(id)}"]`)
+        : null
+      if (row) row.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+      else panel.current?.parentElement?.scrollTo?.({ top: saved.top, behavior: 'instant' })
     }
     // Keep the section heading, search field and first matches together even
     // when search was opened at the very bottom of the drawer.
     if (active && !saved.searched) {
+      saved.picked = undefined
       const box = panel.current?.parentElement
       const header = input.current?.parentElement?.previousElementSibling
       if (box && header) {
@@ -76,7 +88,7 @@ function useTreeFilter(scope: 'features' | 'regions', projectKey: number, panel:
     saved.searched = active
     if (!open) origin.current = null
   }, [panel, open, active, input, projectKey])
-  return { ...filter, toggle }
+  return { ...filter, toggle, rememberSelection }
 }
 
 // Preserve the original arrays for ordering, grouping and visibility actions.
@@ -542,6 +554,23 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
       )
     }
 
+    const selectRow = (additive = false) => {
+      selectFeature(feature.id, additive, false)
+      if (!matches) return
+      const { selection: next, revealFeatureFolder } = useProjectStore.getState()
+      if (!next.selectedFeatureIds.includes(feature.id)) return
+      // Search temporarily exposes all matches. Only a selected result should
+      // keep its branch open, using the same undo-free reveal as canvas picks.
+      if (isRegion(feature)) {
+        regionFilter.rememberSelection(feature.id)
+        setRegionsCollapsed(false)
+      } else {
+        featureFilter.rememberSelection(feature.id)
+        setFeaturesCollapsed(false)
+      }
+      if (feature.folderId) revealFeatureFolder(feature.folderId)
+    }
+
     const defId = getDefinitionId(feature)
     const linkedCount = getInstanceIdsForDefinition(project, defId).length
     const canMoveUp = tabletShell && siblingIndex !== undefined && siblingIndex > 0
@@ -571,7 +600,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
         effectWarning={noEffectWarning}
         surfaceStartWarning={surfaceStartWarning}
         chips={throughChip}
-        onClick={(event) => selectFeature(feature.id, event.metaKey || event.ctrlKey || event.shiftKey, false)}
+        onClick={(event) => selectRow(event.metaKey || event.ctrlKey || event.shiftKey)}
         onMouseEnter={() => hoverFeature(feature.id)}
         onMouseLeave={() => hoverFeature(null)}
         onToggleVisible={() => updateFeature(feature.id, { visible: !feature.visible })}
@@ -583,13 +612,13 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
         onContextMenu={(event) => {
           event.preventDefault()
           if (!selection.selectedFeatureIds.includes(feature.id)) {
-            selectFeature(feature.id, false, false)
+            selectRow()
           }
           onFeatureContextMenu?.(feature.id, event.clientX, event.clientY)
         }}
         onMoreMenu={tabletShell && onFeatureContextMenu ? (x, y) => {
           if (!selection.selectedFeatureIds.includes(feature.id)) {
-            selectFeature(feature.id, false, false)
+            selectRow()
           }
           onFeatureContextMenu(feature.id, x, y)
         } : undefined}

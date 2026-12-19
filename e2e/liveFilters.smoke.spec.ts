@@ -34,7 +34,7 @@ async function trackEdits(page: Page) {
   })
 }
 
-function treeProject() {
+function treeProject(longSection?: 'features' | 'regions') {
   const source: Project = JSON.parse(buildLinkedProjectJson())
   const [bolt, rib, inside, outside] = source.features
   source.featureFolders = [
@@ -55,10 +55,19 @@ function treeProject() {
     { type: 'folder', folderId: 'holes' }, { type: 'feature', featureId: rib.id },
     { type: 'folder', folderId: 'masks' }, { type: 'feature', featureId: outside.id },
   ]
+  if (longSection) {
+    // Restoring the pre-search scroll position would leave the result offscreen.
+    const sibling = longSection === 'features' ? rib : outside
+    for (let i = 0; i < 24; i++) {
+      const id = `sibling-${i}`
+      source.features.push({ ...sibling, id, name: `Sibling ${i}`, visible: false })
+      source.featureTree.unshift({ type: 'feature', featureId: id })
+    }
+  }
   return JSON.stringify(source)
 }
 
-test('Features and Regions reveal collapsed matches independently and restore folds (#1439)', async ({ app, ui }) => {
+test('Features and Regions reveal collapsed matches independently and restore folds without selection (#1439)', async ({ app, ui }) => {
   const { page } = app
   await seedProject(page, treeProject())
   await ui.tree.projectRow(page).click()
@@ -88,12 +97,6 @@ test('Features and Regions reveal collapsed matches independently and restore fo
   await expect(inner).toBeVisible()
   await expect(outer).toBeHidden()
   await expect(ui.tree.projectRow(page)).toHaveClass(/tree-row--selected/)
-  await bolts.first().click()
-  await expect(bolts.first()).toHaveClass(/tree-row--selected/)
-  await expect(features.input).toHaveValue(/BoLt/)
-  await features.input.fill('missing')
-  await expect(features.status).toHaveText('No matching features')
-  await expect(inner).toBeVisible()
   await features.clear.click()
   await expect(features.input).toBeFocused()
   await expect(features.input).toHaveValue('')
@@ -107,6 +110,48 @@ test('Features and Regions reveal collapsed matches independently and restore fo
   expect(await state.evaluate(read => read())).toEqual({ same: true, edits: 0 })
   await state.dispose()
 })
+
+for (const scope of ['features', 'regions'] as const) {
+  test(`selecting a filtered result in ${scope} keeps its folder open and row in view (#1439)`, async ({ app, ui }) => {
+    const { page } = app
+    await seedProject(page, treeProject(scope))
+    await ui.tree.projectRow(page).click()
+    const state = await trackEdits(page)
+    const filter = ui.liveFilter(page, scope)
+    const other = ui.liveFilter(page, scope === 'features' ? 'regions' : 'features')
+    const name = scope === 'features' ? 'Bolt hole' : 'Inner mask'
+    const otherName = scope === 'features' ? 'Inner mask' : 'Bolt hole'
+    const result = ui.tree.rowByName(page, name).first()
+    const untouched = ui.tree.rowByName(page, otherName).first()
+    await expect(result).toBeHidden()
+    await other.toggle.click()
+    await other.input.fill(otherName)
+    await filter.toggle.click()
+    await filter.input.fill(name)
+    await result.click()
+    await expect(result).toHaveClass(/tree-row--selected/)
+    await expect(filter.input).toHaveValue(name)
+    if (scope === 'features') {
+      // The selection survives even a subsequent query that hides it.
+      await filter.input.fill('missing')
+      await expect(filter.status).toHaveText('No matching features')
+      await expect(untouched).toBeVisible()
+      await filter.clear.click()
+      await expect(result).toHaveClass(/tree-row--selected/)
+      await expect(result).toBeInViewport()
+    }
+    await filter.toggle.click()
+    await expect(filter.input).toBeHidden()
+    await expect(result).toHaveClass(/tree-row--selected/)
+    await expect(result).toBeInViewport()
+    await expect(other.input).toHaveValue(otherName)
+    await other.toggle.click()
+    await expect(untouched).toBeHidden()
+    await expect(result).toHaveClass(/tree-row--selected/)
+    expect(await state.evaluate(read => read().edits)).toBe(0)
+    await state.dispose()
+  })
+}
 
 test('tree filters reset on replacement and Hide all still covers nonmatches (#1439)', async ({ app, ui }) => {
   const { page } = app
