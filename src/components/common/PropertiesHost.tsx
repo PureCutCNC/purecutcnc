@@ -17,11 +17,15 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useShellMode } from '../layout/useShellMode'
-import { keepFocusOnMouseDown, PropertiesExpandedContext } from './propertiesExpandedContext'
+import { FilterButton, FilterField } from './LiveFilter'
+import { usePropertyFilter } from './usePropertyFilter'
+import type { LiveFilter } from './useLiveFilter'
+import { keepFocusOnMouseDown, PropertiesExpandedContext, PropertiesFilteringContext } from './propertiesExpandedContext'
 import { watchScrollEdges } from './scrollEdges'
 import { Icon } from '../Icon'
 
 interface PropertiesHostProps {
+  filterKey?: string
   expanded: boolean
   onClose: () => void
   title: string
@@ -75,17 +79,22 @@ function containTab(this: HTMLElement, event: KeyboardEvent) {
 // Keep the portal target stable: changing createPortal's container would
 // remount every draft field. Only the surrounding dialog comes and goes.
 // It lives outside the tablet drawer's transformed containing block.
-export function PropertiesHost({ expanded, title, closeLabel, scrollUpLabel, scrollDownLabel, titleExtra, children, onClose }: PropertiesHostProps) {
+export function PropertiesHost({ filterKey = '', expanded, title, closeLabel, scrollUpLabel, scrollDownLabel, titleExtra, children, onClose }: PropertiesHostProps) {
   const [editor] = useState(() => {
     if (typeof document === 'undefined') return null
     const node = document.createElement('div')
     node.style.display = 'contents'
     return node
   })
+  const { filter, count, available } = usePropertyFilter(editor, filterKey, expanded)
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
   const dock = useRef<HTMLDivElement | null>(null)
   const mountDock = useCallback((node: HTMLDivElement | null) => {
     dock.current = node
-    if (node && editor) node.appendChild(editor)
+    if (node && editor) {
+      node.appendChild(editor)
+      setSlot(node.closest('section')?.querySelector<HTMLElement>('[data-properties-filter-slot]') ?? null)
+    }
     // The docked panel's own scroll box shows which edges have more content.
     const scrollBox = node?.parentElement
     return scrollBox ? watchScrollEdges(scrollBox) : undefined
@@ -121,16 +130,20 @@ export function PropertiesHost({ expanded, title, closeLabel, scrollUpLabel, scr
   return (
     <>
       <div style={{ display: 'contents' }} ref={mountDock} />
+      {available && slot && createPortal(<FilterButton filter={filter} />, slot)}
       {createPortal(
         <PropertiesExpandedContext.Provider value={expanded}>
+          {available && <FilterField filter={filter} count={count} />}
           <ScrollCue direction="up" label={scrollUpLabel} />
-          {children}
+          <PropertiesFilteringContext.Provider value={filter.active}>
+            {children}
+          </PropertiesFilteringContext.Provider>
           <ScrollCue direction="down" label={scrollDownLabel} />
         </PropertiesExpandedContext.Provider>,
         editor,
       )}
       {expanded && createPortal(
-        <ExpandedProperties title={title} titleExtra={titleExtra} closeLabel={closeLabel} onClose={onClose} mountDialog={mountDialog} />,
+        <ExpandedProperties filter={available ? filter : null} title={title} titleExtra={titleExtra} closeLabel={closeLabel} onClose={onClose} mountDialog={mountDialog} />,
         document.body,
       )}
     </>
@@ -158,7 +171,8 @@ function ScrollCue({ direction, label }: { direction: 'up' | 'down'; label: stri
   )
 }
 
-function ExpandedProperties({ title, titleExtra, closeLabel, onClose, mountDialog }: Pick<PropertiesHostProps, 'title' | 'titleExtra' | 'closeLabel' | 'onClose'> & {
+function ExpandedProperties({ filter, title, titleExtra, closeLabel, onClose, mountDialog }: Pick<PropertiesHostProps, 'title' | 'titleExtra' | 'closeLabel' | 'onClose'> & {
+  filter: LiveFilter | null
   mountDialog: React.RefCallback<HTMLDivElement>
 }) {
   const shellMode = useShellMode()
@@ -173,6 +187,7 @@ function ExpandedProperties({ title, titleExtra, closeLabel, onClose, mountDialo
         <div className="dialog-header">
           <h2 className="dialog-title">{title}</h2>
           {titleExtra}
+          {filter && <FilterButton filter={filter} />}
           <button className="dialog-close" onMouseDown={keepFocusOnMouseDown} onClick={onClose} aria-label={closeLabel} type="button">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M18 6L6 18M6 6l12 12" />

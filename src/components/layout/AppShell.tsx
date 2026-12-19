@@ -353,6 +353,8 @@ export function AppShell({
 
   const {
     project,
+    projectKey,
+    selection,
     setGrid,
     setStock,
     setOrigin,
@@ -522,7 +524,8 @@ export function AppShell({
             </section>
             <section className="panel panel-properties">
               <div className="panel-header">
-                {t('appShell.panel.properties')}
+                <span>{t('appShell.panel.properties')}</span>
+                <span data-properties-filter-slot />
                 <button
                   className="tree-action-btn"
                   type="button"
@@ -537,6 +540,8 @@ export function AppShell({
               </div>
               <div className="panel-content">
                 <PropertiesHost
+                  filterKey={JSON.stringify([projectKey, selection.selectedNode, selection.selectedFeatureIds,
+                    selection.selectedTabIds, selection.selectedClampIds])}
                   expanded={expandedPanel === 'properties' && !workspaceDialogActive}
                   title={t('appShell.panel.properties')}
                   closeLabel={t('appShell.panel.close')}

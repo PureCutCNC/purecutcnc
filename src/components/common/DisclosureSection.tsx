@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, type ReactNode } from 'react'
+import { PropertiesFilteringContext } from './propertiesExpandedContext'
 import { Icon } from '../Icon'
 import { useLocalStorageState, type StorageCodec } from '../../hooks/useLocalStorageState'
 import {
@@ -67,7 +68,8 @@ export function DisclosureSection({
     }),
     [defaultOpen],
   )
-  const [open, setOpen] = useLocalStorageState<boolean>(
+  const filtering = useContext(PropertiesFilteringContext)
+  const [savedOpen, setOpen] = useLocalStorageState<boolean>(
     storageKey ? disclosureStorageKey(storageKey) : 'disclosure',
     defaultOpen,
     { codec, enabled: Boolean(storageKey) },
@@ -83,7 +85,9 @@ export function DisclosureSection({
     }
   }, [storageKey, setOpen])
 
+  const open = filtering || savedOpen
   function toggle() {
+    if (filtering) return
     const next = !open
     setOpen(next)
     if (storageKey) openListeners.get(storageKey)?.forEach((notify) => notify(next))
@@ -95,6 +99,7 @@ export function DisclosureSection({
         type="button"
         className="disclosure-section__header"
         aria-expanded={open}
+        aria-disabled={filtering || undefined}
         onClick={toggle}
       >
         <Icon id="chevron-down" size={12} className={open ? 'disclosure-section__chevron disclosure-section__chevron--open' : 'disclosure-section__chevron'} />

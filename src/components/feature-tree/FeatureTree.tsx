@@ -15,14 +15,17 @@
  */
 
 import { ChuckRangeWarning } from './ChuckProperties'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { DragEvent, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from 'react'
 import type { CannedShapeData, FeatureOperation, RegionMaskMode, SetupFace } from '../../types/project'
 import { useProjectStore } from '../../store/projectStore'
 import { getDefinitionId, getInstanceIdsForDefinition } from '../../store/helpers/featureDefinitions'
 import { canChooseSubtract, isConstruction, isMachinable, isRegion, isSolid, sectionForOperation } from '../../store/helpers/featureRoles'
 import { barSeedsModel } from '../../store/helpers/projectType'
 import { Icon } from '../Icon'
+import { FilterButton, FilterField } from '../common/LiveFilter'
+import { useLiveFilter, type LiveFilter } from '../common/useLiveFilter'
+import { matchesFilter } from '../common/filterMatch'
 import { isTabletMode, useShellMode } from '../layout/useShellMode'
 import { resolveFeatureInstance, resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { useI18n } from '../../i18n/i18nContext'
@@ -38,6 +41,62 @@ import { UncutWorkBadge } from '../common/UncutWorkBadge'
 import { NoEffectBadge } from '../common/NoEffectBadge'
 import { useFeatureEffectWarnings } from '../../app/featureEffect/useFeatureEffectWarnings'
 
+// The two searches share a scroll box but each restores its own starting view.
+// Reducing the results can clamp scrollTop before a later effect can read it.
+function useTreeFilter(scope: 'features' | 'regions', projectKey: number, panel: RefObject<HTMLDivElement | null>) {
+  const filter = useLiveFilter(scope, projectKey)
+  const { open, active, input } = filter
+  const origin = useRef<{ projectKey: number; top: number; searched: boolean; picked?: string } | null>(null)
+
+  function toggle() {
+    // Capture before focusing a new field can scroll a short panel.
+    const box = panel.current?.parentElement
+    if (!open && box) origin.current = { projectKey, top: box.scrollTop, searched: false }
+    filter.toggle()
+  }
+
+  function rememberSelection(id: string) {
+    if (origin.current) origin.current.picked = id
+  }
+
+  useLayoutEffect(() => {
+    const saved = origin.current
+    if (!saved || saved.projectKey !== projectKey) return
+    if (!open || (saved.searched && !active)) {
+      // A deliberate choice takes precedence over the pre-search scroll position.
+      // Check again after unfiltering, when unrelated rows have returned.
+      const id = saved.picked
+      const row = id && useProjectStore.getState().selection.selectedFeatureIds.includes(id)
+        ? panel.current?.querySelector(`[data-feature-id="${CSS.escape(id)}"]`)
+        : null
+      if (row) row.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+      else panel.current?.parentElement?.scrollTo?.({ top: saved.top, behavior: 'instant' })
+    }
+    // Keep the section heading, search field and first matches together even
+    // when search was opened at the very bottom of the drawer.
+    if (active && !saved.searched) {
+      saved.picked = undefined
+      const box = panel.current?.parentElement
+      const header = input.current?.parentElement?.previousElementSibling
+      if (box && header) {
+        box.scrollBy?.({
+          top: header.getBoundingClientRect().top - box.getBoundingClientRect().top,
+          behavior: 'instant',
+        })
+      }
+    }
+    saved.searched = active
+    if (!open) origin.current = null
+  }, [panel, open, active, input, projectKey])
+  return { ...filter, toggle, rememberSelection }
+}
+
+// Preserve the original arrays for ordering, grouping and visibility actions.
+// A null set means the unfiltered view, whereas an empty set means no results.
+function matchingIds(rows: readonly { id: string; name: string }[], filter: LiveFilter) {
+  return filter.active ? new Set(rows.filter(row => matchesFilter(row.name, filter.query)).map(row => row.id)) : null
+}
+
 interface FeatureTreeProps {
   onFeatureContextMenu?: (featureId: string, x: number, y: number) => void
   onTabContextMenu?: (tabId: string, x: number, y: number) => void
@@ -49,6 +108,7 @@ interface FeatureTreeProps {
 export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampContextMenu, onEditTab, onEditClamp }: FeatureTreeProps) {
   const {
     project,
+    projectKey,
     selection,
     startAddTabPlacement,
     startAddClampPlacement,
@@ -137,6 +197,8 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
   const [clampsCollapsed, setClampsCollapsed] = useState(false)
   const dragOverTarget = useRef<{ kind: 'features' | 'folder' | 'feature'; id?: string } | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const featureFilter = useTreeFilter('features', projectKey, panelRef)
+  const regionFilter = useTreeFilter('regions', projectKey, panelRef)
   const pendingScrollFeatureId = useRef<string | null>(null)
 
   // #276: selection can originate outside the tree (sketch canvas click, sketch-edit
@@ -147,6 +209,10 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
   // keeps clicks on an already-visible row from scrolling. If the row is hidden
   // inside a collapsed folder or section, expand it (revealFeatureFolder skips undo
   // history) and let the follow-up effect below scroll once the row is rendered.
+  // A filtered-out selection (e.g. another member of a group) must never
+  // expand the saved folder or trigger a deferred scroll on clearing the query.
+  const isFilteredSection = useEffectEvent((section: ReturnType<typeof sectionForOperation>) =>
+    (section === 'features' && featureFilter.active) || (section === 'regions' && regionFilter.active))
   const selectedNode = selection.selectedNode
   useEffect(() => {
     pendingScrollFeatureId.current = null
@@ -159,8 +225,9 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
     const { project: currentProject, revealFeatureFolder } = useProjectStore.getState()
     const feature = resolveFeatureInstance(currentProject, selectedNode.featureId)
     if (!feature) return
-    pendingScrollFeatureId.current = feature.id
     const section = sectionForOperation(feature.operation)
+    if (isFilteredSection(section)) return
+    pendingScrollFeatureId.current = feature.id
     // Intentional setState-in-effect: the effect reacts to an external event
     // (store selection change) and must expand the hidden row's section before
     // the deferred scroll below can find it. Fires only on the collapsed path.
@@ -373,10 +440,14 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
     : ['top', 'bottom']
   const solidFeatures = features.filter(isSolid)
   const regionFeatures = features.filter(isRegion)
+  const featureMatches = matchingIds(machiningFeatures, featureFilter)
+  const regionMatches = matchingIds(regionFeatures, regionFilter)
   const constructionFeatures = features.filter(isConstruction)
   const featureFolders = project.featureFolders.filter((folder) => (folder.section ?? 'features') === 'features')
   const regionFolders = project.featureFolders.filter((folder) => (folder.section ?? 'features') === 'regions')
   const constructionFolders = project.featureFolders.filter((folder) => (folder.section ?? 'features') === 'construction')
+  const showFeatures = featureFilter.active || bothFaces || machiningFeatures.length > 0 || featureFolders.length > 0
+  const showRegions = regionFilter.active || regionFeatures.length > 0 || regionFolders.length > 0
   const firstSolidFeature = solidFeatures[0] ?? null
   // A rotary project's bar is already the material (#1054), so a leading
   // Subtract is valid there; a block project keeps the base-add rule.
@@ -419,6 +490,9 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
     if (!feature) {
       return null
     }
+
+    const matches = isMachinable(feature) ? featureMatches : isRegion(feature) ? regionMatches : null
+    if (matches && !matches.has(feature.id)) return null
 
     const through = bothFaces && isThroughFeature(project, feature)
     const throughChip = through
@@ -480,6 +554,23 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
       )
     }
 
+    const selectRow = (additive = false) => {
+      selectFeature(feature.id, additive, false)
+      if (!matches) return
+      const { selection: next, revealFeatureFolder } = useProjectStore.getState()
+      if (!next.selectedFeatureIds.includes(feature.id)) return
+      // Search temporarily exposes all matches. Only a selected result should
+      // keep its branch open, using the same undo-free reveal as canvas picks.
+      if (isRegion(feature)) {
+        regionFilter.rememberSelection(feature.id)
+        setRegionsCollapsed(false)
+      } else {
+        featureFilter.rememberSelection(feature.id)
+        setFeaturesCollapsed(false)
+      }
+      if (feature.folderId) revealFeatureFolder(feature.folderId)
+    }
+
     const defId = getDefinitionId(feature)
     const linkedCount = getInstanceIdsForDefinition(project, defId).length
     const canMoveUp = tabletShell && siblingIndex !== undefined && siblingIndex > 0
@@ -509,7 +600,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
         effectWarning={noEffectWarning}
         surfaceStartWarning={surfaceStartWarning}
         chips={throughChip}
-        onClick={(event) => selectFeature(feature.id, event.metaKey || event.ctrlKey || event.shiftKey, false)}
+        onClick={(event) => selectRow(event.metaKey || event.ctrlKey || event.shiftKey)}
         onMouseEnter={() => hoverFeature(feature.id)}
         onMouseLeave={() => hoverFeature(null)}
         onToggleVisible={() => updateFeature(feature.id, { visible: !feature.visible })}
@@ -521,18 +612,19 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
         onContextMenu={(event) => {
           event.preventDefault()
           if (!selection.selectedFeatureIds.includes(feature.id)) {
-            selectFeature(feature.id, false, false)
+            selectRow()
           }
           onFeatureContextMenu?.(feature.id, event.clientX, event.clientY)
         }}
         onMoreMenu={tabletShell && onFeatureContextMenu ? (x, y) => {
           if (!selection.selectedFeatureIds.includes(feature.id)) {
-            selectFeature(feature.id, false, false)
+            selectRow()
           }
           onFeatureContextMenu(feature.id, x, y)
         } : undefined}
         onMoveUp={canMoveUp ? () => handleMoveFeature(feature.id, -1) : undefined}
         onMoveDown={canMoveDown ? () => handleMoveFeature(feature.id, 1) : undefined}
+        filtered={matches !== null}
         draggable
         onDragStart={(event) => handleFeatureDragStart(event, feature.id)}
         onDragEnd={() => setDragItem(null)}
@@ -588,6 +680,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
               if (face !== null && folderFeatures.length === 0 && (allFolderFeatures.length > 0 || face !== workspaceFace)) {
                 return null
               }
+              if (featureMatches && !folderFeatures.some(feature => featureMatches.has(feature.id))) return null
               if (face !== null && face !== workspaceFace) {
                 return (
                   <div key={folder.id}>
@@ -596,6 +689,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
                       kind="folder"
                       depth={baseDepth}
                       ghost
+                      filtered={featureFilter.active}
                       isSelected={false}
                       isDragging={false}
                       onClick={() => {}}
@@ -604,7 +698,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
                       onMouseEnter={() => hoverFeature(null)}
                       onMouseLeave={() => hoverFeature(null)}
                     />
-                    {!folder.collapsed ? (
+                    {featureFilter.active || !folder.collapsed ? (
                       <div className="tree-children">
                         {folderFeatures.map((feature, fIdx) => renderFeatureRow(feature.id, baseDepth + 1, fIdx, folderFeatures.length, true))}
                       </div>
@@ -621,6 +715,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
                     label={folder.name}
                     kind="folder"
                     depth={baseDepth}
+                    filtered={featureFilter.active}
                     isSelected={selection.selectedNode?.type === 'folder' && selection.selectedNode.folderId === folder.id}
                     isDragging={dragItem?.kind === 'folder' && dragItem.id === folder.id}
 
@@ -657,7 +752,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
                       onFeatureContextMenu(folderFeatures[0].id, x, y)
                     } : undefined}
                   />
-                  {!folder.collapsed ? (
+                  {featureFilter.active || !folder.collapsed ? (
                     <div className="tree-children">
                       {folderFeatures.length === 0 ? (
                         <div className="feature-tree-empty">{t('featureTree.tree.empty.folder')}</div>
@@ -743,8 +838,12 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
           depth={0}
           isSelected={selection.selectedNode?.type === 'features_root'}
           isDragging={false}
-
-          onClick={() => { selectFeaturesRoot(); setFeaturesCollapsed((value) => !value) }}
+          filterButton={<FilterButton filter={featureFilter} />}
+          filtered={featureFilter.active}
+          onClick={() => {
+            selectFeaturesRoot()
+            if (!featureFilter.active) setFeaturesCollapsed(value => !value)
+          }}
           onMouseEnter={() => hoverFeature(null)}
           onMouseLeave={() => hoverFeature(null)}
           onAddFolder={() => addFeatureFolder('features')}
@@ -753,10 +852,11 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
           onDragOver={(event) => handleDragOver(event, { kind: 'features' })}
           onDrop={handleDrop}
         />
+        <FilterField filter={featureFilter} count={featureMatches?.size ?? machiningFeatures.length} />
         {/* A project that uses faces shows its sections even before the first
           * feature: the empty face being worked on is where the next one goes
           * (issue #1112 slice B, as the provisional setup already did). */}
-        {featuresCollapsed ? null : bothFaces || machiningFeatures.length > 0 || featureFolders.length > 0 ? (
+        {featuresCollapsed && !featureFilter.active ? null : showFeatures ? (
           <div className="tree-children">
             {firstFeatureInvalid && (
               <div className="feature-tree-warning" role="alert">
@@ -765,7 +865,9 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
             )}
             {bothFaces
               ? faceLayers.map((face) => {
-                  const count = machiningFeatures.filter((feature) => inFaceLayer(feature, face)).length
+                  const count = machiningFeatures.filter((feature) =>
+                    (!featureMatches || featureMatches.has(feature.id)) && inFaceLayer(feature, face)).length
+                  if (featureMatches && count === 0) return null
                   const active = face === workspaceFace
                   const entries = renderMachiningEntries(face)
                   // A face with nothing on it says so, once it is the face
@@ -831,15 +933,19 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
           depth={0}
           isSelected={selection.selectedNode?.type === 'regions_root'}
           isDragging={false}
-
-          onClick={() => { selectRegionsRoot(); setRegionsCollapsed((value) => !value) }}
+          filterButton={<FilterButton filter={regionFilter} />}
+          onClick={() => {
+            selectRegionsRoot()
+            if (!regionFilter.active) setRegionsCollapsed(value => !value)
+          }}
           onMouseEnter={() => hoverFeature(null)}
           onMouseLeave={() => hoverFeature(null)}
           onAddFolder={() => addFeatureFolder('regions')}
           onShowAll={() => setAllRegionsVisible(true)}
           onHideAll={() => setAllRegionsVisible(false)}
         />
-        {regionsCollapsed ? null : regionFeatures.length === 0 && regionFolders.length === 0 ? (
+        <FilterField filter={regionFilter} count={regionMatches?.size ?? regionFeatures.length} />
+        {regionsCollapsed && !regionFilter.active ? null : !showRegions ? (
           <div className="feature-tree-empty">{t('featureTree.tree.empty.regions')}</div>
         ) : (
           <div className="tree-children">
@@ -854,6 +960,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
               }
 
               const folderFeatures = features.filter((feature) => feature.folderId === folder.id && feature.operation === 'region')
+              if (regionMatches && !folderFeatures.some(feature => regionMatches.has(feature.id))) return null
               const folderVisible = folderFeatures.some((f) => f.visible)
               const canMoveFolderUp = tabletShell && regionIdx > 0
               const canMoveFolderDown = tabletShell && regionIdx < regionRootEntries.length - 1
@@ -863,6 +970,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
                     label={folder.name}
                     kind="folder"
                     depth={1}
+                    filtered={regionFilter.active}
                     isSelected={selection.selectedNode?.type === 'folder' && selection.selectedNode.folderId === folder.id}
                     isDragging={dragItem?.kind === 'folder' && dragItem.id === folder.id}
 
@@ -899,7 +1007,7 @@ export function FeatureTree({ onFeatureContextMenu, onTabContextMenu, onClampCon
                       onFeatureContextMenu(folderFeatures[0].id, x, y)
                     } : undefined}
                   />
-                  {!folder.collapsed ? (
+                  {regionFilter.active || !folder.collapsed ? (
                     <div className="tree-children">
                       {folderFeatures.length === 0 ? (
                         <div className="feature-tree-empty">{t('featureTree.tree.empty.folder')}</div>
@@ -1112,6 +1220,8 @@ interface TreeRowProps {
   label: string
   kind: 'project' | 'grid' | 'stock' | 'origin' | 'backdrop' | 'features' | 'regions' | 'constructions' | 'tabs' | 'clamps' | 'folder' | 'feature' | 'tab' | 'clamp'
   depth?: number
+  filterButton?: ReactNode
+  filtered?: boolean
   /** A row from the face the workspace is not on: shown, never editable (issue #945). */
   ghost?: boolean
   /** Small tags after the label: the face a ghost is on, THRU. */
@@ -1168,6 +1278,8 @@ function TreeRow({
   label,
   kind,
   depth = 0,
+  filterButton,
+  filtered = false,
   ghost = false,
   chips,
   title,
@@ -1225,7 +1337,8 @@ function TreeRow({
   const operationBtnRef = useRef<HTMLButtonElement>(null)
   const [operationMenuPos, setOperationMenuPos] = useState<{ top: number; left: number } | null>(null)
   const gripDragRef = useRef<{ lastSwapY: number; pointerId: number } | null>(null)
-  const hasGrip = onMoveUp || onMoveDown
+  // Reordering a partial list would move rows past invisible siblings.
+  const hasGrip = !filtered && (onMoveUp || onMoveDown)
   const { t } = useI18n()
 
   const showAllLabel = kind === 'features' ? t('featureTree.treeRow.showAll.features')
@@ -1265,11 +1378,11 @@ function TreeRow({
       }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      draggable={draggable}
-      onDragStart={onDragStart}
+      draggable={!filtered && draggable}
+      onDragStart={filtered ? undefined : onDragStart}
       onDragEnd={onDragEnd}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
+      onDragOver={filtered ? undefined : onDragOver}
+      onDrop={filtered ? undefined : onDrop}
       onContextMenu={(event) => {
         event.preventDefault()
         onContextMenu?.(event)
@@ -1280,7 +1393,7 @@ function TreeRow({
         <span className={`tree-branch tree-branch--${kind}`}>
           {kind === 'folder' ? (
             <>
-              {onToggleCollapsed ? (
+              {onToggleCollapsed && !filtered ? (
                 <button
                   type="button"
                   className="tree-folder-chevron"
@@ -1405,6 +1518,7 @@ function TreeRow({
         </div>
       </div>
       <div className="tree-row-actions">
+        {filterButton}
         {(kind === 'features' || kind === 'regions' || kind === 'constructions' || kind === 'tabs' || kind === 'clamps') && onShowAll ? (
           <button
             type="button"
