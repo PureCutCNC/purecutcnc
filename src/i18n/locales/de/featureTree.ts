@@ -279,6 +279,7 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.machine.rotaryMmRequired': '{machine} dreht die Rundachse nur in Millimetern. Stelle die Projekteinheiten auf mm um, um Rundachsen-Operationen zu exportieren.',
 
   // ── Properties: origin ──
+  'featureTree.properties.origin.placement': 'Platzierung',
   'featureTree.properties.origin.placeOrigin': 'Nullpunkt setzen',
   'featureTree.properties.origin.presets': 'Voreinstellungen',
   'featureTree.properties.origin.topLeft': 'Oben links',
@@ -332,6 +333,7 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.axis.y': 'Y',
 
   // ── Properties: backdrop ──
+  'featureTree.properties.backdrop.sizeAndPosition': 'Größe und Position',
   'featureTree.properties.backdrop.noImage': 'Kein Bild geladen',
   'featureTree.properties.backdrop.loadImage': 'Bild laden',
   'featureTree.properties.backdrop.replaceImage': 'Bild ersetzen',

@@ -285,6 +285,7 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.machine.rotaryMmRequired': '{machine} 仅以毫米驱动旋转轴。请将项目单位改为 mm 以导出旋转工序。',
 
   // ── Properties: origin ──
+  'featureTree.properties.origin.placement': '放置',
   'featureTree.properties.origin.placeOrigin': '放置原点',
   'featureTree.properties.origin.presets': '预设',
   'featureTree.properties.origin.topLeft': '左上角',
@@ -338,6 +339,7 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.axis.y': 'Y',
 
   // ── Properties: backdrop ──
+  'featureTree.properties.backdrop.sizeAndPosition': '尺寸与位置',
   'featureTree.properties.backdrop.noImage': '未加载图像',
   'featureTree.properties.backdrop.loadImage': '加载图像',
   'featureTree.properties.backdrop.replaceImage': '替换图像',
