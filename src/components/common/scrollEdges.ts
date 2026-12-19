@@ -46,7 +46,7 @@ export function watchScrollEdges(box: HTMLElement): () => void {
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
   resize?.observe(box)
   const mutation = typeof MutationObserver === 'undefined' ? null : new MutationObserver(schedule)
-  mutation?.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'open', 'hidden', 'style', 'class'] })
+  mutation?.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'open', 'hidden', 'data-filter-hidden', 'style', 'class'] })
   return () => {
     if (frame) cancelAnimationFrame(frame)
     box.removeEventListener('scroll', schedule)

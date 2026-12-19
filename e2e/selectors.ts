@@ -433,6 +433,21 @@ export const machineUpdateNotice = {
 
 // ── Properties panel ────────────────────────────────────────────────
 
+/** Scope identical Properties controls to the editor being filtered. */
+export function liveFilter(page: Page, target: 'features' | 'regions' | 'left' | 'cam' | 'expanded') {
+  const scope = target === 'left' ? page.locator('.panel-properties')
+    : target === 'cam' ? page.locator('.cam-section--properties:visible')
+    : target === 'expanded' ? properties.expandedDialog(page) : page
+  const section = target === 'features' || target === 'regions' ? target : 'properties'
+  const field = scope.locator(`[data-live-filter="${section}"]`)
+  return {
+    toggle: scope.locator(`[data-filter-toggle="${section}"]`),
+    input: field.getByRole('searchbox'),
+    status: field.getByRole('status'),
+    clear: field.getByRole('button', { name: 'Clear filter' }),
+  }
+}
+
 export const properties = {
   /** The properties panel container. */
   panel: (page: Page) => page.locator('.properties-panel'),

@@ -273,6 +273,9 @@
     <path d="M 11 5 C 7.68629150101524 5, 5 7.68629150101524, 5 11" />
     <path d="M 5 11 L 5 20" />
   </symbol>
+  <symbol id="filter" viewBox="0 0 24 24">
+    <path d="M2 6h20 M6 12h12 M10 18h4" />
+  </symbol>
   <symbol id="fit-window" viewBox="0 0 24 24">
     <path d="M 15 3 L 21 3 L 21 9" />
     <path d="M 9 21 L 3 21 L 3 15" />
