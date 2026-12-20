@@ -25,7 +25,9 @@
  * stays offered, and a bar's chuck and the bar build a scene in the 3D view.
  */
 
+import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
+import { properties } from './selectors'
 import { createNewProject, getProject, seedProject, seedProjectType } from './helpers'
 import {
   type Project,
@@ -36,6 +38,24 @@ import { barCentre, barPivotZ, squareStock } from '../src/types/barStock'
 import { convertLength } from '../src/utils/units'
 
 const modKey = process.platform === 'darwin' ? 'Meta' : 'Control'
+
+// The entire Dimensions group moves as one column when the editor expands (#1451).
+async function checkBarDimensions(page: Page, size: 'Diameter' | 'Side') {
+  const dimensions = page.getByTestId('stock-properties').locator('.properties-layout-group')
+    .filter({ has: page.getByRole('heading', { name: 'Dimensions', exact: true }) })
+  const checkGroup = async () => {
+    for (const label of [size, 'Length', 'Axis']) {
+      await expect(dimensions.getByText(label, { exact: true })).toBeVisible()
+    }
+    expect(await dimensions.evaluate(group => group.getClientRects().length)).toBe(1)
+  }
+  await checkGroup()
+  await properties.expandButton(page).click()
+  const dialog = properties.expandedDialog(page)
+  await expect(dialog).toBeVisible()
+  await checkGroup()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+}
 
 test('a rotary project is created as a bar, which is sized and re-aimed', async ({ app, ui }) => {
   const page = app.page
@@ -54,9 +74,7 @@ test('a rotary project is created as a bar, which is sized and re-aimed', async 
   await page.keyboard.press('Escape')
 
   // Diameter / Length / Axis replace Width / Height / Thickness.
-  await expect(ui.properties.exactText(page, 'Diameter')).toBeVisible()
-  await expect(ui.properties.exactText(page, 'Length')).toBeVisible()
-  await expect(ui.properties.exactText(page, 'Axis')).toBeVisible()
+  await checkBarDimensions(page, 'Diameter')
   await expect(ui.properties.exactText(page, 'Width')).toHaveCount(0)
   await expect(ui.properties.exactText(page, 'Height')).toHaveCount(0)
   await expect(ui.properties.exactText(page, 'Thickness')).toHaveCount(0)
@@ -102,9 +120,7 @@ test('a rotary project offers a real square blank, sized by side and axis', asyn
   await expect(ui.statusBar.stockDimensions(page)).toContainText('▢40 × 200')
 
   // Side / Length / Axis replace Width / Height / Thickness and Diameter.
-  await expect(ui.properties.exactText(page, 'Side')).toBeVisible()
-  await expect(ui.properties.exactText(page, 'Length')).toBeVisible()
-  await expect(ui.properties.exactText(page, 'Axis')).toBeVisible()
+  await checkBarDimensions(page, 'Side')
   await expect(ui.properties.exactText(page, 'Diameter')).toHaveCount(0)
   await expect(ui.properties.exactText(page, 'Width')).toHaveCount(0)
   await expect(ui.properties.exactText(page, 'Height')).toHaveCount(0)

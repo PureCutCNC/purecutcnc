@@ -119,6 +119,10 @@
   margin-right: auto;
 }
 
+.properties-layout-actions > .properties-hint:not([role='status']) {
+  flex-basis: 100%;
+}
+
 .properties-layout .feat-btn {
   min-height: 28px;
   height: auto;

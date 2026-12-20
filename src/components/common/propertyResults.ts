@@ -43,7 +43,9 @@ function labelText(row: Element) {
   } else {
     // Composite controls (Z ranges, layer editors and source pickers) stay
     // together. They can be located by either their fields or actions.
-    for (const label of row.querySelectorAll('label, .properties-field, .z-range-slider__label')) {
+    // Marked guidance is searchable too, but not hints in general: they can
+    // hold calculated sizes and project values.
+    for (const label of row.querySelectorAll('label, .properties-field, .z-range-slider__label, [data-filter-label]')) {
       if (label.closest('.ui-select')) continue
       fragments.push(label.matches('label, .properties-field') ? label.querySelector('span')?.textContent ?? '' : label.textContent)
     }

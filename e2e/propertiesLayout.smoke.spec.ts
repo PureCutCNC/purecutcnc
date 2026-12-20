@@ -16,6 +16,7 @@
 
 import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
+import { getProject } from './helpers'
 import * as selectors from './selectors'
 
 // Exercise the production stylesheet with deliberately uneven
@@ -89,6 +90,67 @@ async function checkStockDraft(page: Page, action: 'click' | 'tap') {
 
 test('a half-typed Stock width follows its editor, with no project write (#1435)', async ({ app }) => {
   await checkStockDraft(app.page, 'click')
+})
+
+test('Stock keeps layer drafts and decisions together through filtering and resizing (#1451)', async ({ app, ui }) => {
+  const { page } = app
+  await ui.tree.stockRow(page).click()
+  const layers = page.getByRole('region', { name: 'Layers', exact: true })
+  const button = (name: string) => layers.getByRole('button', { name, exact: true })
+  const dock = ui.liveFilter(page, 'left')
+  const expanded = ui.liveFilter(page, 'expanded')
+  const dialog = ui.properties.expandedDialog(page)
+  const resize = (width: number) => page.setViewportSize({ width, height: 820 })
+  await button('Split into layers').click()
+  const upper = layers.getByLabel('Layer 2')
+  const split = layers.getByLabel('Split Z 1')
+  await upper.fill('Cap')
+  const initial = await split.inputValue()
+  await split.fill('0')
+  await split.press('Enter')
+  await expect(split).toHaveValue(initial)
+
+  // Searching is navigation. A blur here would reject the unfinished value.
+  await split.fill('0.')
+  await dock.toggle.click()
+  await dock.input.fill('unmatched')
+  await expect(dock.status).toHaveText('No matching properties')
+  await ui.properties.expandButton(page).click()
+  await resize(620)
+  await expect(expanded.input).toHaveValue('unmatched')
+  await expect(upper).toHaveValue('Cap')
+  await expect(split).toHaveValue('0.')
+  await expect(button('Apply')).toBeVisible()
+  await expect(button('Cancel')).toBeVisible()
+  expect((await getProject(page)).bands).toBeUndefined()
+  await expanded.toggle.click()
+  await split.fill('0.25')
+  await split.press('Enter')
+  await button('Apply').click()
+  const saved = (await getProject(page)).bands
+  expect(saved).toMatchObject({ splits: [0.25], layers: [{}, { name: 'Cap' }] })
+
+  await button('Edit layers').click()
+  await button('Merge with next').click()
+  await expect(button('Apply')).toBeDisabled()
+  const confirm = layers.getByRole('checkbox', { name: /Combine these setups/ })
+  await confirm.check()
+  await expanded.toggle.click()
+  await expanded.input.fill('unmatched')
+  await resize(1440)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dock.status).toHaveText('No matching properties')
+  await expect(layers.getByText('Cap → One blank')).toBeVisible()
+  await expect(confirm).toBeChecked()
+  await expect(button('Apply')).toBeEnabled()
+  await button('Cancel').click()
+  await dock.toggle.click()
+  expect((await getProject(page)).bands).toEqual(saved)
+  // Focus is on the filter button, which keeps keys to itself. Return to the
+  // tree, then one Undo must undo the split: navigation added no edits.
+  await ui.tree.stockRow(page).click()
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await getProject(page)).bands).toBeUndefined()
 })
 
 test.describe('tablet Properties drafts', () => {

@@ -192,7 +192,8 @@ export function StockLayers() {
     return 'Z ' + fmt(low) + '–' + fmt(high) + ' ' + units + ' · ' + t('featureTree.properties.thickness') + ' ' + fmt(high - low)
   }
   return <section className="stock-layers" aria-label={t('cam.bands.title')}>
-    <strong>{t('cam.bands.title')}</strong>
+    <h3 className="properties-layout-title">{t('cam.bands.title')}</h3>
+    {bands && <span className="properties-hint" data-filter-label>{t('featureTree.shape.layerConflict')}</span>}
     {!draft ? <>
       {bands && <span className="properties-hint">{t('cam.bands.table')} 0 · Z0 {t(bands.datum === 'table' ? 'cam.bands.table' : 'cam.bands.surface')}</span>}
       {bands?.layers.map((layer, i) => <button type="button" key={layer.id} className="feat-btn stock-layer"

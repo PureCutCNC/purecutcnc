@@ -667,10 +667,10 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               <span>{t('featureTree.properties.visible')}</span>
             </label>
           </div>
-          {pair && milling && <span className="properties-hint">
-            {t(project.bands ? 'featureTree.shape.existingLayers' : 'featureTree.shape.singleBlank')}
-          </span>}
           {sourceFeature && <div className="properties-layout-actions">
+            {pair && milling && <span className="properties-hint" data-filter-label>
+              {t(project.bands ? 'featureTree.shape.existingLayers' : 'featureTree.shape.singleBlank')}
+            </span>}
             <button className="feat-btn" type="button" onClick={() => { setStockSourceFeature(null); closeExpanded() }}>
               {t('featureTree.properties.stock.resetToRect')}
             </button>
