@@ -15,7 +15,7 @@
  */
 
 import { test, expect } from './fixtures'
-import { seedProject, selectMachine } from './helpers'
+import { getProject, seedProject, selectMachine } from './helpers'
 
 test('paired stock keeps both sketches editable across save, cancel, invalid edits and undo', async ({ app, ui }) => {
   const page = app.page
@@ -123,7 +123,13 @@ test('paired stock keeps both sketches editable across save, cancel, invalid edi
     await expect(view.getByText(/Shaped stock uses one blank/)).toBeVisible()
     await expect(view.getByRole('region', { name: 'Layers', exact: true })).toHaveCount(0)
   }
-  await page.keyboard.press('Escape')
+  const filter = ui.liveFilter(page, 'expanded')
+  await filter.toggle.click()
+  await filter.input.fill('Layers')
+  await expect(dialog.getByText(/Shaped stock uses one blank/)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Split into layers' })).toHaveCount(0)
+  await filter.toggle.click()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await seedProject(page, await save())
   await ui.viewMenu.tab3d(page).click()
   await ui.face.switchTo(page,'Bottom')
@@ -157,9 +163,14 @@ for (const shape of ['Rectangular', 'Custom outline']) {
     const expanded = dialog.getByRole('region', { name: 'Layers', exact: true })
     await expanded.getByRole('button', { name: 'Split into layers' }).click()
     await expanded.getByRole('button', { name: 'Apply', exact: true }).click()
+    const filter = ui.liveFilter(page, 'expanded')
+    await filter.toggle.click()
+    await filter.input.fill('Layers')
+    await expect(expanded.getByRole('button', { name: 'Edit layers' })).toBeVisible()
     await expect(dialog.getByText(/Return to one blank before/)).toBeVisible()
     await expect(dialog.getByTestId('shaped-start')).toHaveCount(0)
-    await page.keyboard.press('Escape')
+    await filter.toggle.click()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     const json = await page.evaluate(async () => {
       const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
       return useProjectStore.getState().saveProject()
@@ -175,6 +186,65 @@ for (const shape of ['Rectangular', 'Custom outline']) {
     if (shape === 'Custom outline') await expect(layers).toContainText('Z 5–10')
   })
 }
+
+test('legacy shaped stock keeps saved layers and both sketches through filtering, reset and Undo (#1451)', async ({ app, ui }) => {
+  const { page } = app
+  // Older builds allowed this combination. Use two valid snapshots of the
+  // same blank to reproduce the file without weakening today's editor rules.
+  const legacy = await page.evaluate(async () => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const s = useProjectStore.getState()
+    s.setUnits('mm', 'convert')
+    s.addRectFeature('Plan', 0, 0, 100, 20, 10)
+    s.addRectFeature('Elevation', 0, 35, 100, 12, 10)
+    const [top, side] = useProjectStore.getState().project.features
+    s.setShapedStock(top.id, side.id, { axis: 'x', reverse: false, offset: 0 })
+    const paired = JSON.parse(s.saveProject())
+    s.setStockSourceFeature(null)
+    s.editBands({ action: 'split', splits: [5] })
+    const { bands, setups, activeSetupId } = useProjectStore.getState().project
+    return { ...paired, bands, setups, activeSetupId }
+  })
+  expect(legacy.bands.splits).toEqual([5])
+  await seedProject(page, JSON.stringify(legacy))
+  const saved = await getProject(page)
+  expect(saved.bands).toEqual(legacy.bands)
+  expect(saved.shapedBlank).toEqual(legacy.shapedBlank)
+  await seedProject(page, JSON.stringify(saved))
+  await ui.tree.stockRow(page).click()
+  const panel = ui.properties.panel(page)
+  const checkSources = async () => {
+    await expect(panel.getByRole('textbox', { name: 'Top (XY)', exact: true })).toHaveValue('Plan')
+    await expect(panel.getByRole('textbox', { name: 'Side', exact: true })).toHaveValue('Elevation')
+    await expect(panel.getByRole('region', { name: 'Layers', exact: true })).toHaveCount(0)
+  }
+  await checkSources()
+  const docked = ui.liveFilter(page, 'left')
+  await docked.toggle.click()
+  await docked.input.fill('Layers')
+  const guidance = panel.getByText(/This shaped stock has saved layers/)
+  const reset = panel.getByRole('button', { name: 'Reset to rectangle' })
+  await expect(guidance).toBeVisible()
+  await expect(reset).toBeVisible()
+  await expect(reset).toBeEnabled()
+  await ui.properties.expandButton(page).click()
+  const expanded = ui.liveFilter(page, 'expanded')
+  await expect(expanded.input).toHaveValue('Layers')
+  await expanded.input.fill('Reset to rectangle')
+  await expect(guidance).toBeVisible()
+  await reset.click()
+  await expect(ui.properties.expandedDialog(page)).toHaveCount(0)
+  const flat = await getProject(page)
+  expect(flat.bands).toEqual(saved.bands)
+  expect(flat.features).toEqual(expect.arrayContaining([legacy.shapedBlank.sourceFeature, legacy.shapedBlank.shaped.side]))
+  await page.keyboard.press('ControlOrMeta+z')
+  const restored = await getProject(page)
+  expect(restored.bands).toEqual(saved.bands)
+  expect(restored.shapedBlank).toEqual(saved.shapedBlank)
+  expect(restored.features).toEqual(saved.features)
+  await docked.toggle.click()
+  await checkSources()
+})
 
 test('a longer side aligns by either end, its center or an exact custom offset', async ({ app, ui }) => {
   const page = app.page

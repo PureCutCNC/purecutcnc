@@ -40,6 +40,10 @@ const { document } = parseHTML(`<html><body>
       <div class="properties-layout-actions"><span role="status">Pending</span><button>Apply</button></div>
       <div role="alert">Check offsets</div>
     </div>
+    <div class="properties-group">
+      <div class="stock-actions"><span class="properties-hint" data-filter-label>Uses one blank</span><button>Reset</button></div>
+      <div class="sizes"><span class="properties-hint">Computed 12.5</span><button>Edit</button></div>
+    </div>
   </div>
 </body></html>`)
 const panel = document.querySelector('.properties-panel')!
@@ -52,7 +56,12 @@ assert.equal(filterPropertyRows(panel, 'Dimensions'), 2)
 assert(shown('input') && shown('.ui-select__trigger'))
 assert.equal(filterPropertyRows(panel, 'ratio step'), 1)
 assert(shown('.disclosure-section__header') && !shown('h3') && !shown('.properties-hint'))
-for (const query of ['foo', 'Unrelated value', 'nonsense']) {
+// Marked guidance (#1451) finds its row and stays with the action, from either side.
+for (const query of ['one blank', 'Reset']) {
+  assert.equal(filterPropertyRows(panel, query), 1)
+  assert(shown('.stock-actions [data-filter-label]') && shown('.stock-actions button') && !shown('.sizes'))
+}
+for (const query of ['Computed', 'foo', 'Unrelated value', 'nonsense']) {
   assert.equal(filterPropertyRows(panel, query), 0)
   assert(!shown('h3') && !shown('.disclosure-section__header'))
   assert(shown('.properties-layout-actions') && shown('[role="alert"]'))
