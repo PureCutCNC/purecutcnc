@@ -31,6 +31,7 @@ import {
   OPERATION_FIELD_GROUP_IDS,
   OPERATION_FIELD_IDS,
   operationFieldsForGroup,
+  operationGroupSummaryField,
   operationNoteShowsTextarea,
   resolvedEntryStrategy,
   stockRadialRefVariant,
@@ -606,3 +607,26 @@ for (const kind of ['rough_surface', 'finish_surface', 'finish_surface_cleanup',
 }
 
 console.log('operationFields tests passed')
+
+/** A collapsed group sums itself up with a setting it shows, or with nothing (#1455). */
+const summaryField = (group: Parameters<typeof operationFieldsForGroup>[0], patch: Parameters<typeof makeOperation>[0]) =>
+  operationGroupSummaryField(group, operationFieldsForGroup(group, makeOperation(patch)))
+for (const [group, patch, expected] of [
+  ['depth', { kind: 'pocket' }, 'stepdown'],
+  ['depth', { kind: 'follow_line' }, 'stepdown'],
+  ['depth', { kind: 'v_carve' }, 'maxCarveDepth'],
+  ['depth', { kind: 'edge_route_inside', pass: 'finish' }, undefined],
+  ['depth', { kind: 'finish_surface' }, undefined],
+  ['feeds', { kind: 'pocket' }, 'rpm'],
+  ['feeds', { kind: 'plasma_profile' }, 'feed'],
+  ['strategy', { kind: 'edge_route_inside', pass: 'rough' }, 'edgeStrategy'],
+  ['strategy', { kind: 'edge_route_inside', pass: 'finish' }, undefined],
+  ['strategy', { kind: 'rotary_rough' }, 'rotaryPassDirection'],
+  ['entry', { kind: 'pocket' }, 'entryStrategy'],
+  ['entry', { kind: 'drilling' }, undefined],
+  ['drilling', { kind: 'drilling' }, 'drillType'],
+  ['output', { kind: 'pocket' }, undefined],
+] as const) {
+  const actual = summaryField(group, patch)
+  assert(actual === expected, `${patch.kind} ${group} summary is ${expected}, got ${actual}`)
+}

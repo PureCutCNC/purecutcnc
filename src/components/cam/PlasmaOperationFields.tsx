@@ -21,6 +21,7 @@ import { plasmaLeadLength } from '../../engine/toolpaths/plasma'
 import { camT } from './camI18n'
 import { OperationParameterReference } from './OperationParameterReference'
 import { Select } from '../Select'
+import { PropertiesGroup } from '../common/PropertiesLayout'
 import { plasmaStartContours } from '../canvas/plasmaStartPoint'
 
 export function PlasmaOperationFields({ operation, project, onChange }: {
@@ -39,7 +40,7 @@ export function PlasmaOperationFields({ operation, project, onChange }: {
       }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
   )
   const options = [{ value: 'line' as const, label: camT('cam.plasma.line') }, { value: 'arc' as const, label: camT('cam.plasma.arc') }]
-  return <div className="properties-group">
+  return <PropertiesGroup startColumn title={camT('cam.plasma.title')} data-testid="plasma-cut-fields">
     <p className="cam-field-note">{camT('cam.plasma.help')}</p>
     <label className="properties-field"><span>{camT('cam.plasma.side')}</span><Select value={operation.plasmaSide ?? 'auto'} options={[
       { value: 'auto', label: camT('cam.plasma.auto') }, { value: 'outside', label: camT('cam.plasma.outside') }, { value: 'inside', label: camT('cam.plasma.inside') },
@@ -70,5 +71,5 @@ export function PlasmaOperationFields({ operation, project, onChange }: {
     ))}
     <button type="button" style={{ minHeight: 44 }} disabled={!operation.plasmaStartPoint && !Object.keys(operation.plasmaStartPoints ?? {}).length} onClick={() => { usePlasmaStartPointPick.getState().cancel(); onChange({ plasmaStartPoint: undefined, plasmaStartPoints: undefined }) }}>{camT('cam.plasma.resetStarts')}</button>
     <p className="cam-field-note">{camT('cam.plasma.startHelp')}</p>
-  </div>
+  </PropertiesGroup>
 }
