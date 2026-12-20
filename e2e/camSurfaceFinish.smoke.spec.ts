@@ -243,7 +243,7 @@ test.describe('Constant scallop single quality control on tablet', () => {
         const field = dialog.locator('.properties-field').filter({
           has: app.page.getByText(`Scallop height (${units === 'inch' ? 'in' : 'mm'})`, { exact: true }),
         })
-        if (!(await field.isVisible())) await dialog.getByRole('button', { name: 'Strategy', exact: true }).click()
+        if (!(await field.isVisible())) await ui.cam.operationGroup(app.page, 'Strategy').click()
         const input = field.locator('input')
         const expectedHeight = 2 - Math.sqrt(4 - 0.4 ** 2 / 4)
         expect(Number(await input.inputValue())).toBeCloseTo(expectedHeight, 8)
@@ -285,7 +285,7 @@ test.describe('Constant scallop single quality control on tablet', () => {
         await app.page.getByRole('button', { name: 'Open operations panel' }).click()
         await ui.operations.rowByName(app.page, 'Legacy scallop').click()
         await app.page.getByRole('button', { name: 'Expand operation properties' }).click()
-        if (!(await field.isVisible())) await dialog.getByRole('button', { name: 'Strategy', exact: true }).click()
+        if (!(await field.isVisible())) await ui.cam.operationGroup(app.page, 'Strategy').click()
         await expect(input).toHaveValue('0.00001234')
         await input.focus()
         await input.blur()

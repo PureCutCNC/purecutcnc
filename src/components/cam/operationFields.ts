@@ -681,6 +681,29 @@ export function operationFieldsForGroup(
   })
 }
 
+/** The setting a collapsed group shows beside its title, in order of preference. */
+const GROUP_SUMMARY_FIELDS: Partial<Record<OperationFieldGroupId, readonly OperationFieldId[]>> = {
+  identity: ['name'],
+  tool: ['tool'],
+  depth: ['stepdown', 'carveDepth', 'maxCarveDepth'],
+  feeds: ['rpm', 'feed'],
+  strategy: ['pattern', 'edgeStrategy', 'carveStrategy', 'rotaryPassDirection'],
+  entry: ['entryStrategy'],
+  drilling: ['drillType'],
+}
+
+/**
+ * Which of a group's visible fields sums it up while it is collapsed (#1455).
+ * Only a field the group shows qualifies, so a summary never reports a stored
+ * value the operation ignores, such as a V-carve's entry method.
+ */
+export function operationGroupSummaryField(
+  group: OperationFieldGroupId,
+  fields: readonly OperationFieldSpec[],
+): OperationFieldId | undefined {
+  return GROUP_SUMMARY_FIELDS[group]?.find((id) => fields.some((field) => field.id === id))
+}
+
 /** Copy only the settings the current operation exposes for its selected cutter. */
 export function operationToolPresetPatch(
   operation: Operation,

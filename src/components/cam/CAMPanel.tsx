@@ -109,9 +109,9 @@ import {
   isCountersinkDrill,
   isTrochoidalOperation,
   operationFieldsForGroup,
+  operationGroupSummaryField,
   resolvedEntryStrategy,
   stockRadialRefVariant,
-  type OperationFieldGroupId,
   type OperationFieldId,
 } from './operationFields'
 
@@ -2191,23 +2191,34 @@ export function CAMPanel({
         .filter((field) => !flatBottomPass || !['stockToLeaveRadial', 'stockToLeaveAxial', 'machiningOrder', 'arcFittingEnabled'].includes(field.id)),
     })).filter(({ fields }) => fields.length > 0)
 
-    const pocket = operation.kind === 'pocket'
-    const summaries: Partial<Record<OperationFieldGroupId, string>> | null = pocket ? {
-      identity: operation.name,
-      tool: selectedOperationTool?.name ?? camT('cam.operation.noTool'),
-      depth: `${camT('cam.operation.stepdown')} · ${formatLength(operation.stepdown, project.meta.units)} ${toolUnitsLabel(project.meta.units)}`,
-      feeds: `${operation.rpm} ${camT('cam.operation.rpm')}`,
-      strategy: pocketPatternLabel(operation.pocketPattern),
-      entry: entryLabels[entryStrategy],
-    } : null
+    const lengthSummary = (label: string, value: number) =>
+      `${label} · ${formatLength(value, project.meta.units)} ${toolUnitsLabel(project.meta.units)}`
+    // The groups' summary fields, as `operationGroupSummaryField` picks them.
+    const summaries: Partial<Record<OperationFieldId, () => string>> = {
+      name: () => operation.name,
+      tool: () => selectedOperationTool?.name ?? camT('cam.operation.noTool'),
+      stepdown: () => lengthSummary(camT('cam.operation.stepdown'), operation.stepdown),
+      carveDepth: () => lengthSummary(camT('cam.operation.carveDepth'), operation.carveDepth),
+      maxCarveDepth: () => lengthSummary(camT('cam.operation.maxCarveDepth'), operation.maxCarveDepth),
+      rpm: () => `${operation.rpm} ${camT('cam.operation.rpm')}`,
+      feed: () => `${camT('cam.operation.feed')} · ${formatLength(operation.feed, project.meta.units)}`,
+      pattern: () => pocketPatternLabel(operation.pocketPattern),
+      edgeStrategy: () => camT(operation.edgeStrategy === 'trochoidal' ? 'cam.operation.edgeStrategyTrochoidal' : 'cam.operation.edgeStrategyContour'),
+      carveStrategy: () => camT(operation.carveStrategy === 'trochoidal' ? 'cam.operation.carveStrategyTrochoidal' : 'cam.operation.carveStrategyDirect'),
+      rotaryPassDirection: () => camT(operation.rotaryPassDirection === 'around' ? 'cam.rotary.passAround' : 'cam.rotary.passAlong'),
+      entryStrategy: () => entryLabels[entryStrategy],
+      drillType: () => drillTypeLabel(operation.drillType ?? 'simple'),
+    }
+    const plasma = operation.kind === 'plasma_profile'
     const groups = visibleGroups.map(({ group, fields }, index) => {
+      const summaryField = operationGroupSummaryField(group.id, fields)
       const content = (
         <>
           <DisclosureSection
             title={camT(group.titleKey)}
             storageKey={group.storageKey}
             defaultOpen={group.defaultOpen}
-            collapsedSuffix={summaries?.[group.id]}
+            collapsedSuffix={summaryField && summaries[summaryField]?.()}
           >
             {fields.map((field) => (
               <Fragment key={field.id}>
@@ -2245,33 +2256,25 @@ export function CAMPanel({
           ) : null}
         </>
       )
-      if (!pocket) return <Fragment key={group.id}>{content}</Fragment>
-      // The first applicable group after Tool begins the cutting column.
+      // The first applicable group after Tool begins the cutting column. Plasma
+      // has its own cutting group there.
       return (
-        <PropertiesGroup key={group.id} startColumn={visibleGroups[index - 1]?.group.id === 'tool'}>
-          {content}
-        </PropertiesGroup>
+        <Fragment key={group.id}>
+          <PropertiesGroup startColumn={!plasma && visibleGroups[index - 1]?.group.id === 'tool'}>
+            {content}
+          </PropertiesGroup>
+          {plasma && group.id === 'tool' ? (
+            <PlasmaOperationFields operation={operation} project={project} onChange={(patch) => updateOperation(operation.id, patch)} />
+          ) : null}
+        </Fragment>
       )
     })
 
-    if (pocket) {
-      return (
-        <PropertiesLayout key={panelKey} className={panelClass} status={status} footer={debugToggle}>
-          {restRegions && <PropertiesGroup>{restRegions}</PropertiesGroup>}
-          {groups}
-        </PropertiesLayout>
-      )
-    }
     return (
-      <div key={panelKey} className={`properties-panel ${panelClass}`}>
-        {status}
-        {operation.kind === 'plasma_profile' ? <PlasmaOperationFields operation={operation} project={project} onChange={(patch) => updateOperation(operation.id, patch)} /> : null}
-        <div className="properties-group">
-          {restRegions}
-          {groups}
-        </div>
-        {debugToggle}
-      </div>
+      <PropertiesLayout key={panelKey} className={panelClass} status={status} footer={debugToggle}>
+        {restRegions && <PropertiesGroup>{restRegions}</PropertiesGroup>}
+        {groups}
+      </PropertiesLayout>
     )
   }
 
