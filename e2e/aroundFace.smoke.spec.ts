@@ -49,6 +49,7 @@ import {
   setPendingAddAnchor,
   startAddRectPlacement,
 } from './helpers'
+import { readPropertyGroups } from './propertiesGroups.helpers'
 
 interface SavedFeature {
   id: string
@@ -640,12 +641,30 @@ test('a square bar cuts sheet work over a Turn above it and offers Start at Turn
   const fix = page.getByTestId('around-surface-start-fix')
   await expect(fix).toBeVisible()
   await expect(fix).toHaveText('Start at turn surface')
+
+  // Expanded, the warning and its fix sit above the two columns, and both the
+  // drawn pocket and the Turn keep whole Shape and Instance groups (#1456).
+  const properties = page.getByTestId('feature-properties')
+  await ui.properties.expandButton(page).click()
+  await expect(ui.properties.expandedDialog(page)).toBeVisible()
+  for (const id of [pocket.id, turnId!]) {
+    await selectFeatures(page, [id])
+    const groups = await readPropertyGroups(properties)
+    expect(groups.map(({ title, column, whole }) => ({ title, column, whole }))).toEqual([
+      { title: 'Shape', column: 'left', whole: true }, { title: 'Instance', column: 'right', whole: true },
+    ])
+    await expect(fix).toHaveCount(id === pocket.id ? 1 : 0)
+  }
+  await selectFeatures(page, [pocket.id])
+  expect((await fix.boundingBox())!.y).toBeLessThan((await properties.locator('.properties-layout-flow').boundingBox())!.y)
   const before = (await getProject(page) as unknown as SavedProject).features.find((feature) => feature.id === pocket.id)!
   await fix.click()
   const after = (await getProject(page) as unknown as SavedProject).features.find((feature) => feature.id === pocket.id)!
   expect(after.z_top).toBeCloseTo(22.5, 6)
   expect(Number(before.z_top) - Number(before.z_bottom)).toBeCloseTo(Number(after.z_top) - Number(after.z_bottom), 6)
   await expect(row.locator('[data-surface-start]')).toHaveCount(0)
+  await ui.properties.expandedDialog(page).getByRole('button', { name: 'Close', exact: true }).click()
+  await row.focus()
   await page.keyboard.press('ControlOrMeta+z')
   const undone = (await getProject(page) as unknown as SavedProject).features.find((feature) => feature.id === pocket.id)!
   expect(undone.z_top).toBe(before.z_top)

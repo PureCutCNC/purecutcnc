@@ -40,6 +40,7 @@ import {
   startAddRectPlacement,
 } from './helpers'
 import { openImportDialog, selectSourceUnitsMm } from './importGeometry.helpers'
+import { readPropertyGroups } from './propertiesGroups.helpers'
 
 const PLATE = { x: 40, y: 30, z: 10 }
 const POCKET = { minX: 10, maxX: 30, minY: 10, maxY: 20, floor: 6 }
@@ -160,6 +161,22 @@ async function drawRectOnFace(page: Page, x1: number, y1: number, x2: number, y2
   await placePendingAddAt(page, x2, y2)
   await cancelPendingAdd(page)
 }
+
+test('a solid model keeps placement and cavity search between Shape and Instance (#1456)', async ({ app, ui }) => {
+  const { page } = app
+  await importPlate(page)
+  await page.locator('.tree-row--feature').first().click()
+  const panel = page.getByTestId('feature-properties')
+  await expect(page.getByTestId('find-cavities-open')).toBeVisible()
+  const titles = ['Shape', 'Pockets and holes', 'Instance']
+  expect((await readPropertyGroups(panel)).map(group => group.title)).toEqual(titles)
+  await ui.properties.expandButton(page).click()
+  await expect(ui.properties.expandedDialog(page)).toBeVisible()
+  expect((await readPropertyGroups(panel)).map(({ title, column, whole }) => ({ title, column, whole }))).toEqual(
+    titles.map(title => ({ title, column: title === 'Instance' ? 'right' : 'left', whole: true })),
+  )
+  await expect(panel.getByRole('button', { name: 'Edit model placement…' })).toBeVisible()
+})
 
 test.describe('find pockets and holes', () => {
   test('draws the pocket found on an imported model, in one undo step, and offers nothing twice', async ({ app }) => {
