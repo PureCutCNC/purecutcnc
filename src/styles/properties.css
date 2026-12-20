@@ -46,6 +46,10 @@
   padding-block: 9px;
 }
 
+.properties-layout .properties-layout-group:empty {
+  display: none;
+}
+
 .properties-layout-group > * + * {
   margin-top: 7px;
 }

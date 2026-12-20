@@ -1582,9 +1582,54 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
     ? 'around'
     : selectedFace === 'top' ? 'bottom' : 'top'
 
+  const warnings = (
+    <>
+      {isTextFeature || isCannedShape ? null : (
+        <SelfIntersectionWarning profile={selectedFeature.sketch.profile} />
+      )}
+      {exceedsStock ? (
+        <div className="properties-warning">
+          {t('featureTree.properties.warning.exceedsStock')}
+        </div>
+      ) : null}
+      {/* Outside the collapsed sections, like the other warnings: a cut that
+          starts in air must be seen without opening anything (#1131). */}
+      {surfaceStart ? (
+        <div className="properties-warning" data-testid="around-surface-start">
+          <p>{aroundSurfaceStartText(t, surfaceStart, project.meta.units)}</p>
+          {surfaceStart.kind === 'above' ? (
+            <button
+              className="feat-btn"
+              type="button"
+              data-testid="around-surface-start-fix"
+              onClick={() => updateFeature(selectedFeature.id, {
+                z_top: surfaceStart.zTop,
+                z_bottom: surfaceStart.zBottom,
+              })}
+            >
+              {t('featureTree.surfaceStart.fix')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  )
+
   return (
-    <div className="properties-panel">
-      <div className="properties-group">
+    <PropertiesLayout
+      data-testid="feature-properties"
+      status={warnings}
+      footer={(
+        <div className="properties-actions properties-layout-actions">
+          {/* Delete is the one action left outside the sections: the edit action
+              sits in Shape and Make unique in Instance (issue #1112 rt7-i). */}
+          <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteFeature(selectedFeature.id); closeExpanded() }}>
+            {t('featureTree.properties.deleteFeature')}
+          </button>
+        </div>
+      )}
+    >
+      <PropertiesGroup key="shape">
         <DisclosureSection
           title={hasLinkedInstances ? t(linkedInstanceCount === 1 ? 'featureTree.properties.shapeShared.one' : 'featureTree.properties.shapeShared.other', { count: linkedInstanceCount }) : t('featureTree.properties.shape')}
           storageKey="feature-shape"
@@ -1810,6 +1855,63 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             </p>
           ) : null}
         </DisclosureSection>
+      </PropertiesGroup>
+      {!isCannedShape && selectedFeature.sketch.constraints.filter((c) => c.type === 'fixed_distance').length > 0 ? (
+        <PropertiesGroup key="constraints" title={t('featureTree.properties.constraints.title')}>
+          {selectedFeature.sketch.constraints
+            .filter((c) => c.type === 'fixed_distance')
+            .map((c) => {
+              const refId = c.reference_feature_id ?? c.segment_ids[0]
+              const refFeature = refId ? features.find((f) => f.id === refId) : null
+              const label = typeof c.value === 'number' ? formatLength(c.value, units) : '—'
+              const refName = refFeature?.name ?? (refId ? `#${refId}` : t('featureTree.properties.constraints.world'))
+              const isIntersectionConstraint = c.reference_type === 'intersection' || c.reference_snap_mode === 'intersection'
+              const typeLabel = isIntersectionConstraint
+                ? t('featureTree.properties.constraints.type.intersect')
+                : c.reference_type === 'segment'
+                  ? t('featureTree.properties.constraints.type.perp')
+                  : c.reference_type === 'point_on_segment'
+                    ? t('featureTree.properties.constraints.type.line')
+                    : c.reference_type === 'midpoint'
+                      ? t('featureTree.properties.constraints.type.midpt')
+                      : c.reference_index === -1
+                        ? t('featureTree.properties.constraints.type.center')
+                        : t('featureTree.properties.constraints.type.point')
+              const tooltipText = c.is_invalid
+                ? (c.error_message ?? t('featureTree.properties.constraints.tooltip.invalid'))
+                : isIntersectionConstraint
+                  ? t('featureTree.properties.constraints.tooltip.distanceIntersection')
+                  : c.reference_type === 'segment'
+                    ? t('featureTree.properties.constraints.tooltip.perpendicularSegment')
+                    : c.reference_type === 'point_on_segment'
+                      ? t('featureTree.properties.constraints.tooltip.pointOnSegment', { percent: Math.round((c.reference_t ?? 0) * 100) })
+                      : c.reference_type === 'midpoint'
+                        ? t('featureTree.properties.constraints.tooltip.segmentMidpoint')
+                        : c.reference_index === -1
+                          ? t('featureTree.properties.constraints.tooltip.featureCenter')
+                          : t('featureTree.properties.constraints.tooltip.distanceVertex')
+              return (
+                <div key={c.id} className={`properties-constraint-row${c.is_invalid ? ' properties-constraint-row--invalid' : ''}`}>
+                  <span className="properties-constraint-type" title={tooltipText}>{typeLabel}</span>
+                  <span className="properties-constraint-label" title={tooltipText}>
+                    {c.is_invalid ? '⚠ ' : ''}{label} → {refName}
+                  </span>
+                  <button
+                    type="button"
+                    className="tree-action-btn properties-constraint-delete"
+                    onClick={() => { deleteConstraint(selectedFeature.id, c.id); closeExpanded() }}
+                    title={t('featureTree.properties.constraints.delete')}
+                    aria-label={t('featureTree.properties.constraints.delete')}
+                  >
+                    ×
+                  </button>
+                </div>
+              )
+            })}
+        </PropertiesGroup>
+      ) : null}
+      {/* Empty, and so not drawn, for a feature that offers neither. */}
+      <PropertiesGroup key="model-actions">
         {onEditModelPlacement && (
           <ModelPlacementButton
             project={project}
@@ -1820,6 +1922,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
           />
         )}
         <FindCavitiesSection featureId={selectedFeature.id} />
+      </PropertiesGroup>
+      <PropertiesGroup key="instance" startColumn>
         <DisclosureSection title={t('featureTree.properties.instance')} storageKey="feature-instance">
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
@@ -1928,98 +2032,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             </div>
           ) : null}
         </DisclosureSection>
-        {isTextFeature || isCannedShape ? null : (
-          <SelfIntersectionWarning profile={selectedFeature.sketch.profile} />
-        )}
-        {exceedsStock ? (
-          <div className="properties-warning">
-            {t('featureTree.properties.warning.exceedsStock')}
-          </div>
-        ) : null}
-        {/* Outside the collapsed sections, like the other warnings: a cut that
-            starts in air must be seen without opening anything (#1131). */}
-        {surfaceStart ? (
-          <div className="properties-warning" data-testid="around-surface-start">
-            <p>{aroundSurfaceStartText(t, surfaceStart, project.meta.units)}</p>
-            {surfaceStart.kind === 'above' ? (
-              <button
-                className="feat-btn"
-                type="button"
-                data-testid="around-surface-start-fix"
-                onClick={() => updateFeature(selectedFeature.id, {
-                  z_top: surfaceStart.zTop,
-                  z_bottom: surfaceStart.zBottom,
-                })}
-              >
-                {t('featureTree.surfaceStart.fix')}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-      <div className="properties-actions">
-        {/* Delete is the one action left outside the sections: the edit action
-            sits in Shape and Make unique in Instance (issue #1112 rt7-i). */}
-        <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteFeature(selectedFeature.id); closeExpanded() }}>
-          {t('featureTree.properties.deleteFeature')}
-        </button>
-      </div>
-      {!isCannedShape && selectedFeature.sketch.constraints.filter((c) => c.type === 'fixed_distance').length > 0 ? (
-        <div className="properties-group">
-          <span className="properties-section-title">{t('featureTree.properties.constraints.title')}</span>
-          {selectedFeature.sketch.constraints
-            .filter((c) => c.type === 'fixed_distance')
-            .map((c) => {
-              const refId = c.reference_feature_id ?? c.segment_ids[0]
-              const refFeature = refId ? features.find((f) => f.id === refId) : null
-              const label = typeof c.value === 'number' ? formatLength(c.value, units) : '—'
-              const refName = refFeature?.name ?? (refId ? `#${refId}` : t('featureTree.properties.constraints.world'))
-              const isIntersectionConstraint = c.reference_type === 'intersection' || c.reference_snap_mode === 'intersection'
-              const typeLabel = isIntersectionConstraint
-                ? t('featureTree.properties.constraints.type.intersect')
-                : c.reference_type === 'segment'
-                  ? t('featureTree.properties.constraints.type.perp')
-                  : c.reference_type === 'point_on_segment'
-                    ? t('featureTree.properties.constraints.type.line')
-                    : c.reference_type === 'midpoint'
-                      ? t('featureTree.properties.constraints.type.midpt')
-                      : c.reference_index === -1
-                        ? t('featureTree.properties.constraints.type.center')
-                        : t('featureTree.properties.constraints.type.point')
-              const tooltipText = c.is_invalid
-                ? (c.error_message ?? t('featureTree.properties.constraints.tooltip.invalid'))
-                : isIntersectionConstraint
-                  ? t('featureTree.properties.constraints.tooltip.distanceIntersection')
-                  : c.reference_type === 'segment'
-                    ? t('featureTree.properties.constraints.tooltip.perpendicularSegment')
-                    : c.reference_type === 'point_on_segment'
-                      ? t('featureTree.properties.constraints.tooltip.pointOnSegment', { percent: Math.round((c.reference_t ?? 0) * 100) })
-                      : c.reference_type === 'midpoint'
-                        ? t('featureTree.properties.constraints.tooltip.segmentMidpoint')
-                        : c.reference_index === -1
-                          ? t('featureTree.properties.constraints.tooltip.featureCenter')
-                          : t('featureTree.properties.constraints.tooltip.distanceVertex')
-              return (
-                <div key={c.id} className={`properties-constraint-row${c.is_invalid ? ' properties-constraint-row--invalid' : ''}`}>
-                  <span className="properties-constraint-type" title={tooltipText}>{typeLabel}</span>
-                  <span className="properties-constraint-label" title={tooltipText}>
-                    {c.is_invalid ? '⚠ ' : ''}{label} → {refName}
-                  </span>
-                  <button
-                    type="button"
-                    className="tree-action-btn properties-constraint-delete"
-                    onClick={() => { deleteConstraint(selectedFeature.id, c.id); closeExpanded() }}
-                    title={t('featureTree.properties.constraints.delete')}
-                    aria-label={t('featureTree.properties.constraints.delete')}
-                  >
-                    ×
-                  </button>
-                </div>
-              )
-            })}
-        </div>
-      ) : null}
-    </div>
+      </PropertiesGroup>
+    </PropertiesLayout>
   )
   } // closes renderContent
 
