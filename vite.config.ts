@@ -49,6 +49,10 @@ const realManifoldRoot = realNodeModulesRoot ? resolve(realNodeModulesRoot, 'man
 export default defineConfig(({ command, mode }) => ({
   plugins: [react()],
   base: './',
+  // Worktrees symlink the primary checkout's node_modules, and the pre-bundled
+  // dependencies hold paths relative to the checkout that wrote them. Keep the
+  // cache per checkout so one dev server cannot break another's.
+  cacheDir: resolve(configDir, '.vite'),
   // The Playwright seam (`window.__pcTest`, `window.__pcImport` and the other
   // test-only switches) is on in the dev server and in the `--mode e2e` bundle
   // the CI e2e shards serve, and folds to `false` in every other build, which
