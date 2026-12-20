@@ -93,6 +93,7 @@ Current smoke targets:
 - `liveFilters.smoke.spec.ts` — independent Features and Regions filters, fold restoration, bulk scope, Project drafts, Pocket warnings and Tool properties.
 - `propertiesFeature.smoke.spec.ts` — one selected feature docked, expanded and narrow: shared, text, region, constrained, locked and Bottom-face shapes keep Shape and Instance whole with warnings above both; name draft continuity and German tablet labels.
 - `propertiesLayout.smoke.spec.ts` — preferred and automatic group breaks, mouse and touch draft continuity across expansion, layer split and merge drafts through filtering, and translated tablet controls.
+- `propertiesOperations.smoke.spec.ts` — every operation kind docked, expanded and narrow: target and tool beside the cutting groups, collapsed-group summaries, plasma draft continuity and German tablet labels.
 - `propertiesPocket.smoke.spec.ts` — Pocket tool and cutting groups, warnings, presets, drafts, scroll buttons and tablet entry settings.
 - `propertiesProject.smoke.spec.ts` — Project column order, machine warnings, keyboard navigation and tablet clearance drafts across expansion.
 - `propertiesSettings.smoke.spec.ts` — Grid spacing validation and draft continuity, Origin placement and layer Z0, Backdrop image replacement, filtering and transforms.

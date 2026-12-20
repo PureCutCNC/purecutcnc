@@ -539,6 +539,13 @@ test.describe('CAM operation browser smoke', () => {
     const generated = app.page.getByRole('button', { name: 'Generated Regions', exact: true })
     await expect(generated).toBeVisible()
     if (await generated.getAttribute('aria-expanded') === 'false') await generated.click()
+    // The wall picker belongs to What it cuts, so it stays in that column (#1455).
+    await app.page.getByRole('button', { name: 'Expand operation properties' }).click()
+    const left = async (title: string) => Math.round((await ui.cam.operationGroup(app.page, title).boundingBox())!.x)
+    const column = await left('What it cuts')
+    expect([await left('Generated Regions'), await left('Walls to bevel'), await left('Tool')]).toEqual([column, column, column])
+    expect(await left('Depth')).toBeGreaterThan(column)
+    await ui.properties.expandedDialog(app.page).getByRole('button', { name: 'Close', exact: true }).click()
     const generatedSection = app.page.locator('.properties-group > .disclosure-section').filter({ has: generated })
     const depthPicker = generatedSection.locator('.ui-select__trigger')
     await expect(depthPicker).toBeVisible()
