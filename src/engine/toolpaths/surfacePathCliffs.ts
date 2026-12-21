@@ -22,7 +22,7 @@ const TILE_SHIFT = 2
 const TILE_SIZE = 1 << TILE_SHIFT
 const FULL_TILE_CELLS = TILE_SIZE * TILE_SIZE
 
-interface HeightMapTileMax {
+export interface HeightMapTileMax {
   readonly cols: number
   readonly maxZ: Float64Array
   readonly finiteCount: Uint8Array
@@ -31,7 +31,7 @@ interface HeightMapTileMax {
 
 const tileMaxCache = new WeakMap<HeightMap, HeightMapTileMax>()
 
-function getHeightMapTileMax(heightMap: HeightMap): HeightMapTileMax {
+export function getHeightMapTileMax(heightMap: HeightMap): HeightMapTileMax {
   const cached = tileMaxCache.get(heightMap)
   if (cached) return cached
   const { width, height, data } = heightMap
