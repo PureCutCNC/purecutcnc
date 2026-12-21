@@ -37,7 +37,7 @@
 
 import { bowlTrayReach, bowlTraySurfaceOffset, type BowlTrayGeometry } from '../../bowlTrayGeometry'
 import { pointRoundoverReach, pointRoundoverSurfaceOffset } from '../../pointRoundoverGeometry'
-import { taperedBallSurfaceOffset, type TaperedBallProfile } from '../../taperedBallGeometry'
+import { taperedBallReach, taperedBallSurfaceOffset, type TaperedBallProfile } from '../../taperedBallGeometry'
 import type { ToolType } from '../../types/project'
 import { SHALLOW_SLOPE_CELLS } from './stepThreshold'
 
@@ -198,6 +198,59 @@ export class SweptCutter {
     return t < 0 ? 0 : t > 1 ? 1 : t
   }
 
+  private slopedTaperedBallAtUC(u: number, c: number): { cutZ: number; tStar: number } {
+    const tb = this.taperedBall!
+    const cSq = c * c
+    const rSec = Math.sqrt(Math.max(0, this.radiusSq - cSq))
+    let tLo = (u - rSec) * this.invSegLength
+    if (tLo < 0) tLo = 0
+    else if (tLo > 1) tLo = 1
+    let tHi = (u + rSec) * this.invSegLength
+    if (tHi < tLo) tHi = tLo
+    else if (tHi > 1) tHi = 1
+    const tShank = this.segDz > 0 ? tLo : tHi
+    const shankCutZ = this.z0 + this.segDz * tShank + tb.cuttingLength
+    let bestZ = shankCutZ
+    let bestT = tShank
+    const fluteTopSq = tb.fluteTopRadius * tb.fluteTopRadius
+    if (cSq <= fluteTopSq) {
+      const rFluteSec = Math.sqrt(fluteTopSq - cSq)
+      const rawLo = (u - rFluteSec) * this.invSegLength
+      const rawHi = (u + rFluteSec) * this.invSegLength
+      if (rawHi >= 0 && rawLo <= 1) {
+        const fLo = rawLo < 0 ? 0 : rawLo
+        const fHi = rawHi > 1 ? 1 : rawHi
+        let fStar: number
+        if (this.tbSteep) {
+          fStar = this.segDz > 0 ? fLo : fHi
+        } else {
+          const cotSq = tb.cotBeta * tb.cotBeta
+          let sStar: number
+          if (cSq * cotSq <= tb.tanRadius * tb.tanRadius * (cotSq - this.slopeM * this.slopeM)) {
+            sStar = this.tbSphereSlopeFactor * Math.sqrt(Math.max(0, tb.tipRadius * tb.tipRadius - cSq))
+          } else {
+            sStar = this.tbConeSlopeFactor * Math.abs(c)
+          }
+          if (sStar < -rFluteSec) sStar = -rFluteSec
+          else if (sStar > rFluteSec) sStar = rFluteSec
+          const rawT = (u - sStar) * this.invSegLength
+          fStar = rawT < fLo ? fLo : rawT > fHi ? fHi : rawT
+        }
+        const duFlute = u - this.segLength * fStar
+        const fluteDistSq = Math.min(fluteTopSq, duFlute * duFlute + cSq)
+        const fluteOffset = fluteDistSq <= tb.tanRadius * tb.tanRadius
+          ? tb.tipRadius - Math.sqrt(Math.max(0, tb.tipRadius * tb.tipRadius - fluteDistSq))
+          : Math.min(tb.cuttingLength, tb.apexOffset + Math.sqrt(fluteDistSq) * tb.cotBeta)
+        const fluteCutZ = this.z0 + this.segDz * fStar + fluteOffset
+        if (fluteCutZ <= shankCutZ) {
+          bestZ = fluteCutZ
+          bestT = fStar
+        }
+      }
+    }
+    return { cutZ: bestZ, tStar: bestT }
+  }
+
   /**
    * Exact 3D swept-envelope minimizer `tStar ∈ [0, 1]` on sloped moves, or
    * `along(x, y)` on horizontal/stationary/plasma/profiled moves.
@@ -229,20 +282,7 @@ export class SweptCutter {
       return tStar < tLo ? tLo : tStar > tHi ? tHi : tStar
     }
     if (this.profile === 5 && this.taperedBall) {
-      if (this.tbSteep) return this.segDz > 0 ? tLo : tHi
-      const tb = this.taperedBall
-      const cSq = crossPerp * crossPerp
-      const cotSq = tb.cotBeta * tb.cotBeta
-      let sStar: number
-      if (cSq * cotSq <= tb.tanRadius * tb.tanRadius * (cotSq - this.slopeM * this.slopeM)) {
-        sStar = this.tbSphereSlopeFactor * Math.sqrt(Math.max(0, tb.tipRadius * tb.tipRadius - cSq))
-      } else {
-        sStar = this.tbConeSlopeFactor * dPerp
-      }
-      if (sStar < -rSec) sStar = -rSec
-      else if (sStar > rSec) sStar = rSec
-      const tStar = (u - sStar) * this.invSegLength
-      return tStar < tLo ? tLo : tStar > tHi ? tHi : tStar
+      return this.slopedTaperedBallAtUC(u, crossPerp).tStar
     }
     return this.segDz > 0 ? tLo : tHi
   }
@@ -302,35 +342,7 @@ export class SweptCutter {
       return this.z0 + this.segDz * tStar + Math.sqrt(sweptDistSq) * this.vBitInvSlope
     }
     if (this.profile === 5 && this.taperedBall) {
-      const tb = this.taperedBall
-      let tLo = (u - rSec) * this.invSegLength
-      if (tLo < 0) tLo = 0
-      else if (tLo > 1) tLo = 1
-      let tHi = (u + rSec) * this.invSegLength
-      if (tHi < tLo) tHi = tLo
-      else if (tHi > 1) tHi = 1
-      let tStar: number
-      if (this.tbSteep) {
-        tStar = this.segDz > 0 ? tLo : tHi
-      } else {
-        const cotSq = tb.cotBeta * tb.cotBeta
-        let sStar: number
-        if (cSq * cotSq <= tb.tanRadius * tb.tanRadius * (cotSq - this.slopeM * this.slopeM)) {
-          sStar = this.tbSphereSlopeFactor * Math.sqrt(Math.max(0, tb.tipRadius * tb.tipRadius - cSq))
-        } else {
-          sStar = this.tbConeSlopeFactor * Math.abs(c)
-        }
-        if (sStar < -rSec) sStar = -rSec
-        else if (sStar > rSec) sStar = rSec
-        const rawT = (u - sStar) * this.invSegLength
-        tStar = rawT < tLo ? tLo : rawT > tHi ? tHi : rawT
-      }
-      const du = u - this.segLength * tStar
-      const sweptDistSq = Math.min(this.radiusSq, du * du + cSq)
-      if (sweptDistSq <= tb.tanRadius * tb.tanRadius) {
-        return this.z0 + this.segDz * tStar + tb.tipRadius - Math.sqrt(Math.max(0, tb.tipRadius * tb.tipRadius - sweptDistSq))
-      }
-      return this.z0 + this.segDz * tStar + tb.apexOffset + Math.sqrt(sweptDistSq) * tb.cotBeta
+      return this.slopedTaperedBallAtUC(u, c).cutZ
     }
     let tStar = (this.segDz > 0 ? u - rSec : u + rSec) * this.invSegLength
     if (tStar < 0) tStar = 0
@@ -448,13 +460,7 @@ export class SweptCutter {
     } else if (this.profile === 2 && this.vBitInvSlope > 0) {
       reach = Math.min(reach, Math.max(0, rise) / this.vBitInvSlope)
     } else if (this.profile === 5 && this.taperedBall) {
-      if (rise <= 0) {
-        reach = 0
-      } else if (rise <= this.taperedBall.tanHeight) {
-        reach = Math.sqrt(Math.max(0, rise * (2 * this.taperedBall.tipRadius - rise)))
-      } else {
-        reach = Math.min(this.radius, this.taperedBall.tanRadius + (rise - this.taperedBall.tanHeight) / this.taperedBall.cotBeta)
-      }
+      reach = Math.min(reach, taperedBallReach(this.taperedBall, rise))
     }
     const dx = nx - ax
     const dy = ny - ay

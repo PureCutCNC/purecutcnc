@@ -65,6 +65,11 @@ export function moveToolUniform(tool: MoveTableTool | undefined): THREE.Vector4 
   return new THREE.Vector4(code, tool.toolRadius, invSlope, 0)
 }
 
+/** Per-slot cutting length for tapered-ball shank shoulder evaluation (0 for other cutters). */
+export function moveToolCutLength(tool: MoveTableTool | undefined): number {
+  return tool?.toolType === 'tapered_ball_endmill' && tool.taperedBall ? tool.taperedBall.cuttingLength : 0
+}
+
 let loggedTooLarge = false
 
 export function createWinnerShading(grid: SimulationGrid): WinnerShading | null {
@@ -102,10 +107,12 @@ export function createWinnerShading(grid: SimulationGrid): WinnerShading | null 
   winnerTexture.needsUpdate = true
 
   const tools = Array.from({ length: MOVE_TABLE_MAX_TOOLS }, (_, slot) => moveToolUniform(table.tools[slot]))
+  const toolCutLengths = Array.from({ length: MOVE_TABLE_MAX_TOOLS }, (_, slot) => moveToolCutLength(table.tools[slot]))
   const uniforms: Record<string, THREE.IUniform> = {
     uWinners: { value: winnerTexture },
     uMoveTable: { value: tableTexture },
     uMoveTools: { value: tools },
+    uMoveToolCutLengths: { value: toolCutLengths },
     uMoveCount: { value: table.count },
     uMoveCurrent: { value: table.count },
     uMoveElapsed: { value: 1 },

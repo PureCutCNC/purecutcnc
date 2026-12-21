@@ -1378,6 +1378,17 @@ function applyGougeProtection(
   support: ExactCutterSupport | null = null,
   onShankClearance?: () => void,
 ): void {
+  // The kinematic constraint is `safeToolTipZAt`'s, read through its smooth
+  // form so a scanline does not carry the height map's one-cell ripple (issue
+  // #1212); this loop used to inline the unpadded lattice read. For a model
+  // cell at lateral distance d (d <= R) and height cellZ, the tip must satisfy:
+  //   - Ball endmill:          sp.z >= cellZ - R + sqrt(R² - d²)   (sphere clearance)
+  //   - Tapered ball endmill:  sp.z >= cellZ - taperedBallSurfaceOffset(profile, d)
+  //                            (sphere tip for d <= d_tan, cone flank up to cuttingLength,
+  //                            flat shank shoulder at cuttingLength out to R_shank)
+  //   - Flat endmill:          sp.z >= cellZ                       (cylinder clearance)
+  //   - V-bit (cone θ):        sp.z >= cellZ - d / tan(θ/2)
+  //   - Other:                 fall back to flat (conservative — never gouges)
   const shankTracker = onShankClearance && tool.taperedBall ? { hit: false } : undefined
   for (let pi = 0; pi < scanPoints.length; pi++) {
     const sp = scanPoints[pi]

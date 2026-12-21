@@ -60,7 +60,7 @@ import { buildHeightMap } from './finishSurfaceParallel'
 import { applyMoveToGrid } from '../simulation/replay'
 import { compileScalarGlsl } from '../simulation/glslScalar.testSupport'
 import { WINNER_CUT_GLSL, WINNER_NO_CUT } from '../simulation/winnerShader'
-import { moveToolUniform } from '../simulation/winnerShading'
+import { moveToolCutLength, moveToolUniform } from '../simulation/winnerShading'
 import type { SimulationGrid } from '../simulation/types'
 
 type Vertex = readonly [number, number, number]
@@ -736,12 +736,14 @@ test('4,000-point sampled 3D solid oracle parity (< 1e-4) across exactCutterSupp
   }
   const glsl = compileScalarGlsl(WINNER_CUT_GLSL)
   const winnerCutZ = glsl.winnerCutZ as (...args: Array<number | boolean>) => number
-  const uTool = moveToolUniform({
-    toolType: 'tapered_ball_endmill',
+  const toolEntry = {
+    toolType: 'tapered_ball_endmill' as const,
     toolRadius: profile.outerRadius,
     vBitAngle: null,
     taperedBall: profile,
-  })
+  }
+  const uTool = moveToolUniform(toolEntry)
+  const uCutLength = moveToolCutLength(toolEntry)
 
   const wallSlope85 = Math.tan((5 * Math.PI) / 180)
   const scenarios: Array<{
@@ -855,7 +857,7 @@ test('4,000-point sampled 3D solid oracle parity (< 1e-4) across exactCutterSupp
           const kernelZ = cell.topZ[0]
           const glslZ = winnerCutZ(
             m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z,
-            uTool.x, uTool.y, uTool.z, uTool.w, px, py, -10, 1.0,
+            uTool.x, uTool.y, uTool.z, uTool.w, uCutLength, px, py, -10, 1.0,
           )
           if (kernelZ < 100 && glslZ < WINNER_NO_CUT) {
             assert(
@@ -981,66 +983,130 @@ test('Waterline 85-deg wall and overhanging ledge agree across mesh, Simulation,
   ]
 
   for (const c of cases) {
-    const { project: rawProject, modelId } = makeModelProject(c.stl, c.span, c.stockTopZ, tool, {
-      projectName: `wl-verify-${c.name}`,
-    })
-    const op = makeFinishOp(rawProject, modelId, 'waterline', {
-      stepdown: c.stepdown,
-      waterlineAdaptiveRefinement: false,
-      setupId: rawProject.activeSetupId,
-      toolRef: tool.id,
-      feed: 600,
-      plungeFeed: 180,
-      rpm: 12000,
-      enabled: true,
-      showToolpath: true,
-    })
-    const project = syncProjectSetups({ ...rawProject, operations: [op] })
-    const setup = activeSetup(project)
-    const syncedOp = project.operations[0]!
-    const toolpath = generateFinishSurfaceToolpath(project, syncedOp)
-    assert(toolpath.moves.some((m) => m.kind === 'cut'), `${c.name}: waterline must emit cut moves`)
+    for (const adaptive of [true, false]) {
+      const label = `${c.name} (adaptive=${adaptive})`
+      const { project: rawProject, modelId } = makeModelProject(c.stl, c.span, c.stockTopZ, tool, {
+        projectName: `wl-verify-${c.name}-${adaptive}`,
+      })
+      const op = makeFinishOp(rawProject, modelId, 'waterline', {
+        stepdown: c.stepdown,
+        waterlineAdaptiveRefinement: adaptive,
+        setupId: rawProject.activeSetupId,
+        toolRef: tool.id,
+        feed: 600,
+        plungeFeed: 180,
+        rpm: 12000,
+        enabled: true,
+        showToolpath: true,
+      })
+      const project = syncProjectSetups({ ...rawProject, operations: [op] })
+      const setup = activeSetup(project)
+      const syncedOp = project.operations[0]!
+      const toolpath = generateFinishSurfaceToolpath(project, syncedOp)
+      assert(toolpath.moves.some((m) => m.kind === 'cut'), `${label}: waterline must emit cut moves`)
 
-    const detailCells = 120
-    const sim = simulateOperationHeightfield(project, syncedOp, toolpath, { targetLongAxisCells: detailCells })
-    const paths = new Map([[syncedOp.id, toolpath]])
+      const detailCells = 120
+      const sim = simulateOperationHeightfield(project, syncedOp, toolpath, { targetLongAxisCells: detailCells })
+      const paths = new Map([[syncedOp.id, toolpath]])
 
-    for (const comparison of VERIFY_COMPARISONS) {
-      const verification = await runVerification({
-        request: {
-          project,
-          setupId: project.activeSetupId,
-          comparison,
-          uptoOperationId: syncedOp.id,
-          detailCells,
-        },
-        setup,
-        operations: [syncedOp],
-        toolpaths: paths,
-        definition: grbl,
-      }, { yieldNow: async () => {} })
-      assert(verification !== null && verification.status === 'verified', `${c.name} ${comparison}: expected verified`)
-      const [report] = verification.operations
-      if (comparison === 'internalExported') {
-        assert.equal(verification.stockComparison, 'compared', `${c.name}: internalExported must compare stock`)
-        assert.equal(report.verdict, 'verified', `${c.name}: GRBL exported waterline must match internal replay`)
-        assert.equal(report.findings.length, 0, `${c.name}: expected zero internalExported findings`)
-      } else {
-        const gouges = report.findings.filter((f) => f.kind === 'gouge')
-        assert.equal(gouges.length, 0, `${c.name} ${comparison}: unexpected gouge findings: ${JSON.stringify(gouges)}`)
-      }
-      if (verification.display) {
-        assert.equal(verification.display.grid.topZ.length, sim.grid.topZ.length, `${c.name} ${comparison}: grid size must match simulation`)
-        let maxDiff = 0
-        for (let i = 0; i < sim.grid.topZ.length; i += 1) {
-          const d = Math.abs(sim.grid.topZ[i] - verification.display.grid.topZ[i])
-          if (d > maxDiff) maxDiff = d
+      for (const comparison of VERIFY_COMPARISONS) {
+        const verification = await runVerification({
+          request: {
+            project,
+            setupId: project.activeSetupId,
+            comparison,
+            uptoOperationId: syncedOp.id,
+            detailCells,
+          },
+          setup,
+          operations: [syncedOp],
+          toolpaths: paths,
+          definition: grbl,
+        }, { yieldNow: async () => {} })
+        assert(verification !== null && verification.status === 'verified', `${label} ${comparison}: expected verified`)
+        const [report] = verification.operations
+        if (comparison === 'internalExported') {
+          assert.equal(verification.stockComparison, 'compared', `${label}: internalExported must compare stock`)
+          assert.equal(report.verdict, 'verified', `${label}: GRBL exported waterline must match internal replay`)
+          assert.equal(report.findings.length, 0, `${label}: expected zero internalExported findings`)
+        } else {
+          const gouges = report.findings.filter((f) => f.kind === 'gouge')
+          assert.equal(gouges.length, 0, `${label} ${comparison}: unexpected gouge findings: ${JSON.stringify(gouges)}`)
         }
-        // modelInternal replays the exact internal moves; exported GRBL paths round XY to 0.001 mm,
-        // which shifts the 5-deg cone flank vertically by up to 0.0005 * cot(5°) ≈ 0.0057 mm.
-        const maxAllowedDiff = comparison === 'modelInternal' ? 1e-4 : 0.01
-        assert(maxDiff <= maxAllowedDiff, `${c.name} ${comparison}: Verify display grid differs from Simulation (maxDiff=${maxDiff})`)
+        if (verification.display) {
+          assert.equal(verification.display.grid.topZ.length, sim.grid.topZ.length, `${label} ${comparison}: grid size must match simulation`)
+          let maxDiff = 0
+          for (let i = 0; i < sim.grid.topZ.length; i += 1) {
+            const d = Math.abs(sim.grid.topZ[i] - verification.display.grid.topZ[i])
+            if (d > maxDiff) maxDiff = d
+          }
+          // modelInternal replays the exact internal moves; exported GRBL paths round XY to 0.001 mm,
+          // which shifts the 5-deg cone flank vertically by up to 0.0005 * cot(5°) ≈ 0.0057 mm.
+          const maxAllowedDiff = comparison === 'modelInternal' ? 1e-4 : 0.01
+          assert(maxDiff <= maxAllowedDiff, `${label} ${comparison}: Verify display grid differs from Simulation (maxDiff=${maxDiff})`)
+        }
       }
     }
   }
+})
+
+test('Ordinary ball endmill Waterline adaptive refinement keeps expanding narrow negative-area cavity contours', () => {
+  // Block with a narrow sunken cavity whose sloped floor produces a negative-area
+  // hole contour smaller than 2 * stepoverDistance. Negative offsets expand holes
+  // outward in Clipper, so skipping them based on bbox minSpan would drop wall rings.
+  const span = 24
+  const cx = span / 2
+  const cy = span / 2
+  const lines: string[] = []
+  const outerHalf = span / 2
+  const mouthHalf = 5.0
+  const floorHalf = 0.25 // 0.5 mm wide cavity floor < 2 * stepover (e.g. 2 * 0.4 = 0.8 mm)
+  const topZ = 6
+  const floorZ = 1
+  // Top deck with hole opening for the cavity mouth
+  const oRing = squareRing(cx, cy, outerHalf, topZ)
+  const mRing = squareRing(cx, cy, mouthHalf, topZ)
+  for (let k = 0; k < 4; k += 1) {
+    const next = (k + 1) % 4
+    pushTriangle(lines, oRing[k], oRing[next], mRing[next])
+    pushTriangle(lines, oRing[k], mRing[next], mRing[k])
+  }
+  // Sloped cavity walls from mouth Z=6 down to narrow floor Z=1
+  pushWall(lines, squareRing(cx, cy, mouthHalf, topZ), squareRing(cx, cy, floorHalf, floorZ))
+  // Cavity floor Z=1
+  pushQuadUp(lines, cx - floorHalf, cy - floorHalf, cx + floorHalf, cy + floorHalf, floorZ)
+  const stl = stlFromLines('narrow-cavity', lines)
+
+  const ballTool: Tool = {
+    ...defaultTool('mm', 1),
+    id: 'ball-cavity',
+    name: 'Ball 2mm',
+    type: 'ball_endmill',
+    diameter: 2,
+    vBitAngle: null,
+    defaultStepover: 0.2,
+    defaultStepdown: 1.0,
+  }
+  const { project, modelId } = makeModelProject(stl, span, topZ, ballTool, { projectName: 'ball-cavity-wl' })
+  const op = makeFinishOp(project, modelId, 'waterline', {
+    toolRef: ballTool.id,
+    stepdown: 2.0,
+    stepover: 0.2, // stepoverDistance = 0.4 mm -> 2 * distance = 0.8 mm > floor width 0.5 mm
+    waterlineAdaptiveRefinement: true,
+    waterlineMicroStepover: 0.4,
+    waterlineRefinementThreshold: 0,
+  })
+  const res = generateFinishSurfaceToolpath(project, op)
+  const cavityCuts = res.moves.filter(
+    (m) => m.kind === 'cut'
+      && Math.max(Math.abs(m.from.x - cx), Math.abs(m.from.y - cy)) < mouthHalf - 0.1
+      && m.from.z > floorZ + 0.1
+      && m.from.z < topZ - 0.1,
+  )
+  // Expect interior adaptive rings expanding outward up the sloped cavity wall beyond coarse levels (z=2, z=4).
+  const distinctZs = new Set(cavityCuts.map((m) => m.from.z.toFixed(2)))
+  assert(
+    distinctZs.size > 2,
+    `expected adaptive refinement to expand narrow negative-area cavity hole beyond coarse levels, got Z levels: ${[...distinctZs].join(', ')}`,
+  )
 })

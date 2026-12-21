@@ -41,7 +41,7 @@ import { PlaybackController } from './playback'
 import { applyMoveToGrid, replayItemsIntoGrid } from './replay'
 import type { SimulationGrid, SimulationReplayItem } from './types'
 import { WINNER_CUT_GLSL, WINNER_NO_CUT } from './winnerShader'
-import { moveToolUniform } from './winnerShading'
+import { moveToolCutLength, moveToolUniform } from './winnerShading'
 import * as THREE from 'three'
 
 function assert(condition: boolean, message: string): asserts condition {
@@ -119,8 +119,10 @@ function syntheticJob(grid: SimulationGrid): SimulationReplayItem[] {
 function tableCut(grid: SimulationGrid, table: SimulationMoveTable, index: number, px: number, py: number, maxT = 1): number {
   const d = table.data
   const o = index * MOVE_TABLE_STRIDE
-  const tool = moveToolUniform(table.tools[d[o + 3]])
-  return winnerCutZ(d[o], d[o + 1], d[o + 2], d[o + 4], d[o + 5], d[o + 6], tool.x, tool.y, tool.z, tool.w, px, py, grid.stockBottomZ, maxT)
+  const entry = table.tools[d[o + 3]]
+  const tool = moveToolUniform(entry)
+  const cutLength = moveToolCutLength(entry)
+  return winnerCutZ(d[o], d[o + 1], d[o + 2], d[o + 4], d[o + 5], d[o + 6], tool.x, tool.y, tool.z, tool.w, cutLength, px, py, grid.stockBottomZ, maxT)
 }
 
 /** The exact height: every entry of the table, up to the playback progress. */
@@ -287,10 +289,12 @@ function testShaderMathIsTheKernels(): void {
           topZ: new Float32Array([100]),
         }
         applyMoveToGrid(cell, truncated, radius, toolType, angle, truncated, 1, undefined, undefined, taperedBall)
-        const tool = moveToolUniform({ toolType, toolRadius: radius, vBitAngle: angle, taperedBall })
+        const toolEntry = { toolType, toolRadius: radius, vBitAngle: angle, taperedBall }
+        const tool = moveToolUniform(toolEntry)
+        const cutLength = moveToolCutLength(toolEntry)
         assert(tool instanceof THREE.Vector4, 'moveToolUniform must return THREE.Vector4')
         if (toolType !== 'tapered_ball_endmill') assert(tool.w === 0, `${toolType} keeps .w === 0`)
-        const shader = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, px, py, 0, maxT)
+        const shader = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, cutLength, px, py, 0, maxT)
         const kernel = cell.topZ[0] === 100 ? WINNER_NO_CUT : cell.topZ[0]
         if (shader >= WINNER_NO_CUT) {
           assert(kernel >= WINNER_NO_CUT || kernel >= 100 - 1e-6, `${toolType} maxT=${maxT}: the shader misses a cut the kernel makes`)
@@ -300,9 +304,9 @@ function testShaderMathIsTheKernels(): void {
         // The slope is the derivative of the same surface.
         const e = 1e-5
         for (const alongX of [true, false]) {
-          const slope = winnerCutSlope(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, px, py, 0, maxT, alongX)
-          const ahead = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, px + (alongX ? e : 0), py + (alongX ? 0 : e), 0, maxT)
-          const behind = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, px - (alongX ? e : 0), py - (alongX ? 0 : e), 0, maxT)
+          const slope = winnerCutSlope(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, cutLength, px, py, 0, maxT, alongX)
+          const ahead = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, cutLength, px + (alongX ? e : 0), py + (alongX ? 0 : e), 0, maxT)
+          const behind = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, cutLength, px - (alongX ? e : 0), py - (alongX ? 0 : e), 0, maxT)
           if (ahead >= WINNER_NO_CUT || behind >= WINNER_NO_CUT) continue
           const numeric = (ahead - behind) / (2 * e)
           // Skip the measure-zero kinks (flat-disk-to-rim crease, segment ends, V-groove, stock bottom).
@@ -341,7 +345,7 @@ function testLongMoveFloat32Stability(): void {
         topZ: new Float32Array([100]),
       }
       applyMoveToGrid(cell, m, 3, 'ball_endmill', null)
-      const shader = winnerCutZ(x0, y0, z0, x1, y1, z1, tool.x, tool.y, tool.z, tool.w, px, py, -100, 1)
+      const shader = winnerCutZ(x0, y0, z0, x1, y1, z1, tool.x, tool.y, tool.z, tool.w, 0, px, py, -100, 1)
       assert(Math.abs(shader - cell.topZ[0]) < 1e-4, `1000 mm move at s=${alongDist}, d=${dPerp}: shader ${shader} vs kernel ${cell.topZ[0]}`)
     }
   }

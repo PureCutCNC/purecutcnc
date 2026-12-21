@@ -1121,13 +1121,6 @@ function clipperPathBounds(path: ClipperPath): { minX: number; maxX: number; min
   return { minX, maxX, minY, maxY }
 }
 
-function inwardOffsetCollapsedByBounds(path: ClipperPath, distance: number): boolean {
-  if (distance <= 0 || path.length < 3) return true
-  const b = clipperPathBounds(path)
-  const minSpan = Math.min(b.maxX - b.minX, b.maxY - b.minY) / DEFAULT_CLIPPER_SCALE
-  return minSpan <= 2 * distance + 1e-9
-}
-
 function bboxOverlapRatio(
   a: { minX: number; maxX: number; minY: number; maxY: number },
   b: { minX: number; maxX: number; minY: number; maxY: number },
@@ -1335,13 +1328,8 @@ function generateProjectedWaterlineLevels(
 
       let stoppedByCollapse = false
       for (let step = 1; step <= maxRingsPerBand; step += 1) {
-        const distance = step * stepoverDistance
-        if (inwardOffsetCollapsedByBounds(path, distance)) {
-          stoppedByCollapse = true
-          break
-        }
         const inward = clipRingsAgainstAdds(
-          offsetClipperPaths([path], -distance),
+          offsetClipperPaths([path], -(step * stepoverDistance)),
           z,
         )
         if (inward.length === 0) {
@@ -1415,10 +1403,6 @@ function generateProjectedWaterlineLevels(
     let stoppedByCollapse = false
     for (let step = 1; step <= maxRingsPerBand; step += 1) {
       const distance = step * stepoverDistance
-      if (inwardOffsetCollapsedByBounds(lowerPath, distance)) {
-        stoppedByCollapse = true
-        break
-      }
       const inward = offsetClipperPaths([lowerPath], -distance)
       if (inward.length === 0) {
         stoppedByCollapse = true

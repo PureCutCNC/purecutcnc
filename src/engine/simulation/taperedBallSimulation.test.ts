@@ -53,7 +53,7 @@ import { buildToolMesh, disposeToolMesh } from './toolMesh'
 import { cutterSurfaceZ } from './tools'
 import type { SimulationGrid } from './types'
 import { WINNER_CUT_GLSL, WINNER_NO_CUT, WINNER_SURFACE_GLSL } from './winnerShader'
-import { createWinnerShading, moveToolUniform } from './winnerShading'
+import { createWinnerShading, moveToolCutLength, moveToolUniform } from './winnerShading'
 import { THEME_PALETTES } from '../../theme/palette'
 
 let seed = 1395
@@ -117,42 +117,58 @@ function goldenSectionMoveCutZ(
     return m.from.z + dz * t + taperedBallSurfaceOffset(profile, d)
   }
 
-  // Dense scan + local golden-section refinement so kinks/endpoints cannot fool it.
+  // Dense scan + local golden-section refinement around local-minimum candidates
+  // so 2-minimum short-flute envelopes and kinks/endpoints cannot fool it.
+  const steps = 256
+  const sampleTs: number[] = []
+  const sampleZs: number[] = []
   let bestT = tLo
   let bestZ = evalAt(tLo)
-  const steps = 64
+  sampleTs.push(tLo)
+  sampleZs.push(bestZ)
   for (let i = 1; i <= steps; i += 1) {
     const t = tLo + ((tHi - tLo) * i) / steps
     const z = evalAt(t)
+    sampleTs.push(t)
+    sampleZs.push(z)
     if (z < bestZ) {
       bestZ = z
       bestT = t
     }
   }
-  const span = (tHi - tLo) / steps
-  let a = Math.max(tLo, bestT - span)
-  let b = Math.min(tHi, bestT + span)
   const phi = (Math.sqrt(5) - 1) / 2
-  let x1 = b - phi * (b - a)
-  let x2 = a + phi * (b - a)
-  let f1 = evalAt(x1)
-  let f2 = evalAt(x2)
-  for (let iter = 0; iter < 24; iter += 1) {
-    if (f1 < f2) {
-      b = x2
-      x2 = x1
-      f2 = f1
-      x1 = b - phi * (b - a)
-      f1 = evalAt(x1)
-    } else {
-      a = x1
-      x1 = x2
-      f1 = f2
-      x2 = a + phi * (b - a)
-      f2 = evalAt(x2)
+  const refineBracket = (lo: number, hi: number): number => {
+    let a = Math.max(tLo, lo)
+    let b = Math.min(tHi, hi)
+    let x1 = b - phi * (b - a)
+    let x2 = a + phi * (b - a)
+    let f1 = evalAt(x1)
+    let f2 = evalAt(x2)
+    for (let iter = 0; iter < 24; iter += 1) {
+      if (f1 < f2) {
+        b = x2
+        x2 = x1
+        f2 = f1
+        x1 = b - phi * (b - a)
+        f1 = evalAt(x1)
+      } else {
+        a = x1
+        x1 = x2
+        f1 = f2
+        x2 = a + phi * (b - a)
+        f2 = evalAt(x2)
+      }
+    }
+    return Math.min(f1, f2, evalAt(a), evalAt(b))
+  }
+  const span = (tHi - tLo) / steps
+  bestZ = Math.min(bestZ, refineBracket(bestT - span, bestT + span))
+  for (let i = 1; i < sampleZs.length - 1; i += 1) {
+    if (sampleZs[i] <= sampleZs[i - 1] && sampleZs[i] <= sampleZs[i + 1]) {
+      bestZ = Math.min(bestZ, refineBracket(sampleTs[i - 1]!, sampleTs[i + 1]!))
     }
   }
-  return Math.min(bestZ, f1, f2, evalAt(tLo), evalAt(tHi))
+  return Math.min(bestZ, evalAt(tLo), evalAt(tHi))
 }
 
 function testCutterSurfaceZAndTangency(): void {
@@ -368,6 +384,7 @@ function testEdgeCrossingsAndSweptCutter(): void {
 function testVec4ShaderParityAndWinnerShading(): void {
   ok(WINNER_SURFACE_GLSL.includes('uniform vec4 uMoveTools[8];'), 'WINNER_SURFACE_GLSL must widen uMoveTools to vec4')
   ok(!WINNER_SURFACE_GLSL.includes('uniform vec3 uMoveTools'), 'WINNER_SURFACE_GLSL must not retain vec3 uMoveTools')
+  ok(WINNER_SURFACE_GLSL.includes('uniform float uMoveToolCutLengths[8];'), 'WINNER_SURFACE_GLSL must carry uMoveToolCutLengths')
 
   const glsl = compileScalarGlsl(WINNER_CUT_GLSL)
   const winnerCutZ = glsl.winnerCutZ as (...args: Array<number | boolean>) => number
@@ -414,21 +431,24 @@ function testVec4ShaderParityAndWinnerShading(): void {
         const stockTop = Math.fround(100 * scale)
         const cell = makeTestGrid(px - 0.5, py - 0.5, 1, 1, 1, stockTop)
         applyMoveToGrid(cell, truncated, profile.outerRadius, 'tapered_ball_endmill', null, truncated, 1, undefined, undefined, profile)
-        const tool = moveToolUniform({
-          toolType: 'tapered_ball_endmill',
+        const toolEntry = {
+          toolType: 'tapered_ball_endmill' as const,
           toolRadius: profile.outerRadius,
           vBitAngle: null,
           taperedBall: profile,
-        })
+        }
+        const tool = moveToolUniform(toolEntry)
+        const cutLength = moveToolCutLength(toolEntry)
         ok(tool instanceof THREE.Vector4, 'moveToolUniform returns Vector4')
         equal(tool.x, 5)
         equal(tool.y, profile.outerRadius)
         near(tool.z, profile.cotBeta, 1e-12, 'uMoveTools.z = cot(beta)')
         near(tool.w, profile.tipRadius, 1e-12, 'uMoveTools.w = r_tip')
+        near(cutLength, profile.cuttingLength, 1e-12, 'uMoveToolCutLengths = cuttingLength')
 
         const shader = winnerCutZ(
           m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z,
-          tool.x, tool.y, tool.z, tool.w, px, py, 0, maxT,
+          tool.x, tool.y, tool.z, tool.w, cutLength, px, py, 0, maxT,
         )
         const kernel = cell.topZ[0] === stockTop ? WINNER_NO_CUT : cell.topZ[0]
         if (shader >= WINNER_NO_CUT) {
@@ -444,15 +464,15 @@ function testVec4ShaderParityAndWinnerShading(): void {
         for (const alongX of [true, false]) {
           const slope = winnerCutSlope(
             m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z,
-            tool.x, tool.y, tool.z, tool.w, px, py, 0, maxT, alongX,
+            tool.x, tool.y, tool.z, tool.w, cutLength, px, py, 0, maxT, alongX,
           )
           const ahead = winnerCutZ(
             m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z,
-            tool.x, tool.y, tool.z, tool.w, px + (alongX ? e : 0), py + (alongX ? 0 : e), 0, maxT,
+            tool.x, tool.y, tool.z, tool.w, cutLength, px + (alongX ? e : 0), py + (alongX ? 0 : e), 0, maxT,
           )
           const behind = winnerCutZ(
             m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z,
-            tool.x, tool.y, tool.z, tool.w, px - (alongX ? e : 0), py - (alongX ? 0 : e), 0, maxT,
+            tool.x, tool.y, tool.z, tool.w, cutLength, px - (alongX ? e : 0), py - (alongX ? 0 : e), 0, maxT,
           )
           if (ahead >= WINNER_NO_CUT || behind >= WINNER_NO_CUT) continue
           const numeric = (ahead - behind) / (2 * e)
@@ -495,6 +515,10 @@ function testVec4ShaderParityAndWinnerShading(): void {
   near(toolUniforms[0].z, tb.cotBeta, 1e-12, 'shading uniform cotBeta')
   near(toolUniforms[0].w, tb.tipRadius, 1e-12, 'shading uniform tipRadius')
   equal(toolUniforms[1].w, 0, 'unused slots keep .w === 0')
+  const cutLengthUniforms = shading.uniforms.uMoveToolCutLengths.value as number[]
+  equal(cutLengthUniforms.length, 8)
+  near(cutLengthUniforms[0], tb.cuttingLength, 1e-12, 'shading uniform cuttingLength')
+  equal(cutLengthUniforms[1], 0, 'unused cut-length slots stay 0')
   ok(grid.moveTable!.data[3] === 0 && grid.moveTable!.count === rasterMoves.length)
   void MOVE_TABLE_STRIDE
   shading.dispose()
@@ -709,12 +733,226 @@ async function testModelDeviationAndGrblVerify(): Promise<void> {
   console.log('modelDeviation & GRBL Verify (#1363): PASSED')
 }
 
+async function testShortFluteShankShoulderInTallStock(): Promise<void> {
+  // Zabooma review #2: 6.35 mm shank, R0.79375 tip, 5° taper, 4 mm cutting length,
+  // level cut at tip Z = 0 through 35 mm tall stock.
+  const profile = taperedBallGeometry({
+    diameter: 6.35,
+    tipRadius: 0.79375,
+    taperAngle: 5,
+    cuttingLength: 4,
+  })!
+  ok(profile.fluteTopRadius < profile.outerRadius, 'short flute must terminate inside shank radius')
+
+  const glsl = compileScalarGlsl(WINNER_CUT_GLSL)
+  const winnerCutZ = glsl.winnerCutZ as (...args: Array<number | boolean>) => number
+  const winnerCutSlope = glsl.winnerCutSlope as (...args: Array<number | boolean>) => number
+  const toolEntry = {
+    toolType: 'tapered_ball_endmill' as const,
+    toolRadius: profile.outerRadius,
+    vBitAngle: null,
+    taperedBall: profile,
+  }
+  const uTool = moveToolUniform(toolEntry)
+  const uCutLength = moveToolCutLength(toolEntry)
+  const cutter = new SweptCutter()
+  const levelMove = move(5, 10, 0, 25, 10, 0)
+  cutter.set(
+    levelMove.from.x, levelMove.from.y, levelMove.from.z,
+    levelMove.to.x - levelMove.from.x, levelMove.to.y - levelMove.from.y, levelMove.to.z - levelMove.from.z,
+    1 / ((levelMove.to.x - levelMove.from.x) ** 2), false, 0,
+    profile.outerRadius * profile.outerRadius, profile.outerRadius,
+    cutterProfileCode('tapered_ball_endmill'), 0, 0, undefined, profile,
+  )
+
+  for (const [d, expected, tol] of [
+    [1.0, 3.12, 0.01],
+    [1.5, 4.0, 1e-5],
+    [2.0, 4.0, 1e-5],
+    [3.0, 4.0, 1e-5],
+  ] as const) {
+    const px = 15
+    const py = 10 + d
+    const cell = makeTestGrid(px - 0.5, py - 0.5, 1, 1, 1, 35, 0)
+    applyMoveToGrid(cell, levelMove, profile.outerRadius, 'tapered_ball_endmill', null, levelMove, 1, undefined, undefined, profile)
+    const kernelZ = cell.topZ[0]
+    const cutAtZ = cutter.cutAt(px, py)
+    const shaderZ = winnerCutZ(
+      levelMove.from.x, levelMove.from.y, levelMove.from.z,
+      levelMove.to.x, levelMove.to.y, levelMove.to.z,
+      uTool.x, uTool.y, uTool.z, uTool.w, uCutLength, px, py, 0, 1,
+    )
+    near(kernelZ, expected, tol, `short-flute kernel at d=${d}mm`)
+    near(cutAtZ, expected, tol, `short-flute SweptCutter.cutAt at d=${d}mm`)
+    near(shaderZ, expected, tol, `short-flute winnerCutZ at d=${d}mm`)
+  }
+
+  // exitFraction at level = 10 mm (> cuttingLength = 4 mm) must exit at outerRadius = 3.175 mm.
+  const exitFrac = cutter.exitFraction(15, 10, 15, 20, 10)
+  near(exitFrac * 10, profile.outerRadius, 1e-5, 'short-flute exitFraction above cuttingLength exits at outerRadius')
+
+  // All 6 move shapes in 35 mm stock against golden-section oracle + subdivision invariance + slope check.
+  const testMoves: ToolpathMove[] = [
+    move(5, 5, 10, 25, 12, 10), // horizontal
+    move(10, 15, 20, 10, 15, 4), // plunge
+    move(4, 20, 16, 28, 26, 10), // gentle descending
+    move(28, 8, 10, 6, 26, 16), // gentle ascending
+    move(14, 4, 24, 18, 8, 2), // steep descending (|m| > cot(5°))
+    move(20, 22, 2, 23, 25, 24), // steep ascending (|m| > cot(5°))
+  ]
+  for (const m of testMoves) {
+    const grid = makeTestGrid(0, 0, 0.5, 64, 64, 35, 0)
+    applyMoveToGrid(grid, m, profile.outerRadius, 'tapered_ball_endmill', null, m, 1, undefined, undefined, profile)
+    const mvDx = m.to.x - m.from.x
+    const mvDy = m.to.y - m.from.y
+    const mvDz = m.to.z - m.from.z
+    const lenSq = mvDx * mvDx + mvDy * mvDy
+    const stationary = lenSq <= 1e-12
+    const mvCutter = new SweptCutter()
+    mvCutter.set(
+      m.from.x, m.from.y, m.from.z, mvDx, mvDy, mvDz,
+      stationary ? 0 : 1 / lenSq, stationary, Math.min(m.from.z, m.to.z),
+      profile.outerRadius * profile.outerRadius, profile.outerRadius,
+      cutterProfileCode('tapered_ball_endmill'), 0, 0, undefined, profile,
+    )
+    for (let row = 0; row < grid.rows; row += 1) {
+      const py = grid.originY + (row + 0.5) * grid.cellSize
+      for (let col = 0; col < grid.cols; col += 1) {
+        const px = grid.originX + (col + 0.5) * grid.cellSize
+        const oracleZ = Math.max(0, Math.min(35, goldenSectionMoveCutZ(m, profile, px, py)))
+        const simZ = grid.topZ[row * grid.cols + col]
+        near(simZ, Math.fround(oracleZ), 1e-4, `short-flute kernel (${col},${row})`)
+        const cZ = Math.max(0, Math.min(35, mvCutter.cutAt(px, py)))
+        near(cZ, oracleZ, 1e-4, `short-flute SweptCutter (${col},${row})`)
+        const sZ = Math.min(35, winnerCutZ(
+          m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z,
+          uTool.x, uTool.y, uTool.z, uTool.w, uCutLength, px, py, 0, 1,
+        ))
+        if (sZ < 35) {
+          near(sZ, oracleZ, 1e-4, `short-flute winnerCutZ (${col},${row})`)
+          const e = 1e-5
+          for (const alongX of [true, false]) {
+            const ahead = winnerCutZ(
+              m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z,
+              uTool.x, uTool.y, uTool.z, uTool.w, uCutLength, px + (alongX ? e : 0), py + (alongX ? 0 : e), 0, 1,
+            )
+            const behind = winnerCutZ(
+              m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z,
+              uTool.x, uTool.y, uTool.z, uTool.w, uCutLength, px - (alongX ? e : 0), py - (alongX ? 0 : e), 0, 1,
+            )
+            if (ahead >= WINNER_NO_CUT || behind >= WINNER_NO_CUT) continue
+            const numeric = (ahead - behind) / (2 * e)
+            // Skip measure-zero creases (fluteTopRadius shoulder, flute/shank transition, endpoints).
+            if (Math.abs((ahead - sZ) / e - (sZ - behind) / e) > 1e-2 * Math.max(1, Math.abs(numeric))) continue
+            const slope = winnerCutSlope(
+              m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z,
+              uTool.x, uTool.y, uTool.z, uTool.w, uCutLength, px, py, 0, 1, alongX,
+            )
+            near(slope, numeric, 1e-3 * Math.max(1, Math.abs(numeric)), `short-flute winnerCutSlope (${col},${row})`)
+          }
+        }
+      }
+    }
+    // Subdivision invariance (7 pieces)
+    const subGrid = makeTestGrid(0, 0, 0.5, 64, 64, 35, 0)
+    for (let i = 0; i < 7; i += 1) {
+      const t0 = i / 7
+      const t1 = (i + 1) / 7
+      const part = move(
+        m.from.x + mvDx * t0, m.from.y + mvDy * t0, m.from.z + mvDz * t0,
+        m.from.x + mvDx * t1, m.from.y + mvDy * t1, m.from.z + mvDz * t1,
+      )
+      applyMoveToGrid(subGrid, part, profile.outerRadius, 'tapered_ball_endmill', null, part, 1, undefined, undefined, profile)
+    }
+    for (let idx = 0; idx < grid.topZ.length; idx += 1) {
+      near(subGrid.topZ[idx], grid.topZ[idx], 1e-4, `short-flute subdivision cell ${idx}`)
+    }
+  }
+
+  // verifyAgainstModel: 10 mm deep pocket with 4 mm cuttingLength.
+  // An unlifted pass at Z = 0 within 2.0 mm < outerRadius (3.175 mm) of the 10 mm wall
+  // cuts the wall down to Z = 4 mm and must be flagged as a shank gouge; a pass lifted to Z = 6 mm stays clear.
+  const shortTool: Tool = {
+    id: 'tb-short-shank',
+    name: 'Short-flute Tapered Ball',
+    units: 'mm',
+    type: 'tapered_ball_endmill',
+    diameter: 6.35,
+    tipRadius: 0.79375,
+    taperAngle: 5,
+    cuttingLength: 4,
+    vBitAngle: null,
+    flutes: 2,
+    material: 'carbide',
+    defaultRpm: 18000,
+    defaultFeed: 1000,
+    defaultPlungeFeed: 300,
+    defaultStepdown: 1,
+    defaultStepover: 0.25,
+    maxCutDepth: 4,
+  }
+  const base = newProject('tb-short-shank-verify', 'mm')
+  base.stock = { ...base.stock, profile: rectProfile(0, 0, 20, 20), thickness: 10 }
+  const makeRect = (id: string, op: SketchFeature['operation'], x: number, y: number, w: number, h: number, zTop: number, zBottom: number): SketchFeature => ({
+    id, name: id, kind: 'rect', folderId: null,
+    sketch: { profile: rectProfile(x, y, w, h), origin: { x: 0, y: 0 }, orientationAngle: 0, dimensions: [], constraints: [] },
+    operation: op, z_top: zTop, z_bottom: zBottom, authoringFace: 'top', visible: true, locked: false,
+  })
+  const proj = syncProjectSetups({
+    ...projectWithFeatures(base, [
+      makeRect('base', 'add', 0, 0, 20, 20, 10, 0),
+      makeRect('pocket', 'subtract', 4, 4, 12, 12, 10, 0),
+    ]),
+    tools: [shortTool],
+  })
+  const itemBase = {
+    operationId: 'op-shank',
+    operationName: 'op-shank',
+    toolRef: shortTool.id,
+    toolType: 'tapered_ball_endmill' as const,
+    toolRadius: profile.outerRadius,
+    vBitAngle: null,
+    taperedBall: profile,
+  }
+  const gougePath: ToolpathResult = {
+    operationId: 'op-shank',
+    moves: [move(6.0, 6.0, 0, 6.0, 14.0, 0)], // 2.0 mm from x=4 wall (< outerRadius=3.175)
+    warnings: [],
+    bounds: null,
+  }
+  const gougeCheck = await verifyAgainstModel({
+    project: proj,
+    items: [{ ...itemBase, toolpath: gougePath }],
+    setup: activeSetup(proj),
+    detailCells: 160,
+  })
+  equal(gougeCheck.status, 'verified')
+  ok(gougeCheck.summary.gougeCells > 0, 'unlifted short-flute pass near 10 mm wall must report shank gouge')
+
+  const liftedPath: ToolpathResult = {
+    operationId: 'op-shank',
+    moves: [move(6.0, 6.0, 6.0, 6.0, 14.0, 6.0)], // tip at Z=6 -> shoulder at Z=10 clears 10 mm wall
+    warnings: [],
+    bounds: null,
+  }
+  const liftedCheck = await verifyAgainstModel({
+    project: proj,
+    items: [{ ...itemBase, toolpath: liftedPath }],
+    setup: activeSetup(proj),
+    detailCells: 160,
+  })
+  equal(liftedCheck.status, 'verified')
+  equal(liftedCheck.summary.gougeCells, 0, 'lifted short-flute pass at Z=6 must report zero gouge cells')
+  console.log('short-flute shank shoulder in tall stock: PASSED')
+}
+
 async function main(): Promise<void> {
   testCutterSurfaceZAndTangency()
   testReplayKernelAndSubdivision()
   testEdgeCrossingsAndSweptCutter()
   testVec4ShaderParityAndWinnerShading()
   testToolMesh()
+  await testShortFluteShankShoulderInTallStock()
   await testModelDeviationAndGrblVerify()
   console.log('All tapered ball simulation tests PASSED.')
 }

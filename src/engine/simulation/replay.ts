@@ -115,6 +115,9 @@ function applyMoveKernel(
   const tbCotBeta = isTaperedBall ? taperedBall.cotBeta : 0
   const tbCotBetaSq = tbCotBeta * tbCotBeta
   const tbApexOffset = isTaperedBall ? taperedBall.apexOffset : 0
+  const tbCuttingLength = isTaperedBall ? taperedBall.cuttingLength : 0
+  const tbFluteTopRadius = isTaperedBall ? taperedBall.fluteTopRadius : 0
+  const tbFluteTopRadiusSq = tbFluteTopRadius * tbFluteTopRadius
   // Sloped 3D flat milling moves (flat/drill, ball, V-bit, tapered ball) evaluate the exact
   // closed-form lower envelope over the cutter's chord [tLo, tHi] so ramps and
   // 3D surface passes do not leave phantom stock or depend on subdivision.
@@ -298,28 +301,50 @@ function applyMoveKernel(
           let tHi = (u + rSec) * invSegLength
           if (tHi < tLo) tHi = tLo
           else if (tHi > 1) tHi = 1
-          if (tbSteep) {
-            tStar = segDz > 0 ? tLo : tHi
-          } else {
-            let sStar: number
-            if (cSq * tbCotBetaSq <= tbTanRadiusSq * (tbCotBetaSq - slopeM * slopeM)) {
-              sStar = tbSphereSlopeFactor * Math.sqrt(Math.max(0, tbTipRadiusSq - cSq))
-            } else {
-              sStar = tbConeSlopeFactor * Math.abs(c)
+          // Pointwise min of the convex flute cutter (sphere + cone up to fluteTopRadius)
+          // and the flat cylindrical shank shoulder at +cuttingLength out to toolRadius.
+          const tShank = segDz > 0 ? tLo : tHi
+          const shankCutZ = z0 + segDz * tShank + tbCuttingLength
+          const duShank = u - segLength * tShank
+          const shankDistSq = Math.min(toolRadiusSq, duShank * duShank + cSq)
+          cutZ = shankCutZ
+          tStar = tShank
+          rimCheckDistSq = shankDistSq
+          if (cSq <= tbFluteTopRadiusSq) {
+            const rFluteSec = Math.sqrt(tbFluteTopRadiusSq - cSq)
+            const rawLo = (u - rFluteSec) * invSegLength
+            const rawHi = (u + rFluteSec) * invSegLength
+            if (rawHi >= 0 && rawLo <= 1) {
+              const fLo = rawLo < 0 ? 0 : rawLo
+              const fHi = rawHi > 1 ? 1 : rawHi
+              let fStar: number
+              if (tbSteep) {
+                fStar = segDz > 0 ? fLo : fHi
+              } else {
+                let sStar: number
+                if (cSq * tbCotBetaSq <= tbTanRadiusSq * (tbCotBetaSq - slopeM * slopeM)) {
+                  sStar = tbSphereSlopeFactor * Math.sqrt(Math.max(0, tbTipRadiusSq - cSq))
+                } else {
+                  sStar = tbConeSlopeFactor * Math.abs(c)
+                }
+                if (sStar < -rFluteSec) sStar = -rFluteSec
+                else if (sStar > rFluteSec) sStar = rFluteSec
+                const rawT = (u - sStar) * invSegLength
+                fStar = rawT < fLo ? fLo : rawT > fHi ? fHi : rawT
+              }
+              const duFlute = u - segLength * fStar
+              const fluteDistSq = Math.min(tbFluteTopRadiusSq, duFlute * duFlute + cSq)
+              const fluteOffset = fluteDistSq <= tbTanRadiusSq
+                ? tbTipRadius - Math.sqrt(Math.max(0, tbTipRadiusSq - fluteDistSq))
+                : Math.min(tbCuttingLength, tbApexOffset + Math.sqrt(fluteDistSq) * tbCotBeta)
+              const fluteCutZ = z0 + segDz * fStar + fluteOffset
+              if (fluteCutZ <= shankCutZ) {
+                cutZ = fluteCutZ
+                tStar = fStar
+                rimCheckDistSq = fluteDistSq
+              }
             }
-            if (sStar < -rSec) sStar = -rSec
-            else if (sStar > rSec) sStar = rSec
-            const rawT = (u - sStar) * invSegLength
-            tStar = rawT < tLo ? tLo : rawT > tHi ? tHi : rawT
           }
-          const du = u - segLength * tStar
-          const sweptDistSq = Math.min(toolRadiusSq, du * du + cSq)
-          if (sweptDistSq <= tbTanRadiusSq) {
-            cutZ = z0 + segDz * tStar + tbTipRadius - Math.sqrt(Math.max(0, tbTipRadiusSq - sweptDistSq))
-          } else {
-            cutZ = z0 + segDz * tStar + tbApexOffset + Math.sqrt(sweptDistSq) * tbCotBeta
-          }
-          rimCheckDistSq = sweptDistSq
         } else {
           const rSec = rSecSq > 0 ? Math.sqrt(rSecSq) : 0
           tStar = (segDz > 0 ? u - rSec : u + rSec) * invSegLength
@@ -452,7 +477,8 @@ function applyMoveKernel(
             cutZ = toolCenterZ + tbTipRadius - Math.sqrt(Math.max(0, tbTipRadiusSq - distanceSq))
           } else {
             const clampedDist = Math.min(toolRadius, Math.sqrt(distanceSq))
-            cutZ = toolCenterZ + tbApexOffset + clampedDist * tbCotBeta
+            const coneOffset = tbApexOffset + clampedDist * tbCotBeta
+            cutZ = toolCenterZ + (coneOffset < tbCuttingLength ? coneOffset : tbCuttingLength)
           }
         } else if (isPointRoundover) {
           cutZ = toolCenterZ + pointRoundoverSurfaceOffset(toolRadius, Math.sqrt(distanceSq))
