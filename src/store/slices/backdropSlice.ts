@@ -86,11 +86,29 @@ function replaceBackdropImage(existing: BackdropImage, project: Project, input: 
   }
 }
 
-export function normalizeBackdrop(backdrop: BackdropImage | null | undefined, project: Project): BackdropImage | null {
-  if (!backdrop?.imageDataUrl) {
-    return null
-  }
+const IMAGE_DATA_URL_HEADER = /^data:image\/[a-z0-9][a-z0-9!#$&^_.+-]*;base64,/i
 
+/**
+ * Whether a value is `data:image/<type>;base64,<base64 data>` (issue #1467).
+ * Any image type passes, because the picker accepts any file the system
+ * reports as an image. The data is searched for one bad character rather than
+ * matched as a whole, so a multi-megabyte image cannot hit a regex limit.
+ */
+export function isImageDataUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const header = IMAGE_DATA_URL_HEADER.exec(value)
+  if (!header) return false
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0
+  const data = value.slice(header[0].length, value.length - padding)
+  return data.length > 0 && !/[^A-Za-z0-9+/]/.test(data)
+}
+
+/** The backdrop with every field filled in, or null when its image is missing or not image data. */
+export function normalizeBackdrop(backdrop: BackdropImage | null | undefined, project: Project): BackdropImage | null {
+  return backdrop && isImageDataUrl(backdrop.imageDataUrl) ? normalizeBackdropFields(backdrop, project) : null
+}
+
+function normalizeBackdropFields(backdrop: BackdropImage, project: Project): BackdropImage {
   const stockBounds = getStockBounds(project.stock)
   const fallbackWidth = Math.max((stockBounds.maxX - stockBounds.minX) * 0.9, convertLength(10, 'mm', project.meta.units))
   const fallbackHeight = Math.max((stockBounds.maxY - stockBounds.minY) * 0.9, convertLength(10, 'mm', project.meta.units))
@@ -184,7 +202,10 @@ export function createBackdropSlice(
           return {}
         }
 
-        const nextBackdrop = normalizeBackdrop({ ...s.project.backdrop, ...patch }, s.project)
+        // Dragging the opacity slider lands here for every step, so an image the
+        // patch does not touch is not scanned again.
+        const normalize = 'imageDataUrl' in patch ? normalizeBackdrop : normalizeBackdropFields
+        const nextBackdrop = normalize({ ...s.project.backdrop, ...patch }, s.project)
         const nextProject = {
           ...s.project,
           backdrop: nextBackdrop,

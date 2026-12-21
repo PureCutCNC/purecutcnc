@@ -132,6 +132,9 @@ export interface DecodedProjectFormat {
   /** Edge-route entry strategies reset to plunge by the format-3.2 migration
    *  on this decode (#891); 0 when nothing changed. */
   edgeEntryStrategiesReset: number
+  /** True when the backdrop was dropped because its image is not valid image
+   *  data (#1467). */
+  backdropRemoved: boolean
   machineMigration: DecodedMachineMigration
 }
 
@@ -140,6 +143,8 @@ export interface DecodedProjectFormat {
 export interface ProjectMigrationInfo {
   retractHeightsReexpressed: number
   edgeEntryStrategiesReset: number
+  /** Set when the backdrop was dropped because its image is not valid (#1467). */
+  backdropRemoved?: boolean
   /**
    * What machine reading rescued or retained (#1119). A caller that has an
    * application-library seam (`loadProject`, save, template extraction) merges
@@ -697,6 +702,7 @@ export function decodeProjectFormat(
     convertedLegacy,
     retractHeightsReexpressed: migrationInfo.retractHeightsReexpressed,
     edgeEntryStrategiesReset: migrationInfo.edgeEntryStrategiesReset,
+    backdropRemoved: migrationInfo.backdropRemoved === true,
     machineMigration: {
       customDefinitions: machines.customDefinitions,
       compacted: machines.compacted,
@@ -936,10 +942,14 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
     normalizedBase.tabs = normalizedBase.bands.layerTabs[index]
   }
   assertOperationSetupsExist(operations, setups)
+  const backdrop = normalizeBackdrop(authoritativeProject.backdrop, normalizedBase)
+  if (migrationInfo) {
+    migrationInfo.backdropRemoved = Boolean(authoritativeProject.backdrop?.imageDataUrl) && backdrop === null
+  }
   // Stamps every operation with its setup and rebuilds each setup's list.
   const prunedProject = syncProjectSetups(pruneUnusedModelAssets({
     ...normalizedBase,
-    backdrop: normalizeBackdrop(authoritativeProject.backdrop, normalizedBase),
+    backdrop,
     operations,
   }))
   const resolvedStockSource = prunedProject.stock.sourceFeature

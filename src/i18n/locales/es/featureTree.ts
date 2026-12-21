@@ -299,6 +299,7 @@ export const featureTreeEs: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.backdrop.mustBeImage': 'La imagen de fondo debe ser PNG o JPEG.',
   'featureTree.properties.backdrop.readFailed': 'Error al leer la imagen de fondo.',
   'featureTree.properties.backdrop.decodeFailed': 'Error al decodificar la imagen de fondo.',
+  'featureTree.properties.backdrop.removedOnLoad': 'La imagen de fondo se eliminó porque no contiene datos de imagen válidos. El archivo original no cambia hasta que guarde.',
   'featureTree.properties.shape': 'Forma',
   'featureTree.properties.shapeShared.one': 'Forma (compartida con {count} instancia)',
   'featureTree.properties.shapeShared.other': 'Forma (compartida con {count} instancias)',

@@ -299,6 +299,7 @@ export const featureTreeFr: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.backdrop.mustBeImage': 'L’arrière-plan doit être une image PNG ou JPEG.',
   'featureTree.properties.backdrop.readFailed': 'Impossible de lire l’image d’arrière-plan.',
   'featureTree.properties.backdrop.decodeFailed': 'Impossible de décoder l’image d’arrière-plan.',
+  'featureTree.properties.backdrop.removedOnLoad': 'L’image d’arrière-plan a été supprimée car elle ne contient pas de données d’image valides. Le fichier d’origine reste inchangé jusqu’à l’enregistrement.',
   'featureTree.properties.shape': 'Forme',
   'featureTree.properties.shapeShared.one': 'Forme (partagée avec {count} instance)',
   'featureTree.properties.shapeShared.other': 'Forme (partagée avec {count} instances)',
