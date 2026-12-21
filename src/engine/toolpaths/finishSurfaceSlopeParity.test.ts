@@ -56,6 +56,12 @@ import type { Project } from '../../types/project'
 //   The ball's deepest dip is unchanged at 0.0125", at fewer points (2,723 ->
 //   2,625).
 // Its parallel rows and every `model-in-pocket.camj` row are byte-identical.
+//
+// `3d-imported-block-test3.camj` waterline (both ops) moved again with #1470:
+// 3,323 -> 3,908 moves. Its add overlaps the model, which used to keep every
+// ordinary ring off the contact surface and to drop whole fill rings. Replayed
+// on a 0.01" grid, 63 % of the model was never cut and 4 cells were gouged up
+// to 0.018"; now 7 % and none.
 // Both the raw toolpath result and posted program must remain byte-identical.
 // The `gcode` hashes were re-captured for #1057 slice F: every posted program
 // here writes a tool change, and a tool change now carries one restart block
@@ -112,9 +118,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "d1e6594d112d368d37239cae1ecd2c8f08a59c16f9d9df73e911b6f2748e37ba"
   },
   "3d-imported-block-test3.camj/op6792424/waterline": {
-    "moves": 3323,
-    "motion": "0e082c29859152dec78d32443feb592b3a4256abeb87ece9167a1848857dec0b",
-    "gcode": "9b1a60cd5c72c34462057f278be6d96f2e2ba566ce25b60d80d8cbf494067aeb"
+    "moves": 3908,
+    "motion": "c00c03d91c3469e630ca8dae4b5cfc80a27c327e722614a52fcda2b8fe01839d",
+    "gcode": "96fcfc48a43f96650fd86c7108dcb7425fd67670c184536930a4221b1868b72e"
   },
   "3d-imported-block-test3.camj/op6792425/parallel": {
     "moves": 3984,
@@ -122,9 +128,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "b184ce27c2c95f3c29b644401cdb44a6f0cb9b32c3ace58a515a81bf3b4113d7"
   },
   "3d-imported-block-test3.camj/op6792425/waterline": {
-    "moves": 3323,
-    "motion": "dd1417225749dffb93f8116706437a5826204538ff14c239f146e7ed2f240292",
-    "gcode": "350a707ef252724ab201da594e2f5ee8859417f637eb84182c72ac57f3d0ced1"
+    "moves": 3908,
+    "motion": "2ca559bbc4f12f496f6478655f312517a43d2222c7b24609480cd25e8b29e2e6",
+    "gcode": "c2e707e4539ed62bde1f79a5724028c272d0ebb3dde023b89759259ee8fa9c3d"
   },
   "issue-401-cone-finish.camj/op0925/parallel": {
     "moves": 28615,
