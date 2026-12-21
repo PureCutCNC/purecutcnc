@@ -37,7 +37,13 @@ import {
 } from './surfacePathCliffs'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
-import { effectiveToolTipRadius, taperedBallSurfaceOffset } from '../../taperedBallGeometry'
+import { effectiveToolTipRadius } from '../../taperedBallGeometry'
+import {
+  getCachedCircularRowChords,
+  safeToolTipZAtWithPyramid,
+  smoothToolTipZAtWithPyramid,
+  toPyramidCutterProfile,
+} from './surfacePyramid'
 
 function computeContourBounds(
   contours: Iterable<Array<Array<[number, number]>>>,
@@ -1008,110 +1014,10 @@ export function safeToolTipZAt(
   cellPad = 0,
   shankTracker?: { hit: boolean },
 ): number {
-  const toolRadius = tool.radius
   const pad = cellPad > 0 ? cellPad : 0
-  const neighbourRadius = toolRadius + pad
-  const neighborCells = Math.ceil(neighbourRadius / heightMap.cellSize)
-  const radiusSq = toolRadius * toolRadius
-  const isBall = tool.type === 'ball_endmill'
-  const taperedBall = tool.type === 'tapered_ball_endmill' ? (tool.taperedBall ?? null) : null
-  const checkShank = shankTracker !== undefined
-    && taperedBall !== null
-    && taperedBall.fluteTopRadius < taperedBall.outerRadius - 1e-12
-  const fluteTopSq = taperedBall ? taperedBall.fluteTopRadius * taperedBall.fluteTopRadius : 0
-  const vBitHalfAngleDeg = tool.type === 'v_bit' && tool.vBitAngle && tool.vBitAngle > 0
-    ? tool.vBitAngle / 2
-    : 0
-  const cotHalfAngle = vBitHalfAngleDeg > 0
-    ? 1 / Math.tan((vBitHalfAngleDeg * Math.PI) / 180)
-    : 0
-
-  const col = Math.floor((x - heightMap.originX) / heightMap.cellSize)
-  const row = Math.floor((y - heightMap.originY) / heightMap.cellSize)
-
-  let safeZ = Number.NEGATIVE_INFINITY
-  let bestFluteZ = Number.NEGATIVE_INFINITY
-  let bestShankZ = Number.NEGATIVE_INFINITY
-  const minC = Math.max(0, col - neighborCells)
-  const maxC = Math.min(heightMap.width - 1, col + neighborCells)
-  const minR = Math.max(0, row - neighborCells)
-  const maxR = Math.min(heightMap.height - 1, row + neighborCells)
-
-  for (let nr = minR; nr <= maxR; nr += 1) {
-    for (let nc = minC; nc <= maxC; nc += 1) {
-      const idx = nr * heightMap.width + nc
-      let cellZ = heightMap.data[idx]
-      const cx = heightMap.originX + (nc + 0.5) * heightMap.cellSize
-      const cy = heightMap.originY + (nr + 0.5) * heightMap.cellSize
-      const dx = cx - x
-      const dy = cy - y
-      const dSq = dx * dx + dy * dy
-      // #1095 slice D: a retained wall is stock to keep, not a surface to
-      // finish. A cell a wall covers, which the **unpadded** footprint misses,
-      // is material the cutter's body only touches at the wall face -- a
-      // tangency, not contact -- so it must not lift the tip to the wall's top.
-      // Read the model-only height of that cell instead: the target here is the
-      // model beside the wall, and a ball tangent to a wall a full radius away
-      // cannot gouge it. Any real overlap puts the wall cell inside `radiusSq`
-      // (the pull-in keeps every sample at or beyond one radius) and still
-      // lifts, which keeps the wall safe.
-      const coverage = heightMap.wallCoverage?.[idx]
-      if (pad > 0 && coverage !== undefined && (coverage & 2) !== 0 && dSq > radiusSq) {
-        cellZ = heightMap.modelOnly?.[idx] ?? Number.NEGATIVE_INFINITY
-      }
-      if (!isFinite(cellZ)) continue
-      const reachSq = pad > 0 ? Math.max(0, Math.sqrt(dSq) - pad) ** 2 : dSq
-      if (reachSq > radiusSq) continue
-      let constrained: number
-      if (isBall) {
-        constrained = cellZ - toolRadius + Math.sqrt(radiusSq - reachSq)
-      } else if (taperedBall) {
-        constrained = cellZ - taperedBallSurfaceOffset(taperedBall, Math.sqrt(reachSq))
-        if (checkShank) {
-          if (reachSq > fluteTopSq) {
-            if (constrained > bestShankZ) bestShankZ = constrained
-          } else if (constrained > bestFluteZ) {
-            bestFluteZ = constrained
-          }
-        }
-      } else if (cotHalfAngle > 0) {
-        constrained = cellZ - Math.sqrt(reachSq) * cotHalfAngle
-      } else {
-        constrained = cellZ
-      }
-      if (constrained > safeZ) safeZ = constrained
-    }
-  }
-  if (checkShank && bestShankZ > bestFluteZ + 1e-9) {
-    shankTracker.hit = true
-  }
-
-  return safeZ
-}
-
-/**
- * Sub-samples per cell side for {@link smoothToolTipZAt} (issue #1212). Odd, so
- * the sub-grid contains every cell centre. A lattice read's dip falls with the
- * square of its spacing, so 3 leaves a ninth of the single-sample ripple:
- * 0.00007 in on a 0.025 in cell under a 1/4 in ball, against the 0.000625 in
- * that showed as a honeycomb on the guitar top.
- */
-const SUBSAMPLES_PER_CELL = 3
-
-/**
- * The tool-tip Z a sample at `sampleZ` and squared lateral distance `dSq`
- * allows, or -Infinity out of the tool's reach. Written exactly as
- * `safeToolTipZAt` writes it, operation for operation, so the read below
- * reproduces that one bit for bit and can never sit below it by rounding.
- */
-function constrainedTipZ(sampleZ: number, dSq: number, tool: NormalizedTool, cotHalfAngle: number): number {
-  const radiusSq = tool.radius * tool.radius
-  if (dSq > radiusSq) return Number.NEGATIVE_INFINITY
-  if (tool.type === 'ball_endmill') return sampleZ - tool.radius + Math.sqrt(radiusSq - dSq)
-  if (tool.type === 'tapered_ball_endmill' && tool.taperedBall) {
-    return sampleZ - taperedBallSurfaceOffset(tool.taperedBall, Math.sqrt(dSq))
-  }
-  return cotHalfAngle > 0 ? sampleZ - Math.sqrt(dSq) * cotHalfAngle : sampleZ
+  const profile = toPyramidCutterProfile(tool)
+  const chords = getCachedCircularRowChords(profile.radius + pad, heightMap.cellSize)
+  return safeToolTipZAtWithPyramid(x, y, heightMap, undefined, profile, pad, chords, undefined, shankTracker)
 }
 
 export interface StraightSurfaceLinkCheckOptions {
@@ -1212,7 +1118,7 @@ export function buildScanlineLinkCheck(
  *
  * This finds the cell that read's tool actually touches, then drops the tool
  * again on the raw heights of that cell and its eight neighbours interpolated
- * bilinearly and sampled {@link SUBSAMPLES_PER_CELL} times per cell side. On a
+ * bilinearly and sampled 3 times per cell side. On a
  * smooth surface the finer contact lies within a cell of the coarse one, so
  * nothing farther can win; looking at fewer samples can in any case only lower
  * the result, and the sub-grid holds the contact cell's centre at its own
@@ -1241,120 +1147,8 @@ export function smoothToolTipZAt(
   tool: NormalizedTool,
   shankTracker?: { hit: boolean },
 ): number {
-  const { width, height, originX, originY, cellSize, data } = heightMap
-  const maxRaise = latticeDipBound(cellSize, tool)
-  if (!(maxRaise > 0)) return safeToolTipZAt(x, y, heightMap, tool, 0, shankTracker)
-  const taperedBall = tool.type === 'tapered_ball_endmill' ? (tool.taperedBall ?? null) : null
-  const checkShank = shankTracker !== undefined
-    && taperedBall !== null
-    && taperedBall.fluteTopRadius < taperedBall.outerRadius - 1e-12
-  const fluteTopSq = taperedBall ? taperedBall.fluteTopRadius * taperedBall.fluteTopRadius : 0
-  const cotHalfAngle = tool.type === 'v_bit' && tool.vBitAngle && tool.vBitAngle > 0
-    ? 1 / Math.tan((tool.vBitAngle / 2) * Math.PI / 180)
-    : 0
-
-  // The single-sample read, as `safeToolTipZAt` computes it with no pad, and
-  // the cell it touches.
-  const reach = Math.ceil(tool.radius / cellSize)
-  const col = Math.floor((x - originX) / cellSize)
-  const row = Math.floor((y - originY) / cellSize)
-  let direct = Number.NEGATIVE_INFINITY
-  let bestFluteDirect = Number.NEGATIVE_INFINITY
-  let bestShankDirect = Number.NEGATIVE_INFINITY
-  let contactCol = -1
-  let contactRow = -1
-  for (let r = Math.max(0, row - reach); r <= Math.min(height - 1, row + reach); r += 1) {
-    for (let c = Math.max(0, col - reach); c <= Math.min(width - 1, col + reach); c += 1) {
-      const cellZ = data[r * width + c]
-      if (!Number.isFinite(cellZ)) continue
-      const dx = originX + (c + 0.5) * cellSize - x
-      const dy = originY + (r + 0.5) * cellSize - y
-      const dSq = dx * dx + dy * dy
-      const z = constrainedTipZ(cellZ, dSq, tool, cotHalfAngle)
-      if (checkShank && Number.isFinite(z)) {
-        if (dSq > fluteTopSq) {
-          if (z > bestShankDirect) bestShankDirect = z
-        } else if (z > bestFluteDirect) {
-          bestFluteDirect = z
-        }
-      }
-      if (z > direct) {
-        direct = z
-        contactCol = c
-        contactRow = r
-      }
-    }
-  }
-  if (!Number.isFinite(direct)) return direct
-
-  const ceiling = direct + maxRaise
-  const step = 1 / SUBSAMPLES_PER_CELL
-  const half = (SUBSAMPLES_PER_CELL - 1) / 2
-  let best = direct
-  let bestFluteSub = bestFluteDirect
-  let bestShankSub = bestShankDirect
-  for (let r = Math.max(0, contactRow - 1); r <= Math.min(height - 1, contactRow + 1); r += 1) {
-    for (let c = Math.max(0, contactCol - 1); c <= Math.min(width - 1, contactCol + 1); c += 1) {
-      for (let j = -half; j <= half; j += 1) {
-        // Grid position of the sub-sample, in centre units (cell c's centre at c).
-        const gv = r + j * step
-        const r0 = Math.floor(gv)
-        const fv = gv - r0
-        const r1 = fv > 0 ? r0 + 1 : r0
-        if (r0 < 0 || r1 >= height) continue
-        const dy = originY + (gv + 0.5) * cellSize - y
-        for (let i = -half; i <= half; i += 1) {
-          const gu = c + i * step
-          const c0 = Math.floor(gu)
-          const fu = gu - c0
-          const c1 = fu > 0 ? c0 + 1 : c0
-          if (c0 < 0 || c1 >= width) continue
-          const z00 = data[r0 * width + c0]
-          const z10 = data[r0 * width + c1]
-          const z01 = data[r1 * width + c0]
-          const z11 = data[r1 * width + c1]
-          if (!Number.isFinite(z00) || !Number.isFinite(z10) || !Number.isFinite(z01) || !Number.isFinite(z11)) continue
-          const dx = originX + (gu + 0.5) * cellSize - x
-          const sampleZ = (z00 * (1 - fu) + z10 * fu) * (1 - fv) + (z01 * (1 - fu) + z11 * fu) * fv
-          const dSq = dx * dx + dy * dy
-          const z = constrainedTipZ(sampleZ, dSq, tool, cotHalfAngle)
-          if (checkShank && Number.isFinite(z)) {
-            if (dSq > fluteTopSq) {
-              if (z > bestShankSub) bestShankSub = z
-            } else if (z > bestFluteSub) {
-              bestFluteSub = z
-            }
-          }
-          if (z > best) best = z
-        }
-      }
-    }
-  }
-  if (shankTracker && checkShank && bestShankSub > bestFluteSub + 1e-9) {
-    shankTracker.hit = true
-  }
-  return best > ceiling ? ceiling : best
-}
-
-/**
- * The deepest a single-sample lattice read can sit below the reads around it:
- * the tool's drop at `h`, half a cell's diagonal, the farthest any point is from
- * its nearest centre (issue #1212). Zero for a flat end mill, whose read does
- * not fall off with distance.
- */
-function latticeDipBound(cellSize: number, tool: NormalizedTool): number {
-  const h = cellSize * Math.SQRT1_2
-  if (tool.type === 'ball_endmill') {
-    const radius = tool.radius
-    return h >= radius ? radius : radius - Math.sqrt(radius * radius - h * h)
-  }
-  if (tool.type === 'tapered_ball_endmill' && tool.taperedBall) {
-    return taperedBallSurfaceOffset(tool.taperedBall, Math.min(h, tool.taperedBall.outerRadius))
-  }
-  if (tool.type === 'v_bit' && tool.vBitAngle && tool.vBitAngle > 0) {
-    return h / Math.tan((tool.vBitAngle / 2) * Math.PI / 180)
-  }
-  return 0
+  const profile = toPyramidCutterProfile(tool)
+  return smoothToolTipZAtWithPyramid(x, y, heightMap, undefined, profile, shankTracker)
 }
 
 /**
