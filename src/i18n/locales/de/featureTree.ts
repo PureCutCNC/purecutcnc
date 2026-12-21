@@ -346,6 +346,7 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.backdrop.mustBeImage': 'Der Hintergrund muss ein PNG- oder JPEG-Bild sein.',
   'featureTree.properties.backdrop.readFailed': 'Hintergrundbild konnte nicht gelesen werden.',
   'featureTree.properties.backdrop.decodeFailed': 'Hintergrundbild konnte nicht dekodiert werden.',
+  'featureTree.properties.backdrop.removedOnLoad': 'Das Hintergrundbild wurde entfernt, weil es keine gültigen Bilddaten enthält. Die Originaldatei bleibt unverändert, bis Sie speichern.',
 
   // ── Properties: single feature ──
   'featureTree.properties.shape': 'Form',

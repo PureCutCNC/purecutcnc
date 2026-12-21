@@ -351,6 +351,7 @@ export const featureTreeEn = {
   'featureTree.properties.backdrop.mustBeImage': 'Backdrop must be a PNG or JPEG image.',
   'featureTree.properties.backdrop.readFailed': 'Failed to read backdrop image.',
   'featureTree.properties.backdrop.decodeFailed': 'Failed to decode backdrop image.',
+  'featureTree.properties.backdrop.removedOnLoad': 'The backdrop image was removed because it isn’t valid image data. The original file is unchanged until you save.',
 
   // ── Properties: single feature ──
   'featureTree.properties.shape': 'Shape',

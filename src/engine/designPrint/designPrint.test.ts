@@ -380,6 +380,45 @@ function buildTestSvg(mutate?: (project: Project) => void, optionOverrides: Test
 }
 
 {
+  // Values from the project file cannot end an attribute (issue #1467), even
+  // when they reach the renderer without passing the check on load.
+  const bad = 'x" data-marker="<b>&'
+  const escaped = 'x&quot; data-marker=&quot;&lt;b&gt;&amp;'
+  const { svg } = buildTestSvg((project) => {
+    appendFeature(project, makeFeature('bad-path'))
+    appendFeature(project, makeFeature('bad-model', {
+      kind: 'stl',
+      operation: 'model',
+      stl: {
+        silhouettePaths: [[{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }]],
+      } as unknown as SketchFeature['stl'],
+    }))
+    // Set last: the fixture normalizes the project as a load would.
+    for (const id of ['bad-path', 'bad-model']) {
+      const { definitionId } = project.features.find((feature) => feature.id === id)!
+      project.featureDefinitions[definitionId].operation = bad as SketchFeature['operation']
+    }
+    project.backdrop = {
+      name: 'trace.png',
+      mimeType: 'image/png',
+      imageDataUrl: bad,
+      intrinsicWidth: 100,
+      intrinsicHeight: 100,
+      center: { x: 50, y: 40 },
+      width: 40,
+      height: 40,
+      orientationAngle: 90,
+      opacity: 0.5,
+      visible: true,
+    }
+  }, { content: { backdrop: true } })
+  assert(svg.includes(`href="${escaped}"`), 'backdrop image is escaped')
+  assert(count(svg, `<path class="pc-feature" data-op="${escaped}"`) === 1, 'path data-op is escaped')
+  assert(count(svg, `<polygon class="pc-feature" data-op="${escaped}"`) === 1, 'polygon data-op is escaped')
+  assert(!svg.includes('data-marker="'), 'no value becomes its own attribute')
+}
+
+{
   // Dimensions print only when showDimensions is enabled.
   const dimension: DimensionAnnotation = {
     id: 'dim1',

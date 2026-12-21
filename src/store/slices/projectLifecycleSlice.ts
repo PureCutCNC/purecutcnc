@@ -35,11 +35,16 @@ import { emptySelection } from './selectionSlice'
 import { decodeProjectFormat, type ProjectMigrationInfo } from '../helpers/projectFormat'
 import { rescueMachinesToLibrary } from '../../machine/store'
 import { machineLoadWarning } from '../../i18n/machineDiagnosticText'
+import { translate } from '../../i18n/store'
 
 /** Combine the independent load warnings into one message, or null if silent. */
 function joinWarnings(...warnings: (string | null)[]): string | null {
   const present = warnings.filter((warning): warning is string => warning !== null)
   return present.length > 0 ? present.join('\n\n') : null
+}
+
+function backdropLoadWarning(removed: boolean | undefined): string | null {
+  return removed ? translate('featureTree.properties.backdrop.removedOnLoad') : null
 }
 
 export interface ProjectLifecycleSliceDependencies {
@@ -246,6 +251,7 @@ export function createProjectLifecycleSlice(
         clearProjectMemoryCaches()
         const info = freshMigrationInfo()
         const normalizedProject = normalizeProject(p, info)
+        const backdropWarning = backdropLoadWarning(info.backdropRemoved)
         const stockDefaults = defaultStock(undefined, undefined, undefined, normalizedProject.meta.units)
         const gridDefaults = defaultGrid(normalizedProject.meta.units)
         const nextProject = {
@@ -270,7 +276,9 @@ export function createProjectLifecycleSlice(
           lastExportPath: null,
           ...(options?.filePath !== undefined ? { filePath: options.filePath } : {}),
           ...(options?.markDirty !== undefined ? { dirty: options.markDirty } : {}),
-          ...(options !== undefined ? { loadWarning: options.loadWarning ?? null } : {}),
+          ...(options !== undefined || backdropWarning
+            ? { loadWarning: joinWarnings(options?.loadWarning ?? null, backdropWarning) }
+            : {}),
           pendingAdd: null,
           pendingMove: null,
           pendingTransform: null,
@@ -409,6 +417,7 @@ export function createProjectLifecycleSlice(
           decoded.edgeEntryStrategiesReset > 0
             ? `${decoded.edgeEntryStrategiesReset === 1 ? 'One edge route entry strategy was' : `${decoded.edgeEntryStrategiesReset} edge route entry strategies were`} reset to Plunge to match how this file cut in v0.4 (issue #891). The original file is unchanged until you save.`
             : null,
+          backdropLoadWarning(decoded.backdropRemoved),
           machineWarning,
         ),
         pendingAdd: null,

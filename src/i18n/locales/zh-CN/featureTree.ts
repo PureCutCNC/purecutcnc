@@ -352,6 +352,7 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.backdrop.mustBeImage': '背景必须是 PNG 或 JPEG 图像。',
   'featureTree.properties.backdrop.readFailed': '读取背景图像失败。',
   'featureTree.properties.backdrop.decodeFailed': '解码背景图像失败。',
+  'featureTree.properties.backdrop.removedOnLoad': '背景图像已移除，因为它不是有效的图像数据。在您保存之前，原始文件不会更改。',
 
   // ── Properties: single feature ──
   'featureTree.properties.shape': '形状',
