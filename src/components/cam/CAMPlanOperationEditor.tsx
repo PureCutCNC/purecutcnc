@@ -121,7 +121,9 @@ export interface CAMPlanOperationEditorProps {
 function supportsPlanTool(operation: Operation, candidate: CamPlanTool): boolean {
   if (operation.kind === 'v_carve' || operation.kind === 'v_carve_medial') return candidate.tool.type === 'v_bit'
   if (operation.kind === 'rough_surface' || operation.kind === 'finish_surface') {
-    return candidate.tool.type === 'flat_endmill' || candidate.tool.type === 'ball_endmill'
+    return candidate.tool.type === 'flat_endmill'
+      || candidate.tool.type === 'ball_endmill'
+      || (operation.kind === 'finish_surface' && candidate.tool.type === 'tapered_ball_endmill')
   }
   return candidate.tool.type !== 'plasma'
 }
@@ -151,7 +153,11 @@ export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseReco
   const setup = activeSetup(project)
   const operation = draft.operation
   const selectedTool = tools.find((candidate) => candidate.id === operation.toolRef)?.tool ?? null
-  const ballRadius = selectedTool?.type === 'ball_endmill' ? selectedTool.diameter / 2 : null
+  const ballRadius = selectedTool?.type === 'ball_endmill'
+    ? selectedTool.diameter / 2
+    : selectedTool?.type === 'tapered_ball_endmill'
+      ? (selectedTool.tipRadius ?? null)
+      : null
   const isSurfacePlan = operation.kind === 'rough_surface' || operation.kind === 'finish_surface'
   const error = draft.hardError ?? draft.staleReason
   const canUseRecommendedRestTool = Boolean(

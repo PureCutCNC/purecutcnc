@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
+import { invalidToolCutterProfileField } from '../../taperedBallGeometry'
 import { defaultPlasmaTool, isToolCompatibleWithOperation } from '../../toolPolicy'
 import { isToolNumber } from '../../toolNumbers'
 import { invalidToolPresetField } from '../../toolPresets'
@@ -156,9 +156,15 @@ export function createToolsSlice(
         const nextTool = { ...tool, ...patch }
         if (tool.type !== nextTool.type) {
           if (nextTool.type !== 'bowl_tray') delete nextTool.cornerRadius
-          if (nextTool.type !== 'bowl_tray' && nextTool.type !== 'point_roundover') delete nextTool.cuttingLength
+          if (nextTool.type !== 'tapered_ball_endmill') {
+            delete nextTool.tipRadius
+            delete nextTool.taperAngle
+          }
+          if (nextTool.type !== 'bowl_tray' && nextTool.type !== 'point_roundover' && nextTool.type !== 'tapered_ball_endmill') {
+            delete nextTool.cuttingLength
+          }
         }
-        if (invalidCutterProfileField(nextTool)) return {}
+        if (invalidToolCutterProfileField(nextTool)) return {}
         if (nextTool.number !== undefined && !isToolNumber(nextTool.number)) return {}
         if (nextTool.type === 'plasma') {
           if (patch.number !== undefined || patch.presets !== undefined) return {}
@@ -174,6 +180,7 @@ export function createToolsSlice(
           tools: s.project.tools.map((candidate) => candidate.id === id ? updatedTool : candidate),
           operations: s.project.operations.map((operation) =>
             operation.toolRef === id && updatedTool.type !== 'bowl_tray' && updatedTool.type !== 'point_roundover'
+              && updatedTool.type !== 'tapered_ball_endmill'
               && !isToolCompatibleWithOperation(updatedTool, operation.kind)
               ? { ...operation, toolRef: null } : operation),
           meta: { ...s.project.meta, modified: new Date().toISOString() },

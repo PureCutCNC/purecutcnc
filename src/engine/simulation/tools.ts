@@ -15,6 +15,7 @@
  */
 
 import { pointRoundoverSurfaceOffset } from '../../pointRoundoverGeometry'
+import { taperedBallSurfaceOffset, type TaperedBallProfile } from '../../taperedBallGeometry'
 import type { ToolType } from '../../types/project'
 
 /**
@@ -73,7 +74,7 @@ function solveRayInterval(
   // radial coordinate never increases (|angle| >= 90°) cannot reach it. That
   // also keeps cos positive, so one sin and one exact sqrt replace a second
   // trigonometric call in the hottest loop.
-  if (toolType === 'bowl_tray' || toolType === 'point_roundover') return null
+  if (toolType === 'bowl_tray' || toolType === 'point_roundover' || toolType === 'tapered_ball_endmill') return null
   if (angle >= Math.PI / 2 || angle <= -Math.PI / 2) return null
   const sin = Math.sin(angle)
   const absoluteSin = Math.abs(sin)
@@ -208,6 +209,7 @@ export function cutterSurfaceZ(
   toolCenterZ: number,
   radialDistance: number,
   vBitAngle: number | null = null,
+  taperedBall?: TaperedBallProfile,
 ): number | null {
   if (radialDistance > toolRadius + 1e-9) {
     return null
@@ -216,6 +218,8 @@ export function cutterSurfaceZ(
   switch (toolType) {
     case 'bowl_tray':
       return null
+    case 'tapered_ball_endmill':
+      return taperedBall ? toolCenterZ + taperedBallSurfaceOffset(taperedBall, radialDistance) : null
     case 'point_roundover':
       return toolCenterZ + pointRoundoverSurfaceOffset(toolRadius, radialDistance)
     case 'plasma':

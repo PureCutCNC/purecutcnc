@@ -48,6 +48,7 @@ import {
 } from './finishSurfaceParallel'
 import { retractToSafe, transitionToCutEntry } from './pocket'
 import { finishScallopSpacing } from './scallopHeight'
+import { effectiveToolTipRadius } from '../../taperedBallGeometry'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
 import { refineSurfacePathAtCliffs, runsBelowStockTop } from './surfacePathCliffs'
@@ -276,11 +277,14 @@ function liftFragment(
   minCutZAtPoint: (point: Point) => number,
   hasMachinableSurface: (point: Point, liftedSurfaceZ: number) => boolean,
   support: ExactCutterSupport | null,
+  onShankClearance?: () => void,
 ): LiftedContour[] {
   const lifted: LiftedContour[] = []
+  const shankTracker = onShankClearance && tool.taperedBall ? { hit: false } : undefined
   // The map's drop, raised to the exact one where a cliff is in reach (issue #1295).
   const tipZAt = (x: number, y: number): number => {
-    const mapped = smoothToolTipZAt(x, y, heightMap, tool)
+    if (shankTracker) shankTracker.hit = false
+    const mapped = smoothToolTipZAt(x, y, heightMap, tool, shankTracker)
     return support ? support.tipZAt(x, y, mapped) : mapped
   }
   let current: ToolpathPoint[] = []
@@ -299,7 +303,10 @@ function liftFragment(
     previousFloor = null
   }
   for (const point of fragment.points) {
-    const surfaceZ = tipZAt(point.x, point.y)
+    if (shankTracker) shankTracker.hit = false
+    const mapped = smoothToolTipZAt(point.x, point.y, heightMap, tool, shankTracker)
+    const surfaceZ = support ? support.tipZAt(point.x, point.y, mapped) : mapped
+    const shankHit = Boolean(onShankClearance && (support?.lastTipHitShank?.() || (shankTracker?.hit && surfaceZ === mapped)))
     if (!Number.isFinite(surfaceZ)) {
       flush()
       continue
@@ -311,6 +318,7 @@ function liftFragment(
       flush()
       continue
     }
+    if (shankHit && onShankClearance) onShankClearance()
     const floor = minCutZAtPoint(point)
     if (previousFloor !== null && Math.abs(previousFloor - floor) > 1e-9) flush()
     current.push({ x: point.x, y: point.y, z: Math.max(surfaceZ + axialLeave, floor) })
@@ -501,6 +509,7 @@ function emitContours(
   retainedCheck: RetainedMaterialCheck | null,
   support: ExactCutterSupport | null,
   cutCeiling: number,
+  onShankClearance?: () => void,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const moves: ToolpathMove[] = []
   const stepLevels = new Set<number>()
@@ -544,6 +553,7 @@ function emitContours(
         minCutZAtPoint,
         hasMachinableSurface,
         support,
+        onShankClearance,
       )
       // Break a pass where the cutter body would enter retained 2.5D material
       // (issue #773). The distance field knows nothing of it, so a level set
@@ -645,7 +655,8 @@ export function generateFinishSurfaceConstantScallop(
   cutCeiling = Infinity,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const stepoverRatio = operation.stepover ?? 0.5
-  const spacing = finishScallopSpacing(operation, tool) ?? stepoverRatio * tool.diameter
+  const tipRadius = effectiveToolTipRadius(tool)
+  const spacing = finishScallopSpacing(operation, tool) ?? stepoverRatio * (2 * tipRadius)
   if (!(spacing > 0) || !Number.isFinite(spacing)) {
     warnings.push({ code: 'stepoverRatioRange' })
     return { moves: [], stepLevels: new Set() }
@@ -654,7 +665,7 @@ export function generateFinishSurfaceConstantScallop(
   const { positions: transformedPos, index } = surface.mesh
   const cacheHost = surface.mesh as FinishSurfaceParallelCacheHost
   const bounds = computeXYBounds(transformedPos)
-  const requestedCellSize = Math.max(1e-6, Math.min(tool.radius / 5, spacing))
+  const requestedCellSize = Math.max(1e-6, Math.min(tipRadius / 5, spacing))
   const cellSize = chooseHeightMapCellSize(bounds, requestedCellSize, warnings)
   if (cellSize > spacing + 1e-9) {
     warnings.push({
@@ -678,9 +689,15 @@ export function generateFinishSurfaceConstantScallop(
     return { moves: [], stepLevels: new Set() }
   }
   const contours = planContours(domain, extractConstantDistanceContours(field, spacing))
-  return emitContours(
+  let shankClearanceHit = false
+  const result = emitContours(
     contours, domain, heightMap, tool, operation, safeZ, spacing, minCutZAtPoint, hasMachinableSurface, retainedCheck,
     buildExactCutterSupport(surface.mesh, heightMap, tool),
     cutCeiling,
+    () => { shankClearanceHit = true },
   )
+  if (shankClearanceHit) {
+    warnings.push({ code: 'taperedBallShankClearance' })
+  }
+  return result
 }

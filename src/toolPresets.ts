@@ -15,6 +15,7 @@
  */
 
 import { bowlTrayGeometry } from './bowlTrayGeometry'
+import { taperedBallGeometry } from './taperedBallGeometry'
 import type { Tool, ToolPreset } from './types/project'
 
 export const TOOL_PRESET_FIELDS = ['feed', 'plungeFeed', 'rpm', 'stepdown', 'stepover'] as const
@@ -22,8 +23,13 @@ export type ToolPresetField = typeof TOOL_PRESET_FIELDS[number]
 export type ToolCuttingSettings = Pick<ToolPreset, ToolPresetField>
 
 export function toolDefaultStepover(tool: Tool): number {
-  const profile = bowlTrayGeometry(tool)
-  return profile ? Math.min(tool.defaultStepover, profile.flatRadius / profile.radius) : tool.defaultStepover
+  const bowl = bowlTrayGeometry(tool)
+  if (bowl) return Math.min(tool.defaultStepover, bowl.flatRadius / bowl.radius)
+  const tapered = tool.type === 'tapered_ball_endmill' ? taperedBallGeometry(tool) : null
+  if (tapered && tapered.outerRadius > 0) {
+    return tool.defaultStepover * (tapered.tipRadius / tapered.outerRadius)
+  }
+  return tool.defaultStepover
 }
 
 export function toolDefaultCuttingSettings(tool: Tool): ToolCuttingSettings {

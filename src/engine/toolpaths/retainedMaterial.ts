@@ -34,6 +34,7 @@
 
 import type { Point, Project, SketchFeature } from '../../types/project'
 import type { ClipperPath, NormalizedTool } from './types'
+import { taperedBallReach, taperedBallSurfaceOffset } from '../../taperedBallGeometry'
 import { DEFAULT_CLIPPER_SCALE, resolveFeatureZSpan } from './geometry'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import {
@@ -375,6 +376,7 @@ export function buildRetainedMaterialCheck(
   const radius = tool.radius
   const leave = Math.max(0, axialLeave)
   const isBall = tool.type === 'ball_endmill'
+  const taperedBall = tool.type === 'tapered_ball_endmill' ? tool.taperedBall ?? null : null
   const cotHalfAngle = tool.type === 'v_bit' && tool.vBitAngle && tool.vBitAngle > 0
     ? 1 / Math.tan((tool.vBitAngle / 2) * Math.PI / 180)
     : 0
@@ -389,16 +391,32 @@ export function buildRetainedMaterialCheck(
   const profileZ = (topZ: number, distance: number): number | null => {
     if (!(distance < radius - tolerance)) return null
     if (isBall) return topZ - radius + Math.sqrt(radius * radius - distance * distance)
+    if (taperedBall) {
+      return distance <= taperedBall.fluteTopRadius
+        ? topZ - taperedBallSurfaceOffset(taperedBall, distance)
+        : topZ - taperedBall.cuttingLength
+    }
     if (cotHalfAngle > 0) return topZ - distance * cotHalfAngle
     return topZ
+  }
+
+  const bandSampleIsClear = (band: { topZ: number; index: FootprintIndex }, x: number, y: number, z: number): boolean => {
+    const h = band.topZ + leave - z
+    if (h <= RETAINED_Z_TOLERANCE) return true
+    const distance = band.index.distance(x, y)
+    if (taperedBall) {
+      if (distance === 0) return false
+      return !(distance < taperedBallReach(taperedBall, h) - tolerance)
+    }
+    const required = profileZ(band.topZ, distance)
+    return required === null || !(z + RETAINED_Z_TOLERANCE < required + leave)
   }
 
   const pointIsClear = (x: number, y: number, z: number): boolean => {
     if (contact && !contact(x,y,z)) return false
     for (const band of bands) {
       if (band.topZ + leave <= z + RETAINED_Z_TOLERANCE) return true
-      const required = profileZ(band.topZ, band.index.distance(x, y))
-      if (required !== null && z + RETAINED_Z_TOLERANCE < required + leave) return false
+      if (!bandSampleIsClear(band, x, y, z)) return false
     }
     return true
   }
@@ -429,8 +447,7 @@ export function buildRetainedMaterialCheck(
         const x = from.x + (to.x - from.x) * t
         const y = from.y + (to.y - from.y) * t
         const z = from.z + (to.z - from.z) * t
-        const required = profileZ(band.topZ, band.index.distance(x, y))
-        if (required !== null && z + RETAINED_Z_TOLERANCE < required + leave) return false
+        if (!bandSampleIsClear(band, x, y, z)) return false
       }
     }
     return true

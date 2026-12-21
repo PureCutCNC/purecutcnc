@@ -461,6 +461,7 @@ export function useSimulationModel({
       toolRadius: normalizedSelectedTool.radius,
       vBitAngle: normalizedSelectedTool.vBitAngle,
       ...(normalizedSelectedTool.bowlTray ? { bowlTray: normalizedSelectedTool.bowlTray } : {}),
+      ...(normalizedSelectedTool.taperedBall ? { taperedBall: normalizedSelectedTool.taperedBall } : {}),
       toolCutLength,
       toolShankLength,
       maxSegmentLength,

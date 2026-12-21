@@ -15,6 +15,7 @@
  */
 
 import type { BowlTrayGeometry } from '../../bowlTrayGeometry'
+import type { TaperedBallProfile } from '../../taperedBallGeometry'
 import type { ToolpathWarning } from '../../engine/toolpaths/warningCodes'
 import { toolpathWarningText } from '../../i18n/warningText'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
@@ -72,6 +73,7 @@ export interface SimulationPlaybackInput {
   toolRadius: number
   vBitAngle: number | null
   bowlTray?: BowlTrayGeometry
+  taperedBall?: TaperedBallProfile
   /** Flute / cutting portion length in project units. */
   toolCutLength?: number
   /** Shank length above the flutes in project units. */
@@ -1023,6 +1025,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           toolRadius: playbackInput.toolRadius,
           vBitAngle: playbackInput.vBitAngle,
           ...(playbackInput.bowlTray ? { bowlTray: playbackInput.bowlTray } : {}),
+          ...(playbackInput.taperedBall ? { taperedBall: playbackInput.taperedBall } : {}),
         },
         {
           maxSegmentLength: playbackInput.maxSegmentLength,
@@ -1069,6 +1072,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
         toolRadius: playbackInput.toolRadius,
         vBitAngle: playbackInput.vBitAngle,
         ...(playbackInput.bowlTray ? { bowlTray: playbackInput.bowlTray } : {}),
+        ...(playbackInput.taperedBall ? { taperedBall: playbackInput.taperedBall } : {}),
         cutLength: playbackInput.toolCutLength,
         shankLength: playbackInput.toolShankLength,
         threePalette,

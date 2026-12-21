@@ -39,7 +39,7 @@ import {
   type LibraryFilterValues,
 } from './toolLibraryDialogModel'
 import { selectableToolTypes, type MachineMode } from './machineMode'
-import { formatLength } from '../../utils/units'
+import { formatAngle, formatLength } from '../../utils/units'
 
 function toolTypeLabel(type: ToolType): string {
   switch (type) {
@@ -47,6 +47,8 @@ function toolTypeLabel(type: ToolType): string {
       return camT('cam.toolType.flatEndmill')
     case 'ball_endmill':
       return camT('cam.toolType.ballEndmill')
+    case 'tapered_ball_endmill':
+      return camT('cam.toolType.taperedBallEndmill')
     case 'bowl_tray':
       return camT('cam.toolType.bowlTray')
     case 'point_roundover':
@@ -429,6 +431,9 @@ export function ToolLibraryDialog({
                           {entry.type === 'plasma' ? camT('cam.tool.kerfWidth') + ' ' : ''}{formatLength(entry.diameter, entry.units)}
                           {' '}
                           {toolUnitsLabel(entry.units)}
+                          {entry.type === 'tapered_ball_endmill' && entry.tipRadius !== undefined && entry.taperAngle !== undefined
+                            ? ` · R${formatLength(entry.tipRadius, entry.units)} ${toolUnitsLabel(entry.units)} · ${formatAngle(entry.taperAngle)}`
+                            : ''}
                           {entry.type !== 'plasma' && entry.maxCutDepth > 0
                             ? ` · ${camT('cam.tools.maxCutDepthPrefix')} ${formatLength(entry.maxCutDepth, entry.units)} ${toolUnitsLabel(entry.units)}`
                             : ''}

@@ -29,6 +29,7 @@ import { defaultTool, newProject, type Operation, type Project } from '../../typ
 import {
   comparisonUsesExport,
   comparisonUsesModel,
+  usesProfileStockComparison,
   VERIFY_COMPARISONS,
   verifyOperations,
   verifyStaleness,
@@ -113,7 +114,31 @@ function testStaleness(): void {
   assert(verifyStaleness(ran, { ...ran, project: { ...p }, detailCells: 400 }) === 'projectEdited', 'an edit outranks a request change')
 }
 
+function testProfileStockComparison(): void {
+  console.log('Testing profile stock comparison detection...')
+  const base = project()
+  const taperedTool = {
+    ...defaultTool('mm', 2),
+    id: 'tb1',
+    type: 'tapered_ball_endmill' as const,
+    diameter: 6,
+    tipRadius: 0.5,
+    taperAngle: 5,
+    cuttingLength: 20,
+  }
+  const withTapered: Project = {
+    ...base,
+    tools: [...base.tools, taperedTool],
+    operations: [op('finish', { kind: 'finish_surface', pass: 'finish', toolRef: 'tb1' })],
+  }
+  const topSetup = withTapered.setups[0]!
+  assert(usesProfileStockComparison(withTapered, topSetup, withTapered.operations), 'flat setup with tapered ball compares stock')
+  assert(!usesProfileStockComparison(withTapered, { ...topSetup, kind: 'around' }, withTapered.operations), 'around setup never compares flat stock')
+  assert(!usesProfileStockComparison(base, base.setups[0]!, base.operations), 'flat endmill alone does not trigger profile stock check')
+}
+
 testComparisons()
 testCoveredOperations()
 testStaleness()
+testProfileStockComparison()
 console.log('verifyRequest tests passed')

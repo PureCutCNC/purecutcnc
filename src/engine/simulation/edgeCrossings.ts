@@ -37,6 +37,7 @@
 
 import { bowlTrayReach, bowlTraySurfaceOffset, type BowlTrayGeometry } from '../../bowlTrayGeometry'
 import { pointRoundoverReach, pointRoundoverSurfaceOffset } from '../../pointRoundoverGeometry'
+import { taperedBallSurfaceOffset, type TaperedBallProfile } from '../../taperedBallGeometry'
 import type { ToolType } from '../../types/project'
 import { SHALLOW_SLOPE_CELLS } from './stepThreshold'
 
@@ -46,6 +47,7 @@ export function cutterProfileCode(type: ToolType): number {
     case 'v_bit': return 2
     case 'plasma': return 3
     case 'point_roundover': return 4
+    case 'tapered_ball_endmill': return 5
     default: return 0
   }
 }
@@ -96,16 +98,17 @@ export class SweptCutter {
   private reachSq = 0
   private radius = 0
   private radiusSq = 0
-  /** 0 flat (endmill, drill), 1 ball, 2 V-bit, 3 plasma, 4 point-cutting roundover. */
+  /** 0 flat (endmill, drill), 1 ball, 2 V-bit, 3 plasma, 4 point-cutting roundover, 5 tapered ball nose. */
   private profile = 0
   private bowlTray?: BowlTrayGeometry
+  private taperedBall?: TaperedBallProfile
   private vBitInvSlope = 0
   private stockBottomZ = 0
   /** Unit normal of the path, and its angle byte either way, for side exits. */
   private perpX = 0
   private perpY = 0
   private perpCode = 0
-  /** Sloped 3D swept-envelope invariants (flat/drill, ball, V-bit with dz != 0). */
+  /** Sloped 3D swept-envelope invariants (flat/drill, ball, V-bit, tapered ball with dz != 0). */
   private sloped = false
   private segLength = 0
   private invSegLength = 0
@@ -115,6 +118,9 @@ export class SweptCutter {
   private ballSlopeFactorSq = 0
   private vBitSteep = false
   private vBitSlopeFactor = 0
+  private tbSteep = false
+  private tbSphereSlopeFactor = 0
+  private tbConeSlopeFactor = 0
   /** The boundary normal's angle byte where `exitFraction` last left the tool. */
   exitAngleCode = 0
 
@@ -123,6 +129,7 @@ export class SweptCutter {
     invSegLengthSq: number, stationary: boolean, stationaryZ: number,
     reachSq: number, radius: number, profile: number, vBitInvSlope: number, stockBottomZ: number,
     bowlTray?: BowlTrayGeometry,
+    taperedBall?: TaperedBallProfile,
   ): void {
     this.x0 = x0
     this.y0 = y0
@@ -138,9 +145,10 @@ export class SweptCutter {
     this.radiusSq = radius * radius
     this.profile = profile
     this.bowlTray = bowlTray
+    this.taperedBall = taperedBall
     this.vBitInvSlope = vBitInvSlope
     this.stockBottomZ = stockBottomZ
-    this.sloped = !stationary && profile <= 2 && bowlTray === undefined && Math.abs(segDz) > 1e-12
+    this.sloped = !stationary && (profile <= 2 || (profile === 5 && taperedBall !== undefined)) && bowlTray === undefined && Math.abs(segDz) > 1e-12
     this.segLength = 0
     this.invSegLength = 0
     this.slopeM = 0
@@ -149,6 +157,9 @@ export class SweptCutter {
     this.ballSlopeFactorSq = 0
     this.vBitSteep = false
     this.vBitSlopeFactor = 0
+    this.tbSteep = false
+    this.tbSphereSlopeFactor = 0
+    this.tbConeSlopeFactor = 0
     if (!stationary) {
       const length = Math.sqrt(segDx * segDx + segDy * segDy)
       this.segLength = length
@@ -167,6 +178,13 @@ export class SweptCutter {
           this.vBitSteep = Math.abs(slopeM) >= vBitInvSlope
           if (!this.vBitSteep) {
             this.vBitSlopeFactor = slopeM / Math.sqrt(vBitInvSlope * vBitInvSlope - slopeM * slopeM)
+          }
+        } else if (profile === 5 && taperedBall) {
+          const cotB = taperedBall.cotBeta
+          this.tbSteep = Math.abs(slopeM) >= cotB
+          this.tbSphereSlopeFactor = slopeM / Math.sqrt(1 + slopeM * slopeM)
+          if (!this.tbSteep) {
+            this.tbConeSlopeFactor = slopeM / Math.sqrt(cotB * cotB - slopeM * slopeM)
           }
         }
       }
@@ -205,6 +223,22 @@ export class SweptCutter {
     if (this.profile === 2) {
       if (this.vBitSteep) return this.segDz > 0 ? tLo : tHi
       let sStar = this.vBitSlopeFactor * dPerp
+      if (sStar < -rSec) sStar = -rSec
+      else if (sStar > rSec) sStar = rSec
+      const tStar = (u - sStar) * this.invSegLength
+      return tStar < tLo ? tLo : tStar > tHi ? tHi : tStar
+    }
+    if (this.profile === 5 && this.taperedBall) {
+      if (this.tbSteep) return this.segDz > 0 ? tLo : tHi
+      const tb = this.taperedBall
+      const cSq = crossPerp * crossPerp
+      const cotSq = tb.cotBeta * tb.cotBeta
+      let sStar: number
+      if (cSq * cotSq <= tb.tanRadius * tb.tanRadius * (cotSq - this.slopeM * this.slopeM)) {
+        sStar = this.tbSphereSlopeFactor * Math.sqrt(Math.max(0, tb.tipRadius * tb.tipRadius - cSq))
+      } else {
+        sStar = this.tbConeSlopeFactor * dPerp
+      }
       if (sStar < -rSec) sStar = -rSec
       else if (sStar > rSec) sStar = rSec
       const tStar = (u - sStar) * this.invSegLength
@@ -267,6 +301,37 @@ export class SweptCutter {
       const sweptDistSq = Math.min(this.radiusSq, du * du + cSq)
       return this.z0 + this.segDz * tStar + Math.sqrt(sweptDistSq) * this.vBitInvSlope
     }
+    if (this.profile === 5 && this.taperedBall) {
+      const tb = this.taperedBall
+      let tLo = (u - rSec) * this.invSegLength
+      if (tLo < 0) tLo = 0
+      else if (tLo > 1) tLo = 1
+      let tHi = (u + rSec) * this.invSegLength
+      if (tHi < tLo) tHi = tLo
+      else if (tHi > 1) tHi = 1
+      let tStar: number
+      if (this.tbSteep) {
+        tStar = this.segDz > 0 ? tLo : tHi
+      } else {
+        const cotSq = tb.cotBeta * tb.cotBeta
+        let sStar: number
+        if (cSq * cotSq <= tb.tanRadius * tb.tanRadius * (cotSq - this.slopeM * this.slopeM)) {
+          sStar = this.tbSphereSlopeFactor * Math.sqrt(Math.max(0, tb.tipRadius * tb.tipRadius - cSq))
+        } else {
+          sStar = this.tbConeSlopeFactor * Math.abs(c)
+        }
+        if (sStar < -rSec) sStar = -rSec
+        else if (sStar > rSec) sStar = rSec
+        const rawT = (u - sStar) * this.invSegLength
+        tStar = rawT < tLo ? tLo : rawT > tHi ? tHi : rawT
+      }
+      const du = u - this.segLength * tStar
+      const sweptDistSq = Math.min(this.radiusSq, du * du + cSq)
+      if (sweptDistSq <= tb.tanRadius * tb.tanRadius) {
+        return this.z0 + this.segDz * tStar + tb.tipRadius - Math.sqrt(Math.max(0, tb.tipRadius * tb.tipRadius - sweptDistSq))
+      }
+      return this.z0 + this.segDz * tStar + tb.apexOffset + Math.sqrt(sweptDistSq) * tb.cotBeta
+    }
     let tStar = (this.segDz > 0 ? u - rSec : u + rSec) * this.invSegLength
     if (tStar < 0) tStar = 0
     else if (tStar > 1) tStar = 1
@@ -292,6 +357,7 @@ export class SweptCutter {
     if (this.profile === 1) return centerZ + this.radius - Math.sqrt(this.radiusSq - Math.min(this.radiusSq, distanceSq))
     if (this.profile === 2) return centerZ + Math.sqrt(distanceSq) * this.vBitInvSlope
     if (this.profile === 4) return centerZ + pointRoundoverSurfaceOffset(this.radius, Math.sqrt(distanceSq))
+    if (this.profile === 5 && this.taperedBall) return centerZ + taperedBallSurfaceOffset(this.taperedBall, Math.sqrt(distanceSq))
     return centerZ
   }
 
@@ -312,7 +378,9 @@ export class SweptCutter {
         ? maxTipZ + this.radius
         : this.profile === 2
           ? maxTipZ + this.radius * this.vBitInvSlope
-          : maxTipZ
+          : this.profile === 5 && this.taperedBall
+            ? maxTipZ + taperedBallSurfaceOffset(this.taperedBall, this.radius)
+            : maxTipZ
       if (level < maxSurfaceZ + 1e-6) {
         const dx = nx - ax
         const dy = ny - ay
@@ -379,6 +447,14 @@ export class SweptCutter {
       reach = pointRoundoverReach(this.radius, rise)
     } else if (this.profile === 2 && this.vBitInvSlope > 0) {
       reach = Math.min(reach, Math.max(0, rise) / this.vBitInvSlope)
+    } else if (this.profile === 5 && this.taperedBall) {
+      if (rise <= 0) {
+        reach = 0
+      } else if (rise <= this.taperedBall.tanHeight) {
+        reach = Math.sqrt(Math.max(0, rise * (2 * this.taperedBall.tipRadius - rise)))
+      } else {
+        reach = Math.min(this.radius, this.taperedBall.tanRadius + (rise - this.taperedBall.tanHeight) / this.taperedBall.cotBeta)
+      }
     }
     const dx = nx - ax
     const dy = ny - ay

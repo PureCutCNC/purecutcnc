@@ -46,12 +46,12 @@ export function comparisonUsesModel(comparison: VerifyComparison): boolean {
   return comparison !== 'internalExported'
 }
 
-/** Flat setups with a covered bowl/tray or point-cutting roundover cut also compare stock. */
+/** Flat setups with a covered bowl/tray, point-cutting roundover, or tapered ball cut also compare stock. */
 export function usesProfileStockComparison(project: Project, setup: MachiningSetup, operations: readonly Operation[]): boolean {
   if (project.stock.shaped) return setup.kind !== 'around'
   return setup.kind !== 'around' && operations.some((operation) => {
     const type = findOperationTool(project, operation)?.type
-    return type === 'bowl_tray' || type === 'point_roundover'
+    return type === 'bowl_tray' || type === 'point_roundover' || type === 'tapered_ball_endmill'
   })
 }
 

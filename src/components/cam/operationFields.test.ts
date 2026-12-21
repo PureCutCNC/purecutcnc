@@ -187,12 +187,20 @@ function testScallopHeightIsOnlyOfferedForBallEndmillSurfaceFinishing() {
   const operation = makeOperation({ kind: 'finish_surface' })
   const flatTool = defaultTool('mm', 1)
   const ballTool = { ...flatTool, type: 'ball_endmill' as const }
+  const taperedBallTool = {
+    ...flatTool,
+    type: 'tapered_ball_endmill' as const,
+    tipRadius: 0.5,
+    taperAngle: 5,
+    cuttingLength: 10,
+  }
   const visible = (tool: typeof flatTool) => OPERATION_FIELD_GROUPS
     .flatMap((group) => operationFieldsForGroup(group.id, operation, tool))
     .map((field) => field.id)
 
   assert(!visible(flatTool).includes('scallopHeight'), 'a flat endmill must not offer scallop height')
   assert(visible(ballTool).includes('scallopHeight'), 'a ball endmill must offer scallop height')
+  assert(visible(taperedBallTool).includes('scallopHeight'), 'a tapered ball endmill must offer scallop height')
   assert(
     operationFieldsForGroup('advanced', operation, ballTool).some((field) => field.id === 'stepdown'),
     'finish-surface stepdown must live in Advanced overrides',
@@ -206,6 +214,10 @@ function testScallopHeightIsOnlyOfferedForBallEndmillSurfaceFinishing() {
   assert(!visible(ballTool).includes('stepdown'), 'constant scallop must not expose unused stepdown')
   assert(!visible(ballTool).includes('stepover'), 'constant scallop must not expose competing stepover')
   assert(operationFieldsForGroup('advanced', operation, ballTool).length === 0, 'constant scallop must have no advanced overrides')
+  assert(visible(taperedBallTool).includes('scallopHeight'), 'constant scallop must expose its height for tapered ball')
+  assert(!visible(taperedBallTool).includes('stepdown'), 'constant scallop must not expose stepdown for tapered ball')
+  assert(!visible(taperedBallTool).includes('stepover'), 'constant scallop must not expose stepover for tapered ball')
+  assert(operationFieldsForGroup('advanced', operation, taperedBallTool).length === 0, 'constant scallop must have no advanced overrides for tapered ball')
 }
 
 // #894: a set scallop height replaces the spacing overrides, so they hide;
@@ -213,24 +225,36 @@ function testScallopHeightIsOnlyOfferedForBallEndmillSurfaceFinishing() {
 function testScallopHeightHidesTheOverridesItReplaces() {
   const flatTool = defaultTool('mm', 1)
   const ballTool = { ...flatTool, type: 'ball_endmill' as const }
+  const taperedBallTool = {
+    ...flatTool,
+    type: 'tapered_ball_endmill' as const,
+    tipRadius: 0.5,
+    taperAngle: 5,
+    cuttingLength: 10,
+  }
   const visible = (operation: Operation, tool: typeof flatTool) => OPERATION_FIELD_GROUPS
     .flatMap((group) => operationFieldsForGroup(group.id, operation, tool))
     .map((field) => field.id)
 
   const parallel = makeOperation({ kind: 'finish_surface', pass: 'finish', pocketPattern: 'parallel', finishScallopHeight: 0.01 })
   assert(!visible(parallel, ballTool).includes('stepover'), 'parallel with a scallop height must hide stepover')
+  assert(!visible(parallel, taperedBallTool).includes('stepover'), 'parallel with a scallop height must hide stepover for tapered ball')
   assert(visible(parallel, ballTool).includes('stepdown'), 'parallel still steps its levels by stepdown')
   assert(visible(parallel, flatTool).includes('stepover'), 'a flat endmill ignores scallop height, so keeps stepover')
   assert(visible({ ...parallel, finishScallopHeight: 0 }, ballTool).includes('stepover'), 'zero scallop height brings stepover back')
+  assert(visible({ ...parallel, finishScallopHeight: 0 }, taperedBallTool).includes('stepover'), 'zero scallop height brings stepover back for tapered ball')
 
   const waterline = makeOperation({ kind: 'finish_surface', pass: 'finish', pocketPattern: 'waterline', finishScallopHeight: 0.01 })
   for (const id of ['adaptiveSpacing', 'stepdown'] as const) {
     assert(!visible(waterline, ballTool).includes(id), `waterline with a scallop height must hide ${id}`)
+    assert(!visible(waterline, taperedBallTool).includes(id), `waterline with a scallop height must hide ${id} for tapered ball`)
     assert(visible({ ...waterline, finishScallopHeight: 0 }, ballTool).includes(id), `zero scallop height brings ${id} back`)
+    assert(visible({ ...waterline, finishScallopHeight: 0 }, taperedBallTool).includes(id), `zero scallop height brings ${id} back for tapered ball`)
     assert(visible({ ...waterline, finishScallopHeight: undefined }, ballTool).includes(id), `a legacy operation keeps ${id}`)
     assert(visible(waterline, flatTool).includes(id), `a flat endmill keeps ${id}`)
   }
   assert(visible(waterline, ballTool).includes('maxRings'), 'max rings still guards the ring loop, so stays')
+  assert(visible(waterline, taperedBallTool).includes('maxRings'), 'max rings stays for tapered ball')
 }
 
 function testEveryFieldIsReachable() {

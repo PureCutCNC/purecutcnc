@@ -15,12 +15,25 @@
  */
 
 import type { Operation, ToolType } from '../../types/project'
+import { effectiveToolTipRadius, type TaperedBallProfile } from '../../taperedBallGeometry'
 
 export const DEFAULT_WATERLINE_STEEP_SLOPE_DEGREES = 30
 
 interface ScallopTool {
   type: ToolType
   diameter: number
+  radius?: number
+  tipRadius?: number
+  taperedBall?: TaperedBallProfile | null
+}
+
+function scallopTipRadius(tool: ScallopTool): number {
+  return effectiveToolTipRadius({
+    radius: tool.radius ?? tool.diameter / 2,
+    taperedBall: tool.taperedBall,
+    tipRadius: tool.tipRadius,
+    type: tool.type,
+  })
 }
 
 /** Convert a ball-endmill cusp height to the spacing between adjacent passes. */
@@ -42,18 +55,18 @@ export function hasConfiguredFinishScallopHeight(operation: Operation): boolean 
 }
 
 export function finishScallopHeightIsValid(operation: Operation, tool: ScallopTool): boolean {
-  if (tool.type !== 'ball_endmill') return true
+  if (tool.type !== 'ball_endmill' && tool.type !== 'tapered_ball_endmill') return true
   if (!hasConfiguredFinishScallopHeight(operation)) return true
   const height = operation.finishScallopHeight
   return height !== undefined
-    && scallopHeightToSpacing(tool.diameter / 2, height) !== null
+    && scallopHeightToSpacing(scallopTipRadius(tool), height) !== null
 }
 
 /** Active scallop-derived surface spacing, or null for the legacy controls. */
 export function finishScallopSpacing(operation: Operation, tool: ScallopTool): number | null {
-  if (tool.type !== 'ball_endmill') return null
+  if (tool.type !== 'ball_endmill' && tool.type !== 'tapered_ball_endmill') return null
   const height = operation.finishScallopHeight ?? 0
-  return scallopHeightToSpacing(tool.diameter / 2, height)
+  return scallopHeightToSpacing(scallopTipRadius(tool), height)
 }
 
 /** Coarse waterline Z increment for the chosen steep-surface threshold. */

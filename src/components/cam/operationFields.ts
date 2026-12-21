@@ -121,7 +121,7 @@ function isWaterlineFinish(operation: Operation): boolean {
  *  with values the generator ignores (#894). Zero hands control back. */
 function scallopHeightReplacesSpacing(operation: Operation, tool?: Tool | null): boolean {
   return operation.kind === 'finish_surface'
-    && tool?.type === 'ball_endmill'
+    && (tool?.type === 'ball_endmill' || tool?.type === 'tapered_ball_endmill')
     && hasConfiguredFinishScallopHeight(operation)
 }
 
@@ -472,7 +472,8 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
     id: 'scallopHeight',
     group: 'strategy',
     paramRef: 'scallopHeight',
-    appliesTo: (operation, tool) => operation.kind === 'finish_surface' && tool?.type === 'ball_endmill',
+    appliesTo: (operation, tool) => operation.kind === 'finish_surface'
+      && (tool?.type === 'ball_endmill' || tool?.type === 'tapered_ball_endmill'),
   },
   {
     id: 'stepover',
@@ -485,7 +486,7 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
       && operation.kind !== 'edge_route_inside'
       && operation.kind !== 'edge_route_outside'
       && !isWaterlineFinish(operation)
-      && !(operation.kind === 'finish_surface' && operation.pocketPattern === 'constant_scallop' && tool?.type === 'ball_endmill')
+      && !(operation.kind === 'finish_surface' && operation.pocketPattern === 'constant_scallop' && (tool?.type === 'ball_endmill' || tool?.type === 'tapered_ball_endmill'))
       && !scallopHeightReplacesSpacing(operation, tool),
   },
   { id: 'slopeFilter', group: 'strategy', appliesTo: (operation) => operation.kind === 'finish_surface' },

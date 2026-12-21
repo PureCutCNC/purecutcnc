@@ -15,6 +15,7 @@
  */
 
 import type { BowlTrayGeometry } from '../../bowlTrayGeometry'
+import type { TaperedBallProfile } from '../../taperedBallGeometry'
 import type { Operation, Point, Tool, DrillType } from '../../types/project'
 import type { Units } from '../../utils/units'
 import type { EngagementTelemetry } from './engagement'
@@ -133,6 +134,7 @@ export interface ToolpathGenerationTrace {
 
 export interface NormalizedTool {
   bowlTray?: BowlTrayGeometry
+  taperedBall?: TaperedBallProfile | null
   cuttingLength?: number
   id: string
   name: string

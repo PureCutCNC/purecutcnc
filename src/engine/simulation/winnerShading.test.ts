@@ -29,6 +29,7 @@
  *    clamp never shows a cut ahead of the tool.
  */
 
+import { taperedBallGeometry, type TaperedBallProfile } from '../../taperedBallGeometry'
 import { newProject } from '../../types/project'
 import type { ToolpathMove, ToolpathResult } from '../toolpaths/types'
 import { compileScalarGlsl } from './glslScalar.testSupport'
@@ -60,8 +61,15 @@ function random(): number {
 const move = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): ToolpathMove =>
   ({ kind: 'cut', from: { x: x0, y: y0, z: z0 }, to: { x: x1, y: y1, z: z1 } })
 
-const item = (toolType: SimulationReplayItem['toolType'], toolRadius: number, moves: ToolpathMove[], vBitAngle: number | null = null): SimulationReplayItem => ({
+const item = (
+  toolType: SimulationReplayItem['toolType'],
+  toolRadius: number,
+  moves: ToolpathMove[],
+  vBitAngle: number | null = null,
+  taperedBall?: TaperedBallProfile,
+): SimulationReplayItem => ({
   operationId: toolType, operationName: toolType, toolRef: toolType, toolType, toolRadius, vBitAngle,
+  ...(taperedBall ? { taperedBall } : {}),
   toolpath: { moves } as unknown as ToolpathResult,
 })
 
@@ -112,7 +120,7 @@ function tableCut(grid: SimulationGrid, table: SimulationMoveTable, index: numbe
   const d = table.data
   const o = index * MOVE_TABLE_STRIDE
   const tool = moveToolUniform(table.tools[d[o + 3]])
-  return winnerCutZ(d[o], d[o + 1], d[o + 2], d[o + 4], d[o + 5], d[o + 6], tool.x, tool.y, tool.z, px, py, grid.stockBottomZ, maxT)
+  return winnerCutZ(d[o], d[o + 1], d[o + 2], d[o + 4], d[o + 5], d[o + 6], tool.x, tool.y, tool.z, tool.w, px, py, grid.stockBottomZ, maxT)
 }
 
 /** The exact height: every entry of the table, up to the playback progress. */
@@ -247,11 +255,18 @@ function testPlaybackWinnersMatchBatch(): void {
 
 function testShaderMathIsTheKernels(): void {
   // One cell centred on the point: the kernel's height there is the shader's.
-  const profiles: Array<[SimulationReplayItem['toolType'], number, number | null]> = [
-    ['flat_endmill', 2, null], ['ball_endmill', 3, null], ['v_bit', 4, 60], ['v_bit', 2, 90], ['plasma', 0.8, null], ['drill', 1.5, null],
+  const taperedProfile = taperedBallGeometry({ diameter: 6, tipRadius: 0.75, taperAngle: 5, cuttingLength: 28 })!
+  const profiles: Array<[SimulationReplayItem['toolType'], number, number | null, TaperedBallProfile | undefined]> = [
+    ['flat_endmill', 2, null, undefined],
+    ['ball_endmill', 3, null, undefined],
+    ['v_bit', 4, 60, undefined],
+    ['v_bit', 2, 90, undefined],
+    ['plasma', 0.8, null, undefined],
+    ['drill', 1.5, null, undefined],
+    ['tapered_ball_endmill', taperedProfile.outerRadius, null, taperedProfile],
   ]
   let checked = 0
-  for (const [toolType, radius, angle] of profiles) {
+  for (const [toolType, radius, angle, taperedBall] of profiles) {
     for (let n = 0; n < 300; n += 1) {
       const m = move(random() * 10, random() * 10, 2 + random() * 6, random() * 10, random() * 10, 2 + random() * 6)
       if (n % 7 === 0) { m.to.x = m.from.x; m.to.y = m.from.y }
@@ -271,9 +286,11 @@ function testShaderMathIsTheKernels(): void {
           originX: px - 0.5, originY: py - 0.5, cellSize: 1, cols: 1, rows: 1, stockBottomZ: 0, stockTopZ: 100,
           topZ: new Float32Array([100]),
         }
-        applyMoveToGrid(cell, truncated, radius, toolType, angle)
-        const tool = moveToolUniform({ toolType, toolRadius: radius, vBitAngle: angle })
-        const shader = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px, py, 0, maxT)
+        applyMoveToGrid(cell, truncated, radius, toolType, angle, truncated, 1, undefined, undefined, taperedBall)
+        const tool = moveToolUniform({ toolType, toolRadius: radius, vBitAngle: angle, taperedBall })
+        assert(tool instanceof THREE.Vector4, 'moveToolUniform must return THREE.Vector4')
+        if (toolType !== 'tapered_ball_endmill') assert(tool.w === 0, `${toolType} keeps .w === 0`)
+        const shader = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, px, py, 0, maxT)
         const kernel = cell.topZ[0] === 100 ? WINNER_NO_CUT : cell.topZ[0]
         if (shader >= WINNER_NO_CUT) {
           assert(kernel >= WINNER_NO_CUT || kernel >= 100 - 1e-6, `${toolType} maxT=${maxT}: the shader misses a cut the kernel makes`)
@@ -283,9 +300,9 @@ function testShaderMathIsTheKernels(): void {
         // The slope is the derivative of the same surface.
         const e = 1e-5
         for (const alongX of [true, false]) {
-          const slope = winnerCutSlope(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px, py, 0, maxT, alongX)
-          const ahead = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px + (alongX ? e : 0), py + (alongX ? 0 : e), 0, maxT)
-          const behind = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, px - (alongX ? e : 0), py - (alongX ? 0 : e), 0, maxT)
+          const slope = winnerCutSlope(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, px, py, 0, maxT, alongX)
+          const ahead = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, px + (alongX ? e : 0), py + (alongX ? 0 : e), 0, maxT)
+          const behind = winnerCutZ(m.from.x, m.from.y, m.from.z, m.to.x, m.to.y, m.to.z, tool.x, tool.y, tool.z, tool.w, px - (alongX ? e : 0), py - (alongX ? 0 : e), 0, maxT)
           if (ahead >= WINNER_NO_CUT || behind >= WINNER_NO_CUT) continue
           const numeric = (ahead - behind) / (2 * e)
           // Skip the measure-zero kinks (flat-disk-to-rim crease, segment ends, V-groove, stock bottom).
@@ -324,7 +341,7 @@ function testLongMoveFloat32Stability(): void {
         topZ: new Float32Array([100]),
       }
       applyMoveToGrid(cell, m, 3, 'ball_endmill', null)
-      const shader = winnerCutZ(x0, y0, z0, x1, y1, z1, tool.x, tool.y, tool.z, px, py, -100, 1)
+      const shader = winnerCutZ(x0, y0, z0, x1, y1, z1, tool.x, tool.y, tool.z, tool.w, px, py, -100, 1)
       assert(Math.abs(shader - cell.topZ[0]) < 1e-4, `1000 mm move at s=${alongDist}, d=${dPerp}: shader ${shader} vs kernel ${cell.topZ[0]}`)
     }
   }
@@ -405,12 +422,39 @@ function testOtherScenesKeepTheirShader(): void {
   console.log('other scenes keep their shader: PASSED')
 }
 
+function testTaperedBallWinnersRebuild(): void {
+  const grid = blockGrid(160)
+  const tb = taperedBallGeometry({ diameter: 6, tipRadius: 0.75, taperAngle: 8, cuttingLength: 24 })!
+  const x0 = grid.originX
+  const y0 = grid.originY
+  const top = grid.stockTopZ
+  const width = grid.cols * grid.cellSize
+  const height = grid.rows * grid.cellSize
+  const raster: ToolpathMove[] = []
+  for (let k = 0; k * 0.75 < width; k += 1) {
+    const x = x0 + 0.3 + k * 0.75
+    const segments = Math.ceil(height / (0.8 * grid.cellSize))
+    for (let s = 0; s < segments; s += 1) {
+      const ya = y0 + (s / segments) * height
+      const yb = y0 + ((s + 1) / segments) * height
+      raster.push(move(x, ya, top - 1 - (s / segments) * (top - 2), x, yb, top - 1 - ((s + 1) / segments) * (top - 2)))
+    }
+  }
+  replayItemsIntoGrid(grid, [item('tapered_ball_endmill', tb.outerRadius, raster, null, tb)])
+  assert(grid.profiledCutterReplay === undefined, 'tapered ball must keep profiledCutterReplay false')
+  const { share, unknown } = measureAccuracy(grid, 1)
+  assert(unknown === 0, 'tapered ball replayed block has no unknown cells')
+  assert(share >= 0.995, `tapered ball 2×2 winners must rebuild the exact height (${(100 * share).toFixed(2)}% within 1e-4)`)
+  console.log(`tapered ball winners rebuild the exact height: PASSED (${(100 * share).toFixed(2)}% within 1e-4)`)
+}
+
 testHeightsUnchanged()
 testTieRuleIsOrderIndependent()
 testPlaybackWinnersMatchBatch()
 testShaderMathIsTheKernels()
 testLongMoveFloat32Stability()
 testWinnersRebuildTheExactHeight()
+testTaperedBallWinnersRebuild()
 testPlaybackClampShowsNothingAhead()
 testOtherScenesKeepTheirShader()
 console.log('All winner shading tests PASSED.')

@@ -24,6 +24,7 @@
  * to.xyz, 0`. Tool slots carry the cutter profile once per tool, not per move.
  */
 
+import type { TaperedBallProfile } from '../../taperedBallGeometry'
 import type { ToolpathMove } from '../toolpaths/types'
 import type { SimulationReplayItem } from './types'
 
@@ -44,6 +45,16 @@ export interface MoveTableTool {
   toolType: SimulationReplayItem['toolType']
   toolRadius: number
   vBitAngle: number | null
+  taperedBall?: TaperedBallProfile
+}
+
+function sameTaperedBall(a?: TaperedBallProfile, b?: TaperedBallProfile): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.outerRadius === b.outerRadius
+    && a.tipRadius === b.tipRadius
+    && a.taperAngle === b.taperAngle
+    && a.cuttingLength === b.cuttingLength
 }
 
 export interface SimulationMoveTable {
@@ -79,10 +90,18 @@ export function extendMoveTable(source: SimulationMoveTable | undefined, extra: 
  */
 export function moveTableToolSlot(table: SimulationMoveTable, tool: MoveTableTool): number {
   const found = table.tools.findIndex((entry) =>
-    entry.toolType === tool.toolType && entry.toolRadius === tool.toolRadius && entry.vBitAngle === tool.vBitAngle)
+    entry.toolType === tool.toolType
+    && entry.toolRadius === tool.toolRadius
+    && entry.vBitAngle === tool.vBitAngle
+    && sameTaperedBall(entry.taperedBall, tool.taperedBall))
   if (found >= 0) return found
   if (table.tools.length >= MOVE_TABLE_MAX_TOOLS) return -1
-  table.tools.push({ toolType: tool.toolType, toolRadius: tool.toolRadius, vBitAngle: tool.vBitAngle })
+  table.tools.push({
+    toolType: tool.toolType,
+    toolRadius: tool.toolRadius,
+    vBitAngle: tool.vBitAngle,
+    ...(tool.taperedBall ? { taperedBall: tool.taperedBall } : {}),
+  })
   return table.tools.length - 1
 }
 
