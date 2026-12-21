@@ -679,6 +679,7 @@ interface TaperedBallEnvelopeConfig {
   bottomZ: number
   stepoverDistance: number
   lengthEpsilon: number
+  extraSliceZs?: ReadonlyArray<number>
   onShankClearance: () => void
 }
 
@@ -692,9 +693,17 @@ function buildEnvelopeSliceZs(
   bottomZ: number,
   topZ: number,
   dzEnv: number,
+  extraSliceZs?: ReadonlyArray<number>,
 ): number[] {
   const unique = new Map<string, number>()
   for (const z of sortedCoarseZs) unique.set(waterlineZKey(z), z)
+  if (extraSliceZs) {
+    for (const z of extraSliceZs) {
+      if (!Number.isFinite(z) || z < bottomZ - 1e-9 || z > topZ + 1e-9) continue
+      const key = waterlineZKey(z)
+      if (!unique.has(key)) unique.set(key, z)
+    }
+  }
   if (dzEnv > 0 && topZ > bottomZ) {
     const minZ = sortedCoarseZs.length > 0 ? Math.min(bottomZ, sortedCoarseZs[sortedCoarseZs.length - 1]) : bottomZ
     const maxZ = sortedCoarseZs.length > 0 ? Math.max(topZ, sortedCoarseZs[0]) : topZ
@@ -769,7 +778,7 @@ function createTaperedBallEnvelopeEvaluator(
   budget: WaterlineSliceBudget,
   config: TaperedBallEnvelopeConfig,
 ): TaperedBallEnvelopeEvaluator {
-  const { profile, radialLeave, topZ, bottomZ, stepoverDistance, lengthEpsilon, onShankClearance } = config
+  const { profile, radialLeave, topZ, bottomZ, stepoverDistance, lengthEpsilon, extraSliceZs, onShankClearance } = config
   const cachedSlices = new Map<string, ClipperPath[]>()
   const getSlice = (z: number): ClipperPath[] => {
     const key = waterlineZKey(z)
@@ -788,7 +797,7 @@ function createTaperedBallEnvelopeEvaluator(
 
   const dzEnv = Math.max((topZ - bottomZ) / 48, Math.min(profile.tipRadius * 0.5, stepoverDistance))
   const envelopeZs = !budget.exceeded && budget.maxSlice < 2000
-    ? buildEnvelopeSliceZs(sortedCoarseZs, bottomZ, topZ, dzEnv)
+    ? buildEnvelopeSliceZs(sortedCoarseZs, bottomZ, topZ, dzEnv, extraSliceZs)
     : sortedCoarseZs
 
   if (!budget.exceeded && envelopeZs.length > sortedCoarseZs.length) {
@@ -1927,7 +1936,7 @@ function splitContourByTargetMeshSafety(
   meshBoundaryDistance: number,
   meshBoundaryTolerance: number,
 ): Array<{ contour: XYPoint[]; closed: boolean }> {
-  const tolerance = Math.max(1e-5, tool.radius * 0.05)
+  const tolerance = Math.max(1e-5, effectiveToolTipRadius(tool) * 0.05)
   const isNearMeshBoundary = (point: XYPoint): boolean => {
     if (meshBoundaryPaths.length === 0) return false
     const distance = distanceToClipperPathsBoundary(meshBoundaryPaths, point)
@@ -2234,6 +2243,7 @@ export function generateFinishSurfaceWaterline(
         bottomZ: effectiveBottom,
         stepoverDistance,
         lengthEpsilon: waterlineLengthEpsilon,
+        extraSliceZs: intersectingAdds.length > 0 ? intersectingAdds.map((add) => add.topZ) : undefined,
         onShankClearance: () => { shankClearanceHit = true },
       }
     : undefined
@@ -2900,12 +2910,21 @@ export function generateFinishSurfaceWaterline(
               return Math.max(projectedZ, minimumZ)
             }
           : projectedZAtPoint
-        const addLimitZAt = (x: number, y: number): number => addClearance === null
-          ? Number.NEGATIVE_INFINITY
-          : Math.max(addClearance.tipZAt(x, y), addClearance.wallTraceZAt(x, y, ringEntry.z))
+        const addLimitZAt = (x: number, y: number, baseZ: number): number => {
+          if (addClearance === null) return Number.NEGATIVE_INFINITY
+          const addTipZ = addClearance.tipZAt(x, y)
+          const wallZ = addClearance.wallTraceZAt(x, y, ringEntry.z)
+          if (addTipZ > Math.max(baseZ, wallZ) + 1e-9 && addClearance.lastTipHitShank?.()) {
+            shankClearanceHit = true
+          }
+          return Math.max(addTipZ, wallZ)
+        }
         const zAtPoint = addClearance === null
           ? contactZAtPoint
-          : (point: XYPoint): number => Math.max(contactZAtPoint(point), addLimitZAt(point.x, point.y))
+          : (point: XYPoint): number => {
+              const baseZ = contactZAtPoint(point)
+              return Math.max(baseZ, addLimitZAt(point.x, point.y, baseZ))
+            }
         const shouldLiftForMeshSafety = !shouldProjectToTargetContact
           && (intersectingAdds.length > 0 || Boolean(ringEntry.projectZAtPoint))
         const liftedZAtPoint = shouldLiftForMeshSafety
@@ -2944,7 +2963,7 @@ export function generateFinishSurfaceWaterline(
                 contour,
                 isClosed,
                 (point) => addClearance.tipZAt(point.x, point.y)
-                  <= contactZAtPoint(point) + Math.max(1e-5, tool.radius * 0.05),
+                  <= contactZAtPoint(point) + Math.max(1e-5, tipRadius * 0.05),
                 safeSampleLength,
                 waterlineLengthEpsilon,
               )
@@ -3054,7 +3073,8 @@ export function generateFinishSurfaceWaterline(
                 const contactZ = targetToolTipZAtPoint({ x, y })
                 const projectedZ = Number.isFinite(contactZ) ? contactZ : projectedZAtPoint({ x, y })
                 const pocketFloorZ = safeSubtractBottomZAtPoint(relatedSubtracts, { x, y }) ?? effectiveBottom
-                return Math.max(projectedZ, stockFloor, pocketFloorZ, sideContactFloorZ, addLimitZAt(x, y))
+                const baseZ = Math.max(projectedZ, stockFloor, pocketFloorZ, sideContactFloorZ)
+                return Math.max(baseZ, addLimitZAt(x, y, baseZ))
               }
             : undefined
           const waterlineCheckSegment = shouldProjectToTargetContact

@@ -27,11 +27,13 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { taperedBallGeometry, taperedBallReach, taperedBallSurfaceOffset, type TaperedBallProfile } from '../../taperedBallGeometry'
 import { projectWithFeatures } from '../../test/projectFixtures'
 import { slopeTestMesh, surfaceTestProject } from '../../test/surfaceSlopeFixtures'
 import { rectProfile, type Operation, type Project, type SketchFeature, type ToolType } from '../../types/project'
 import { generateFinishSurfaceToolpath } from './finishSurface'
 import type { ToolpathMove } from './types'
+import type { ToolpathWarning } from './warningCodes'
 
 const SPAN_X = 24
 const SPAN_Y = 16
@@ -180,3 +182,176 @@ for (const toolType of ['ball_endmill', 'flat_endmill', 'v_bit'] as const) {
     assert.ok(levels.size >= 8, `expected the wall finished at many levels, got ${[...levels].join(', ')}`)
   })
 }
+
+interface TaperedBallConfig {
+  diameter: number
+  tipRadius: number
+  taperAngle: number
+  cuttingLength: number
+}
+
+const LONG_FLUTE_TOOL: TaperedBallConfig = { diameter: 3.0, tipRadius: 0.5, taperAngle: 10, cuttingLength: 10 }
+const SHORT_FLUTE_TOOL: TaperedBallConfig = { diameter: 3.0, tipRadius: 0.4, taperAngle: 5, cuttingLength: 3.0 }
+const WIDE_SHANK_TOOL: TaperedBallConfig = { diameter: 4.0, tipRadius: 0.4, taperAngle: 5, cuttingLength: 12 }
+
+function taperedProfileFor(tool: TaperedBallConfig): TaperedBallProfile {
+  const profile = taperedBallGeometry({ type: 'tapered_ball_endmill', ...tool })
+  assert.ok(profile, 'expected valid tapered ball profile')
+  return profile
+}
+
+function finishTaperedBall(
+  toolOverrides: TaperedBallConfig,
+  box: AddBox | null,
+  opOverrides?: Partial<Operation>,
+): { moves: ToolpathMove[]; warnings: ToolpathWarning[] } {
+  const { project: base, operation } = surfaceTestProject(slopeTestMesh(ridge, SPAN_X, SPAN_Y, 0.5), toolOverrides.diameter)
+  const project: Project = box ? projectWithFeatures(base, [...base.features, addFeature(box)]) : base
+  project.tools[0] = {
+    ...project.tools[0],
+    type: 'tapered_ball_endmill',
+    vBitAngle: null,
+    cornerRadius: undefined,
+    ...toolOverrides,
+  }
+  const finish: Operation = {
+    ...operation,
+    target: { source: 'features', featureIds: [project.features[0].id] },
+    pocketPattern: 'waterline',
+    stepdown: 0.5,
+    stockToLeaveRadial: 0,
+    stockToLeaveAxial: 0,
+    waterlineAdaptiveRefinement: true,
+    waterlineMicroStepover: 0.5,
+    ...opOverrides,
+  }
+  const { moves, warnings } = generateFinishSurfaceToolpath({ ...project, operations: [finish] }, finish)
+  assert.ok(moves.some((move) => move.kind === 'cut'), 'expected cutting moves')
+  return { moves, warnings }
+}
+
+/** Deepest the tapered-ball cutter body goes into the add, over every move including links and plunges. */
+function deepestInAddTapered(moves: ToolpathMove[], box: AddBox, profile: TaperedBallProfile): number {
+  let deepest = 0
+  for (const move of moves) {
+    for (const p of samplesAlong(move, 0.02)) {
+      const distance = distanceToBox(box, p.x, p.y)
+      if (distance >= profile.outerRadius || p.z >= box.top) continue
+      const clearZ = box.top - taperedBallSurfaceOffset(profile, distance)
+      const lateral = Math.max(0, taperedBallReach(profile, box.top - p.z) - distance)
+      // Out by whichever is nearer, sideways or up.
+      deepest = Math.max(deepest, Math.min(lateral, clearZ - p.z))
+    }
+  }
+  return deepest
+}
+
+/** Height a tapered ball leaves at (x, y), swept over every cut. */
+function sweptTaperedBallZ(moves: ToolpathMove[], profile: TaperedBallProfile, x: number, y: number): number {
+  let lowest = Infinity
+  const outerR = profile.outerRadius
+  for (const move of moves) {
+    if (move.kind !== 'cut') continue
+    if (Math.min(move.from.x, move.to.x) > x + outerR || Math.max(move.from.x, move.to.x) < x - outerR) continue
+    if (Math.min(move.from.y, move.to.y) > y + outerR || Math.max(move.from.y, move.to.y) < y - outerR) continue
+    for (const p of samplesAlong(move, 0.05)) {
+      const distance = Math.hypot(p.x - x, p.y - y)
+      if (distance <= outerR) lowest = Math.min(lowest, p.z + taperedBallSurfaceOffset(profile, distance))
+    }
+  }
+  return lowest
+}
+
+for (const [label, tool, expectsShankWarningOnEdge] of [
+  ['long-flute', LONG_FLUTE_TOOL, false],
+  ['short-flute', SHORT_FLUTE_TOOL, true],
+] as const) {
+  test(`a ${label} tapered_ball_endmill never enters an overlapping add`, () => {
+    const profile = taperedProfileFor(tool)
+    for (const box of [EDGE_ADD, FLANK_ADD]) {
+      const { moves, warnings } = finishTaperedBall(tool, box)
+      const deepest = deepestInAddTapered(moves, box, profile)
+      assert.ok(deepest <= LENGTH_EPSILON + 1e-6, `cut ${deepest.toFixed(4)} mm into the add`)
+      if (box === EDGE_ADD) {
+        assert.equal(
+          warnings.some((w) => w.code === 'taperedBallShankClearance'),
+          expectsShankWarningOnEdge,
+          `unexpected taperedBallShankClearance warning state for ${label} on EDGE_ADD`,
+        )
+      }
+    }
+  })
+}
+
+for (const [name, box] of [['at the model edge', EDGE_ADD], ['standing on the slope', FLANK_ADD]] as const) {
+  test(`a tapered_ball_endmill finishes beside and away from an add ${name}`, () => {
+    const profile = taperedProfileFor(WIDE_SHANK_TOOL)
+    const { moves: alone } = finishTaperedBall(WIDE_SHANK_TOOL, null)
+    const { moves: beside } = finishTaperedBall(WIDE_SHANK_TOOL, box)
+
+    let closeCompared = 0
+    let worstClose = { extra: 0, overModel: 0, x: 0, y: 0 }
+    for (let x = 3.25; x <= SPAN_X - 0.5; x += 0.25) {
+      for (let y = 1.5; y <= SPAN_Y - 1.5; y += 1.0) {
+        const distance = distanceToBox(box, x, y)
+        const minClear = taperedBallReach(profile, Math.max(0, box.top - ridge(x))) + profile.tipRadius + 0.15
+        if (distance >= profile.outerRadius - 0.1 || distance < minClear) continue
+        closeCompared += 1
+        const besideZ = sweptTaperedBallZ(beside, profile, x, y)
+        const aloneZ = sweptTaperedBallZ(alone, profile, x, y)
+        const extra = besideZ - aloneZ
+        const overModel = besideZ - ridge(x)
+        if (extra > worstClose.extra) worstClose = { extra, overModel, x, y }
+        assert.ok(
+          aloneZ - ridge(x) <= 0.2,
+          `expected baseline alone run to finish model at x=${x}, y=${y}, left ${(aloneZ - ridge(x)).toFixed(4)} mm`,
+        )
+        assert.ok(
+          extra <= 0.04,
+          `beside add left ${extra.toFixed(4)} mm more than without the add at x=${x}, y=${y} (alone=${aloneZ.toFixed(4)}, beside=${besideZ.toFixed(4)})`,
+        )
+      }
+    }
+    assert.ok(closeCompared > 0, 'expected sample points inside outerRadius and outside cone reach')
+    assert.ok(
+      worstClose.extra <= 0.04,
+      `beside add left ${worstClose.extra.toFixed(4)} mm more than without the add at x=${worstClose.x}, y=${worstClose.y}`,
+    )
+
+    let awayCompared = 0
+    let worstAway = { extra: 0, x: 0, y: 0 }
+    for (let x = 3.25; x < SPAN_X - 3; x += 0.75) {
+      for (let y = 3.25; y < SPAN_Y - 3; y += 1.5) {
+        if (distanceToBox(box, x, y) < 2 * profile.outerRadius + 0.1) continue
+        awayCompared += 1
+        const extra = sweptTaperedBallZ(beside, profile, x, y) - sweptTaperedBallZ(alone, profile, x, y)
+        if (extra > worstAway.extra) worstAway = { extra, x, y }
+      }
+    }
+    assert.ok(awayCompared > 40, `expected a real sample away from the add, got ${awayCompared}`)
+    assert.ok(
+      worstAway.extra <= 0.025,
+      `away from add left ${worstAway.extra.toFixed(4)} mm more at x=${worstAway.x}, y=${worstAway.y} than without the add`,
+    )
+  })
+}
+
+test("a tapered_ball_endmill still traces EDGE_ADD's wall level by level along the tapered flank", () => {
+  const profile = taperedProfileFor(LONG_FLUTE_TOOL)
+  const levels = new Set<string>()
+  let upperNarrowLevel = false
+  const { moves } = finishTaperedBall(LONG_FLUTE_TOOL, EDGE_ADD)
+  for (const move of moves) {
+    if (move.kind !== 'cut') continue
+    for (const p of samplesAlong(move, 0.25)) {
+      if (p.y <= EDGE_ADD.y0 + 1 || p.y >= EDGE_ADD.y1 - 1 || p.z >= EDGE_ADD.top - 0.1) continue
+      const dx = EDGE_ADD.x0 - p.x
+      if (Math.abs(dx - taperedBallReach(profile, EDGE_ADD.top - p.z)) <= 0.06) {
+        levels.add(p.z.toFixed(2))
+        if (p.z > 4.5 && dx < profile.outerRadius - 0.2) upperNarrowLevel = true
+      }
+    }
+  }
+  assert.ok(upperNarrowLevel, 'expected upper wall levels to trace inside outerRadius')
+  assert.ok(levels.size >= 8, `expected the wall finished at many levels, got ${[...levels].join(', ')}`)
+})

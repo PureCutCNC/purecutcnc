@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { taperedBallSurfaceOffset } from '../../taperedBallGeometry'
 import { DEFAULT_CLIPPER_SCALE } from './geometry'
 import { pointInClipperPaths } from './modelProtection'
 import type { ClipperPath, NormalizedTool } from './types'
@@ -42,6 +43,8 @@ export interface IntersectingAddClearance {
   tipZAt(x: number, y: number): number
   /** `ringZ` where a flat or V-bit ring traces an add's wall, else -Infinity. */
   wallTraceZAt(x: number, y: number, ringZ: number): number
+  /** Whether the most recent `tipZAt` hit the shank shoulder of a short-flute tapered ball. */
+  lastTipHitShank?(): boolean
   /** Whether an add is close enough to the segment to constrain any of it above `minZ`. */
   mayConstrainSegment(ax: number, ay: number, bx: number, by: number, minZ: number): boolean
 }
@@ -53,7 +56,8 @@ export interface IntersectingAddClearance {
  * ordinary ring of the operation, so a ball stood up to a radius high over the
  * whole model because of a wall it never came near (issue #1470). An add is a
  * footprint and a top, so its limit has a closed form at every point and binds
- * only within a cutter radius of the footprint.
+ * only within a cutter radius of the footprint (flat, V-bit, ball, or tapered
+ * ball profile, tracking short-flute shank shoulder hits via `lastTipHitShank`).
  *
  * It is not read from the height map: a ring along the wall is tangent to it,
  * and a cell straddling the edge would lift that ring onto the add's top. For
@@ -91,10 +95,16 @@ export function buildIntersectingAddClearance(
 
   const radius = tool.radius
   const reach = Math.max(0, radius - lengthEpsilon)
+  const isBall = tool.type === 'ball_endmill'
+  const taperedBall = tool.type === 'tapered_ball_endmill' ? (tool.taperedBall ?? null) : null
+  const hasShortFluteShank = taperedBall !== null
+    && taperedBall.fluteTopRadius < taperedBall.outerRadius - 1e-12
   const traceReach = radius * WALL_TRACE_REACH
+  const constrainReach = isBall || taperedBall !== null ? reach : traceReach
   const cotHalfAngle = tool.type === 'v_bit' && tool.vBitAngle && tool.vBitAngle > 0
     ? 1 / Math.tan((tool.vBitAngle * Math.PI) / 360)
     : 0
+  let lastQueryHitShank = false
 
   /** Distance to the footprint, 0 inside it, Infinity when beyond `limit`. */
   const distanceTo = (add: IndexedAdd, x: number, y: number, limit: number): number => {
@@ -122,22 +132,37 @@ export function buildIntersectingAddClearance(
   }
 
   const tipZAt = (x: number, y: number): number => {
+    lastQueryHitShank = false
     let required = -Infinity
+    let bestFluteZ = -Infinity
+    let bestShankZ = -Infinity
     for (const add of indexed) {
       if (add.topZ <= required) continue
       const distance = distanceTo(add, x, y, reach)
       if (!(distance < reach)) continue
-      const z = tool.type === 'ball_endmill'
+      const z = isBall
         ? add.topZ - radius + Math.sqrt(radius * radius - distance * distance)
-        : add.topZ - distance * cotHalfAngle
+        : taperedBall !== null
+          ? add.topZ - taperedBallSurfaceOffset(taperedBall, distance)
+          : add.topZ - distance * cotHalfAngle
+      if (hasShortFluteShank) {
+        if (distance > taperedBall.fluteTopRadius) {
+          if (z > bestShankZ) bestShankZ = z
+        } else if (z > bestFluteZ) {
+          bestFluteZ = z
+        }
+      }
       if (z > required) required = z
     }
+    lastQueryHitShank = hasShortFluteShank && bestShankZ > bestFluteZ + 1e-9
     return required
   }
 
   const wallTraceZAt = (x: number, y: number, ringZ: number): number => {
-    // A ball ring already stops one radius under its slice.
-    if (tool.type === 'ball_endmill') return -Infinity
+    // A ball ring already stops one radius under its slice, and a tapered-ball
+    // ring is already offset to its tip-Z envelope at each level and carries
+    // `sideContactFloorZ = ringEntry.z`.
+    if (isBall || taperedBall !== null) return -Infinity
     for (const add of indexed) {
       if (ringZ <= add.topZ + 1e-9 && distanceTo(add, x, y, traceReach) <= traceReach) return ringZ
     }
@@ -148,12 +173,12 @@ export function buildIntersectingAddClearance(
     for (const add of indexed) {
       if (add.topZ <= minZ) continue
       if (
-        Math.max(ax, bx) >= add.minX - traceReach && Math.min(ax, bx) <= add.maxX + traceReach
-        && Math.max(ay, by) >= add.minY - traceReach && Math.min(ay, by) <= add.maxY + traceReach
+        Math.max(ax, bx) >= add.minX - constrainReach && Math.min(ax, bx) <= add.maxX + constrainReach
+        && Math.max(ay, by) >= add.minY - constrainReach && Math.min(ay, by) <= add.maxY + constrainReach
       ) return true
     }
     return false
   }
 
-  return { tipZAt, wallTraceZAt, mayConstrainSegment }
+  return { tipZAt, wallTraceZAt, lastTipHitShank: () => lastQueryHitShank, mayConstrainSegment }
 }
