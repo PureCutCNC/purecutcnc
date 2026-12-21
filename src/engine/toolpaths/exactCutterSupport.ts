@@ -30,12 +30,13 @@
  * dropped exactly on every triangle that can touch it and that reaches above
  * the map's answer; everywhere else the map's answer stands unchanged.
  *
- * Exact for a ball, a flat end mill, and a V-bit (faces, edges and vertices).
+ * Exact for a ball, a tapered ball, a flat end mill, and a V-bit (faces, edges and vertices).
  * Other cutters get no support and keep the map's answer.
  */
 
 import type { HeightMap } from './finishSurfaceParallel'
 import type { NormalizedTool } from './types'
+import { taperedBallSurfaceOffset, type TaperedBallProfile } from '../../taperedBallGeometry'
 
 /**
  * A step between neighbouring cells taller than this many cells marks a cliff
@@ -60,6 +61,8 @@ export interface ExactCutterSupport {
    * `atLeast` — the map's answer. Away from a cliff, `atLeast` unchanged.
    */
   tipZAt(x: number, y: number, atLeast: number): number
+  /** True when the most recent `tipZAt` call was lifted by the tapered-ball shank above `cuttingLength`. */
+  lastTipHitShank?(): boolean
   /**
    * Conservative test: `true` if any mesh triangle within `radius` of
    * `[x0..x1] x [y0..y1]` has its top above `threshold`.
@@ -85,7 +88,10 @@ export function buildExactCutterSupport(
 ): ExactCutterSupport | null {
   const isBall = tool.type === 'ball_endmill'
   const isVBit = tool.type === 'v_bit'
-  if (!isBall && !isVBit && tool.type !== 'flat_endmill') return null
+  const isTaperedBall = tool.type === 'tapered_ball_endmill'
+  const taperedBall = isTaperedBall ? (tool.taperedBall ?? null) : null
+  if (!isBall && !isVBit && !isTaperedBall && tool.type !== 'flat_endmill') return null
+  if (isTaperedBall && !taperedBall) return null
   let vBitInvSlope = 0
   if (isVBit) {
     const angle = tool.vBitAngle
@@ -103,7 +109,6 @@ export function buildExactCutterSupport(
   // Each triangle's plan box, for a bound on its contact before the exact test.
   const box = new Float64Array(triangleCount * 4)
   // Triangles bucketed by plan box on a grid of one cutter radius.
-  const bucket = radius
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (let i = 0; i < positions.length; i += 3) {
     if (positions[i] < minX) minX = positions[i]
@@ -111,6 +116,7 @@ export function buildExactCutterSupport(
     if (positions[i + 1] < minY) minY = positions[i + 1]
     if (positions[i + 1] > maxY) maxY = positions[i + 1]
   }
+  const bucket = radius
   const cols = Math.max(1, Math.ceil((maxX - minX) / bucket) + 1)
   const rows = Math.max(1, Math.ceil((maxY - minY) / bucket) + 1)
   const counts = new Int32Array(cols * rows + 1)
@@ -154,9 +160,14 @@ export function buildExactCutterSupport(
   const seen = new Int32Array(triangleCount).fill(-1)
   const radiusSq = radius * radius
   let query = 0
+  let lastQueryShankHit = false
 
   return {
+    lastTipHitShank(): boolean {
+      return lastQueryShankHit
+    },
     tipZAt(x: number, y: number, atLeast: number): number {
+      lastQueryShankHit = false
       if (Number.isFinite(atLeast) && !near(x, y)) return atLeast
       query += 1
       let best = atLeast
@@ -181,16 +192,23 @@ export function buildExactCutterSupport(
             if (dSq > radiusSq) continue
             const bound = isBall
               ? triangleMaxZ[t] - radius + Math.sqrt(radiusSq - dSq)
-              : isVBit
-                ? triangleMaxZ[t] - vBitInvSlope * Math.sqrt(dSq)
-                : triangleMaxZ[t]
+              : taperedBall
+                ? triangleMaxZ[t] - taperedBallSurfaceOffset(taperedBall, Math.sqrt(dSq))
+                : isVBit
+                  ? triangleMaxZ[t] - vBitInvSlope * Math.sqrt(dSq)
+                  : triangleMaxZ[t]
             if (bound <= best) continue
             const z = isBall
               ? ballContact(positions, index, t, x, y, radius)
-              : isVBit
-                ? vBitContact(positions, index, t, x, y, radius, vBitInvSlope)
-                : flatContact(positions, index, t, x, y, radius)
-            if (z > best) best = z
+              : taperedBall
+                ? taperedBallContact(positions, index, t, x, y, taperedBall)
+                : isVBit
+                  ? vBitContact(positions, index, t, x, y, radius, vBitInvSlope)
+                  : flatContact(positions, index, t, x, y, radius)
+            if (z > best) {
+              best = z
+              if (taperedBall) lastQueryShankHit = lastTaperedBallShankHit
+            }
           }
         }
       }
@@ -602,4 +620,143 @@ function insideTriangle(positions: Float32Array, a: number, b: number, c: number
   const negative = d1 < 0 || d2 < 0 || d3 < 0
   const positive = d1 > 0 || d2 > 0 || d3 > 0
   return !(negative && positive)
+}
+
+let lastTaperedBallShankHit = false
+
+/**
+ * Lowest tapered-ball tip at (x, y) clear of triangle `t`, or -Infinity if it
+ * cannot touch it. Combines exact vertex/edge/face contacts on the C1-smooth
+ * sphere cap + cone flank with the cylindrical shank shoulder when `fluteTopRadius < outerRadius`.
+ */
+function taperedBallContact(
+  positions: Float32Array,
+  index: Uint32Array,
+  t: number,
+  x: number,
+  y: number,
+  profile: TaperedBallProfile,
+): number {
+  lastTaperedBallShankHit = false
+  const a = index[t * 3] * 3
+  const b = index[t * 3 + 1] * 3
+  const c = index[t * 3 + 2] * 3
+  const fluteSq = profile.fluteTopRadius * profile.fluteTopRadius
+  let fluteBest = Number.NEGATIVE_INFINITY
+
+  for (let corner = 0; corner < 3; corner += 1) {
+    const v = corner === 0 ? a : corner === 1 ? b : c
+    const dx = positions[v] - x
+    const dy = positions[v + 1] - y
+    const dSq = dx * dx + dy * dy
+    if (dSq <= fluteSq) {
+      const z = positions[v + 2] - taperedBallSurfaceOffset(profile, Math.sqrt(dSq))
+      if (z > fluteBest) fluteBest = z
+    }
+    const w = corner === 0 ? b : corner === 1 ? c : a
+    const ez = taperedBallEdgeContact(positions, v, w, x, y, profile)
+    if (ez > fluteBest) fluteBest = ez
+  }
+
+  const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2]
+  const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2]
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+  const length = Math.hypot(nx, ny, nz)
+  if (length > 1e-18) {
+    nx /= length; ny /= length; nz /= length
+    if (nz < 0) { nx = -nx; ny = -ny; nz = -nz }
+    if (nz > 1e-12) {
+      const gx = -nx / nz
+      const gy = -ny / nz
+      const g = Math.hypot(gx, gy)
+      if (g <= profile.cotBeta + 1e-9) {
+        const px = x - profile.tipRadius * nx
+        const py = y - profile.tipRadius * ny
+        if (insideTriangle(positions, a, b, c, px, py)) {
+          const planeZ = positions[a + 2] + gx * (px - positions[a]) + gy * (py - positions[a + 1])
+          const z = planeZ + profile.tipRadius * nz - profile.tipRadius
+          if (z > fluteBest) fluteBest = z
+        }
+      }
+      if (g >= profile.cotBeta - 1e-9 && g > 1e-12) {
+        const px = x + profile.fluteTopRadius * (gx / g)
+        const py = y + profile.fluteTopRadius * (gy / g)
+        if (insideTriangle(positions, a, b, c, px, py)) {
+          const planeZ = positions[a + 2] + gx * (px - positions[a]) + gy * (py - positions[a + 1])
+          const z = planeZ - taperedBallSurfaceOffset(profile, profile.fluteTopRadius)
+          if (z > fluteBest) fluteBest = z
+        }
+      }
+    }
+  }
+
+  if (profile.fluteTopRadius < profile.outerRadius - 1e-12) {
+    const shankZ = flatContact(positions, index, t, x, y, profile.outerRadius) - profile.cuttingLength
+    if (shankZ > fluteBest + 1e-9) {
+      lastTaperedBallShankHit = true
+      return shankZ
+    }
+  }
+  return fluteBest
+}
+
+function taperedBallEdgeContact(
+  positions: Float32Array,
+  p: number,
+  q: number,
+  x: number,
+  y: number,
+  profile: TaperedBallProfile,
+): number {
+  const ex = positions[q] - positions[p]
+  const ey = positions[q + 1] - positions[p + 1]
+  const ez = positions[q + 2] - positions[p + 2]
+  const length = Math.hypot(ex, ey)
+  if (length < 1e-12) return Number.NEGATIVE_INFINITY
+  const tx = ex / length
+  const ty = ey / length
+  const fx = x - positions[p]
+  const fy = y - positions[p + 1]
+  const along = fx * tx + fy * ty
+  const acrossSq = Math.max(0, fx * fx + fy * fy - along * along)
+  const fluteSq = profile.fluteTopRadius * profile.fluteTopRadius
+  const sectionFluteSq = fluteSq - acrossSq
+  if (sectionFluteSq < 0) return Number.NEGATIVE_INFINITY
+  const sectionFlute = Math.sqrt(sectionFluteSq)
+  const low = Math.max(-along, -sectionFlute)
+  const high = Math.min(length - along, sectionFlute)
+  if (low > high) return Number.NEGATIVE_INFINITY
+
+  const slope = ez / length
+  const z0 = positions[p + 2]
+  const evalAt = (u: number): number => (
+    z0 + slope * (along + u) - taperedBallSurfaceOffset(profile, Math.sqrt(acrossSq + u * u))
+  )
+  let best = Math.max(evalAt(low), evalAt(high))
+
+  const tanSq = profile.tanRadius * profile.tanRadius
+  if (acrossSq <= tanSq) {
+    const sectionTan = Math.sqrt(tanSq - acrossSq)
+    const sLow = Math.max(low, -sectionTan)
+    const sHigh = Math.min(high, sectionTan)
+    if (sLow <= sHigh) {
+      const rTipSq = profile.tipRadius * profile.tipRadius
+      const ballSection = Math.sqrt(Math.max(0, rTipSq - acrossSq))
+      const uSphere = (slope * ballSection) / Math.sqrt(1 + slope * slope)
+      const uClamped = Math.min(sHigh, Math.max(sLow, uSphere))
+      best = Math.max(best, evalAt(sLow), evalAt(sHigh), evalAt(uClamped))
+    }
+  }
+
+  const k = profile.cotBeta
+  if (Math.abs(slope) < k && acrossSq > 0) {
+    const denom = k * k - slope * slope
+    if (denom > 0) {
+      const uCone = (slope / Math.sqrt(denom)) * Math.sqrt(acrossSq)
+      if (uCone > low && uCone < high && acrossSq + uCone * uCone >= tanSq) {
+        best = Math.max(best, evalAt(uCone))
+      }
+    }
+  }
+  return best
 }

@@ -38,6 +38,7 @@ export const warningsEn = {
   'warnings.finishScallopHeightOutOfRange': 'Scallop height must be greater than zero and smaller than the ball-endmill radius. No toolpath generated.',
   'warnings.finishSlopeEmpty': 'No reachable surface matches the selected slope range.',
   'warnings.finishSlopeTooComplex': 'The surface slope boundary is too complex to resolve safely. No toolpath generated.',
+  'warnings.taperedBallShankClearance': 'The tapered ball endmill was lifted where deeper walls exceeded its cutting length to keep the shank clear.',
   'warnings.debug': '{text}',
   // resolver
   'warnings.targetsMissingOrWrongRole': 'Some selected target features are missing or are not {roles} features',
@@ -64,6 +65,7 @@ export const warningsEn = {
   'warnings.vBitAngleRange': 'V-bit angle must be between 0 and 180 degrees',
   'warnings.maxCarveDepthPositive': 'Max carve depth must be greater than zero',
   'warnings.bowlTrayInvalidGeometry': 'Enter a valid cutting diameter, corner radius and cutting length for the bowl / tray tool.',
+  'warnings.taperedBallInvalidGeometry': 'Enter a valid shank diameter, tip radius smaller than the shank radius, taper angle between 0° and 90°, and cutting length covering the tip arc for the tapered ball endmill.',
   'warnings.pointRoundoverInvalidGeometry': 'Enter a positive cutting diameter and a cutting length at least half that diameter.',
   'warnings.pointRoundoverDirectOnly': 'The point-cutting roundover tool needs a direct engraving path in a milling setup.',
   'warnings.bowlTrayMillingOperationOnly': 'This bowl / tray cutter can be used for milling pockets and engraving along a line.',

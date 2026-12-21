@@ -16,7 +16,9 @@
 
 import { bowlTraySurfaceOffset, type BowlTrayGeometry } from '../../bowlTrayGeometry'
 import { pointRoundoverSurfaceOffset } from '../../pointRoundoverGeometry'
+import { taperedBallGeometry, type TaperedBallProfile } from '../../taperedBallGeometry'
 import { findOperationTool } from '../../toolPolicy'
+import { convertLength } from '../../utils/units'
 import type { Operation, Project } from '../../types/project'
 import type { ToolpathWarning } from '../toolpaths/warningCodes'
 import { normalizeToolForProject } from '../toolpaths/geometry'
@@ -65,6 +67,7 @@ function applyMoveKernel(
   vBitAngle: number | null,
   winnerIndex: number | undefined,
   bowlTray?: BowlTrayGeometry,
+  taperedBall?: TaperedBallProfile,
 ): ApplyMoveResult {
   const minX = Math.min(move.from.x, move.to.x) + -toolRadius
   const maxX = Math.max(move.from.x, move.to.x) + toolRadius
@@ -99,13 +102,23 @@ function applyMoveKernel(
   const isBall = toolType === 'ball_endmill'
   const isVBit = toolType === 'v_bit'
   const isPointRoundover = toolType === 'point_roundover'
+  const isTaperedBall = toolType === 'tapered_ball_endmill' && taperedBall !== undefined
   // A torch is a flat through-cut: one kerf wide, the full sheet deep, at any Z
   // its path carries (the torch rides at cut height above the sheet). Like
   // `isBall`/`isVBit`, the profile is chosen once per move, not per cell.
   const isPlasma = toolType === 'plasma'
   const toolRadiusSq = toolRadius * toolRadius
   const vBitInvSlope = isVBit ? vBitInverseSlope(vBitAngle) : 0
-  // Sloped 3D flat milling moves (flat/drill, ball, V-bit) evaluate the exact
+  const tbTipRadius = isTaperedBall ? taperedBall.tipRadius : 0
+  const tbTipRadiusSq = tbTipRadius * tbTipRadius
+  const tbTanRadiusSq = isTaperedBall ? taperedBall.tanRadius * taperedBall.tanRadius : 0
+  const tbCotBeta = isTaperedBall ? taperedBall.cotBeta : 0
+  const tbCotBetaSq = tbCotBeta * tbCotBeta
+  const tbApexOffset = isTaperedBall ? taperedBall.apexOffset : 0
+  const tbCuttingLength = isTaperedBall ? taperedBall.cuttingLength : 0
+  const tbFluteTopRadius = isTaperedBall ? taperedBall.fluteTopRadius : 0
+  const tbFluteTopRadiusSq = tbFluteTopRadius * tbFluteTopRadius
+  // Sloped 3D flat milling moves (flat/drill, ball, V-bit, tapered ball) evaluate the exact
   // closed-form lower envelope over the cutter's chord [tLo, tHi] so ramps and
   // 3D surface passes do not leave phantom stock or depend on subdivision.
   // Horizontal, stationary, plasma, bowl/tray, and point-roundover moves keep
@@ -121,6 +134,11 @@ function applyMoveKernel(
   const vBitSteep = isSloped && isVBit && Math.abs(slopeM) >= vBitInvSlope
   const vBitSlopeFactor = isSloped && isVBit && !vBitSteep
     ? slopeM / Math.sqrt(vBitInvSlope * vBitInvSlope - slopeM * slopeM)
+    : 0
+  const tbSteep = isSloped && isTaperedBall && Math.abs(slopeM) >= tbCotBeta
+  const tbSphereSlopeFactor = isSloped && isTaperedBall ? slopeM / Math.sqrt(1 + slopeM * slopeM) : 0
+  const tbConeSlopeFactor = isSloped && isTaperedBall && !tbSteep
+    ? slopeM / Math.sqrt(tbCotBetaSq - slopeM * slopeM)
     : 0
 
   const topZ = grid.topZ
@@ -142,12 +160,12 @@ function applyMoveKernel(
   const crossings = DEFERRING_CROSSINGS.has(grid) ? undefined : grid.edgeCrossings
   const rimDistance = Math.max(0, toolRadius - cellSize)
   const rimDistanceSq = rimDistance * rimDistance
-  const shapedTip = isBall || isVBit || isPointRoundover || bowlTray !== undefined
+  const shapedTip = isBall || isVBit || isPointRoundover || isTaperedBall || bowlTray !== undefined
   const crossingCutter = crossings ? SHARED_CUTTER : null
   if (crossingCutter) {
     crossingCutter.set(
       x0, y0, z0, segDx, segDy, segDz, invSegLengthSq, xyStationary, stationaryZ,
-      radiusSqWithTolerance, toolRadius, cutterProfileCode(toolType), vBitInvSlope, stockBottomZ, bowlTray,
+      radiusSqWithTolerance, toolRadius, cutterProfileCode(toolType), vBitInvSlope, stockBottomZ, bowlTray, taperedBall,
     )
   }
   let crossColMin = grid.cols
@@ -275,6 +293,58 @@ function applyMoveKernel(
           const sweptDistSq = Math.min(toolRadiusSq, du * du + cSq)
           cutZ = z0 + segDz * tStar + Math.sqrt(sweptDistSq) * vBitInvSlope
           rimCheckDistSq = sweptDistSq
+        } else if (isTaperedBall) {
+          const rSec = rSecSq > 0 ? Math.sqrt(rSecSq) : 0
+          let tLo = (u - rSec) * invSegLength
+          if (tLo < 0) tLo = 0
+          else if (tLo > 1) tLo = 1
+          let tHi = (u + rSec) * invSegLength
+          if (tHi < tLo) tHi = tLo
+          else if (tHi > 1) tHi = 1
+          // Pointwise min of the convex flute cutter (sphere + cone up to fluteTopRadius)
+          // and the flat cylindrical shank shoulder at +cuttingLength out to toolRadius.
+          const tShank = segDz > 0 ? tLo : tHi
+          const shankCutZ = z0 + segDz * tShank + tbCuttingLength
+          const duShank = u - segLength * tShank
+          const shankDistSq = Math.min(toolRadiusSq, duShank * duShank + cSq)
+          cutZ = shankCutZ
+          tStar = tShank
+          rimCheckDistSq = shankDistSq
+          if (cSq <= tbFluteTopRadiusSq) {
+            const rFluteSec = Math.sqrt(tbFluteTopRadiusSq - cSq)
+            const rawLo = (u - rFluteSec) * invSegLength
+            const rawHi = (u + rFluteSec) * invSegLength
+            if (rawHi >= 0 && rawLo <= 1) {
+              const fLo = rawLo < 0 ? 0 : rawLo
+              const fHi = rawHi > 1 ? 1 : rawHi
+              let fStar: number
+              if (tbSteep) {
+                fStar = segDz > 0 ? fLo : fHi
+              } else {
+                let sStar: number
+                if (cSq * tbCotBetaSq <= tbTanRadiusSq * (tbCotBetaSq - slopeM * slopeM)) {
+                  sStar = tbSphereSlopeFactor * Math.sqrt(Math.max(0, tbTipRadiusSq - cSq))
+                } else {
+                  sStar = tbConeSlopeFactor * Math.abs(c)
+                }
+                if (sStar < -rFluteSec) sStar = -rFluteSec
+                else if (sStar > rFluteSec) sStar = rFluteSec
+                const rawT = (u - sStar) * invSegLength
+                fStar = rawT < fLo ? fLo : rawT > fHi ? fHi : rawT
+              }
+              const duFlute = u - segLength * fStar
+              const fluteDistSq = Math.min(tbFluteTopRadiusSq, duFlute * duFlute + cSq)
+              const fluteOffset = fluteDistSq <= tbTanRadiusSq
+                ? tbTipRadius - Math.sqrt(Math.max(0, tbTipRadiusSq - fluteDistSq))
+                : Math.min(tbCuttingLength, tbApexOffset + Math.sqrt(fluteDistSq) * tbCotBeta)
+              const fluteCutZ = z0 + segDz * fStar + fluteOffset
+              if (fluteCutZ <= shankCutZ) {
+                cutZ = fluteCutZ
+                tStar = fStar
+                rimCheckDistSq = fluteDistSq
+              }
+            }
+          }
         } else {
           const rSec = rSecSq > 0 ? Math.sqrt(rSecSq) : 0
           tStar = (segDz > 0 ? u - rSec : u + rSec) * invSegLength
@@ -402,6 +472,14 @@ function applyMoveKernel(
           cutZ = toolCenterZ + Math.sqrt(distanceSq) * vBitInvSlope
         } else if (bowlTray) {
           cutZ = toolCenterZ + bowlTraySurfaceOffset(bowlTray, Math.sqrt(distanceSq))
+        } else if (isTaperedBall) {
+          if (distanceSq <= tbTanRadiusSq) {
+            cutZ = toolCenterZ + tbTipRadius - Math.sqrt(Math.max(0, tbTipRadiusSq - distanceSq))
+          } else {
+            const clampedDist = Math.min(toolRadius, Math.sqrt(distanceSq))
+            const coneOffset = tbApexOffset + clampedDist * tbCotBeta
+            cutZ = toolCenterZ + (coneOffset < tbCuttingLength ? coneOffset : tbCuttingLength)
+          }
         } else if (isPointRoundover) {
           cutZ = toolCenterZ + pointRoundoverSurfaceOffset(toolRadius, Math.sqrt(distanceSq))
         } else {
@@ -1335,6 +1413,7 @@ export function applyMoveToGrid(
   elapsed: number = 1,
   winnerIndex?: number,
   bowlTray?: BowlTrayGeometry,
+  taperedBall?: TaperedBallProfile,
 ): ApplyMoveResult {
   if (toolType === 'bowl_tray') {
     if (!bowlTray || grid.wrap) return { changedCount: 0, dirtyRegion: null }
@@ -1342,6 +1421,8 @@ export function applyMoveToGrid(
   } else if (toolType === 'point_roundover') {
     if (grid.wrap) return { changedCount: 0, dirtyRegion: null }
     grid.profiledCutterReplay = true
+  } else if (toolType === 'tapered_ball_endmill') {
+    if (!taperedBall || grid.wrap) return { changedCount: 0, dirtyRegion: null }
   }
   // A torch is a one-kerf flat through-cut with no rotary solid to resolve, and
   // a flat grid is already exact: both keep the original kernel.
@@ -1349,7 +1430,7 @@ export function applyMoveToGrid(
     return applyWrappedMoveKernel(grid, move, toolRadius, toolType, vBitAngle, sweep, elapsed)
   }
 
-  const result = applyMoveKernel(grid, move, toolRadius, toolType, vBitAngle, winnerIndex, bowlTray)
+  const result = applyMoveKernel(grid, move, toolRadius, toolType, vBitAngle, winnerIndex, bowlTray, taperedBall)
   if (!grid.wrap) return result
   // Periodic cutter overlap is dispatched outside the unchanged cell kernel.
   const { axis, period } = grid.wrap
@@ -1482,8 +1563,10 @@ class CrossingFinalizer {
   /** Refine the crossings of every outline cell this move cut to its final height. */
   move(move: ToolpathMove, toolRadius: number, toolType: SimulationReplayItem['toolType'], vBitAngle: number | null,
     bowlTray?: BowlTrayGeometry,
+    taperedBall?: TaperedBallProfile,
   ): void {
     if (toolType === 'bowl_tray' && !bowlTray) return
+    if (toolType === 'tapered_ball_endmill' && !taperedBall) return
     const grid = this.grid
     // The deepest this move cuts anywhere: no outline cell in a tile that is
     // all higher than every cell the move reaches can have it as its bound.
@@ -1515,7 +1598,7 @@ class CrossingFinalizer {
           const y = grid.originY + (row + 0.5) * grid.cellSize
           if (x < minX + grid.originX || x > maxX + grid.originX || y < minY + grid.originY || y > maxY + grid.originY) continue
           if (!configured) {
-            configureCutter(this.cutter, move, toolRadius, toolType, vBitAngle, grid.stockBottomZ, bowlTray)
+            configureCutter(this.cutter, move, toolRadius, toolType, vBitAngle, grid.stockBottomZ, bowlTray, taperedBall)
             configured = true
           }
           const cut = this.cutter.cutAt(x, y)
@@ -1542,6 +1625,7 @@ function configureCutter(
   cutter: SweptCutter, move: ToolpathMove, toolRadius: number,
   toolType: SimulationReplayItem['toolType'], vBitAngle: number | null, stockBottomZ: number,
   bowlTray?: BowlTrayGeometry,
+  taperedBall?: TaperedBallProfile,
 ): void {
   const segDx = move.to.x - move.from.x
   const segDy = move.to.y - move.from.y
@@ -1553,7 +1637,7 @@ function configureCutter(
     stationary ? 0 : 1 / segLengthSq, stationary, Math.min(move.from.z, move.to.z),
     reach * reach, toolRadius,
     cutterProfileCode(toolType),
-    toolType === 'v_bit' ? vBitInverseSlope(vBitAngle) : 0, stockBottomZ, bowlTray,
+    toolType === 'v_bit' ? vBitInverseSlope(vBitAngle) : 0, stockBottomZ, bowlTray, taperedBall,
   )
 }
 
@@ -1595,7 +1679,7 @@ export function finalizeEdgeCrossings(grid: SimulationGrid, items: readonly Simu
   const finalizer = new CrossingFinalizer(grid, grid.edgeCrossings)
   for (const item of items) {
     for (const move of item.toolpath.moves) {
-      if (moveIsMaterialRemoving(move)) finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle, item.bowlTray)
+      if (moveIsMaterialRemoving(move)) finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle, item.bowlTray, item.taperedBall)
     }
   }
 }
@@ -1630,7 +1714,7 @@ function replayItemIntoGrid(grid: SimulationGrid, item: SimulationReplayItem): {
       continue
     }
 
-    applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move), item.bowlTray)
+    applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move), item.bowlTray, item.taperedBall)
     processedMoveCount += 1
   }
 
@@ -1685,6 +1769,15 @@ function replayItemFor(
   tool: ReturnType<typeof normalizeToolForProject>,
   toolpath: ToolpathResult,
 ): SimulationReplayItem {
+  const scale = toolRecord.units === tool.units ? 1 : convertLength(1, toolRecord.units, tool.units)
+  const taperedBall = toolRecord.type === 'tapered_ball_endmill'
+    ? taperedBallGeometry({
+        diameter: tool.diameter,
+        tipRadius: toolRecord.tipRadius !== undefined ? toolRecord.tipRadius * scale : undefined,
+        taperAngle: toolRecord.taperAngle,
+        cuttingLength: toolRecord.cuttingLength !== undefined ? toolRecord.cuttingLength * scale : undefined,
+      }) ?? undefined
+    : undefined
   return {
     operationId: operation.id,
     operationName: operation.name,
@@ -1693,6 +1786,7 @@ function replayItemFor(
     toolRadius: tool.radius,
     vBitAngle: tool.vBitAngle,
     ...(tool.bowlTray ? { bowlTray: tool.bowlTray } : {}),
+    ...(taperedBall ? { taperedBall } : {}),
     toolpath,
   }
 }
@@ -1760,7 +1854,7 @@ export async function replayItemsIntoGridChunked(
           continue
         }
         if (options.signal?.aborted) return null
-        applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move), item.bowlTray)
+        applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move), item.bowlTray, item.taperedBall)
         processedMoveCount += 1
         sinceYield += 1
         if ((movesPerSlice !== undefined && sinceYield >= movesPerSlice) || Date.now() - sliceStart >= sliceMs) {
@@ -1789,7 +1883,7 @@ export async function replayItemsIntoGridChunked(
       for (const move of item.toolpath.moves) {
         if (!moveIsMaterialRemoving(move)) continue
         if (options.signal?.aborted) return null
-        finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle, item.bowlTray)
+        finalizer.move(move, item.toolRadius, item.toolType, item.vBitAngle, item.bowlTray, item.taperedBall)
         sinceFinalizerYield += 1
         // Most moves cost a few compares here; reading the clock every move
         // would cost more than they do.

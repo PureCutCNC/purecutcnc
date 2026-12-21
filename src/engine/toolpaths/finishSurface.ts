@@ -24,6 +24,7 @@
 import { sectionContact } from '../shapedStock'
 
 import { findOperationTool } from '../../toolPolicy'
+import { effectiveToolTipRadius } from '../../taperedBallGeometry'
 import { isBarStock } from '../../types/barStock'
 import { surfaceSlopeRange } from './finishSurfaceSlope'
 import type { Operation, Point, Project } from '../../types/project'
@@ -222,6 +223,15 @@ export function generateFinishSurfaceToolpath(
     }
   }
   const tool = normalizeToolForProject(toolRecord, project)
+  if (tool.type === 'tapered_ball_endmill' && !tool.taperedBall) {
+    return {
+      operationId: operation.id,
+      moves: [],
+      warnings: [{ code: 'taperedBallInvalidGeometry' }],
+      bounds: null,
+      stepLevels: [],
+    }
+  }
   if (!(tool.diameter > 0)) {
     return {
       operationId: operation.id,
@@ -300,7 +310,7 @@ export function generateFinishSurfaceToolpath(
   // median 4.5 um apart — 431 critical levels added to 7 real stepdowns, each
   // one paying a full mesh slice, shadow union and ring offset.
   const horizontalFloorZs = isWaterline
-    ? criticalWaterlineFloorZs(transformedPos, index, tool.radius)
+    ? criticalWaterlineFloorZs(transformedPos, index, effectiveToolTipRadius(tool))
     : new Set<number>()
 
   const axialLeave = Math.max(0, operation.stockToLeaveAxial)

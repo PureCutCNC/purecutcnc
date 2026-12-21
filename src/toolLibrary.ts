@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { invalidCutterProfileField } from './pointRoundoverGeometry'
+import { invalidToolCutterProfileField } from './taperedBallGeometry'
 import { TOOL_TYPES } from './types/project'
 import { normalizePlasmaTool, plasmaToolDefaults } from './toolPolicy'
 import { isToolNumber } from './toolNumbers'
@@ -58,7 +58,7 @@ function parseToolLibraryEntry(value: unknown, index: number): ToolLibraryEntry 
   const name = readString(value.name, `Library Tool ${index + 1}`)
   const units = TOOL_UNITS.includes(value.units as Tool['units']) ? (value.units as Tool['units']) : null
   const type = TOOL_TYPES.includes(value.type as ToolType) ? (value.type as ToolType) : null
-  if (invalidToolPresetField(value.presets, type) || invalidCutterProfileField(value)) return null
+  if (invalidToolPresetField(value.presets, type) || invalidToolCutterProfileField(value)) return null
   if (units && type === 'plasma') {
     try {
       const tool = normalizePlasmaTool({ ...plasmaToolDefaults(units), ...value, id: key, name, units, type } as Tool)
@@ -114,7 +114,13 @@ function parseToolLibraryEntry(value: unknown, index: number): ToolLibraryEntry 
     diameter,
     vBitAngle: type === 'v_bit' ? (vBitAngle ?? 60) : null,
     ...(type === 'bowl_tray' ? { cornerRadius: Number(value.cornerRadius) } : {}),
-    ...(type === 'bowl_tray' || type === 'point_roundover' ? { cuttingLength: Number(value.cuttingLength) } : {}),
+    ...(type === 'tapered_ball_endmill' ? {
+      tipRadius: Number(value.tipRadius),
+      taperAngle: Number(value.taperAngle),
+    } : {}),
+    ...(type === 'bowl_tray' || type === 'point_roundover' || type === 'tapered_ball_endmill'
+      ? { cuttingLength: Number(value.cuttingLength) }
+      : {}),
     flutes,
     material,
     defaultRpm,
@@ -170,13 +176,15 @@ function toolLibraryEntry(tool: Omit<Tool, 'id'>, key: string): ToolLibraryEntry
   const {
     name, units, type, diameter, vBitAngle, flutes, material, defaultRpm, defaultFeed,
     defaultPlungeFeed, defaultStepdown, defaultStepover, maxCutDepth,
-    pierceHeight, cutHeight, pierceDelay, qtplasmacMaterialNumber, number, presets, cornerRadius, cuttingLength,
+    pierceHeight, cutHeight, pierceDelay, qtplasmacMaterialNumber, number, presets,
+    cornerRadius, tipRadius, taperAngle, cuttingLength,
   } = tool
   return {
     key, name, units, type, diameter, vBitAngle, flutes, material, defaultRpm, defaultFeed,
     defaultPlungeFeed, defaultStepdown, defaultStepover, maxCutDepth,
     ...(type === 'bowl_tray' ? { cornerRadius } : {}),
-    ...(type === 'bowl_tray' || type === 'point_roundover' ? { cuttingLength } : {}),
+    ...(type === 'tapered_ball_endmill' ? { tipRadius, taperAngle } : {}),
+    ...(type === 'bowl_tray' || type === 'point_roundover' || type === 'tapered_ball_endmill' ? { cuttingLength } : {}),
     ...(type === 'plasma' ? {
       pierceHeight: pierceHeight ?? 0,
       cutHeight: cutHeight ?? 0,
@@ -211,7 +219,7 @@ function validateCustomToolLibrary(value: unknown): ToolLibraryFile {
     if (source.number !== undefined && (source.type === 'plasma' || !isToolNumber(source.number))) {
       throw new ToolLibraryFileError('field', row, 'number')
     }
-    const invalidProfile = invalidCutterProfileField(source)
+    const invalidProfile = invalidToolCutterProfileField(source)
     if (invalidProfile) throw new ToolLibraryFileError('field', row, invalidProfile)
     const invalidPreset = invalidToolPresetField(source.presets, source.type)
     if (invalidPreset) throw new ToolLibraryFileError('field', row, invalidPreset)

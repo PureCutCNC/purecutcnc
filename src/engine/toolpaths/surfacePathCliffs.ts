@@ -182,6 +182,10 @@ export function checkHeightMapSegment(
   allowEndpointBoost = true,
 ): SegmentCliffCheckResult {
   const { width, height, originX, originY, cellSize, data } = heightMap
+  // Tapered ball endmills use a sphere + tangent cone + cylindrical shank envelope;
+  // defer directly to the caller's exact cutter probe rather than falling through
+  // to the flat-endmill branch below.
+  if (tool.type === 'tapered_ball_endmill') return 'fallback'
   const radius = tool.radius
   const radiusSq = radius * radius
   const isBall = tool.type === 'ball_endmill'

@@ -26,11 +26,90 @@ import { test } from 'node:test'
 import { buildExactCutterSupport } from './exactCutterSupport'
 import { buildHeightMap, buildScanlineLinkCheck, safeToolTipZAt, smoothToolTipZAt } from './finishSurfaceParallel'
 import type { NormalizedTool } from './types'
+import { taperedBallGeometry, taperedBallSurfaceOffset, type TaperedBallProfile } from '../../taperedBallGeometry'
 
 const ball = (radius: number) => ({ type: 'ball_endmill', diameter: 2 * radius, radius, vBitAngle: null }) as NormalizedTool
 const flat = (radius: number) => ({ type: 'flat_endmill', diameter: 2 * radius, radius, vBitAngle: null }) as NormalizedTool
 const vBit = (radius: number, vBitAngle: number | null) =>
   ({ type: 'v_bit', diameter: 2 * radius, radius, vBitAngle }) as NormalizedTool
+const taperedBall = (outerRadius: number, tipRadius: number, taperAngle: number, cuttingLength: number): NormalizedTool => {
+  const profile = taperedBallGeometry({ diameter: 2 * outerRadius, tipRadius, taperAngle, cuttingLength })!
+  return {
+    type: 'tapered_ball_endmill',
+    diameter: 2 * outerRadius,
+    radius: outerRadius,
+    vBitAngle: null,
+    cuttingLength,
+    taperedBall: profile,
+  } as NormalizedTool
+}
+
+function taperedBallOracle(
+  mesh: { positions: Float32Array; index: Uint32Array },
+  x: number,
+  y: number,
+  profile: TaperedBallProfile,
+): number {
+  const radiusSq = profile.outerRadius * profile.outerRadius
+  const { positions, index } = mesh
+  const triCount = Math.floor(index.length / 3)
+  let best = Number.NEGATIVE_INFINITY
+  const edgeSteps = 4000
+  const radialSteps = 240
+  const angularSteps = 720
+  const offsetAt = (r: number): number =>
+    r <= profile.fluteTopRadius ? taperedBallSurfaceOffset(profile, r) : profile.cuttingLength
+
+  for (let t = 0; t < triCount; t += 1) {
+    const a = index[t * 3] * 3
+    const b = index[t * 3 + 1] * 3
+    const c = index[t * 3 + 2] * 3
+    const ax = positions[a], ay = positions[a + 1], az = positions[a + 2]
+    const bx = positions[b], by = positions[b + 1], bz = positions[b + 2]
+    const cx = positions[c], cy = positions[c + 1], cz = positions[c + 2]
+
+    const sampleEdge = (px: number, py: number, pz: number, qx: number, qy: number, qz: number): void => {
+      for (let i = 0; i <= edgeSteps; i += 1) {
+        const s = i / edgeSteps
+        const ex = px + (qx - px) * s
+        const ey = py + (qy - py) * s
+        const ez = pz + (qz - pz) * s
+        const dSq = (ex - x) * (ex - x) + (ey - y) * (ey - y)
+        if (dSq <= radiusSq) {
+          const z = ez - offsetAt(Math.sqrt(dSq))
+          if (z > best) best = z
+        }
+      }
+    }
+    sampleEdge(ax, ay, az, bx, by, bz)
+    sampleEdge(bx, by, bz, cx, cy, cz)
+    sampleEdge(cx, cy, cz, ax, ay, az)
+
+    const v0x = bx - ax, v0y = by - ay
+    const v1x = cx - ax, v1y = cy - ay
+    const det = v0x * v1y - v1x * v0y
+    if (Math.abs(det) <= 1e-12) continue
+    const samplePoint = (px: number, py: number, r: number): void => {
+      const dx = px - ax, dy = py - ay
+      const u = (dx * v1y - v1x * dy) / det
+      const v = (v0x * dy - dx * v0y) / det
+      if (u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9) {
+        const pz = az + u * (bz - az) + v * (cz - az)
+        const z = pz - offsetAt(r)
+        if (z > best) best = z
+      }
+    }
+    samplePoint(x, y, 0)
+    for (let ri = 1; ri <= radialSteps; ri += 1) {
+      const r = (profile.outerRadius * ri) / radialSteps
+      for (let ai = 0; ai < angularSteps; ai += 1) {
+        const theta = (2 * Math.PI * ai) / angularSteps
+        samplePoint(x + r * Math.cos(theta), y + r * Math.sin(theta), r)
+      }
+    }
+  }
+  return best
+}
 
 /**
  * Independent brute-force V-bit drop-cutter oracle over a triangle mesh:
@@ -50,7 +129,7 @@ function vBitOracle(
   const triCount = Math.floor(index.length / 3)
   let best = Number.NEGATIVE_INFINITY
   const edgeSteps = 4000
-  const radialSteps = 60
+  const radialSteps = 240
   const angularSteps = 720
 
   for (let t = 0; t < triCount; t += 1) {
@@ -354,4 +433,100 @@ test('a keep-down link over a crest is refused straight and follows the surface 
     }
   }
   assert(worst < 0.005, `the lifted link stays on the surface (dips ${worst.toFixed(4)})`)
+})
+
+test('tapered ball endmill matches independent drop-cutter oracle across cliffs, sphere/cone tilted edges, faces, and shank shoulder', async () => {
+  const { buildLinkCheck } = await import('./finishSurfaceConstantScallop')
+  const tool = taperedBall(2.0, 0.5, 15, 10)
+  const profile = tool.taperedBall!
+
+  // 1. Vertical cliff edge between cell centres: cone-flank contact on plateau top.
+  const cliffMesh = plateau(5.09)
+  const cliffMap = buildHeightMap(cliffMesh.positions, cliffMesh.index, BOUNDS, CELL)
+  const cliffSupport = buildExactCutterSupport(cliffMesh, cliffMap, tool)
+  assert(cliffSupport, 'tapered ball must build exact support')
+  const cliffX = 5.09 + 1.0
+  const cliffMapped = smoothToolTipZAt(cliffX, 2, cliffMap, tool)
+  assert(cliffMapped < 0.5, `map must under-read tapered ball beside wall (read ${cliffMapped})`)
+  const cliffGot = cliffSupport.tipZAt(cliffX, 2, cliffMapped)
+  const cliffExpected = 3 - taperedBallSurfaceOffset(profile, 1.0)
+  const cliffOracle = taperedBallOracle(cliffMesh, cliffX, 2, profile)
+  assert(Math.abs(cliffGot - cliffExpected) < 1e-6, `tapered cliff: got ${cliffGot}, expected ${cliffExpected}`)
+  assert(Math.abs(cliffGot - cliffOracle) < 1e-4, `tapered cliff oracle: got ${cliffGot}, oracle ${cliffOracle}`)
+
+  // 2. Tilted edge spanning both sphere and cone regimes.
+  const tiltedMesh = {
+    positions: new Float32Array([0, 0, 1, 4, 0, 3, 2, 4, 1]),
+    index: new Uint32Array([0, 1, 2]),
+  }
+  const tiltedMap = buildHeightMap(tiltedMesh.positions, tiltedMesh.index, { minX: -2, maxX: 6, minY: -2, maxY: 6 }, CELL)
+  const tiltedSupport = buildExactCutterSupport(tiltedMesh, tiltedMap, tool)
+  assert(tiltedSupport)
+  for (const [qx, qy] of [[2, -0.25], [2, -0.9], [0.2, -0.4]] as const) {
+    const got = tiltedSupport.tipZAt(qx, qy, Number.NEGATIVE_INFINITY)
+    const oracle = taperedBallOracle(tiltedMesh, qx, qy, profile)
+    assert(Math.abs(got - oracle) < 1e-4, `tilted (${qx},${qy}): got ${got}, oracle ${oracle}`)
+    assert(got >= oracle - 1e-9, `tilted (${qx},${qy}) must not sit below oracle`)
+  }
+
+  // 3. Gentle face (sphere-tangent interior contact) & steep 85-deg face (steeper than 15-deg cone -> rim contact).
+  const gentleMesh = {
+    positions: new Float32Array([-3, -3, 0.5, 7, -3, 0.5, 2, 7, 3.0]),
+    index: new Uint32Array([0, 1, 2]),
+  }
+  const gentleMap = buildHeightMap(gentleMesh.positions, gentleMesh.index, { minX: -4, maxX: 8, minY: -4, maxY: 8 }, CELL)
+  const gentleSupport = buildExactCutterSupport(gentleMesh, gentleMap, tool)
+  assert(gentleSupport)
+  const gentleGot = gentleSupport.tipZAt(2, 1, Number.NEGATIVE_INFINITY)
+  const gentleClosed = 1.5 + 0.5 * (Math.sqrt(1 + 0.25 * 0.25) - 1)
+  const gentleOracle = taperedBallOracle(gentleMesh, 2, 1, profile)
+  assert(Math.abs(gentleGot - gentleClosed) < 1e-6, `gentle face closed: got ${gentleGot}, expected ${gentleClosed}`)
+  assert(Math.abs(gentleGot - gentleOracle) < 1e-4, `gentle face: got ${gentleGot}, oracle ${gentleOracle}`)
+
+  const steepMesh = {
+    positions: new Float32Array([-3, -3, -20, 7, -3, -20, 2, 7, 94.3]),
+    index: new Uint32Array([0, 1, 2]),
+  }
+  const steepMap = buildHeightMap(steepMesh.positions, steepMesh.index, { minX: -4, maxX: 8, minY: -4, maxY: 8 }, CELL)
+  const steepSupport = buildExactCutterSupport(steepMesh, steepMap, tool)
+  assert(steepSupport)
+  const steepGot = steepSupport.tipZAt(2, 1, Number.NEGATIVE_INFINITY)
+  const steepOracle = taperedBallOracle(steepMesh, 2, 1, profile)
+  assert(Math.abs(steepGot - steepOracle) < 1e-4, `steep face: got ${steepGot}, oracle ${steepOracle}`)
+  assert(steepGot >= steepOracle - 1e-9, 'steep face must not sit below oracle')
+
+  // 4. Short-flute shank shoulder: cuttingLength = 2 mm (fluteTopRadius < outerRadius = 2 mm),
+  //    plateau at Z = 5, query at d = 1.6 > fluteTopRadius lifts to 5 - 2 = 3 and flags shank hit.
+  const shortFluteTool = taperedBall(2.0, 0.5, 15, 2.0)
+  const shortProfile = shortFluteTool.taperedBall!
+  assert(shortProfile.fluteTopRadius < shortProfile.outerRadius)
+  const shortMesh = plateau(5.09)
+  const shortMap = buildHeightMap(shortMesh.positions, shortMesh.index, BOUNDS, CELL)
+  const shortSupport = buildExactCutterSupport(shortMesh, shortMap, shortFluteTool)
+  assert(shortSupport)
+  const shankX = 5.09 + 1.6
+  const shankGot = shortSupport.tipZAt(shankX, 2, Number.NEGATIVE_INFINITY)
+  const shankOracle = taperedBallOracle(shortMesh, shankX, 2, shortProfile)
+  assert(Math.abs(shankGot - (3 - 2.0)) < 1e-6, `shank shoulder: got ${shankGot}, expected 1.0`)
+  assert(Math.abs(shankGot - shankOracle) < 1e-4, `shank oracle: got ${shankGot}, oracle ${shankOracle}`)
+  assert.equal(shortSupport.lastTipHitShank?.(), true, 'shank shoulder lift must report lastTipHitShank')
+
+  // 5. Overhang keep-down link checks for tapered ball.
+  const fullPlateau = quadMesh([
+    [[0, 0, 3], [10, 0, 3], [10, 4, 3], [0, 4, 3]],
+    [[10, 0, 0], [10, 4, 0], [10, 4, 3], [10, 0, 3]],
+  ])
+  const fullMap = buildHeightMap(fullPlateau.positions, fullPlateau.index, BOUNDS, CELL)
+  const fullSupport = buildExactCutterSupport(fullPlateau, fullMap, tool)!
+  const overhangExpected = 3 - taperedBallSurfaceOffset(profile, 1.95)
+  const mappedOverhang = safeToolTipZAt(11.95, 2, fullMap, tool)
+  assert.equal(mappedOverhang, Number.NEGATIVE_INFINITY)
+  assert(Math.abs(fullSupport.tipZAt(11.95, 2, mappedOverhang) - overhangExpected) < 1e-6)
+  const inside = () => true
+  const scanlineCheck = buildScanlineLinkCheck(fullMap, tool, fullSupport, inside, null)
+  const scallopCheck = buildLinkCheck(fullMap, tool, 0, inside, null, fullSupport)
+  assert.equal(scanlineCheck({ x: 11.95, y: 1.8, z: overhangExpected - 0.5 }, { x: 11.95, y: 2.2, z: overhangExpected - 0.5 }), false)
+  assert.equal(scallopCheck({ x: 11.95, y: 1.8, z: overhangExpected - 0.5 }, { x: 11.95, y: 2.2, z: overhangExpected - 0.5 }), false)
+  assert.equal(scanlineCheck({ x: 11.95, y: 1.8, z: overhangExpected + 0.1 }, { x: 11.95, y: 2.2, z: overhangExpected + 0.1 }), true)
+  assert.equal(scallopCheck({ x: 11.95, y: 1.8, z: overhangExpected + 0.1 }, { x: 11.95, y: 2.2, z: overhangExpected + 0.1 }), true)
 })

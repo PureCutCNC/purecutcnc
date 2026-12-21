@@ -36,6 +36,7 @@ Application source. React + TypeScript + Zustand. Tauri-wrapped for desktop.
 ## Loose files
 - `pointRoundoverGeometry.ts` — the on-axis roundover section, its radius at cutting height, and validation for stored cutter profiles.
 - `bowlTrayGeometry.ts` — shared dimensions and cutting-edge section for the Bowl / tray bit (#1286).
+- `taperedBallGeometry.ts` — shared profile geometry, C1 tangency, reach, and validation for tapered ball endmills (`tapered_ball_endmill`); `taperedBallGeometry.test.ts` covers tangency, inverse reach, and boundary checks.
 - `toolPolicy.ts` — new plasma defaults, missing-field migration, operation/tool family guards and equality (issue #955); `plasmaTool.test.ts` covers defaults/library, persistence/units, creation/import/history, generation and cutter-only readers
 - `toolNumbers.ts` — explicit cutter numbers, positional defaults and collision detection shared by Tools and export
 - `toolPresets.ts` — cutting preset fields, validation, and comparison for tool definitions. `toolPresets.test.ts` checks persistence, explicit application and posted output.

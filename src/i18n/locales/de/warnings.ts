@@ -38,6 +38,7 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.finishScallopHeightOutOfRange': 'Die Riefenhöhe muss größer als null und kleiner als der Radius des Kugelfräsers sein. Kein Werkzeugweg erzeugt.',
   'warnings.finishSlopeEmpty': 'Keine erreichbare Oberfläche entspricht dem gewählten Neigungsbereich.',
   'warnings.finishSlopeTooComplex': 'Die Neigungsgrenze ist zu komplex, um sie sicher aufzulösen. Kein Werkzeugweg erzeugt.',
+  'warnings.taperedBallShankClearance': 'Der konische Kugelfräser wurde an tieferen Wänden über seine Schneidenlänge hinaus angehoben, um den Schaft freizuhalten.',
   'warnings.debug': '{text}',
   // resolver
   'warnings.targetsMissingOrWrongRole': 'Einige ausgewählte Ziel-Features fehlen oder sind keine {roles}-Features',
@@ -64,6 +65,7 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.vBitAngleRange': 'Der V-Nutfräser-Winkel muss zwischen 0 und 180 Grad liegen',
   'warnings.maxCarveDepthPositive': 'Max. Gravurtiefe muss größer als null sein',
   'warnings.bowlTrayInvalidGeometry': 'Gib gültige Werte für Durchmesser, Eckenradius und Schneidenlänge des Schalenfräsers ein.',
+  'warnings.taperedBallInvalidGeometry': 'Gib einen gültigen Schaftdurchmesser, einen Spitzenradius kleiner als der Schaftradius, einen Kegelwinkel zwischen 0° und 90° und eine ausreichende Schneidenlänge für den konischen Kugelfräser ein.',
   'warnings.pointRoundoverInvalidGeometry': 'Gib einen positiven Schneidendurchmesser und eine Schneidenlänge von mindestens dem halben Durchmesser ein.',
   'warnings.pointRoundoverDirectOnly': 'Verwende den Spitzen-Rundungsfräser in einer Fräsaufspannung mit „Linie folgen“ und der Strategie „Direkt“.',
   'warnings.bowlTrayMillingOperationOnly': 'Dieser Schalenfräser eignet sich zum Taschenfräsen und Gravieren entlang einer Linie.',

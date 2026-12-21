@@ -16,13 +16,13 @@
 
 import { resolveVerticalOvercut, verticalOvercutWarning } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
-import type { CornerReliefStyle, Operation, OperationKind, OperationPass, Project } from '../../types/project'
+import type { CornerReliefStyle, Operation, OperationKind, OperationPass, Project, Tool } from '../../types/project'
 // Presentation exception: the booklet report is a user-facing document, so
 // it maps structured warnings to localized text here via the i18n layer.
 import { translate } from '../../i18n/store'
 import { toolpathWarningTexts } from '../../i18n/warningText'
 import { defaultRetractOffset, getStockBounds, isTrochoidalCarve, isTrochoidalEdgeRoughing } from '../../types/project'
-import { formatLength } from '../../utils/units'
+import { convertLength, formatLength } from '../../utils/units'
 import type { Units } from '../../utils/units'
 import type { NormalizedTool, ToolpathResult } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
@@ -318,15 +318,32 @@ function feedControlledTimeSeconds(
   }
 }
 
-function toolRows(tool: NormalizedTool | null, units: Units): OperationBookletRow[] {
+function toolRows(tool: NormalizedTool | null, units: Units, projectTool: Tool | null = null): OperationBookletRow[] {
   if (!tool) {
     return [{ label: translate('booklet.label.tool'), value: translate('booklet.value.noToolSelected') }]
   }
+
+  const taperedTipRadius = tool.type === 'tapered_ball_endmill' && projectTool?.type === 'tapered_ball_endmill'
+    && projectTool.tipRadius !== undefined
+    ? convertLength(projectTool.tipRadius, projectTool.units, units)
+    : undefined
+  const taperedAngle = tool.type === 'tapered_ball_endmill' && projectTool?.type === 'tapered_ball_endmill'
+    ? projectTool.taperAngle
+    : undefined
 
   return [
     { label: translate('booklet.label.name'), value: tool.name },
     { label: translate('booklet.label.type'), value: tool.type.replace(/_/g, ' ') },
     { label: translate('booklet.label.diameter'), value: lengthWithUnits(tool.diameter, units) },
+    ...(taperedTipRadius !== undefined
+      ? [{ label: translate('cam.tool.tipRadius'), value: lengthWithUnits(taperedTipRadius, units) }]
+      : []),
+    ...(taperedAngle !== undefined
+      ? [{ label: translate('cam.tool.taperAngle'), value: `${formatNumber(taperedAngle, 2)} deg` }]
+      : []),
+    ...(tool.type === 'tapered_ball_endmill' && tool.cuttingLength !== undefined
+      ? [{ label: translate('cam.tool.cuttingLength'), value: lengthWithUnits(tool.cuttingLength, units) }]
+      : []),
     ...(tool.vBitAngle ? [{ label: translate('booklet.label.vBitAngle'), value: `${formatNumber(tool.vBitAngle, 2)} deg` }] : []),
     { label: translate('booklet.label.flutes'), value: String(tool.flutes) },
     { label: translate('booklet.label.material'), value: tool.material },
@@ -604,6 +621,9 @@ export function buildOperationBookletReport(input: OperationBookletInput): Opera
   const toolpath = input.toolpath
     ? toolpathInSetupFrame(input.toolpath, setupFrameForOperation(input.project, input.operation))
     : input.toolpath
+  const projectTool = input.operation.toolRef
+    ? input.project.tools.find((candidate) => candidate.id === input.operation.toolRef) ?? null
+    : null
   return {
     projectName: input.project.meta.name,
     operationName: input.operation.name,
@@ -615,7 +635,7 @@ export function buildOperationBookletReport(input: OperationBookletInput): Opera
     targetSummary: targetSummary(input.project, input.operation),
     targetFeatureNames: targetFeatureNames(input.project, input.operation),
     setupRows: setupRows(input.project, input.operation),
-    toolRows: toolRows(tool, input.project.meta.units),
+    toolRows: toolRows(tool, input.project.meta.units, projectTool),
     settingRows: settingRows(input.operation, input.project, tool),
     warnings: reportWarnings(tool, toolpath),
     toolpathStats: statsRows(toolpath, input.operation, input.project.meta.units, tool),
