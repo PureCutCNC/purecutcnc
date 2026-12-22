@@ -630,16 +630,18 @@ for (const kind of ['rough_surface', 'finish_surface', 'finish_surface_cleanup',
   assert(fields.filter(f => f.id === 'tabs').length === 1, kind + ' offers a single outline tab action')
 }
 
-// followModelSurface appears in Strategy on rough_surface for non-trochoidal patterns only.
-for (const pattern of ['offset', 'seeded_offset', 'parallel'] as const) {
+// followModelSurface appears in Strategy on rough_surface for Offset and Parallel only.
+for (const pattern of ['offset', 'parallel'] as const) {
   const fields = operationFieldsForGroup('strategy', makeOperation({ kind: 'rough_surface', pocketPattern: pattern }))
   assert(fields.some((f) => f.id === 'followModelSurface'), `rough_surface ${pattern} offers followModelSurface`)
 }
-assert(
-  !operationFieldsForGroup('strategy', makeOperation({ kind: 'rough_surface', pocketPattern: 'trochoidal' }))
-    .some((f) => f.id === 'followModelSurface'),
-  'rough_surface trochoidal hides followModelSurface',
-)
+for (const pattern of ['seeded_offset', 'trochoidal'] as const) {
+  assert(
+    !operationFieldsForGroup('strategy', makeOperation({ kind: 'rough_surface', pocketPattern: pattern }))
+      .some((f) => f.id === 'followModelSurface'),
+    `rough_surface ${pattern} hides followModelSurface`,
+  )
+}
 for (const kind of ALL_KINDS) {
   if (kind === 'rough_surface') continue
   assert(
@@ -652,7 +654,7 @@ for (const kind of ALL_KINDS) {
 const visibleAll = (operation: Operation) => OPERATION_FIELD_GROUPS
   .flatMap((group) => operationFieldsForGroup(group.id, operation))
   .map((f) => f.id)
-for (const pattern of ['offset', 'seeded_offset', 'parallel'] as const) {
+for (const pattern of ['offset', 'parallel'] as const) {
   const followIds = visibleAll(makeOperation({
     kind: 'rough_surface',
     pass: 'rough',
@@ -674,6 +676,20 @@ for (const pattern of ['offset', 'seeded_offset', 'parallel'] as const) {
     assert(followIds.includes('roundOutsideCorners'), `follow ${pattern} keeps roundOutsideCorners`)
   }
 }
+// A saved followModelSurface: true has no effect when pattern is switched to seeded_offset.
+const seededStoredIds = visibleAll(makeOperation({
+  kind: 'rough_surface',
+  pass: 'rough',
+  pocketPattern: 'seeded_offset',
+  followModelSurface: true,
+  stockToLeaveRadial: 0,
+  roundOutsideCorners: true,
+  entryStrategy: 'ramp',
+}))
+assert(!seededStoredIds.includes('followModelSurface'), 'seeded_offset hides followModelSurface even when saved true')
+assert(seededStoredIds.includes('xyLeadStrategy'), 'seeded_offset keeps xyLeadStrategy when followModelSurface is saved true')
+assert(seededStoredIds.includes('roundLinkCorners'), 'seeded_offset keeps roundLinkCorners when followModelSurface is saved true')
+assert(seededStoredIds.includes('cleanWallCorners'), 'seeded_offset keeps cleanWallCorners when followModelSurface is saved true')
 
 console.log('operationFields tests passed')
 

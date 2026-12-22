@@ -17,8 +17,12 @@
 /**
  * Tests for surface-following 3D roughing (`rough_surface` with
  * `followModelSurface: true`, #1486):
- * - Off/unset stays byte-identical to flat-layer `rough_surface`.
- * - Parallel, Offset, and Seeded offset follow slopes and reduce leftover stock.
+ * - Off/unset stays byte-identical to flat-layer `rough_surface`, and a saved
+ *   `followModelSurface: true` has no effect on `seeded_offset`.
+ * - Parallel and Offset follow slopes and reduce leftover stock.
+ * - 1-cutter-wide perimeter lanes around committed 3D fixtures clear down to
+ *   the flat-rough floor without riding up onto the model.
+ * - Vertical and steep descending drops are limited to `plungeFeed`.
  * - Full-footprint stock cap prevents > `stepdown` bites on steep slopes.
  * - `cellSize` sampling + cliff refinement keeps zero Verify gouges with positive leave.
  * - Holding tabs (rect & smooth), operation booklet row, and cache invalidation.
@@ -46,14 +50,17 @@ import { projectWithFeatures } from '../../test/projectFixtures'
 import { operationComputationEquals } from '../../app/toolpathGeneration/cacheInputs'
 import { translate } from '../../i18n/store'
 import { toolpathWarningText } from '../../i18n/warningText'
+import { findOperationTool } from '../../toolPolicy'
 import { buildOperationBookletReport } from '../operationBooklet/report'
 import { verifyAgainstModel } from '../simulation/modelDeviation'
 import type { SimulationReplayItem } from '../simulation/types'
+import { effectiveFeed } from './feed'
+import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { computeOperationToolpath } from './generateOperation'
 import { normalizeToolForProject } from './geometry'
 import { buildHeightMap, computeXYBounds, safeToolTipZAt } from './finishSurfaceParallel'
-import { generateRoughSurfaceFollowToolpath } from './roughSurfaceFollow'
-import { applyToolpathToSurfaceStockMap, createSurfaceStockMap } from './surfaceStockMap'
+import { generateRoughSurfaceFollowToolpath, inflateToolForRadialLeave } from './roughSurfaceFollow'
+import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap, createSurfaceStockMap } from './surfaceStockMap'
 import { warningSeverity } from './warningCodes'
 import { loadSTLTransformedGeometry } from '../csg'
 import type { ToolpathMove } from './types'
@@ -248,7 +255,7 @@ test('followModelSurface off/unset matches legacy rough_surface byte-for-byte', 
   }
 })
 
-test('followModelSurface reduces leftover stock across Parallel, Offset, and Seeded offset', () => {
+test('followModelSurface reduces leftover stock across Parallel and Offset, and is inert on Seeded offset', () => {
   const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6.35 }
   const { project, modelId } = buildProject(domeReliefStl(), 48, 48, 16, [tool])
   const flatOp = makeRoughOp(project, modelId, tool.id, { pocketPattern: 'offset', stepdown: 4, stepover: 0.35 })
@@ -256,7 +263,7 @@ test('followModelSurface reduces leftover stock across Parallel, Offset, and See
   assert.ok(flatRes)
   const flatResidual = meanResidualOverDome(project, modelId, flatRes.result.moves, tool)
 
-  for (const pocketPattern of ['parallel', 'offset', 'seeded_offset'] as const) {
+  for (const pocketPattern of ['parallel', 'offset'] as const) {
     const followOp = makeRoughOp(project, modelId, tool.id, {
       pocketPattern, stepdown: 4, stepover: 0.35, followModelSurface: true,
     })
@@ -272,6 +279,153 @@ test('followModelSurface reduces leftover stock across Parallel, Offset, and See
       followResidual < flatResidual * 0.7,
       `${pocketPattern} leftover (${followResidual.toFixed(3)}) must be significantly below flat (${flatResidual.toFixed(3)})`,
     )
+  }
+
+  // A saved followModelSurface: true must have no effect on seeded_offset (including tabs).
+  const tabbedProject: Project = {
+    ...project,
+    tabs: [{ id: 'tab-1', name: 'Tab', x: 12, y: 0, w: 6, h: 6, z_bottom: 0, z_top: 10, visible: true, shape: 'rect' }],
+  }
+  const seededOff = makeRoughOp(tabbedProject, modelId, tool.id, { pocketPattern: 'seeded_offset', stepdown: 4, stepover: 0.35, followModelSurface: false })
+  const seededOn = makeRoughOp(tabbedProject, modelId, tool.id, { pocketPattern: 'seeded_offset', stepdown: 4, stepover: 0.35, followModelSurface: true })
+  const rSeededOff = computeOperationToolpath({ ...tabbedProject, operations: [seededOff] }, seededOff)
+  const rSeededOn = computeOperationToolpath({ ...tabbedProject, operations: [seededOn] }, seededOn)
+  assert.ok(rSeededOff && rSeededOn)
+  assert.deepEqual(rSeededOn.result.moves, rSeededOff.result.moves, 'seeded_offset ignores saved followModelSurface: true')
+  assert.deepEqual(rSeededOn.result.warnings, rSeededOff.result.warnings, 'seeded_offset warnings ignore saved followModelSurface: true')
+})
+
+test('followModelSurface clears 1-cutter-wide perimeter lanes without leaving extra stock vs flat roughing', () => {
+  const fixtures = [
+    '../test-fixtures/3d-imported-block-test3.camj',
+    '../test-fixtures/issue-401-cone-finish.camj',
+    '../test-fixtures/model-in-pocket.camj',
+  ] as const
+  for (const rel of fixtures) {
+    const raw = readFileSync(new URL(rel, import.meta.url), 'utf8')
+    const project = normalizeProject(JSON.parse(raw))
+    const units = project.meta.units
+    const maxExtraTol = units === 'inch' ? 0.01 : 0.25
+    const baseOp: Operation = project.operations.find((o) => o.kind === 'rough_surface') ?? {
+      ...project.operations[0],
+      kind: 'rough_surface',
+      stepdown: units === 'inch' ? 0.1 : 2,
+      stepover: 0.4,
+      stockToLeaveAxial: 0,
+      stockToLeaveRadial: 0,
+    }
+    const tool = normalizeToolForProject(findOperationTool(project, baseOp)!, project)
+    const prep = prepareSurfaceDomainAndSupport(project, baseOp, {
+      radialLeave: Math.max(0, baseOp.stockToLeaveRadial),
+      transformSupportTool: inflateToolForRadialLeave,
+      buildDomainAndSupport: true,
+      boundsPadding: 2 * tool.radius + Math.max(0, baseOp.stockToLeaveRadial) + (units === 'inch' ? 0.05 : 1),
+    })
+    assert.ok(prep.ok && prep.data.heightMap, `${rel}: heightMap prepared`)
+    const hm = prep.data.heightMap
+    const stockTop = Math.min(prep.data.cutCeiling, Math.max(prep.data.modelTopZ, project.stock.thickness))
+    const isPocketFixture = rel.includes('model-in-pocket')
+
+    for (const pocketPattern of ['offset', 'parallel'] as const) {
+      const offOp: Operation = { ...baseOp, pocketPattern, followModelSurface: false }
+      const onOp: Operation = { ...baseOp, pocketPattern, followModelSurface: true }
+      const offRes = computeOperationToolpath({ ...project, operations: [offOp] }, offOp)
+      const onRes = computeOperationToolpath({ ...project, operations: [onOp] }, onOp)
+      assert.ok(offRes && onRes)
+
+      const offStock = buildSurfaceInProcessStockMap({
+        heightMap: hm,
+        initialStockZ: stockTop,
+        passes: [{ tool, moves: offRes.result.moves }],
+        stockFloorZ: prep.data.stockFloor,
+      })
+      const onStock = buildSurfaceInProcessStockMap({
+        heightMap: hm,
+        initialStockZ: stockTop,
+        passes: [{ tool, moves: onRes.result.moves }],
+        stockFloorZ: prep.data.stockFloor,
+      })
+
+      let perimeterCells = 0
+      let maxExtra = 0
+      for (let row = 0; row < hm.height; row += 1) {
+        const rowBase = row * hm.width
+        for (let col = 0; col < hm.width; col += 1) {
+          const i = rowBase + col
+          const zOff = offStock.stockZ[i]
+          // Compare every cell outside the mesh that flat roughing cuts; on
+          // model-in-pocket the flat pocket floor sits inside the mesh box.
+          const isPerimeter = isPocketFixture
+            ? (zOff < stockTop - 1e-4)
+            : (!Number.isFinite(hm.data[i]) && zOff < stockTop - 1e-4)
+          if (!isPerimeter) continue
+          perimeterCells += 1
+          let minNbOnZ = onStock.stockZ[i]
+          for (let dr = -1; dr <= 1; dr += 1) {
+            const rr = row + dr
+            if (rr < 0 || rr >= hm.height) continue
+            const rOff = rr * hm.width
+            for (let dc = -1; dc <= 1; dc += 1) {
+              const cc = col + dc
+              if (cc < 0 || cc >= hm.width) continue
+              const zNb = onStock.stockZ[rOff + cc]
+              if (zNb < minNbOnZ) minNbOnZ = zNb
+            }
+          }
+          const extra = minNbOnZ - zOff
+          if (extra > maxExtra) maxExtra = extra
+        }
+      }
+      assert.ok(perimeterCells > 0, `${rel} ${pocketPattern}: expected non-empty perimeter cells`)
+      assert.ok(
+        maxExtra <= maxExtraTol,
+        `${rel} ${pocketPattern}: max extra stock around part ${maxExtra.toFixed(4)} exceeds ${maxExtraTol}`,
+      )
+      assert.ok(
+        !onRes.result.warnings.some((w) => w.code === 'surface3dFollowCleanupIncomplete'),
+        `${rel} ${pocketPattern}: unexpected surface3dFollowCleanupIncomplete warning: ${JSON.stringify(onRes.result.warnings)}`,
+      )
+    }
+  }
+})
+
+test('vertical and steep descending moves are limited to plungeFeed', () => {
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 10 }
+  const { project, modelId } = buildProject(steepRidgeStl(), 48, 48, 16, [tool])
+  for (const [pocketPattern, slotPercent] of [['parallel', 100], ['offset', 50]] as const) {
+    const op = makeRoughOp(project, modelId, tool.id, {
+      pocketPattern,
+      stepdown: 3.0,
+      stepover: 0.4,
+      stockToLeaveAxial: 0.3,
+      stockToLeaveRadial: 0.3,
+      feed: 1200,
+      plungeFeed: 240,
+      pocketSlotFeedPercent: slotPercent,
+      followModelSurface: true,
+    })
+    const res = computeOperationToolpath({ ...project, operations: [op] }, op)
+    assert.ok(res && res.result.moves.length > 0)
+
+    let verticalPlunges = 0
+    for (const move of res.result.moves) {
+      if (move.kind === 'rapid') continue
+      const dz = move.to.z - move.from.z
+      if (!(dz < -1e-9)) continue
+      const xyLen = Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y)
+      if (xyLen <= 1e-9) {
+        assert.equal(move.kind, 'plunge', `${pocketPattern}: vertical drop must be plunge, got ${move.kind}`)
+        verticalPlunges += 1
+      }
+      const len3d = Math.hypot(xyLen, dz)
+      const feed = effectiveFeed(move.kind, move.feedScale, op.feed, op.plungeFeed)
+      const verticalRate = feed * (Math.abs(dz) / len3d)
+      assert.ok(
+        verticalRate <= op.plungeFeed + 1e-4,
+        `${pocketPattern}: descending move vertical rate ${verticalRate.toFixed(2)} exceeds plungeFeed ${op.plungeFeed}`,
+      )
+    }
+    assert.ok(verticalPlunges > 0, `${pocketPattern}: expected at least one vertical plunge drop`)
   }
 })
 
@@ -506,8 +660,8 @@ test('stepdown-cap cleanup converges with small stepdown over deep steep stock',
     `cleanup passes must not leave extra shelves: follow=${followResidual.toFixed(3)} vs flat=${flatResidual.toFixed(3)}`,
   )
   assert.ok(
-    res.result.warnings.some((w) => w.code === 'surface3dFollowCleanupIncomplete'),
-    'stalled steep-ridge cleanup must warn surface3dFollowCleanupIncomplete instead of finishing silently',
+    !res.result.warnings.some((w) => w.code === 'surface3dFollowCleanupIncomplete'),
+    `converged steep-ridge cleanup must not emit surface3dFollowCleanupIncomplete: ${JSON.stringify(res.result.warnings)}`,
   )
 
   // A smooth dome that converges cleanly must not emit surface3dFollowCleanupIncomplete.
@@ -525,10 +679,16 @@ test('stepdown-cap cleanup converges with small stepdown over deep steep stock',
 })
 
 test('warns surface3dFollowCleanupIncomplete when cleanup passes stop with capped stock still remaining', () => {
-  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 12.7 }
-  const { project, modelId } = buildProject(steepRidgeStl(), 48, 48, 16, [tool])
+  const xs = Array.from({ length: 25 }, (_, i) => i * 2)
+  const ys = Array.from({ length: 25 }, (_, i) => i * 2)
+  const coneStl = encodeGridHeightfieldStl('steep_cone', xs, ys, (ix, iy) => {
+    const r = Math.hypot(xs[ix] - 24, ys[iy] - 24)
+    return Math.max(2, Math.min(15.5, 15.5 - r * 0.8))
+  })
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 10 }
+  const { project, modelId } = buildProject(coneStl, 48, 48, 16, [tool])
   const op = makeRoughOp(project, modelId, tool.id, {
-    pocketPattern: 'parallel', stepdown: 1.5, stepover: 0.4, stockToLeaveAxial: 0.3, stockToLeaveRadial: 0.3, followModelSurface: true,
+    pocketPattern: 'offset', stepdown: 1.5, stepover: 0.65, stockToLeaveAxial: 0.2, stockToLeaveRadial: 0.2, followModelSurface: true,
   })
   const fullProject = { ...project, operations: [op] }
 
@@ -547,6 +707,12 @@ test('warns surface3dFollowCleanupIncomplete when cleanup passes stop with cappe
   assert.ok(warnZero, 'expected surface3dFollowCleanupIncomplete when maxCleanupPasses=0')
   assert.equal(warnZero.params?.passes, 0)
   assert.ok(Number(warnZero.params?.remaining) > 0, `expected remaining > 0, got ${String(warnZero.params?.remaining)}`)
+
+  const resAll = generateRoughSurfaceFollowToolpath(fullProject, op)
+  assert.ok(
+    !resAll.warnings.some((w) => w.code === 'surface3dFollowCleanupIncomplete'),
+    `unconstrained cone cleanup must converge without warning: ${JSON.stringify(resAll.warnings)}`,
+  )
 })
 
 test('protected features and two models with default feature_first stay safe with zero Verify gouges', async () => {

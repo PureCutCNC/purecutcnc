@@ -54,7 +54,7 @@ import {
   resolvedEntryStrategy,
   supportsEntryStrategy,
 } from '../../engine/toolpaths/entry'
-import { isFollowSurfaceRough } from '../../engine/toolpaths/roughSurfaceFollow'
+import { isFollowSurfaceRough, supportsFollowSurfaceRough } from '../../engine/toolpaths/roughSurfaceFollow'
 import type { OperationParamRefKind } from './operationParamRefData'
 
 // ── Shared operation predicates ────────────────────────────────────
@@ -105,7 +105,7 @@ function isEdgeRouteKind(kind: OperationKind): boolean {
 // the generators all ask, and a copy per surface is how a panel ends up
 // offering a setting the generator ignores. Edge routes joined the list in
 // #708, when `edge.ts` stopped carrying its own copy of pocket's motion layer.
-export { isFollowSurfaceRough, isTrochoidalOperation, resolvedEntryStrategy, supportsEntryStrategy }
+export { isFollowSurfaceRough, isTrochoidalOperation, resolvedEntryStrategy, supportsEntryStrategy, supportsFollowSurfaceRough }
 
 /** Countersink drilling derives its depth from a mouth diameter and a V-bit. */
 export function isCountersinkDrill(operation: Operation): boolean {
@@ -494,7 +494,7 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
   {
     id: 'followModelSurface',
     group: 'strategy',
-    appliesTo: (operation) => operation.kind === 'rough_surface' && !isTrochoidalOperation(operation),
+    appliesTo: supportsFollowSurfaceRough,
   },
   { id: 'slopeFilter', group: 'strategy', appliesTo: (operation) => operation.kind === 'finish_surface' },
   {

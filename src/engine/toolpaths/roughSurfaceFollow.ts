@@ -17,8 +17,8 @@
  * `followModelSurface: true`, #1486).
  *
  * Each stepdown layer removes remaining stock above its floor while continuing
- * over the model surface (Parallel lines ride up and over the model; Offset and
- * Seeded offset rings climb its side like a waterline within the layer).
+ * over the model surface (Parallel lines ride up and over the model; Offset
+ * rings climb its side like a waterline within the layer).
  *
  * Every cut is capped against the highest remaining stock under the entire
  * cutter footprint (never exceeding `stepdown` on slopes), and every polyline
@@ -34,14 +34,16 @@ import { formatLength } from '../../utils/units'
 import { appendAll } from './appendAll'
 import { barEntryStartZ } from './barSection'
 import { expandedClampBounds } from './clamps'
-import { createEntryPolicy, isTrochoidalOperation, withEntryHandoffFeedScale, withEntryStartZ } from './entry'
+import { indexClipperPath, pointInIndexedPath } from './clipperPathIndex'
+import { createEntryPolicy, withEntryHandoffFeedScale, withEntryStartZ } from './entry'
 import { EngagementTelemetryAccumulator, nominalEngagement } from './engagement'
 import { prepareSurfaceDomainAndSupport } from './finishSurface'
-import { queryHeightMapTopZ, safeToolTipZAt, smoothToolTipZAt, type HeightMap } from './finishSurfaceParallel'
+import { safeToolTipZAt, smoothToolTipZAt, type HeightMap } from './finishSurfaceParallel'
 import { createSurfaceDomainLinkCheck } from './finishSurfaceSlope'
 import { applyContourDirection, DEFAULT_CLIPPER_SCALE, getOperationClearance, toClipperPath } from './geometry'
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
-import { differenceClipperPaths, intersectClipperPaths, safeSubtractBottomZAtPoint, unionClipperPathsEvenOdd } from './modelProtection'
+import { differenceClipperPaths, intersectClipperPaths, offsetClipperPaths, safeSubtractBottomZAtPoint, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
+import { sliceDecimationTolerance } from './modelSection'
 import { cornerSmoothingRadius, planContourSmoothing } from './offsetSmoothing'
 import {
   SLOT_FEED_ADJACENCY_FACTOR,
@@ -51,7 +53,6 @@ import {
   buildContourLoops,
   buildOffsetRegionTree,
   buildPocketParallelSegments,
-  contourStartPoint,
   engagementRadialDepth,
   executeDifference,
   orderClosedContoursGreedy,
@@ -61,13 +62,11 @@ import {
   resolveSlotFeedScale,
   retractToSafe,
   rotateContourToNearestEntry,
-  toClosedCutMoves,
   transitionToCutEntry,
   updateBounds,
   type OffsetRegionNode,
 } from './pocket'
 import { areaCoverage, effectivePocketPattern } from './pocketPatterns'
-import { planSeedCircles, seedCircleContours, seedStartRadius } from './seedClearing'
 import { refineSurfacePathAtCliffs, runsBelowStockTop } from './surfacePathCliffs'
 import { resolve3DSurfaceStepdown } from './surfaceStepdown3d'
 import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap, type SurfaceStockSourcePass } from './surfaceStockMap'
@@ -75,7 +74,6 @@ import type {
   ClipperPath,
   NormalizedTool,
   PocketToolpathResult,
-  ResolvedPocketRegion,
   ToolpathBounds,
   ToolpathMove,
   ToolpathPoint,
@@ -87,38 +85,77 @@ const FLOOR_SPLIT_EPS = 1e-6
 const MIN_RESIDUAL_MM = 0.02
 const MIN_CLEANUP_PASSES = 8
 const CLEANUP_CONVERGENCE_EPS = 1e-5
+const VERTICAL_MOVE_XY_EPS = 1e-9
 
 /**
- * True when `operation` uses the surface-following 3D roughing generator
- * (`rough_surface`, non-trochoidal, with `followModelSurface: true`).
+ * True when `operation` offers `followModelSurface` (`rough_surface` with
+ * effective pattern `offset` or `parallel`; excludes `seeded_offset` and `trochoidal`).
  */
-export function isFollowSurfaceRough(operation: Operation): boolean {
-  return operation.kind === 'rough_surface'
-    && !isTrochoidalOperation(operation)
-    && (operation.followModelSurface ?? false)
+export function supportsFollowSurfaceRough(
+  operation: Pick<Operation, 'kind' | 'pocketPattern'>,
+): boolean {
+  if (operation.kind !== 'rough_surface') return false
+  const effective = effectivePocketPattern(operation.kind, operation.pocketPattern)
+  return effective === 'offset' || effective === 'parallel'
 }
 
 /**
- * Inflate a cutter horizontally by `radialLeave` for drop-cutter / exact-support
- * queries so steep walls retain `>= radialLeave` stock while horizontal floors
- * remain governed by `axialLeave`. Keep the uninflated cutter for stock sweeps.
+ * True when `operation` uses the surface-following 3D roughing generator.
  */
-export function inflateToolForRadialLeave(tool: NormalizedTool, radialLeave: number): NormalizedTool {
-  if (!(radialLeave > 1e-9)) return tool
-  const diameter = tool.diameter + 2 * radialLeave
-  const radius = tool.radius + radialLeave
+export function isFollowSurfaceRough(operation: Operation): boolean {
+  return supportsFollowSurfaceRough(operation) && (operation.followModelSurface ?? false)
+}
+
+/**
+ * Adjust a cutter horizontally by signed `radialDelta` for drop-cutter /
+ * exact-support queries (positive inflates for `radialLeave`; negative shrinks
+ * by decimation/chord tolerance along tangent walls). Keep the unadjusted
+ * cutter for stock sweeps.
+ */
+export function inflateToolForRadialLeave(tool: NormalizedTool, radialDelta: number): NormalizedTool {
+  if (Math.abs(radialDelta) <= 1e-9) return tool
+  const radius = Math.max(1e-6, tool.radius + radialDelta)
+  const diameter = 2 * radius
   if (tool.type === 'tapered_ball_endmill' && tool.taperedBall) {
     const tb = tool.taperedBall
     const profile = taperedBallGeometry({
       type: 'tapered_ball_endmill',
       diameter,
-      tipRadius: tb.tipRadius + radialLeave,
+      tipRadius: Math.max(1e-6, tb.tipRadius + radialDelta),
       taperAngle: tb.taperAngle,
       cuttingLength: tb.cuttingLength,
     })
     if (profile) return { ...tool, diameter, radius, taperedBall: profile }
   }
   return { ...tool, diameter, radius }
+}
+
+/**
+ * Strictly finite bilinear interpolation of height-map cell centers.
+ * Returns `-Infinity` outside the cell-center domain or when any surrounding
+ * sample is non-finite so off-mesh perimeter lanes never smear nearby model heights.
+ */
+function bilinearFiniteHeightMapTopZ(heightMap: HeightMap, x: number, y: number): number {
+  const gx = (x - heightMap.originX) / heightMap.cellSize - 0.5
+  const gy = (y - heightMap.originY) / heightMap.cellSize - 0.5
+  const c0 = Math.floor(gx)
+  const r0 = Math.floor(gy)
+  const c1 = c0 + 1
+  const r1 = r0 + 1
+  if (c0 < 0 || c1 >= heightMap.width || r0 < 0 || r1 >= heightMap.height) {
+    return Number.NEGATIVE_INFINITY
+  }
+  const { width, data } = heightMap
+  const z00 = data[r0 * width + c0]
+  const z10 = data[r0 * width + c1]
+  const z01 = data[r1 * width + c0]
+  const z11 = data[r1 * width + c1]
+  if (!Number.isFinite(z00) || !Number.isFinite(z10) || !Number.isFinite(z01) || !Number.isFinite(z11)) {
+    return Number.NEGATIVE_INFINITY
+  }
+  const tx = gx - c0
+  const ty = gy - r0
+  return (z00 * (1 - tx) + z10 * tx) * (1 - ty) + (z01 * (1 - tx) + z11 * tx) * ty
 }
 
 function interpolateCrossing(a: Point, b: Point, va: number, vb: number, level: number): Point {
@@ -296,8 +333,9 @@ export interface RoughSurfaceFollowOptions {
 }
 
 /**
- * Generate a surface-following 3D roughing toolpath for `Parallel`, `Offset`,
- * or `Seeded offset`. Existing flat-layer callers never reach this module.
+ * Generate a surface-following 3D roughing toolpath for `Parallel` or `Offset`.
+ * Existing flat-layer callers (including `Seeded offset` and `Trochoidal`)
+ * never reach this module.
  */
 export function generateRoughSurfaceFollowToolpath(
   project: Project,
@@ -311,13 +349,14 @@ export function generateRoughSurfaceFollowToolpath(
   if (!resolvedResult.ok) return resolvedResult.result
   const { resolved } = resolvedResult
   const radialLeave = Math.max(0, operation.stockToLeaveRadial)
+  const supportRadiusTol = sliceDecimationTolerance(resolved.tool.radius, project.meta.units)
   const roughCellCap = project.meta.units === 'inch' ? 0.02 : 0.5
   const prepared = prepareSurfaceDomainAndSupport(project, operation, {
     missingTargetCode: 'surface3dNotMesh',
     noMeshCode: 'surface3dNotMesh',
     noDepthCode: 'surface3dNoDepthInPocket',
     radialLeave,
-    transformSupportTool: inflateToolForRadialLeave,
+    transformSupportTool: (t, rl) => inflateToolForRadialLeave(t, rl - supportRadiusTol),
     buildDomainAndSupport: true,
     boundsPadding: 2 * resolved.tool.radius + radialLeave,
     requestedCellSize: (t, op) => {
@@ -342,7 +381,6 @@ export function generateRoughSurfaceFollowToolpath(
   const coverage = areaCoverage(effectivePocketPattern(operation.kind, operation.pocketPattern))
   const smoothRadius = cornerSmoothingRadius(operation.roundOutsideCorners, tool.radius, resolved.effectiveStepover)
   const islandJoinType = operation.roundOutsideCorners ? ClipperLib.JoinType.jtRound : ClipperLib.JoinType.jtMiter
-  const seedStart = coverage.seedCircles ? seedStartRadius(operation, tool.radius) : 0
   const slotScale = resolveSlotFeedScale(operation)
   const slotDistance = Math.max(tool.diameter * SLOT_FEED_ENGAGEMENT_FACTOR, resolved.effectiveStepover * SLOT_FEED_ADJACENCY_FACTOR)
   const ownTrailTolerance = resolved.effectiveStepover * SLOT_FEED_OWN_TRAIL_FACTOR
@@ -371,11 +409,11 @@ export function generateRoughSurfaceFollowToolpath(
   const shankTracker = tool.taperedBall ? { hit: false } : undefined
   const targetAllowanceZ = (x: number, y: number): number => {
     const floor = roughFloorAtPoint({ x, y })
-    const topZ = queryHeightMapTopZ(heightMap, x, y)
+    const topZ = bilinearFiniteHeightMapTopZ(heightMap, x, y)
     if (shankTracker) shankTracker.hit = false
     const mapped = smoothToolTipZAt(x, y, heightMap, supportTool, shankTracker)
     const dropped = support ? support.tipZAt(x, y, mapped) : mapped
-    const surfaceZ = Math.max(topZ ?? Number.NEGATIVE_INFINITY, dropped)
+    const surfaceZ = Math.max(topZ, dropped)
     if (!Number.isFinite(surfaceZ)) {
       return floor > cutCeiling + 1e-9 ? Number.NEGATIVE_INFINITY : floor
     }
@@ -406,9 +444,9 @@ export function generateRoughSurfaceFollowToolpath(
     stockFloorZ: Number.isFinite(stockFloor) ? stockFloor : Number.NEGATIVE_INFINITY,
   })
 
-  // Use the exact cutter footprint for stock capping so a wide flat rim cannot
-  // clip an adjacent taller stock cell by sub-micron rounding on links or turns.
-  const stockProbeTool: NormalizedTool = tool
+  // Match the decimation tolerance margin used on `supportTool` so a wide flat
+  // rim cannot clip an adjacent taller stock cell by sub-micron rounding.
+  const stockProbeTool: NormalizedTool = inflateToolForRadialLeave(tool, -supportRadiusTol)
 
   const minFloor = project.meta.units === 'inch' ? MIN_RESIDUAL_MM / 25.4 : MIN_RESIDUAL_MM
   const minResidual = Math.max(AIR_SKIP_EPS, Math.min(minFloor, 0.1 * operation.stepdown))
@@ -424,6 +462,44 @@ export function generateRoughSurfaceFollowToolpath(
   const levels = resolved.levels
   if (levels.length === 0) {
     return { operationId: resolved.operationId, moves: [], warnings, bounds: null, stepLevels: [] }
+  }
+
+  // Mark cells inside the active layer's clearable material footprint so uncut
+  // surrounding stock walls outside the tool-centre envelope never cap a
+  // tangent perimeter pass upward.
+  const insideClearable = new Uint8Array(width * height)
+  const updateInsideClearable = (envPaths: ClipperPath[]): void => {
+    const clearableOuterPaths = offsetClipperPaths(
+      envPaths,
+      Math.max(1e-6, tool.radius - supportRadiusTol),
+    )
+    const indexedClearable = clearableOuterPaths.map(indexClipperPath)
+    for (let row = 0; row < height; row += 1) {
+      const cyScaled = Math.round((originY + (row + 0.5) * cellSize) * DEFAULT_CLIPPER_SCALE)
+      const rowBase = row * width
+      for (let col = 0; col < width; col += 1) {
+        const cxScaled = Math.round((originX + (col + 0.5) * cellSize) * DEFAULT_CLIPPER_SCALE)
+        let parity = 0
+        for (let p = 0; p < indexedClearable.length; p += 1) {
+          const hit = pointInIndexedPath(indexedClearable[p], cxScaled, cyScaled)
+          if (hit === -1) { parity = 1; break }
+          if (hit === 1) parity ^= 1
+        }
+        insideClearable[rowBase + col] = parity
+      }
+    }
+  }
+  let pendingCappedPoints: Point[] = []
+  const capStockData = new Float32Array(width * height)
+  const buildCapStockGrid = (): HeightMap => {
+    for (let i = 0; i < width * height; i += 1) {
+      const mz = heightMap.data[i]
+      const finishedModel = Number.isFinite(mz) && stockMap.stockZ[i] <= mz + axialLeave + minResidual
+      capStockData[i] = insideClearable[i] && !finishedModel ? stockMap.stockZ[i] : Number.NEGATIVE_INFINITY
+    }
+    // Fresh wrapper object so `tileMaxCache` (WeakMap<HeightMap>) never serves
+    // stale max-Z summaries after in-place `stockZ` updates.
+    return { data: capStockData, width, height, originX, originY, cellSize }
   }
 
   const deepestLevel = levels[levels.length - 1]
@@ -447,9 +523,8 @@ export function generateRoughSurfaceFollowToolpath(
       }
     }
 
-    // Fresh HeightMap wrapper per layer so `tileMaxCache` (WeakMap<HeightMap>)
-    // never serves stale max-Z summaries after in-place `stockZ` updates.
-    const layerStockGrid: HeightMap = { data: stockMap.stockZ, width, height, originX, originY, cellSize }
+    updateInsideClearable(envelopePaths)
+    let layerStockGrid = buildCapStockGrid()
     const stockCapTipZ = (x: number, y: number): number => {
       const centerStock = stockMap.sampleStockZ(x, y)
       if (!(stockProbeTool.radius > 0)) return centerStock
@@ -458,19 +533,74 @@ export function generateRoughSurfaceFollowToolpath(
     }
 
     let maxResid = 0
-    for (let i = 0; i < width * height; i += 1) {
-      const tZ = targetZGrid[i]
-      if (!Number.isFinite(tZ)) {
-        residualField[i] = Number.NEGATIVE_INFINITY
-        continue
+    for (let row = 0; row < height; row += 1) {
+      const cy = originY + (row + 0.5) * cellSize
+      const rowBase = row * width
+      for (let col = 0; col < width; col += 1) {
+        const i = rowBase + col
+        const tZ = targetZGrid[i]
+        if (!Number.isFinite(tZ)) {
+          residualField[i] = Number.NEGATIVE_INFINITY
+          continue
+        }
+        const cx = originX + (col + 0.5) * cellSize
+        const r = stockCapTipZ(cx, cy) - Math.max(level.z, tZ)
+        residualField[i] = r
+        if (r > maxResid) maxResid = r
       }
-      const r = stockMap.stockZ[i] - Math.max(level.z, tZ)
-      residualField[i] = r
-      if (r > maxResid) maxResid = r
     }
-    if (maxResid < minResidual) return { emitted: false, remainingCappedStock: 0 }
+    const loopHasUncutStock = (loop: readonly Point[]): boolean => {
+      for (let i = 0; i < loop.length; i += 1) {
+        const a = loop[i]
+        const b = loop[(i + 1) % loop.length]
+        const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / sampleStep))
+        for (let s = 0; s < steps; s += 1) {
+          const t = s / steps
+          const x = a.x + (b.x - a.x) * t
+          const y = a.y + (b.y - a.y) * t
+          const tZ = targetAllowanceZ(x, y)
+          if (!Number.isFinite(tZ)) continue
+          if (stockCapTipZ(x, y) - Math.max(level.z, tZ) >= minResidual) return true
+        }
+      }
+      return false
+    }
+    const activeFlatRegions = level.insetRegions.filter(
+      (reg) => [reg.outer, ...reg.islands].some(loopHasUncutStock),
+    )
+    let flatPaths: ClipperPath[] = []
+    if (activeFlatRegions.length > 0) {
+      flatPaths = differenceClipperPaths(
+        activeFlatRegions.map((r) => toClipperPath(r.outer)),
+        activeFlatRegions.flatMap((r) => r.islands.map((island) => toClipperPath(island))),
+      )
+      flatPaths = intersectClipperPaths(flatPaths, envelopePaths)
+      if (options.restClipperPaths) {
+        flatPaths = options.restClipperPaths.length === 0
+          ? []
+          : intersectClipperPaths(flatPaths, options.restClipperPaths)
+      }
+    }
+    const seedHalf = Math.max(cellSize * 2, resolved.effectiveStepover)
+    const seedPaths: ClipperPath[] = []
+    for (const pt of pendingCappedPoints) {
+      const tZ = targetAllowanceZ(pt.x, pt.y)
+      if (!Number.isFinite(tZ)) continue
+      if (stockCapTipZ(pt.x, pt.y) - Math.max(level.z, tZ) >= minResidual) {
+        seedPaths.push(toClipperPath([
+          { x: pt.x - seedHalf, y: pt.y - seedHalf },
+          { x: pt.x + seedHalf, y: pt.y - seedHalf },
+          { x: pt.x + seedHalf, y: pt.y + seedHalf },
+          { x: pt.x - seedHalf, y: pt.y + seedHalf },
+        ]))
+      }
+    }
+    if (maxResid < minResidual && flatPaths.length === 0 && seedPaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
 
-    let activePaths = extractSuperlevelClipperPaths(residualField, width, height, originX, originY, cellSize, minResidual)
+    const surfacePaths = maxResid >= minResidual
+      ? extractSuperlevelClipperPaths(residualField, width, height, originX, originY, cellSize, minResidual)
+      : []
+    let activePaths = unionClipperPaths([...surfacePaths, ...flatPaths, ...seedPaths])
     if (activePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
     activePaths = intersectClipperPaths(activePaths, envelopePaths)
     if (options.restClipperPaths) {
@@ -614,15 +744,6 @@ export function generateRoughSurfaceFollowToolpath(
           const floorTargetZ = Math.max(level.z, tZ)
           const z = Math.max(floorTargetZ, capZ - operation.stepdown)
           const active = z < capZ - AIR_SKIP_EPS
-          if (active && z > floorTargetZ + minResidual) {
-            const col = Math.max(0, Math.min(width - 1, Math.floor((x - originX) / cellSize)))
-            const row = Math.max(0, Math.min(height - 1, Math.floor((y - originY) / cellSize)))
-            const cellIdx = row * width + col
-            const prev = cappedCells.get(cellIdx)
-            if (!prev || floorTargetZ < prev.floorTargetZ) {
-              cappedCells.set(cellIdx, { x, y, floorTargetZ })
-            }
-          }
           samples.push({ pt: { x, y, z }, capZ, floorZ: roughFloorAtPoint({ x, y }), targetZ: tZ, active })
         }
       }
@@ -668,6 +789,21 @@ export function generateRoughSurfaceFollowToolpath(
           : retainedRuns.flatMap((entry) => runsBelowStockTop(entry, cutCeiling))
         for (const piece of inStock) {
           if (piece.points.length < (piece.closed ? 3 : 2)) continue
+          for (const pt of piece.points) {
+            const tZ = targetAllowanceZ(pt.x, pt.y)
+            if (!Number.isFinite(tZ)) continue
+            const floorTargetZ = Math.max(level.z, tZ)
+            const capZ = stockCapTipZ(pt.x, pt.y)
+            if (pt.z < capZ - AIR_SKIP_EPS && pt.z > floorTargetZ + minResidual && pt.z <= capZ - operation.stepdown + minResidual) {
+              const col = Math.max(0, Math.min(width - 1, Math.floor((pt.x - originX) / cellSize)))
+              const row = Math.max(0, Math.min(height - 1, Math.floor((pt.y - originY) / cellSize)))
+              const cellIdx = row * width + col
+              const prev = cappedCells.get(cellIdx)
+              if (!prev || floorTargetZ < prev.floorTargetZ) {
+                cappedCells.set(cellIdx, { x: pt.x, y: pt.y, floorTargetZ })
+              }
+            }
+          }
           const entry = piece.points[0]
           if (currentPosition && currentPosition.z < levelSafeZ && Math.abs(entry.z - currentPosition.z) <= maxLinkZStep) {
             const rawLifted = liftedLink(currentPosition, entry)
@@ -701,7 +837,8 @@ export function generateRoughSurfaceFollowToolpath(
             const from = piece.points[i]
             const to = piece.points[(i + 1) % piece.points.length]
             const dz = to.z - from.z
-            if (Math.abs(dz) > cliffJumpZ && Math.hypot(to.x - from.x, to.y - from.y) > 1e-6) {
+            const xyLen = Math.hypot(to.x - from.x, to.y - from.y)
+            if (Math.abs(dz) > cliffJumpZ && xyLen > 1e-6) {
               if (dz > 0) {
                 const top: ToolpathPoint = { x: from.x, y: from.y, z: to.z }
                 allMoves.push({ kind: 'cut', from, to: top })
@@ -709,8 +846,10 @@ export function generateRoughSurfaceFollowToolpath(
               } else {
                 const corner: ToolpathPoint = { x: to.x, y: to.y, z: from.z }
                 allMoves.push({ kind: 'cut', from, to: corner })
-                allMoves.push({ kind: 'cut', from: corner, to })
+                allMoves.push({ kind: 'plunge', from: corner, to })
               }
+            } else if (dz < -1e-9 && xyLen <= VERTICAL_MOVE_XY_EPS) {
+              allMoves.push({ kind: 'plunge', from, to })
             } else {
               allMoves.push({ kind: 'cut', from, to })
             }
@@ -738,47 +877,7 @@ export function generateRoughSurfaceFollowToolpath(
       }
     } else {
       for (const region of activeRegions) {
-        let ringRegion: ResolvedPocketRegion = region
-        if (coverage.seedCircles && seedStart > 0 && level.insetRegions.length > 0) {
-          const flatOuterAndHoles = differenceClipperPaths(
-            level.insetRegions.map((r) => toClipperPath(r.outer)),
-            level.insetRegions.flatMap((r) => r.islands.map((island) => toClipperPath(island))),
-          )
-          const seedBasePaths = intersectClipperPaths(activePaths, flatOuterAndHoles)
-          const seedRegions = seedBasePaths.length > 0
-            ? polyTreeToRegions(executeDifference(seedBasePaths, []), [], [])
-            : []
-          const plans = seedRegions.flatMap((sr) =>
-            planSeedCircles(sr, seedStart, resolved.effectiveStepover, tool.diameter, radialLeave))
-          if (plans.length > 0) {
-            for (const plan of plans) {
-              currentPosition = retractToSafe(allMoves, currentPosition, levelSafeZ)
-              const circles = applyContourDirection(
-                seedCircleContours(plan, resolved.effectiveStepover),
-                resolved.direction,
-              )
-              let prevEnd: ToolpathPoint | null = null
-              for (const baseCircle of circles) {
-                const circle = rotateContourToNearestEntry(baseCircle, prevEnd ?? currentPosition)
-                currentPosition = transitionToCutEntry(
-                  allMoves,
-                  currentPosition,
-                  contourStartPoint(circle, level.z),
-                  levelSafeZ,
-                  linkMaxDistance,
-                  undefined,
-                  layerEntryPolicy,
-                )
-                const circleMoves = toClosedCutMoves(circle, level.z)
-                appendAll(allMoves, circleMoves)
-                currentPosition = circleMoves.at(-1)?.to ?? currentPosition
-                prevEnd = currentPosition
-              }
-            }
-            ringRegion = { ...region, islands: [...region.islands, ...plans.map((p) => p.island)] }
-          }
-        }
-        const tree = buildOffsetRegionTree(ringRegion, resolved.effectiveStepover, project.meta.units, islandJoinType)
+        const tree = buildOffsetRegionTree(region, resolved.effectiveStepover, project.meta.units, islandJoinType)
         const contours: Array<{ points: Point[]; anchor: Point }> = []
         collectOffsetTreeContours(tree, resolved.direction, smoothRadius, 0, contours)
         for (const item of contours) {
@@ -788,8 +887,34 @@ export function generateRoughSurfaceFollowToolpath(
       }
     }
 
-    const levelMoves = allMoves.slice(layerStartIndex)
-    if (levelMoves.length === 0) return { emitted: false, remainingCappedStock: 0 }
+    if (allMoves.length > layerStartIndex) {
+      applyToolpathToSurfaceStockMap(stockMap, tool, allMoves.slice(layerStartIndex), stockFloor)
+      layerStockGrid = buildCapStockGrid()
+    }
+
+    // Second pass over active flat-floor wall-foot contours so any lane arc
+    // merged into the 3D model region is cut after Step 1 clears open stock.
+    if (flatPaths.length > 0) {
+      const wallStartIndex = allMoves.length
+      const flatRegions = orderRegionsGreedy(
+        polyTreeToRegions(executeDifference(flatPaths, []), [], []),
+        currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
+      )
+      const wallContours = orderClosedContoursGreedy(
+        applyContourDirection(buildContourLoops(flatRegions), resolved.direction),
+        currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
+      )
+      for (const contour of wallContours) {
+        const rotated = rotateContourToNearestEntry(contour, currentPosition)
+        emitSurfacePolyline(rotated, true)
+      }
+      if (allMoves.length > wallStartIndex) {
+        applyToolpathToSurfaceStockMap(stockMap, tool, allMoves.slice(wallStartIndex), stockFloor)
+        layerStockGrid = buildCapStockGrid()
+      }
+    }
+
+    if (allMoves.length === layerStartIndex) return { emitted: false, remainingCappedStock: 0 }
     allStepLevels.add(level.z)
     applyLevelFeed(
       allMoves,
@@ -802,10 +927,34 @@ export function generateRoughSurfaceFollowToolpath(
       resolved.effectiveStepover,
       telemetry,
     )
-    applyToolpathToSurfaceStockMap(stockMap, tool, allMoves.slice(layerStartIndex), stockFloor)
+    const cutFeed = operation.feed || tool.defaultFeed
+    const plungeFeed = operation.plungeFeed || tool.defaultPlungeFeed
+    const feedRatio = cutFeed > 0 && plungeFeed > 0 ? plungeFeed / cutFeed : 1
+    for (let mi = layerStartIndex; mi < allMoves.length; mi += 1) {
+      const m = allMoves[mi]
+      if (m.kind !== 'cut' && m.kind !== 'lead_in') continue
+      const dz = m.to.z - m.from.z
+      if (!(dz < -1e-9)) continue
+      const xyLen = Math.hypot(m.to.x - m.from.x, m.to.y - m.from.y)
+      if (xyLen <= VERTICAL_MOVE_XY_EPS) {
+        allMoves[mi] = {
+          kind: 'plunge',
+          from: m.from,
+          to: m.to,
+          ...(m.source !== undefined ? { source: m.source } : {}),
+        }
+      } else if (feedRatio < 1) {
+        const len3d = Math.hypot(xyLen, dz)
+        const plungeScale = Math.min(1, feedRatio * (len3d / Math.abs(dz)))
+        if (plungeScale < (m.feedScale ?? 1)) {
+          allMoves[mi] = { ...m, feedScale: plungeScale }
+        }
+      }
+    }
     let remainingCappedStock = 0
+    const nextPending: Point[] = []
     if (cappedCells.size > 0) {
-      const postStockGrid: HeightMap = { data: stockMap.stockZ, width, height, originX, originY, cellSize }
+      const postStockGrid = buildCapStockGrid()
       for (const sample of cappedCells.values()) {
         const centerZ = stockMap.sampleStockZ(sample.x, sample.y)
         const footprintMax = stockProbeTool.radius > 0
@@ -813,10 +962,12 @@ export function generateRoughSurfaceFollowToolpath(
           : centerZ
         const postCapZ = Number.isFinite(footprintMax) ? Math.max(centerZ, footprintMax) : centerZ
         const resid = postCapZ - sample.floorTargetZ
+        if (resid > minResidual) nextPending.push({ x: sample.x, y: sample.y })
         if (resid > remainingCappedStock) remainingCappedStock = resid
       }
       if (remainingCappedStock <= minResidual) remainingCappedStock = 0
     }
+    pendingCappedPoints = nextPending
     return { emitted: true, remainingCappedStock }
   }
 
@@ -833,6 +984,7 @@ export function generateRoughSurfaceFollowToolpath(
       )
   let cleanupPassesRun = 0
   for (let extra = 0; extra < maxCleanupPasses && remainingCappedStock > 0; extra += 1) {
+    const prevStock = stockMap.stockZ.slice()
     const res = runLayer(deepestLevel)
     if (!res.emitted) break
     cleanupPassesRun += 1
@@ -840,7 +992,12 @@ export function generateRoughSurfaceFollowToolpath(
       remainingCappedStock = 0
       break
     }
-    const stalled = remainingCappedStock - res.remainingCappedStock <= CLEANUP_CONVERGENCE_EPS
+    let maxStockDrop = 0
+    for (let i = 0; i < prevStock.length; i += 1) {
+      const drop = prevStock[i] - stockMap.stockZ[i]
+      if (drop > maxStockDrop) maxStockDrop = drop
+    }
+    const stalled = maxStockDrop <= CLEANUP_CONVERGENCE_EPS
     remainingCappedStock = res.remainingCappedStock
     if (stalled) break
   }

@@ -1056,7 +1056,7 @@ await testPdfSmoke()
 await testGermanPdfSmoke()
 await testPdfUnicodeFontRetriesAndUsesBold()
 
-// followModelSurface prints only on non-trochoidal rough_surface when enabled.
+// followModelSurface prints only on Offset/Parallel rough_surface when enabled.
 {
   const { project, operation, toolpath } = fixture()
   const tool = normalizeToolForProject(project.tools[0], project)
@@ -1071,7 +1071,17 @@ await testPdfUnicodeFontRetriesAndUsesBold()
   assert(!makeReport({ followModelSurface: false }).settingRows.some((r) => r.label === label), 'followModelSurface hidden when false')
   assert(makeReport({ followModelSurface: true, pocketPattern: 'offset' }).settingRows.some((r) => r.label === label), 'followModelSurface printed for offset')
   assert(makeReport({ followModelSurface: true, pocketPattern: 'parallel' }).settingRows.some((r) => r.label === label), 'followModelSurface printed for parallel')
+  assert(!makeReport({ followModelSurface: true, pocketPattern: 'seeded_offset' }).settingRows.some((r) => r.label === label), 'followModelSurface hidden for seeded_offset')
   assert(!makeReport({ followModelSurface: true, pocketPattern: 'trochoidal' }).settingRows.some((r) => r.label === label), 'followModelSurface hidden for trochoidal')
+  const seededStoredReport = makeReport({
+    followModelSurface: true,
+    pocketPattern: 'seeded_offset',
+    roundOutsideCorners: true,
+    roundLinkCorners: true,
+    cleanWallCorners: true,
+  })
+  assert(seededStoredReport.settingRows.some((r) => r.label === translate('booklet.label.roundLinkCorners')), 'seeded_offset keeps roundLinkCorners even when followModelSurface is saved true')
+  assert(seededStoredReport.settingRows.some((r) => r.label === translate('booklet.label.cleanWallCorners')), 'seeded_offset keeps cleanWallCorners even when followModelSurface is saved true')
   const suppressedReport = makeReport({
     followModelSurface: true,
     pocketPattern: 'offset',

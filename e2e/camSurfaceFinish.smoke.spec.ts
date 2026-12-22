@@ -355,7 +355,7 @@ test('tapered-ball-endmill finish uses tip-radius scallop height, hides stepover
   await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-simulation-playback-surface', 'heightfield')
 })
 
-test('3D rough Follow the model surface toggles for Offset/Parallel and hides on Trochoidal', async ({ app, ui }) => {
+test('3D rough Follow the model surface toggles for Offset/Parallel and hides on Seeded offset/Trochoidal', async ({ app, ui }) => {
   test.setTimeout(120_000)
   const { page } = app
   const project = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8'))
@@ -394,6 +394,9 @@ test('3D rough Follow the model surface toggles for Offset/Parallel and hides on
   await selectPattern('Parallel')
   await expect(follow).toBeVisible()
   await expect(follow).toBeChecked()
+
+  await selectPattern('Seeded circles')
+  await expect(follow).toHaveCount(0)
 
   await selectPattern('Trochoidal')
   await expect(follow).toHaveCount(0)

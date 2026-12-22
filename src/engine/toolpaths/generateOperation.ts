@@ -72,6 +72,7 @@ import { generateFollowLineToolpath } from './carving'
 import { generatePocketToolpath } from './pocket'
 import { getOperationClearance, modelClearanceTopZ, cutterProfileToolError } from './geometry'
 import { generateRoughSurfaceToolpath } from './roughSurface'
+import { isFollowSurfaceRough } from './roughSurfaceFollow'
 import { generateSurfaceCleanToolpath } from './surface'
 import { generateVCarveMedialToolpath } from './vcarveMedial'
 import { generateVCarveToolpath } from './vcarve'
@@ -523,7 +524,7 @@ function computeTopDownToolpath(
     result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, toolpath)), operation)
   } else if (operation.kind === 'rough_surface') {
     const warned = applyTabWarnings(project, operation, generateRoughSurfaceToolpath(project, operation))
-    const tabbed = operation.followModelSurface === true ? applyTabsToEdgeRoute(project, operation, warned) : warned
+    const tabbed = isFollowSurfaceRough(operation) ? applyTabsToEdgeRoute(project, operation, warned) : warned
     result = applyClampWarnings(project, optimizeAndCapture(tabbed), operation)
   } else if (operation.kind === 'finish_surface') {
     const warned = applyTabWarnings(project, operation, generateFinishSurfaceToolpath(project, operation))
