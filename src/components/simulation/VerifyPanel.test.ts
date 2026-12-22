@@ -26,7 +26,6 @@
 import assert from 'node:assert/strict'
 import * as React from 'react'
 import { createElement, createRef } from 'react'
-import { flushSync } from 'react-dom'
 import { parseHTML } from 'linkedom'
 import type { VerifyModel } from '../../app/verify/useVerifyModel'
 import type { VerifyFinding } from '../../app/verify/verifyRun'
@@ -35,6 +34,10 @@ import { newProject } from '../../types/project'
 import { VerifyPanel, type VerifyKindColours } from './VerifyPanel'
 
 const { window, document } = parseHTML('<!doctype html><html><body></body></html>')
+const globals = globalThis as unknown as Record<string, unknown>
+if (typeof globals.navigator === 'undefined') {
+  globals.navigator = { language: 'en', languages: ['en'], userAgent: 'node', platform: '' }
+}
 Object.assign(globalThis, {
   React,
   window,
@@ -64,6 +67,7 @@ const COLOURS: VerifyKindColours = {
 
 async function run(): Promise<void> {
   const { createRoot } = await import('react-dom/client')
+  const { flushSync } = await import('react-dom')
   const host = document.createElement('div')
   document.body.appendChild(host)
   const containerRef = createRef<HTMLElement>()
