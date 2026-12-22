@@ -17,6 +17,15 @@
 import { invalidCutterProfileField } from './pointRoundoverGeometry'
 import type { Tool } from './types/project'
 
+/** Default dead-tip contact angle threshold (degrees) where SFM approaches zero. */
+export const DEFAULT_DEAD_TIP_ANGLE_DEG = 12
+
+/** Dead-tip threshold angle for ball / tapered-ball cutters. */
+export function toolDeadTipAngleDeg(tool?: { type?: string }): number {
+  void tool
+  return DEFAULT_DEAD_TIP_ANGLE_DEG
+}
+
 export interface TaperedBallProfile {
   readonly outerRadius: number   // R_shank = diameter / 2
   readonly tipRadius: number     // 0 < r_tip < outerRadius (e.g. 1/32" = 0.03125" for a 1/16" tip bit)
