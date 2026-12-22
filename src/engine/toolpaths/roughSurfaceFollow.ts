@@ -30,6 +30,7 @@ import ClipperLib from 'clipper-lib'
 import { effectiveToolTipRadius, taperedBallGeometry } from '../../taperedBallGeometry'
 import { isBarStock } from '../../types/barStock'
 import type { Operation, Point, Project } from '../../types/project'
+import { formatLength } from '../../utils/units'
 import { appendAll } from './appendAll'
 import { barEntryStartZ } from './barSection'
 import { expandedClampBounds } from './clamps'
@@ -291,6 +292,7 @@ export interface RoughSurfaceFollowOptions {
   readonly restClipperPaths?: ClipperPath[]
   readonly priorPasses?: readonly SurfaceStockSourcePass[]
   readonly sharedTelemetry?: EngagementTelemetryAccumulator | null
+  readonly maxCleanupPasses?: number
 }
 
 /**
@@ -427,9 +429,9 @@ export function generateRoughSurfaceFollowToolpath(
   const deepestLevel = levels[levels.length - 1]
   const expandedClamps = expandedClampBounds(project, tool.radius)
   const clampMargin = 1e-4
-  const runLayer = (level: typeof deepestLevel): { emitted: boolean; hadCappedSlope: boolean; maxResid: number } => {
+  const runLayer = (level: typeof deepestLevel): { emitted: boolean; remainingCappedStock: number } => {
     let envelopePaths = level.envelopeInsetPaths ?? []
-    if (envelopePaths.length === 0) return { emitted: false, hadCappedSlope: false, maxResid: 0 }
+    if (envelopePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
     if (expandedClamps.length > 0) {
       const blockingClampPaths = expandedClamps
         .filter((c) => level.z < c.requiredZ)
@@ -441,7 +443,7 @@ export function generateRoughSurfaceFollowToolpath(
         ]))
       if (blockingClampPaths.length > 0) {
         envelopePaths = differenceClipperPaths(envelopePaths, blockingClampPaths)
-        if (envelopePaths.length === 0) return { emitted: false, hadCappedSlope: false, maxResid: 0 }
+        if (envelopePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
       }
     }
 
@@ -466,22 +468,22 @@ export function generateRoughSurfaceFollowToolpath(
       residualField[i] = r
       if (r > maxResid) maxResid = r
     }
-    if (maxResid < minResidual) return { emitted: false, hadCappedSlope: false, maxResid }
+    if (maxResid < minResidual) return { emitted: false, remainingCappedStock: 0 }
 
     let activePaths = extractSuperlevelClipperPaths(residualField, width, height, originX, originY, cellSize, minResidual)
-    if (activePaths.length === 0) return { emitted: false, hadCappedSlope: false, maxResid }
+    if (activePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
     activePaths = intersectClipperPaths(activePaths, envelopePaths)
     if (options.restClipperPaths) {
-      if (options.restClipperPaths.length === 0) return { emitted: false, hadCappedSlope: false, maxResid }
+      if (options.restClipperPaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
       activePaths = intersectClipperPaths(activePaths, options.restClipperPaths)
     }
-    if (activePaths.length === 0) return { emitted: false, hadCappedSlope: false, maxResid }
+    if (activePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
 
     const activeRegions = orderRegionsGreedy(
       polyTreeToRegions(executeDifference(activePaths, []), [], []),
       currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
     )
-    if (activeRegions.length === 0) return { emitted: false, hadCappedSlope: false, maxResid }
+    if (activeRegions.length === 0) return { emitted: false, remainingCappedStock: 0 }
 
     const layerStartIndex = allMoves.length
     const levelSafeZ = resolved.safeZ
@@ -588,8 +590,7 @@ export function generateRoughSurfaceFollowToolpath(
       return endPoint
     }
 
-    let hadCappedSlope = false
-    let cappedMaxResid = 0
+    const cappedCells = new Map<number, { x: number; y: number; floorTargetZ: number }>()
     const emitSurfacePolyline = (rawPts: Point[], closed: boolean): void => {
       if (rawPts.length < (closed ? 3 : 2)) return
       const edgeCount = closed ? rawPts.length : rawPts.length - 1
@@ -610,12 +611,17 @@ export function generateRoughSurfaceFollowToolpath(
             continue
           }
           const capZ = stockCapTipZ(x, y)
-          const z = Math.max(level.z, tZ, capZ - operation.stepdown)
+          const floorTargetZ = Math.max(level.z, tZ)
+          const z = Math.max(floorTargetZ, capZ - operation.stepdown)
           const active = z < capZ - AIR_SKIP_EPS
-          if (active && z > Math.max(level.z, tZ) + minResidual) {
-            hadCappedSlope = true
-            const resid = capZ - Math.max(level.z, tZ)
-            if (resid > cappedMaxResid) cappedMaxResid = resid
+          if (active && z > floorTargetZ + minResidual) {
+            const col = Math.max(0, Math.min(width - 1, Math.floor((x - originX) / cellSize)))
+            const row = Math.max(0, Math.min(height - 1, Math.floor((y - originY) / cellSize)))
+            const cellIdx = row * width + col
+            const prev = cappedCells.get(cellIdx)
+            if (!prev || floorTargetZ < prev.floorTargetZ) {
+              cappedCells.set(cellIdx, { x, y, floorTargetZ })
+            }
           }
           samples.push({ pt: { x, y, z }, capZ, floorZ: roughFloorAtPoint({ x, y }), targetZ: tZ, active })
         }
@@ -783,7 +789,7 @@ export function generateRoughSurfaceFollowToolpath(
     }
 
     const levelMoves = allMoves.slice(layerStartIndex)
-    if (levelMoves.length === 0) return { emitted: false, hadCappedSlope: false, maxResid: 0 }
+    if (levelMoves.length === 0) return { emitted: false, remainingCappedStock: 0 }
     allStepLevels.add(level.z)
     applyLevelFeed(
       allMoves,
@@ -797,23 +803,56 @@ export function generateRoughSurfaceFollowToolpath(
       telemetry,
     )
     applyToolpathToSurfaceStockMap(stockMap, tool, allMoves.slice(layerStartIndex), stockFloor)
-    return { emitted: true, hadCappedSlope, maxResid: cappedMaxResid }
+    let remainingCappedStock = 0
+    if (cappedCells.size > 0) {
+      const postStockGrid: HeightMap = { data: stockMap.stockZ, width, height, originX, originY, cellSize }
+      for (const sample of cappedCells.values()) {
+        const centerZ = stockMap.sampleStockZ(sample.x, sample.y)
+        const footprintMax = stockProbeTool.radius > 0
+          ? safeToolTipZAt(sample.x, sample.y, postStockGrid, stockProbeTool)
+          : centerZ
+        const postCapZ = Number.isFinite(footprintMax) ? Math.max(centerZ, footprintMax) : centerZ
+        const resid = postCapZ - sample.floorTargetZ
+        if (resid > remainingCappedStock) remainingCappedStock = resid
+      }
+      if (remainingCappedStock <= minResidual) remainingCappedStock = 0
+    }
+    return { emitted: true, remainingCappedStock }
   }
 
-  let prevMaxResid = Number.POSITIVE_INFINITY
+  let remainingCappedStock = 0
   for (const level of levels) {
     const res = runLayer(level)
-    if (level === deepestLevel && res.hadCappedSlope) prevMaxResid = res.maxResid
+    if (level === deepestLevel) remainingCappedStock = res.remainingCappedStock
   }
-  const maxCleanupPasses = Math.max(
-    MIN_CLEANUP_PASSES,
-    Math.ceil(Math.max(0, stockTop - deepestLevel.z) / operation.stepdown) + 4,
-  )
-  for (let extra = 0; extra < maxCleanupPasses; extra += 1) {
+  const maxCleanupPasses = options.maxCleanupPasses !== undefined
+    ? Math.max(0, Math.floor(options.maxCleanupPasses))
+    : Math.max(
+        MIN_CLEANUP_PASSES,
+        Math.ceil(Math.max(0, stockTop - deepestLevel.z) / operation.stepdown) + 4,
+      )
+  let cleanupPassesRun = 0
+  for (let extra = 0; extra < maxCleanupPasses && remainingCappedStock > 0; extra += 1) {
     const res = runLayer(deepestLevel)
-    if (!res.emitted || !res.hadCappedSlope || res.maxResid < minResidual) break
-    if (prevMaxResid - res.maxResid <= CLEANUP_CONVERGENCE_EPS) break
-    prevMaxResid = res.maxResid
+    if (!res.emitted) break
+    cleanupPassesRun += 1
+    if (res.remainingCappedStock <= 0) {
+      remainingCappedStock = 0
+      break
+    }
+    const stalled = remainingCappedStock - res.remainingCappedStock <= CLEANUP_CONVERGENCE_EPS
+    remainingCappedStock = res.remainingCappedStock
+    if (stalled) break
+  }
+  if (remainingCappedStock > 0) {
+    appendUniqueWarning(warnings, {
+      code: 'surface3dFollowCleanupIncomplete',
+      params: {
+        passes: cleanupPassesRun,
+        remaining: formatLength(remainingCappedStock, project.meta.units),
+        units: project.meta.units === 'inch' ? 'in' : 'mm',
+      },
+    })
   }
 
   if (shankClearanceHit) appendUniqueWarning(warnings, { code: 'taperedBallShankClearance' })

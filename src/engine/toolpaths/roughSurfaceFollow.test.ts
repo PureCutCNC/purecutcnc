@@ -45,13 +45,16 @@ import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { projectWithFeatures } from '../../test/projectFixtures'
 import { operationComputationEquals } from '../../app/toolpathGeneration/cacheInputs'
 import { translate } from '../../i18n/store'
+import { toolpathWarningText } from '../../i18n/warningText'
 import { buildOperationBookletReport } from '../operationBooklet/report'
 import { verifyAgainstModel } from '../simulation/modelDeviation'
 import type { SimulationReplayItem } from '../simulation/types'
 import { computeOperationToolpath } from './generateOperation'
 import { normalizeToolForProject } from './geometry'
 import { buildHeightMap, computeXYBounds, safeToolTipZAt } from './finishSurfaceParallel'
+import { generateRoughSurfaceFollowToolpath } from './roughSurfaceFollow'
 import { applyToolpathToSurfaceStockMap, createSurfaceStockMap } from './surfaceStockMap'
+import { warningSeverity } from './warningCodes'
 import { loadSTLTransformedGeometry } from '../csg'
 import type { ToolpathMove } from './types'
 
@@ -502,6 +505,48 @@ test('stepdown-cap cleanup converges with small stepdown over deep steep stock',
     followResidual <= flatResidual + 0.1,
     `cleanup passes must not leave extra shelves: follow=${followResidual.toFixed(3)} vs flat=${flatResidual.toFixed(3)}`,
   )
+  assert.ok(
+    res.result.warnings.some((w) => w.code === 'surface3dFollowCleanupIncomplete'),
+    'stalled steep-ridge cleanup must warn surface3dFollowCleanupIncomplete instead of finishing silently',
+  )
+
+  // A smooth dome that converges cleanly must not emit surface3dFollowCleanupIncomplete.
+  const domeTool: Tool = { ...defaultTool('mm', 1), id: 't-dome', type: 'flat_endmill', diameter: 6.35 }
+  const { project: domeProj, modelId: domeId } = buildProject(domeReliefStl(), 48, 48, 16, [domeTool])
+  const domeOp = makeRoughOp(domeProj, domeId, domeTool.id, {
+    pocketPattern: 'parallel', stepdown: 3.5, stepover: 0.4, stockToLeaveAxial: 0.3, stockToLeaveRadial: 0.3, followModelSurface: true,
+  })
+  const domeRes = computeOperationToolpath({ ...domeProj, operations: [domeOp] }, domeOp)
+  assert.ok(domeRes && domeRes.result.moves.length > 0)
+  assert.ok(
+    !domeRes.result.warnings.some((w) => w.code === 'surface3dFollowCleanupIncomplete'),
+    'converged dome cleanup must not emit surface3dFollowCleanupIncomplete',
+  )
+})
+
+test('warns surface3dFollowCleanupIncomplete when cleanup passes stop with capped stock still remaining', () => {
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 12.7 }
+  const { project, modelId } = buildProject(steepRidgeStl(), 48, 48, 16, [tool])
+  const op = makeRoughOp(project, modelId, tool.id, {
+    pocketPattern: 'parallel', stepdown: 1.5, stepover: 0.4, stockToLeaveAxial: 0.3, stockToLeaveRadial: 0.3, followModelSurface: true,
+  })
+  const fullProject = { ...project, operations: [op] }
+
+  const resOne = generateRoughSurfaceFollowToolpath(fullProject, op, { maxCleanupPasses: 1 })
+  const warnOne = resOne.warnings.find((w) => w.code === 'surface3dFollowCleanupIncomplete')
+  assert.ok(warnOne, 'expected surface3dFollowCleanupIncomplete when maxCleanupPasses=1')
+  assert.equal(warnOne.params?.passes, 1)
+  assert.ok(Number(warnOne.params?.remaining) > 0, `expected remaining > 0, got ${String(warnOne.params?.remaining)}`)
+  assert.equal(warningSeverity('surface3dFollowCleanupIncomplete'), 'warning')
+  const textOne = toolpathWarningText(warnOne)
+  assert.ok(textOne.includes('1 extra passes'), `unexpected warning text: ${textOne}`)
+  assert.ok(textOne.includes('mm'), `unexpected warning text: ${textOne}`)
+
+  const resZero = generateRoughSurfaceFollowToolpath(fullProject, op, { maxCleanupPasses: 0 })
+  const warnZero = resZero.warnings.find((w) => w.code === 'surface3dFollowCleanupIncomplete')
+  assert.ok(warnZero, 'expected surface3dFollowCleanupIncomplete when maxCleanupPasses=0')
+  assert.equal(warnZero.params?.passes, 0)
+  assert.ok(Number(warnZero.params?.remaining) > 0, `expected remaining > 0, got ${String(warnZero.params?.remaining)}`)
 })
 
 test('protected features and two models with default feature_first stay safe with zero Verify gouges', async () => {
