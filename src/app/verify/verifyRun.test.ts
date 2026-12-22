@@ -65,7 +65,7 @@ import { syncProjectSetups } from '../../store/helpers/setups'
 import { BOTTOM_SETUP_ID, projectWithFeatures, withBottomSetup } from '../../test/projectFixtures'
 import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature } from '../../types/project'
 import { setupOperations } from '../simulationSetup'
-import { exportedReplayItem, internalReplayItem, modelFindings, motionReasons, runVerification, VERIFY_CELL_UNVERIFIED, type VerifyRunResult } from './verifyRun'
+import { activeVerifyCellCodes, exportedReplayItem, internalReplayItem, isAdviceFindingKind, isDeviationFindingKind, modelFindings, motionReasons, runVerification, VERIFY_CELL_TIP_RUBBING, VERIFY_CELL_UNVERIFIED, type VerifyRunResult } from './verifyRun'
 import { verifyOperations, type VerifyComparison, type VerifyRequest } from './verifyRequest'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -479,12 +479,76 @@ async function testEarlierFace(): Promise<void> {
   }
 }
 
+async function testTipRubbingAdvice(): Promise<void> {
+  console.log('Testing ball finish tipRubbing advice stays non-blocking and tints only when selected...')
+  const base = project()
+  base.tools = [{ ...defaultTool('mm', 1), id: 'ball-1', type: 'ball_endmill', diameter: 4 }]
+  const finishOp: Operation = {
+    ...op('finish-flat'),
+    kind: 'finish_surface',
+    pass: 'finish',
+    toolRef: 'ball-1',
+    pocketPattern: 'parallel',
+    stepdown: 1,
+    stepover: 0.25,
+  }
+  finishOp.setupId = base.activeSetupId
+  const p = syncProjectSetups({ ...base, operations: [finishOp] })
+  const setup = activeSetup(p)
+  const toolpath: ToolpathResult = { ...clearPath(), operationId: finishOp.id }
+  const request: VerifyRequest = { project: p, setupId: setup.id, comparison: 'modelInternal', uptoOperationId: finishOp.id, detailCells: 160 }
+  const result = await runVerification({
+    request, setup, operations: [finishOp], toolpaths: new Map([[finishOp.id, toolpath]]), definition: null,
+  }, { yieldNow: () => Promise.resolve() })
+
+  assert(result && result.status === 'verified' && result.display, 'ball finish verifies')
+  const report = result.operations[0]
+  assert(report.cutterContact && report.cutterContact.totalCutDistance > 0, 'cutterContact attached on demand')
+  const advice = report.findings.find((f) => f.kind === 'tipRubbing')
+  assert(advice && advice.tier === 'advice', 'tipRubbing advice emitted')
+  assert(report.findings.length >= 2 && report.findings.at(-1)?.kind === 'tipRubbing', 'tipRubbing listed after gouges and leftovers')
+  assert(report.findings.slice(0, -1).every((f) => !isAdviceFindingKind(f.kind)), 'gouges and leftovers precede tipRubbing advice')
+  assert(isAdviceFindingKind('tipRubbing') && !isDeviationFindingKind('tipRubbing'), 'advice tier helper excludes tipRubbing from deviations')
+  assert(!report.findings.some((f) => isDeviationFindingKind(f.kind)) ? report.verdict === 'verified' : report.verdict === 'deviation', 'verdict ignores advice-only findings')
+
+  const defaultCodes = activeVerifyCellCodes(result.display, null)
+  assert(!defaultCodes.includes(VERIFY_CELL_TIP_RUBBING), 'tipRubbing tint is off by default')
+  const selectedCodes = activeVerifyCellCodes(result.display, advice.id)
+  assert(selectedCodes.includes(VERIFY_CELL_TIP_RUBBING), 'tipRubbing tint turns on when selected')
+
+  // Cancel during analyzeVerifyCutterContactChunked resolves null before final progress.
+  // Freeze Date.now so yield counts depend only on work items, never CPU speed.
+  const realDateNow = Date.now
+  Date.now = () => 0
+  try {
+    const denseMoves = Array.from({ length: 600 }, (_, i) => {
+      const y = 12 + (i % 16)
+      return { kind: 'cut' as const, from: { x: 12, y, z: 6 }, to: { x: 48, y, z: 6 } }
+    })
+    const denseMap = new Map([[finishOp.id, { ...toolpath, moves: denseMoves }]])
+    let totalYields = 0
+    await runVerification({ request, setup, operations: [finishOp], toolpaths: denseMap, definition: null },
+      { yieldNow: async () => { totalYields += 1 } })
+    const controller = new AbortController()
+    let seen = 0, lastDone = -1, lastTotal = -1
+    const cancelled = await runVerification({ request, setup, operations: [finishOp], toolpaths: denseMap, definition: null }, {
+      signal: controller.signal,
+      onProgress: (done, total) => { lastDone = done; lastTotal = total },
+      yieldNow: async () => { if (++seen === totalYields) controller.abort() },
+    })
+    assert(cancelled === null && seen === totalYields && lastDone < lastTotal, 'cancel during cutter-contact check resolves null')
+  } finally {
+    Date.now = realDateNow
+  }
+}
+
 await testEarlierFace()
 testExportedItems()
 testModelFindings()
 await testModelComparisons()
 await testFlatBottomModelComparisons()
 await testInternalExported()
+await testTipRubbingAdvice()
 await testRefusals()
 await testCancelDuringModelComparison()
 await testExistingFixtureParity()

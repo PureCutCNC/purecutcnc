@@ -49,7 +49,7 @@ import { useI18n } from '../../i18n/i18nContext'
 import { PlaybackSpeedButton } from './PlaybackSpeedButton'
 import { SimulationSetupInfo } from './SimulationSetupInfo'
 import type { VerifyModel } from '../../app/verify/useVerifyModel'
-import type { VerifyFinding } from '../../app/verify/verifyRun'
+import { activeVerifyCellCodes, type VerifyFinding } from '../../app/verify/verifyRun'
 import { createCellTintTexture, writeCellTint } from '../../engine/simulation/cellTint'
 import { VerifyPanel } from './VerifyPanel'
 import { createSceneLightRig } from '../../engine/sceneLighting'
@@ -859,14 +859,19 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   // eslint-disable-next-line react-hooks/exhaustive-deps -- threePalette is read from a stable theme; adding it would rebuild geometry on theme toggle (the verify tint follows it in its own effect below). `frameKey` and `flatRoundBarKey` stand in for the objects read through refs (`squareBlankSideRef` is the bar's own side, so it can only change with `frameKey`), so a rebuilt identical input does not rebuild the mesh.
   }, [disposeCurrentMesh, playbackEnabled, simulation, stockColor, frameKey, flatRoundBarKey, verifyDisplay])
 
-  // A theme change recolours the verify tint in place instead of rebuilding the scene.
+  const verifyCellCodes = useMemo(
+    () => (verifyDisplay ? activeVerifyCellCodes(verifyDisplay, verifyFinding?.id ?? null) : null),
+    [verifyDisplay, verifyFinding],
+  )
+
+  // A theme change or finding selection recolours the verify tint in place instead of rebuilding the scene.
   useEffect(() => {
     const tint = verifyTintRef.current
-    if (!tint || !verifyDisplay) return
-    writeCellTint(tint.image.data as Uint8Array, verifyDisplay.cellCodes, verifyTintColours(threePalette))
+    if (!tint || !verifyCellCodes) return
+    writeCellTint(tint.image.data as Uint8Array, verifyCellCodes, verifyTintColours(threePalette))
     tint.needsUpdate = true
     needsRenderRef.current = true
-  }, [threePalette, verifyDisplay])
+  }, [threePalette, verifyCellCodes])
 
   // Internal ↔ Exported draws motion deviations as markers and stock regions as tints.
   const verifyMarkers = useMemo(() => (
@@ -885,8 +890,13 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   useVerifySceneObjects({ sceneRef, needsRenderRef, markers: verifyMarkers, highlight: verifyHighlight, three: threePalette })
   const verifyColours = useMemo(() => verifyKindColours(threePalette), [threePalette])
   const selectVerifyFinding = useCallback((finding: VerifyFinding) => {
-    setVerifyFinding(finding)
-    if (verifyDisplay) controlsRef.current?.fitToBounds(verifyFindingBox(finding, verifyDisplay.grid))
+    setVerifyFinding((current) => {
+      const next = current?.id === finding.id ? null : finding
+      if (next && verifyDisplay) {
+        controlsRef.current?.fitToBounds(verifyFindingBox(next, verifyDisplay.grid))
+      }
+      return next
+    })
   }, [verifyDisplay])
 
   // The playback boundary mesh is static — walls track the heightfield texture
@@ -1425,6 +1435,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       data-simulation-setup={setup?.id}
       // The Verify mode's overlay (issue #1269): set while a run's coloured stock is shown.
       data-verify-overlay={verifyDisplay ? 'cells' : undefined}
+      data-verify-selected-finding={verifyFinding?.kind ?? undefined}
       data-simulation-removed-cells={simulation?.stats.removedCellCount}
       data-simulation-min-z={simulation?.stats.minTopZ}
       // The mounted surface, shared by every bar shape (#1016 C2). A shape that

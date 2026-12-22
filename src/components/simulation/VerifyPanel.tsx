@@ -31,7 +31,14 @@ import type { VerifyModel } from '../../app/verify/useVerifyModel'
 import { useState, type RefObject } from 'react'
 import { comparisonUsesModel, VERIFY_COMPARISONS } from '../../app/verify/verifyRequest'
 import { defaultModelVerticalTolerance } from '../../engine/simulation/modelDeviation'
-import type { VerifyFinding, VerifyFindingKind, VerifyOperationReport, VerifyRunResult } from '../../app/verify/verifyRun'
+import {
+  isDeviationFindingKind,
+  type VerifyFinding,
+  type VerifyFindingKind,
+  type VerifyOperationReport,
+  type VerifyRunResult,
+} from '../../app/verify/verifyRun'
+import { VerifyCutterContact } from './VerifyCutterContact'
 import { useI18n } from '../../i18n/i18nContext'
 import type { Units } from '../../utils/units'
 import { CanvasWorkflowCancel } from '../canvas/CanvasWorkflowAction'
@@ -68,7 +75,7 @@ interface VerifyPanelProps {
 /** The panel holds no canvas state to clear. */
 function noTransientState(): void {}
 
-const LEGEND_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['gouge', 'intendedLeftover', 'unintendedLeftover', 'unverified']
+const LEGEND_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['gouge', 'intendedLeftover', 'unintendedLeftover', 'tipRubbing', 'unverified']
 const MARKER_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['missingCut', 'extraCut', 'feed', 'unverified']
 const STOCK_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['extraRemoval', 'exportedLeftover', ...MARKER_KINDS]
 
@@ -82,7 +89,7 @@ function summaryText(t: ReturnType<typeof useI18n>['t'], result: VerifyRunResult
     const selected = result.operations[result.operations.length - 1]
     if (!selected) return ''
     if (selected.verdict === 'unverified') return t('verify.summaryAfter.unverified', { operation: selected.name })
-    const count = selected.findings.filter((finding) => finding.kind !== 'intendedLeftover').length
+    const count = selected.findings.filter((finding) => isDeviationFindingKind(finding.kind)).length
     return count > 0
       ? t('verify.summaryAfter.deviations', { operation: selected.name, count })
       : t('verify.summaryAfter.clean', { operation: selected.name })
@@ -135,6 +142,7 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
           type="button"
           className={`verify-panel__finding${selected ? ' verify-panel__finding--selected' : ''}`}
           data-verify-finding={finding.kind}
+          data-verify-tier={finding.tier ?? (isDeviationFindingKind(finding.kind) ? 'deviation' : 'advice')}
           aria-pressed={selected}
           title={t('verify.findingFocus')}
           onClick={() => onSelectFinding(finding)}
@@ -145,6 +153,9 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
             {culprit && <span className="verify-panel__finding-by" data-verify-culprit={finding.operationId ?? ''}>{culprit}</span>}
           </span>
           <span className="verify-panel__finding-detail">{verifyFindingText(t, finding, units)}</span>
+          {finding.kind === 'tipRubbing' && (
+            <span className="verify-panel__finding-note">{t('verify.findingTipRubbingAdvice')}</span>
+          )}
         </button>
       </li>
     )
@@ -169,6 +180,13 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
           <p className="verify-panel__empty">{t('verify.noFindings')}</p>
         ) : null}
         {more > 0 && <p className="verify-panel__empty">{t('verify.moreDeviations', { count: more })}</p>}
+        {operation.cutterContact && (
+          <VerifyCutterContact
+            telemetry={operation.cutterContact}
+            tipRubbingColour={colours.tipRubbing}
+            units={units}
+          />
+        )}
       </li>
     )
   }

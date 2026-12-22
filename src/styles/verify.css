@@ -211,3 +211,139 @@
   height: 10px;
   border-radius: 2px;
 }
+
+.verify-panel__finding-note {
+  grid-column: 2 / -1;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+/* Collapsed-by-default 9-bin cutter-contact chart inside Verify (#1481). */
+.verify-contact {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.verify-contact__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 2px;
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.verify-contact__toggle:hover {
+  color: var(--text);
+}
+
+.verify-contact__chevron {
+  transition: transform 0.12s ease;
+  transform: rotate(-90deg);
+}
+
+.verify-contact__chevron--open {
+  transform: rotate(0deg);
+}
+
+.verify-contact__summary {
+  margin-inline-start: auto;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.verify-contact__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 4px;
+}
+
+.verify-contact__stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.verify-contact__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+
+.verify-contact__stat-label {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.verify-contact__stat-value {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.verify-contact__bins {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.verify-contact__section-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.verify-contact__bin-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+}
+
+.verify-contact__bin-angle {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.verify-contact__bin-track {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+
+.verify-contact__bin-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.verify-contact__bin-pct {
+  text-align: right;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.verify-contact__breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 10px;
+  color: var(--text-dim);
+}
