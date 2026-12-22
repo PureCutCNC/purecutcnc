@@ -201,8 +201,13 @@ function renderVar(name: string, desc: string, context?: string) {
     ? validationError
     : null
 
-  const rapidSpeedError = validationError && /\(at motion\.rapidSpeed/.test(validationError)
-    ? validationError
+  // The schema's own message is written for developers, so name the field and
+  // say what it takes instead.
+  const rapidSpeedAxis = validationError?.match(/\(at motion\.rapidSpeed(XY|Z)\b/)?.[1]
+  const rapidSpeedError = rapidSpeedAxis
+    ? td('dialogs.machineEditor.rapidSpeedInvalid', {
+        field: td(rapidSpeedAxis === 'XY' ? 'dialogs.machineEditor.rapidSpeedXY' : 'dialogs.machineEditor.rapidSpeedZ'),
+      })
     : null
 
   function renderTextAreaField(label: string, value: string, onChange: (v: string) => void) {

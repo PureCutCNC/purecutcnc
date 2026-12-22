@@ -338,6 +338,7 @@ export const dialogsEs: Record<keyof typeof dialogsEn, string> = {
   'dialogs.machineEditor.rapidSpeedXY': 'Velocidad de rápidos X/Y (mm/min)',
   'dialogs.machineEditor.rapidSpeedZ': 'Velocidad de rápidos Z (mm/min)',
   'dialogs.machineEditor.rapidSpeedHint': 'Velocidad de esta máquina entre cortes. Solo se usa para estimar tiempos; los programas exportados no cambian. Déjela en blanco si no la conoce.',
+  'dialogs.machineEditor.rapidSpeedInvalid': '{field}: introduzca un número mayor que 0 o deje el campo en blanco.',
   'dialogs.machineEditor.mmCommand': 'Unidades: comando mm',
   'dialogs.machineEditor.inchCommand': 'Unidades: comando de pulgadas',
   'dialogs.machineEditor.program': 'Programa',

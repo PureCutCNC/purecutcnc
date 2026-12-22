@@ -123,7 +123,7 @@ for (const id of ['grbl', 'shopbot']) {
     await typeInto(field('z'), '-5')
     assert(saveButton().disabled, `${id}: a negative speed cannot be saved`)
     const alerts = Array.from(document.body.querySelectorAll('[role="alert"]')).map((node) => node.textContent ?? '')
-    assert(alerts.some((text) => text.includes('motion.rapidSpeedZ')), `${id}: the error names the field (${alerts.join(' | ')})`)
+    assert(alerts.length === 1 && alerts[0] === 'Rapid speed Z (mm/min): enter a number above 0, or leave it blank.', `${id}: the error names the field in plain words (${alerts.join(' | ')})`)
 
     await typeInto(field('z'), '800')
     await typeInto(field('xy'), '5000')

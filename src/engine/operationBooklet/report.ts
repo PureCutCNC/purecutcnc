@@ -621,7 +621,10 @@ function statsRows(toolpath: ToolpathResult | null, operation: Operation, units:
     },
     {
       label: translate('booklet.label.rapidTravel'),
-      value: translate('booklet.value.rapidTravel', { distance: travelDistanceWithUnits(timeEstimate.rapidDistance, units) }),
+      // The note says the speed is unknown here, which stated speeds make untrue.
+      value: rapidSpeeds
+        ? travelDistanceWithUnits(timeEstimate.rapidDistance, units)
+        : translate('booklet.value.rapidTravel', { distance: travelDistanceWithUnits(timeEstimate.rapidDistance, units) }),
     },
   ]
 

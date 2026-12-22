@@ -121,7 +121,8 @@ function fixture(): { project: Project; operation: Operation; toolpath: Toolpath
 function testReportTimeIncludesRapidsWhenTheMachineStatesSpeeds(): void {
   console.log('Testing the time row includes rapids only when the machine states both speeds...')
   const { project, operation, toolpath } = fixture()
-  const timeRows = (speeds: { rapidSpeedXY?: number, rapidSpeedZ?: number }, path = toolpath) => {
+  type Speeds = { rapidSpeedXY?: number, rapidSpeedZ?: number }
+  const statsWith = (speeds: Speeds, path = toolpath) => {
     const grbl = structuredClone(BUNDLED_DEFINITIONS.find((definition) => definition.id === 'grbl')!)
     const machine = { ...grbl, motion: { ...grbl.motion, ...speeds } }
     return buildOperationBookletReport({
@@ -129,9 +130,13 @@ function testReportTimeIncludesRapidsWhenTheMachineStatesSpeeds(): void {
       operation,
       tool: normalizeToolForProject(project.tools[0], project),
       toolpath: path,
-    }).toolpathStats.filter((row) => row.label === translate('booklet.label.estimatedTime')
-      || row.label === translate('booklet.label.estimatedFeedTime'))
+    }).toolpathStats
   }
+  const timeRows = (speeds: Speeds, path = toolpath) => statsWith(speeds, path)
+    .filter((row) => row.label === translate('booklet.label.estimatedTime')
+      || row.label === translate('booklet.label.estimatedFeedTime'))
+  const rapidTravel = (speeds: Speeds) => statsWith(speeds)
+    .find((row) => row.label === translate('booklet.label.rapidTravel'))?.value
   const feedOnly = [{
     label: translate('booklet.label.estimatedFeedTime'),
     value: translate('booklet.value.estimatedFeedTime', { duration: '2.9 s' }),
@@ -146,6 +151,8 @@ function testReportTimeIncludesRapidsWhenTheMachineStatesSpeeds(): void {
   }], 'both speeds stated')
   same(timeRows({}), feedOnly, 'no speed stated')
   same(timeRows({ rapidSpeedXY: 600 }), feedOnly, 'only one speed stated')
+  same(rapidTravel({ rapidSpeedXY: 600, rapidSpeedZ: 300 }), '7.07 mm', 'stated speeds drop the unknown-speed note')
+  same(rapidTravel({}), translate('booklet.value.rapidTravel', { distance: '7.07 mm' }), 'unstated speeds keep the note')
 
   // A rapid that turns the bar has no stated speed, so its time is unknown.
   const [rapid, ...rest] = toolpath.moves

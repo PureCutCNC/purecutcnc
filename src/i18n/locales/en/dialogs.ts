@@ -385,6 +385,7 @@ export const dialogsEn = {
   'dialogs.machineEditor.rapidSpeedXY': 'Rapid speed X/Y (mm/min)',
   'dialogs.machineEditor.rapidSpeedZ': 'Rapid speed Z (mm/min)',
   'dialogs.machineEditor.rapidSpeedHint': 'How fast this machine moves between cuts. Used for time estimates only; exported programs do not change. Leave blank if you do not know it.',
+  'dialogs.machineEditor.rapidSpeedInvalid': '{field}: enter a number above 0, or leave it blank.',
   'dialogs.machineEditor.mmCommand': 'Units — mm command',
   'dialogs.machineEditor.inchCommand': 'Units — inch command',
   'dialogs.machineEditor.program': 'Program',
