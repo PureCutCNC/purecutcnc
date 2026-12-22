@@ -37,6 +37,7 @@ import {
   resolveFeatureZSpan,
   signedArea,
   toClipperPath,
+  samePointXY,
 } from './geometry'
 import {
   collectReliefCorners,
@@ -46,6 +47,7 @@ import {
 } from './cornerRelief'
 import { appendClampBlockedWarnings, clampKeepOuts, differenceClipperPaths, unionClipperPaths } from './modelProtection'
 import { edgeLevelRuns, edgeTargetCutAt } from './edgeLevelRuns'
+import { cutAreaByArea, movesFootprint, takeNearest, type CutArea } from './areaOrder'
 import { isFeatureFirst, mergeToolpathResults, perFeatureOperations } from './multiFeature'
 import {
   buildInsetRegions,
@@ -56,6 +58,7 @@ import {
   pushRapidAndPlunge,
   resolveBandBottomZ,
   retractToSafe,
+  startLoopNearest,
   toClosedCutMoves,
   toOpenCutMoves,
   transitionLinksAtDepth,
@@ -847,9 +850,61 @@ function guideWasShortened(before: ClosedGuideFragment, after: ClosedGuideFragme
     || Math.abs(polylineLength(after[0].points) - polylineLength(before.points)) > 1 / DEFAULT_CLIPPER_SCALE
 }
 
+/** One level of a wall route. Its areas are the spans cut at that level. */
+interface WallLevel {
+  areas(): CutArea[]
+  cut(from: ToolpathPoint | null, selected?: ReadonlySet<number>): ToolpathPoint | null
+}
+
+/** Emit one span of a wall and return where the tool ends. */
+type WallSpanCutter = (moves: ToolpathMove[], fragment: ClosedGuideFragment, from: ToolpathPoint | null) => ToolpathPoint | null
+
+/**
+ * The ground each span touches, read off the moves it makes on its own. That
+ * includes the entry, which can sit well beside the span. It holds for any
+ * cutting order because a Rest span with a ramped entry keeps its start point.
+ */
+function wallAreas(fragments: ClosedGuideFragment[], cutSpan: WallSpanCutter, cutterRadius: number): CutArea[] {
+  return fragments.map((fragment) => {
+    const alone: ToolpathMove[] = []
+    cutSpan(alone, fragment, null)
+    return {
+      footprint: movesFootprint(alone, cutterRadius),
+      starts: fragment.closed ? fragment.points : fragment.points.slice(0, 1),
+    }
+  })
+}
+
+/** Cut a wall route level by level, or area by area for a Rest pass (#1491). */
+function cutWallLevels(levels: Iterable<WallLevel>, from: ToolpathPoint | null, areaFirst: boolean): ToolpathPoint | null {
+  if (areaFirst) {
+    return cutAreaByArea([...levels].map((level) => ({
+      areas: level.areas(),
+      cut: (selected, position) => level.cut(position, selected),
+    })), from)
+  }
+  let position = from
+  for (const level of levels) position = level.cut(position)
+  return position
+}
+
+/** Does the segment pass through any loop, other than touching one at its ends? */
+function segmentCrossesLoops(from: Point, to: Point, loops: Point[][]): boolean {
+  const side = (a: Point, b: Point, p: Point): number => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+  const onEnd = (p: Point): boolean => samePointXY(p, from) || samePointXY(p, to)
+  if (loops.some((loop) => loop.some((a, index) => {
+    const b = loop[(index + 1) % loop.length]
+    if (onEnd(a) || onEnd(b)) return false
+    return side(a, b, from) * side(a, b, to) <= 0 && side(from, to, a) * side(from, to, b) <= 0
+  }))) return true
+  // A chord between two corners of one loop crosses no edge of it.
+  return loops.some((loop) => loop.some((p) => samePointXY(p, from)) && loop.some((p) => samePointXY(p, to)))
+}
+
 /**
  * Fragment contours through the region mask and (per level) the obstacle set,
- * then emit closed or open cut moves with safe transitions.
+ * then emit closed or open cut moves with safe transitions, closest span first.
+ * A span is never reversed: that would swap climb and conventional.
  *
  * The contour guide is already the tool-centre path — `resolveContourPaths`
  * offset by `tool.radius + stockToLeaveRadial` — so a region bounds it directly:
@@ -857,101 +912,132 @@ function guideWasShortened(before: ClosedGuideFragment, after: ClosedGuideFragme
  * exactly as a pocket's does. Offsetting either polarity would stop include and
  * exclude spans of the same region from tiling.
  */
-function appendFragmentedContoursAtLevels(
+function* fragmentedContourLevels(
   moves: ToolpathMove[],
-  currentPosition: ToolpathPoint | null,
   contours: Point[][],
   levels: number[],
   safeZ: number,
-  maxLinkDistance: number,
+  toolDiameter: number,
   regionMask: RegionMask | null,
   obstacleMaskForZ: (z: number) => RegionMask | null,
-  leadForLevel?: (z: number) => XyLeadContext | undefined,
-  entryForLevel?: (z: number) => EntryPolicy | undefined,
-  onObstacleBlocked?: (z: number, fragment: ClosedGuideFragment) => void,
-  constrainRampToCutPath = false,
+  leadForLevel: (z: number) => XyLeadContext | undefined,
+  entryForLevel: (z: number) => EntryPolicy | undefined,
+  onObstacleBlocked: ((z: number, fragment: ClosedGuideFragment) => void) | undefined,
+  constrainRampToCutPath: boolean,
   restDomain?: LinkedRestDomain,
-): ToolpathPoint | null {
+): Generator<WallLevel> {
   // Fragment by region mask once — region is Z-independent.
   const regionFragments = contours.flatMap((c) =>
     resolveRegionDomainCurve(c, true, regionMask, 0))
+  if (regionFragments.length === 0) return
 
-  if (regionFragments.length === 0) return currentPosition
-
-  let nextPosition = currentPosition
   for (const z of levels) {
     const obsMask = obstacleMaskForZ(z)
     // XY leads (issue #695) and the Z entry (issue #708). Both are resolved per
     // level, because the tab footprints they have to stay out of stand only
     // below their own tops.
-    const levelLead = leadForLevel?.(z)
-    const entry = entryForLevel?.(z)
+    const levelLead = leadForLevel(z)
+    const entry = entryForLevel(z)
     const levelEntry = restDomain ? withEntryStartZ(entry, safeZ) : entry
-
-    for (const frag of regionFragments) {
+    const fragments = regionFragments.flatMap((frag) => {
       const finalFragments = splitGuideFragmentsOutside([frag], obsMask?.paths ?? [])
       if (onObstacleBlocked && obsMask && guideWasShortened(frag, finalFragments)) onObstacleBlocked(z, frag)
-      if (finalFragments.length === 0) continue
+      if (finalFragments.length === 0) return []
+      return restDomain?.curves(z, finalFragments) ?? finalFragments
+    }).filter((fragment) => fragment.points.length >= 2)
 
-      const cuttingFragments = restDomain?.curves(z, finalFragments) ?? finalFragments
-      for (const ff of cuttingFragments) {
-        if (ff.points.length < 2) continue
-        // A requested outside ramp may only follow this fragment's own cut
-        // polyline (issue #1084). The constraint is per FRAGMENT, because the
-        // actual adjacent segment differs for every region/clamp/tab cut; the
-        // level's tab keep-outs already live in `levelEntry`. A fragment whose
-        // adjacent segment is too short or blocked leaves the constrained
-        // placement unavailable, so the entry falls back with a warning rather
-        // than returning to the broad domain.
-        const fragmentEntry = constrainRampToCutPath
-          ? withEntryRampPath(levelEntry, { points: ff.points, closed: ff.closed })
-          : levelEntry
-        if (ff.closed) {
-          // The route follows the wall itself, so every contour here is a
-          // surface that survives into the part. The plan re-seams the loop at
-          // the point it can reach tangentially and moves the descent to the
-          // far end of the arc; without it the cutter lands on the wall and
-          // starts cutting from a standstill.
-          const isFullEntry = !transitionLinksAtDepth(
-            nextPosition, contourStartPoint(ff.points, z), safeZ, maxLinkDistance,
-          )
-          const leadPlan = planWallLeadIn(levelLead, ff.points, isFullEntry, nextPosition)
-          const points = rotateRingForLead(ff.points, leadPlan)
-          const entry = leadPlan
-            ? { x: leadPlan.staging.x, y: leadPlan.staging.y, z }
-            : contourStartPoint(points, z)
-          nextPosition = transitionToCutEntry(
-            moves, nextPosition, entry, safeZ, maxLinkDistance, undefined, fragmentEntry,
-          )
-          if (leadPlan && levelLead) {
-            nextPosition = emitXyLead(moves, nextPosition, leadPlan, z, levelLead.options, 'lead_in')
-          }
-          const cutMoves = toClosedCutMoves(points, z)
-          appendAll(moves, cutMoves)
-          nextPosition = cutMoves.at(-1)?.to ?? nextPosition
-          const cutRing = closedContourFromMoves(cutMoves)
-          if (cutRing) nextPosition = emitXyLeadOut(moves, nextPosition, cutRing, z, levelLead)
-        } else {
-          // Open span: retract to safe Z, rapid to the start, descend.  This
-          // follows the transition pattern already used between separate
-          // contours in appendContoursAtLevels.
-          const openLead = planOpenWallLeadIn(levelLead, ff.points, true)
-          const head = openLead ? openLead.staging : ff.points[0]
-          const entry = { x: head.x, y: head.y, z }
-          nextPosition = retractToSafe(moves, nextPosition, safeZ)
-          nextPosition = pushRapidAndPlunge(moves, nextPosition, entry, safeZ, fragmentEntry)
-          if (openLead && levelLead) {
-            nextPosition = emitXyLead(moves, nextPosition, openLead, z, levelLead.options, 'lead_in')
-          }
-          appendAll(moves, toOpenCutMoves(ff.points, z))
-          nextPosition = moves.at(-1)?.to ?? nextPosition
-          nextPosition = emitOpenWallLeadOut(moves, nextPosition, ff.points, z, levelLead)
-          nextPosition = retractToSafe(moves, nextPosition, safeZ)
+    // Starting close to the tool makes short links between two loops more
+    // likely, so a link must not pass through a part or an obstacle.
+    const linkIsClear = (from: ToolpathPoint, to: ToolpathPoint): boolean => (
+      !segmentCrossesLoops(from, to, contours)
+        && (!obsMask || segmentOutsideObstaclePaths(from, to, obsMask.paths))
+    )
+    // A helix or ramp needs room beside its start point, and the point closest
+    // to the tool is often in a corner, so those loops keep their own start.
+    const keepsStart = levelEntry !== undefined
+
+    const cutSpan: WallSpanCutter = (target, ff, from) => {
+      // A requested outside ramp may only follow this fragment's own cut
+      // polyline (issue #1084). The constraint is per FRAGMENT, because the
+      // actual adjacent segment differs for every region/clamp/tab cut; the
+      // level's tab keep-outs already live in `levelEntry`. A fragment whose
+      // adjacent segment is too short or blocked leaves the constrained
+      // placement unavailable, so the entry falls back with a warning rather
+      // than returning to the broad domain.
+      const fragmentEntry = constrainRampToCutPath
+        ? withEntryRampPath(levelEntry, { points: ff.points, closed: ff.closed })
+        : levelEntry
+      let position = from
+      if (ff.closed) {
+        const loop = keepsStart ? ff.points : startLoopNearest(ff.points, position)
+        // The route follows the wall itself, so every contour here is a
+        // surface that survives into the part. The plan re-seams the loop at
+        // the point it can reach tangentially and moves the descent to the
+        // far end of the arc; without it the cutter lands on the wall and
+        // starts cutting from a standstill.
+        const isFullEntry = !transitionLinksAtDepth(
+          position, contourStartPoint(loop, z), safeZ, toolDiameter, linkIsClear,
+        )
+        const leadPlan = planWallLeadIn(levelLead, loop, isFullEntry, position)
+        const points = rotateRingForLead(loop, leadPlan)
+        const start = leadPlan
+          ? { x: leadPlan.staging.x, y: leadPlan.staging.y, z }
+          : contourStartPoint(points, z)
+        position = transitionToCutEntry(
+          target, position, start, safeZ, toolDiameter, linkIsClear, fragmentEntry,
+        )
+        if (leadPlan && levelLead) {
+          position = emitXyLead(target, position, leadPlan, z, levelLead.options, 'lead_in')
         }
+        const cutMoves = toClosedCutMoves(points, z)
+        appendAll(target, cutMoves)
+        position = cutMoves.at(-1)?.to ?? position
+        const cutRing = closedContourFromMoves(cutMoves)
+        return cutRing ? emitXyLeadOut(target, position, cutRing, z, levelLead) : position
       }
+      return cutOpenWallSpan(target, ff.points, z, position, safeZ, levelLead, fragmentEntry)
+    }
+
+    yield {
+      areas: () => wallAreas(fragments, cutSpan, toolDiameter / 2),
+      cut(from, selected) {
+        const remaining = fragments.filter((_, index) => !selected || selected.has(index))
+        let position = from
+        while (remaining.length > 0) {
+          const next = takeNearest(
+            remaining,
+            ({ points, closed }) => closed && !keepsStart ? points : points.slice(0, 1),
+            position,
+          )
+          position = cutSpan(moves, next, position)
+        }
+        return position
+      },
     }
   }
-  return nextPosition
+}
+
+/** Open span: retract to safe Z, rapid to the start, descend, cut, retract. */
+function cutOpenWallSpan(
+  moves: ToolpathMove[],
+  points: Point[],
+  z: number,
+  from: ToolpathPoint | null,
+  safeZ: number,
+  levelLead: XyLeadContext | undefined,
+  entryPolicy: EntryPolicy | undefined,
+): ToolpathPoint | null {
+  const openLead = planOpenWallLeadIn(levelLead, points, true)
+  const head = openLead ? openLead.staging : points[0]
+  let position = retractToSafe(moves, from, safeZ)
+  position = pushRapidAndPlunge(moves, position, { x: head.x, y: head.y, z }, safeZ, entryPolicy)
+  if (openLead && levelLead) {
+    position = emitXyLead(moves, position, openLead, z, levelLead.options, 'lead_in')
+  }
+  appendAll(moves, toOpenCutMoves(points, z))
+  position = moves.at(-1)?.to ?? position
+  position = emitOpenWallLeadOut(moves, position, points, z, levelLead)
+  return retractToSafe(moves, position, safeZ)
 }
 
 function hasFatalTrochoidalWarning(warnings: ToolpathWarning[]): boolean {
@@ -1612,6 +1698,8 @@ function generateEdgeRouteToolpathSingle(
     paths: createTrochoidalPathStore(),
   }
   let currentPosition: ToolpathPoint | null = null
+  /** A Rest pass plans every level first, then cuts area by area (#1491). */
+  const restLevels: WallLevel[] = []
   const maxLinkDistance = tool.diameter
   const direction = operation.cutDirection ?? 'conventional'
   // Clipper's ClipperOffset always normalises closed-polygon paths to CCW in machine
@@ -2085,42 +2173,45 @@ function generateEdgeRouteToolpathSingle(
         for (const z of levels) {
           const levelLead = insideLeadForLevel(z)
           const entry = insideEntryForLevel(z)
-        const levelEntry = restDomain ? withEntryStartZ(entry, safeZ) : entry
+          const levelEntry = restDomain ? withEntryStartZ(entry, safeZ) : entry
           // Clamps are the one obstacle an inside route has: everything else it
           // could hit is the cavity wall it is cutting. Resolved per level
           // because a clamp stops constraining a level once the cut is above it.
           const allowed = splitGuideFragmentsOutside(regionFragments, clampMaskForZ(z)?.paths ?? [])
-        const levelFragments = restDomain?.curves(z, allowed) ?? allowed
-          const closedFrags = levelFragments.filter((f) => f.closed).map((f) => f.points)
-          const openFrags = levelFragments.filter((f) => !f.closed)
-          if (closedFrags.length > 0) {
-            // Every contour an inside route cuts is a wall of the cavity, so
-            // the lead context goes straight in — the same call the pocket's
-            // own wall block makes, through the same function. Every argument
-            // between the position and the entry policy is the default this
-            // call already relied on, spelled out only to reach the later ones.
-            currentPosition = cutClosedContours(
-              moves, closedFrags, z, safeZ, maxLinkDistance, currentPosition,
-              false, 'conventional', undefined, levelEntry, undefined, false, levelLead,
-            )
+          const fragments = restDomain?.curves(z, allowed) ?? allowed
+          // Every contour an inside route cuts is a wall of the cavity, so
+          // the lead context goes straight in — the same call the pocket's
+          // own wall block makes, through the same function. Every argument
+          // between the position and the entry policy is the default this
+          // call already relied on, spelled out only to reach the later ones.
+          const cutLoops = (target: ToolpathMove[], loops: Point[][], from: ToolpathPoint | null) => cutClosedContours(
+            target, loops, z, safeZ, maxLinkDistance, from,
+            restDomain !== undefined && levelEntry !== undefined,
+            'conventional', undefined, levelEntry, undefined, false, levelLead,
+          )
+          const cutSpan: WallSpanCutter = (target, { points, closed }, from) => closed
+            ? cutLoops(target, [points], from)
+            : cutOpenWallSpan(target, points, z, from, safeZ, levelLead, levelEntry)
+          const level: WallLevel = {
+            areas: () => wallAreas(fragments, cutSpan, tool.radius),
+            cut(from, selected) {
+              const spans = fragments.filter((_, index) => !selected || selected.has(index))
+              const loops = spans.filter(({ closed }) => closed).map(({ points }) => points)
+              const open = spans.filter(({ closed }) => !closed)
+              let position = loops.length > 0 ? cutLoops(moves, loops, from) : from
+              while (open.length > 0) {
+                const next = takeNearest(open, ({ points }) => points.slice(0, 1), position)
+                position = cutSpan(moves, next, position)
+              }
+              return position
+            },
           }
-          for (const frag of openFrags) {
-            const openLead = planOpenWallLeadIn(levelLead, frag.points, true)
-            const head = openLead ? openLead.staging : frag.points[0]
-            const entry = { x: head.x, y: head.y, z }
-            currentPosition = retractToSafe(moves, currentPosition, safeZ)
-            currentPosition = pushRapidAndPlunge(moves, currentPosition, entry, safeZ, levelEntry)
-            if (openLead && levelLead) {
-              currentPosition = emitXyLead(moves, currentPosition, openLead, z, levelLead.options, 'lead_in')
-            }
-            appendAll(moves, toOpenCutMoves(frag.points, z))
-            currentPosition = moves.at(-1)?.to ?? currentPosition
-            currentPosition = emitOpenWallLeadOut(moves, currentPosition, frag.points, z, levelLead)
-            currentPosition = retractToSafe(moves, currentPosition, safeZ)
-          }
+          if (restDomain) restLevels.push(level)
+          else currentPosition = level.cut(currentPosition)
         }
       }
     }
+    currentPosition = cutWallLevels(restLevels, currentPosition, true)
 
     if (isTrochoidal && hasFatalTrochoidalWarning(warnings)) {
       return { operationId: operation.id, moves: [], warnings, bounds: null }
@@ -2387,8 +2478,8 @@ function generateEdgeRouteToolpathSingle(
           const combinedDomain = outsideDomain(
             combinedPaths, run.topZ, run.bottomZ,
           )
-          currentPosition = appendFragmentedContoursAtLevels(
-            moves, currentPosition, contours, levels, safeZ, maxLinkDistance,
+          const wallLevels = fragmentedContourLevels(
+            moves, contours, levels, safeZ, tool.diameter,
             regionMask, obstacleMaskForZ,
             outsideLeadForLevel(outsideLeadOptions(combinedDomain)),
             outsideEntryForLevel(outsideEntryPolicy(combinedDomain)),
@@ -2396,11 +2487,15 @@ function generateEdgeRouteToolpathSingle(
             outsideRampOnCutPath,
             restDomain,
           )
+          if (restDomain) appendAll(restLevels, [...wallLevels])
+          else currentPosition = cutWallLevels(wallLevels, currentPosition, false)
         }
       }
       if (isTrochoidal && hasFatalTrochoidalWarning(warnings)) break
     }
   }
+
+  currentPosition = cutWallLevels(restLevels.splice(0), currentPosition, true)
 
   if (moves.length === 0 && !(isTrochoidal && hasFatalTrochoidalWarning(warnings))) {
     // The combined attempt above can register a relief span and still emit no
@@ -2483,8 +2578,8 @@ function generateEdgeRouteToolpathSingle(
         if (hasFatalTrochoidalWarning(warnings)) break
       } else {
         const targetDomain = outsideDomain(target.contourPaths, target.topZ, target.bottomZ)
-        currentPosition = appendFragmentedContoursAtLevels(
-          moves, currentPosition, contours, levels, safeZ, maxLinkDistance,
+        const wallLevels = fragmentedContourLevels(
+          moves, contours, levels, safeZ, tool.diameter,
           regionMask, obstacleMaskForZ,
           outsideLeadForLevel(outsideLeadOptions(targetDomain)),
           outsideEntryForLevel(outsideEntryPolicy(targetDomain)),
@@ -2492,8 +2587,11 @@ function generateEdgeRouteToolpathSingle(
           outsideRampOnCutPath,
           restDomain,
         )
+        if (restDomain) appendAll(restLevels, [...wallLevels])
+        else currentPosition = cutWallLevels(wallLevels, currentPosition, false)
       }
     }
+    currentPosition = cutWallLevels(restLevels, currentPosition, true)
   }
 
   if (isTrochoidal && hasFatalTrochoidalWarning(warnings)) {

@@ -45,6 +45,7 @@ import {
   type Tool,
 } from '../../types/project'
 import { normalizeProject } from '../../store/projectStore'
+import { LINK_CENSUS_FIXTURES } from '../../test/linkCensusFixtures'
 import { projectWithFeatures } from '../../test/projectFixtures'
 import { runPostProcessor } from '../gcode/postprocessor'
 import { validateMachineDefinition, type MachineDefinition } from '../gcode/types'
@@ -581,6 +582,13 @@ function syntheticCases(): ParityCase[] {
   return cases
 }
 
+/** Linked Rest passes, which no saved fixture has. They are cut area by area (#1491). */
+function restCases(): ParityCase[] {
+  return Object.entries(LINK_CENSUS_FIXTURES).map(([name, build]) => (
+    { id: `synthetic/${name}`, project: frozen(build()), operationId: 'rest' }
+  ))
+}
+
 /**
  * The full corpus, in a stable order.
  *
@@ -592,7 +600,7 @@ function syntheticCases(): ParityCase[] {
  * end instead.
  */
 export function buildParityCorpus(): ParityCase[] {
-  return [...fixtureCases(), ...exampleCases(), ...tabbedFinishCases(), ...syntheticCases()]
+  return [...fixtureCases(), ...exampleCases(), ...tabbedFinishCases(), ...syntheticCases(), ...restCases()]
 }
 
 /**
@@ -600,6 +608,7 @@ export function buildParityCorpus(): ParityCase[] {
  * patterns whose implementation diverges inside a shared kind.
  */
 export function parityCoverageKey(operation: Operation): string {
+  if (operation.chainLink?.role === 'rest') return `${operation.kind}/rest`
   if (operation.kind === 'pocket' && operation.pocketPattern === 'trochoidal') {
     return 'pocket/trochoidal'
   }
