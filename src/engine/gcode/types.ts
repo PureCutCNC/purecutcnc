@@ -318,6 +318,14 @@ const MachineDefinitionBaseSchema = z.object({
      * check rejects or a hard limit crashes into.
      */
     machineSafeZ: z.number().finite().default(0),
+    /**
+     * How fast the machine rapids in X/Y and in Z (issue #642), in millimetres
+     * per minute whatever the project units. Time estimates only: the emitters
+     * never read them. Optional rather than defaulted, so a definition without
+     * them keeps its bytes; read them through `resolveRapidSpeeds`.
+     */
+    rapidSpeedXY: z.number().finite().positive().optional(),
+    rapidSpeedZ: z.number().finite().positive().optional(),
   }),
   feedSpeed: z.object({
     feedCommand: z.string(),

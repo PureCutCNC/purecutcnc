@@ -27,6 +27,7 @@ import { defaultTool, newProject, rectProfile, roundStock } from '../../types/pr
 import type { Operation, Project, SketchFeature } from '../../types/project'
 import { replaceProjectFeatures, withBottomSetup } from '../../test/projectFixtures'
 import { syncProjectSetups } from '../../store/helpers/setups'
+import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
 import { normalizeToolForProject } from '../toolpaths/geometry'
 import type { ToolpathResult } from '../toolpaths/types'
 import { createOperationBookletPdf, shouldStackRowLabel } from './pdf'
@@ -115,6 +116,48 @@ function fixture(): { project: Project; operation: Operation; toolpath: Toolpath
     ],
   }
   return { project, operation, toolpath }
+}
+
+function testReportTimeIncludesRapidsWhenTheMachineStatesSpeeds(): void {
+  console.log('Testing the time row includes rapids only when the machine states both speeds...')
+  const { project, operation, toolpath } = fixture()
+  type Speeds = { rapidSpeedXY?: number, rapidSpeedZ?: number }
+  const statsWith = (speeds: Speeds, path = toolpath) => {
+    const grbl = structuredClone(BUNDLED_DEFINITIONS.find((definition) => definition.id === 'grbl')!)
+    const machine = { ...grbl, motion: { ...grbl.motion, ...speeds } }
+    return buildOperationBookletReport({
+      project: { ...project, meta: { ...project.meta, machineDefinitions: [machine], selectedMachineId: machine.id } },
+      operation,
+      tool: normalizeToolForProject(project.tools[0], project),
+      toolpath: path,
+    }).toolpathStats
+  }
+  const timeRows = (speeds: Speeds, path = toolpath) => statsWith(speeds, path)
+    .filter((row) => row.label === translate('booklet.label.estimatedTime')
+      || row.label === translate('booklet.label.estimatedFeedTime'))
+  const rapidTravel = (speeds: Speeds) => statsWith(speeds)
+    .find((row) => row.label === translate('booklet.label.rapidTravel'))?.value
+  const feedOnly = [{
+    label: translate('booklet.label.estimatedFeedTime'),
+    value: translate('booklet.value.estimatedFeedTime', { duration: '2.9 s' }),
+  }]
+  const same = (actual: unknown, expected: unknown, message: string) =>
+    assert(JSON.stringify(actual) === JSON.stringify(expected), `${message}: ${JSON.stringify(actual)}`)
+
+  // The fixture's one rapid moves 5 mm in X and Y: 0.5 s at 600 mm/min.
+  same(timeRows({ rapidSpeedXY: 600, rapidSpeedZ: 300 }), [{
+    label: translate('booklet.label.estimatedTime'),
+    value: translate('booklet.value.estimatedTime', { duration: '3.4 s', feed: '2.9 s', rapid: '0.5 s' }),
+  }], 'both speeds stated')
+  same(timeRows({}), feedOnly, 'no speed stated')
+  same(timeRows({ rapidSpeedXY: 600 }), feedOnly, 'only one speed stated')
+  same(rapidTravel({ rapidSpeedXY: 600, rapidSpeedZ: 300 }), '7.07 mm', 'stated speeds drop the unknown-speed note')
+  same(rapidTravel({}), translate('booklet.value.rapidTravel', { distance: '7.07 mm' }), 'unstated speeds keep the note')
+
+  // A rapid that turns the bar has no stated speed, so its time is unknown.
+  const [rapid, ...rest] = toolpath.moves
+  const turning = { ...toolpath, moves: [{ ...rapid, from: { ...rapid.from, a: 0 }, to: { ...rapid.to, a: 90 } }, ...rest] }
+  same(timeRows({ rapidSpeedXY: 600, rapidSpeedZ: 300 }, turning), feedOnly, 'a rapid turns the bar')
 }
 
 function testReportContent(): void {
@@ -1034,6 +1077,7 @@ function testReportRotaryPassesRow(): void {
 }
 
 testReportContent()
+testReportTimeIncludesRapidsWhenTheMachineStatesSpeeds()
 testReportSetupSection()
 testReportRotaryPassesRow()
 testFeedTimeFallsBackToToolDefaultFeed()

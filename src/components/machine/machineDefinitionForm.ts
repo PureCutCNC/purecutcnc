@@ -48,6 +48,9 @@ export interface MachineFormData {
   rotaryAngleScalesWithUnits: boolean
   name: string
   fileExtension: string
+  /** Rapid speeds as typed text, mm/min; blank means the machine states none. */
+  rapidSpeedXY: string
+  rapidSpeedZ: string
   mmCommand: string
   inchCommand: string
   header: string
@@ -118,6 +121,8 @@ export function toFormData(def: MachineDefinition): MachineFormData {
     rotaryAngleScalesWithUnits: def.rotary?.angleScalesWithUnits === true,
     name: def.name,
     fileExtension: def.fileExtension,
+    rapidSpeedXY: def.motion.rapidSpeedXY === undefined ? '' : String(def.motion.rapidSpeedXY),
+    rapidSpeedZ: def.motion.rapidSpeedZ === undefined ? '' : String(def.motion.rapidSpeedZ),
     mmCommand: def.units.mmCommand ?? '',
     inchCommand: def.units.inchCommand ?? '',
     header: joinLines(def.program.header),
@@ -173,6 +178,7 @@ export function mergeFormData(
           : {}),
       }
     : null
+  const { rapidSpeedXY: _rapidSpeedXY, rapidSpeedZ: _rapidSpeedZ, ...motion } = def.motion
   return {
     ...base,
     ...(rotary ? { rotary } : {}),
@@ -210,6 +216,12 @@ export function mergeFormData(
       : machineKind ? { machineKind: 'router' } : {}),
     name: form.name,
     fileExtension: form.fileExtension,
+    // Blank leaves the key absent, so an unset speed never reaches the file.
+    motion: {
+      ...motion,
+      ...(form.rapidSpeedXY.trim() ? { rapidSpeedXY: parseFormNumber(form.rapidSpeedXY) } : {}),
+      ...(form.rapidSpeedZ.trim() ? { rapidSpeedZ: parseFormNumber(form.rapidSpeedZ) } : {}),
+    },
     units: {
       ...def.units,
       mmCommand: form.mmCommand || null,

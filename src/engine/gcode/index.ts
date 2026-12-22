@@ -17,6 +17,7 @@
 export * from './types'
 export * from './definitions'
 export * from './utils'
+export * from './rapidSpeed'
 export * from './arcFitting'
 export * from './gcodeMotionParser'
 export * from './sbpMotionParser'

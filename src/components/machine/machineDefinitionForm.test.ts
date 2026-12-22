@@ -461,4 +461,26 @@ for (const about of ['x', 'y'] as const) {
   )
 }
 
+{
+  // Rapid speeds (#642): blank stays absent, typed is written, cleared is
+  // dropped, and text that is not a positive number is refused by name.
+  const def = makeTestDef()
+  const blank = toFormData(def)
+  assert(blank.rapidSpeedXY === '' && blank.rapidSpeedZ === '', 'toFormData: unset rapid speeds are blank')
+  assertDeepEqual(mergeFormData(def, blank).motion, def.motion, 'mergeFormData: blank rapid speeds add no key')
+
+  const stated = mergeFormData(def, { ...blank, rapidSpeedXY: '5000', rapidSpeedZ: '800' })
+  assert(stated.motion.rapidSpeedXY === 5000 && stated.motion.rapidSpeedZ === 800, 'mergeFormData: typed rapid speeds are written')
+  assertDeepEqual(mergeFormData(stated, toFormData(stated)), stated, 'mergeFormData: stated rapid speeds round-trip')
+
+  const cleared = mergeFormData(stated, { ...toFormData(stated), rapidSpeedXY: ' ' })
+  assert(!('rapidSpeedXY' in cleared.motion) && cleared.motion.rapidSpeedZ === 800, 'mergeFormData: a cleared rapid speed drops only its key')
+
+  for (const bad of ['0', '-5', 'fast']) {
+    const result = validateDef(mergeFormData(def, { ...blank, rapidSpeedZ: bad }))
+    assert(result.ok === undefined, `validateDef: rapid speed "${bad}" is refused`)
+    assert(result.error!.includes('(at motion.rapidSpeedZ)'), `validateDef: the error names the field, got: ${result.error}`)
+  }
+}
+
 console.log('machineDefinitionForm.test.ts — all assertions passed')
