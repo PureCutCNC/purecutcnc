@@ -640,8 +640,8 @@ function processContactSample(
   }
 
   if (contact.hasDirection) {
-    // Machine XY is right-handed (X-right, Y-up; CW spindle from +Z):
-    // material on left of feed (cross > 0) -> climb; material on right (cross < 0) -> conventional.
+    // Project XY is Y-down and flips on export to machine Y-up (CW spindle from +Z):
+    // cross > 0 -> climb; cross < 0 -> conventional.
     const cross = vx * contact.uy - vy * contact.ux
     if (cross > CLIMB_DIRECTION_SIN_THRESHOLD) {
       state.climbDistance += ds

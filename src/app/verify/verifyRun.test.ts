@@ -517,22 +517,29 @@ async function testTipRubbingAdvice(): Promise<void> {
   assert(selectedCodes.includes(VERIFY_CELL_TIP_RUBBING), 'tipRubbing tint turns on when selected')
 
   // Cancel during analyzeVerifyCutterContactChunked resolves null before final progress.
-  const denseMoves = Array.from({ length: 600 }, (_, i) => {
-    const y = 12 + (i % 16)
-    return { kind: 'cut' as const, from: { x: 12, y, z: 6 }, to: { x: 48, y, z: 6 } }
-  })
-  const denseMap = new Map([[finishOp.id, { ...toolpath, moves: denseMoves }]])
-  let totalYields = 0
-  await runVerification({ request, setup, operations: [finishOp], toolpaths: denseMap, definition: null },
-    { yieldNow: async () => { totalYields += 1 } })
-  const controller = new AbortController()
-  let seen = 0, lastDone = -1, lastTotal = -1
-  const cancelled = await runVerification({ request, setup, operations: [finishOp], toolpaths: denseMap, definition: null }, {
-    signal: controller.signal,
-    onProgress: (done, total) => { lastDone = done; lastTotal = total },
-    yieldNow: async () => { if (++seen === totalYields - 1) controller.abort() },
-  })
-  assert(cancelled === null && lastDone < lastTotal, 'cancel during cutter-contact check resolves null')
+  // Freeze Date.now so yield counts depend only on work items, never CPU speed.
+  const realDateNow = Date.now
+  Date.now = () => 0
+  try {
+    const denseMoves = Array.from({ length: 600 }, (_, i) => {
+      const y = 12 + (i % 16)
+      return { kind: 'cut' as const, from: { x: 12, y, z: 6 }, to: { x: 48, y, z: 6 } }
+    })
+    const denseMap = new Map([[finishOp.id, { ...toolpath, moves: denseMoves }]])
+    let totalYields = 0
+    await runVerification({ request, setup, operations: [finishOp], toolpaths: denseMap, definition: null },
+      { yieldNow: async () => { totalYields += 1 } })
+    const controller = new AbortController()
+    let seen = 0, lastDone = -1, lastTotal = -1
+    const cancelled = await runVerification({ request, setup, operations: [finishOp], toolpaths: denseMap, definition: null }, {
+      signal: controller.signal,
+      onProgress: (done, total) => { lastDone = done; lastTotal = total },
+      yieldNow: async () => { if (++seen === totalYields) controller.abort() },
+    })
+    assert(cancelled === null && seen === totalYields && lastDone < lastTotal, 'cancel during cutter-contact check resolves null')
+  } finally {
+    Date.now = realDateNow
+  }
 }
 
 await testEarlierFace()
