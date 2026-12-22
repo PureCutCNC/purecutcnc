@@ -46,6 +46,11 @@ import type { ExportedMotionReason, ExportedMotionReasonCode, ExportedOperationM
 import type { MachineDefinition } from '../../engine/gcode/types'
 import { canonicalToSetupPoint } from '../../engine/setupOrientation'
 import { precedingOperations, withStartingStock } from '../../engine/simulation/combinedStock'
+import {
+  analyzeVerifyCutterContact,
+  isVerifyCutterContactTool,
+  type VerifyCutterContactTelemetry,
+} from '../../engine/simulation/cutterContactVerify'
 import { createSimulationGrid } from '../../engine/simulation/grid'
 import {
   MODEL_DEVIATION_CLASSES,
@@ -88,12 +93,26 @@ export interface VerifyReason {
   axis?: string
 }
 
-export type VerifyFindingKind = Exclude<ModelDeviationClass, 'ok'> | ExportDeviationKind | StockFindingKind
+export type VerifyFindingKind = Exclude<ModelDeviationClass, 'ok'> | ExportDeviationKind | StockFindingKind | 'tipRubbing'
 
-/** One listed deviation: a stock region or a motion deviation. Setup-local coordinates. */
+/** Shared finding severity tier: `'advice'` findings never flip a run or operation to `deviation` (#1479, #1481). */
+export type VerifyFindingTier = 'deviation' | 'advice'
+
+export function isAdviceFindingKind(kind: VerifyFindingKind): boolean {
+  return kind === 'tipRubbing'
+}
+
+export function isDeviationFindingKind(kind: VerifyFindingKind): boolean {
+  return kind !== 'intendedLeftover' && !isAdviceFindingKind(kind)
+}
+
+/** One listed deviation or advice item: a stock region or a motion deviation. Setup-local coordinates. */
 export interface VerifyFinding {
   id: string
   kind: VerifyFindingKind
+  tier?: VerifyFindingTier
+  /** Share of cutting distance rubbing on the dead tip (0..1) for `tipRubbing`. */
+  deadTipRatio?: number
   operationId: string | null
   /** Max deviation of a region, distance of a geometric deviation, feed difference of a feed one. */
   size: number
@@ -124,16 +143,38 @@ export interface VerifyOperationReport {
   findings: VerifyFinding[]
   /** Deviations found in all; more than `findings` when the motion list was capped. */
   deviationCount: number
+  /** Ephemeral cutter-contact distribution computed on demand during Verify (#1481). */
+  cutterContact?: VerifyCutterContactTelemetry
 }
 
-/** Cell codes of the overlay: the model classes, then an unverified operation's cells. */
+/** Cell codes of the overlay: model classes, unverified, verifyStock codes, then advice highlights. */
 export const VERIFY_CELL_UNVERIFIED = MODEL_DEVIATION_CLASSES.length
+export const VERIFY_CELL_TIP_RUBBING = MODEL_DEVIATION_CLASSES.length + 3
+
+/** Optional cell mask painted over the stock only while the matching finding is selected. */
+export interface VerifyFindingCellOverlay {
+  code: number
+  cells: Uint32Array
+}
 
 export interface VerifyDisplay {
   /** The cumulative stock, in the setup-local frame. */
   grid: SimulationGrid
   /** One code per cell: `MODEL_DEVIATION_CLASSES` index, or `VERIFY_CELL_UNVERIFIED`. */
   cellCodes: Uint8Array
+  /** Per-finding cell overlays shown only while that finding is selected (never by default). */
+  findingCells?: ReadonlyMap<string, VerifyFindingCellOverlay>
+}
+
+/** Overlay cell codes to render for the current finding selection. */
+export function activeVerifyCellCodes(display: VerifyDisplay, selectedFindingId: string | null): Uint8Array {
+  const overlay = selectedFindingId ? display.findingCells?.get(selectedFindingId) : undefined
+  if (!overlay || overlay.cells.length === 0) return display.cellCodes
+  const next = display.cellCodes.slice()
+  for (let i = 0; i < overlay.cells.length; i += 1) {
+    next[overlay.cells[i]] = overlay.code
+  }
+  return next
 }
 
 export interface VerifyRunResult {
@@ -483,12 +524,56 @@ async function modelComparison(
       selected.findings.push(finding)
     }
   }
-  if (selected.verdict !== 'unverified' && selected.findings.some(({ kind }) => kind !== 'intendedLeftover')) {
+  if (selected.verdict !== 'unverified' && selected.findings.some(({ kind }) => isDeviationFindingKind(kind))) {
     selected.verdict = 'deviation'
   }
   // Earlier operations are represented in the resulting stock.
   for (const report of stage.reports.values()) {
     if (report !== selected && report.verdict === 'verified') report.verdict = 'included'
+  }
+
+  // On-demand cutter-contact & tip-rubbing advice for ball/tapered-ball finish ops (#1481).
+  const findingCells = new Map<string, VerifyFindingCellOverlay>()
+  const view = flatView(request.project, setup)
+  const opsById = new Map(input.operations.map((operation) => [operation.id, operation]))
+  for (const item of stage.items) {
+    const operation = opsById.get(item.operationId)
+    if (!operation || operation.kind !== 'finish_surface' || !isVerifyCutterContactTool({ type: item.toolType })) continue
+    if (stage.unverifiedOperations.has(operation.id)) continue
+    await yieldNow()
+    if (signal?.aborted) return null
+    const localToolpath = view ? translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) : item.toolpath
+    const analysis = analyzeVerifyCutterContact({
+      moves: localToolpath.moves,
+      tool: {
+        type: item.toolType,
+        diameter: item.toolRadius * 2,
+        radius: item.toolRadius,
+        taperedBall: item.taperedBall ?? null,
+      },
+      grid: model.grid,
+      target: model.target,
+      stockToLeaveAxial: operation.stockToLeaveAxial,
+    })
+    const entry = stage.reports.get(operation.id)
+    if (!entry || !(analysis.telemetry.totalCutDistance > 0)) continue
+    entry.cutterContact = analysis.telemetry
+    if (analysis.tipRubbing) {
+      const findingId = `advice:tipRubbing:${operation.id}`
+      entry.findings.unshift({
+        id: findingId,
+        kind: 'tipRubbing',
+        tier: 'advice',
+        deadTipRatio: analysis.telemetry.deadTipDistanceRatio,
+        operationId: operation.id,
+        size: analysis.telemetry.deadTipDistanceRatio,
+        area: analysis.tipRubbing.area,
+        at: analysis.tipRubbing.at,
+        bounds: analysis.tipRubbing.bounds,
+        zRange: analysis.tipRubbing.zRange,
+      })
+      findingCells.set(findingId, { code: VERIFY_CELL_TIP_RUBBING, cells: analysis.tipRubbing.cells })
+    }
   }
 
   const cellCodes = new Uint8Array(model.cellClasses)
@@ -504,7 +589,11 @@ async function modelComparison(
     reason: null,
     operations: input.operations.map((operation) => stage.reports.get(operation.id)!),
     unattributed,
-    display: { grid: model.grid, cellCodes },
+    display: {
+      grid: model.grid,
+      cellCodes,
+      ...(findingCells.size > 0 ? { findingCells } : {}),
+    },
   }
 }
 

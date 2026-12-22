@@ -995,6 +995,8 @@ export const verify = {
   operation: (page: Page, operationId: string) => page.locator(`.verify-panel__operation[data-verify-operation="${operationId}"]`),
   operations: (page: Page) => page.locator('.verify-panel__operation[data-verify-verdict]'),
   findings: (page: Page) => page.locator('.verify-panel__finding'),
+  cutterContactHeader: (page: Page) => page.locator('.verify-panel .verify-contact__toggle'),
+  cutterContactBinRows: (page: Page) => page.locator('.verify-panel .verify-contact__bin-row'),
 }
 
 // CAM setup sections, scoped Add targets and setup dialogs (#946, #395).

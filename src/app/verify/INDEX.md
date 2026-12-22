@@ -32,7 +32,11 @@ tolerance marks it out of date.
   path, a missing tool, a refused or unreadable program, or a run-level reason
   (no model, Around setup, no machine…) reads `unverified` with structured
   reason codes. The overlay's cell codes are the model classes plus
-  `VERIFY_CELL_UNVERIFIED` for cells last cut by an unverified operation.
+  `VERIFY_CELL_UNVERIFIED` for cells last cut by an unverified operation,
+  and `VERIFY_CELL_TIP_RUBBING` (drawn via `activeVerifyCellCodes` only while
+  a `tipRubbing` advice finding is selected; #1481).
+  `VerifyFindingTier` (`'deviation' | 'advice'`) and `isDeviationFindingKind`
+  keep advice items from flipping a clean run to `deviation` (#1479, #1481).
   The model comparisons group part findings on the selected (last covered)
   operation — the stock after it is what they describe — each naming the
   operation that last cut there; `modelFindings` drops regions under

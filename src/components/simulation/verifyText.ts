@@ -85,6 +85,7 @@ export const VERIFY_KIND_KEYS: Record<VerifyFindingKind | 'unverified', MessageK
   extraRemoval: 'verify.kind.extraRemoval',
   exportedLeftover: 'verify.kind.exportedLeftover',
   feed: 'verify.kind.feed',
+  tipRubbing: 'verify.kind.tipRubbing',
   unverified: 'verify.kind.unverified',
 }
 
@@ -126,6 +127,12 @@ function formatFeed(value: number): string {
 
 /** The detail line of one finding. */
 export function verifyFindingText(t: Translate, finding: VerifyFinding, units: Units): string {
+  if (finding.kind === 'tipRubbing') {
+    return t('verify.findingTipRubbing', {
+      percent: Math.round((finding.deadTipRatio ?? finding.size) * 100),
+      area: formatVerifyArea(finding.area ?? 0, units),
+    })
+  }
   if (finding.kind === 'feed') {
     const expected = formatFeed(finding.expectedFeed ?? 0)
     return finding.actualFeed === undefined || !Number.isFinite(finding.size)

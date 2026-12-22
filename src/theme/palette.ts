@@ -204,6 +204,8 @@ export interface ThreeThemePalette {
   verifyUnintendedLeftover: number
   /** Verify view: stock cut by an operation that could not be verified. */
   verifyUnverified: number
+  /** Verify view: ball-cutter dead-tip rubbing advice highlight (#1481). */
+  verifyTipRubbing: number
   /** Verify view: an Internal ↔ Exported deviation marker. */
   verifyMarker: number
 }
@@ -343,6 +345,7 @@ export const THEME_PALETTES: Record<ResolvedTheme, ThemePalette> = {
       verifyIntendedLeftover: 0x5fb8ff,
       verifyUnintendedLeftover: 0xffb347,
       verifyUnverified: 0xb07cff,
+      verifyTipRubbing: 0x2dd4bf,
       verifyMarker: 0xff3df2,
     },
   },
@@ -475,6 +478,7 @@ export const THEME_PALETTES: Record<ResolvedTheme, ThemePalette> = {
       verifyIntendedLeftover: 0x1f78c8,
       verifyUnintendedLeftover: 0xe07b00,
       verifyUnverified: 0x7b3fd1,
+      verifyTipRubbing: 0x0d9488,
       verifyMarker: 0xc2008f,
     },
   },

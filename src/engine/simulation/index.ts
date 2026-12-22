@@ -36,3 +36,4 @@ export * from './toolMesh'
 export * from './modelTarget'
 
 export * from './modelDeviation'
+export * from './cutterContactVerify'
