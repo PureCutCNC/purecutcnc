@@ -33,11 +33,17 @@ import {
   type TaperedBallProfile,
 } from '../../taperedBallGeometry'
 import type { ToolpathMove } from '../toolpaths/types'
+import { yieldToHostMacrotask, type ModelTargetYieldOptions } from './modelTarget'
 import type { SimulationGrid } from './types'
 
 export const VERIFY_TIP_RUBBING_THRESHOLD = 0.25
 const CLIMB_DIRECTION_SIN_THRESHOLD = 0.05
 const DOWNHILL_SLOPE_EPS = 1e-6
+const CONTACT_PYRAMID_ROWS_PER_YIELD = 128
+const CONTACT_SAMPLES_PER_YIELD = 2_048
+const CONTACT_CLOCK_CHECK_STRIDE = 128
+const CONTACT_REGION_CELLS_PER_YIELD = 262_144
+const CONTACT_SLICE_MS = 16
 
 export interface VerifyCutterContactTelemetry {
   readonly latitudeBins: readonly [number, number, number, number, number, number, number, number, number]
@@ -95,28 +101,38 @@ interface TargetPyramid {
   readonly blockMaxZ: Float32Array
 }
 
+function buildTargetPyramidRow(
+  gridCols: number,
+  gridRows: number,
+  target: Float32Array,
+  pyramid: TargetPyramid,
+  by: number,
+): void {
+  const yStart = by * 4
+  const yEnd = Math.min(gridRows, yStart + 4)
+  for (let bx = 0; bx < pyramid.cols; bx += 1) {
+    const xStart = bx * 4
+    const xEnd = Math.min(gridCols, xStart + 4)
+    let blockMax = -Infinity
+    for (let iy = yStart; iy < yEnd; iy += 1) {
+      const rowOffset = iy * gridCols
+      for (let ix = xStart; ix < xEnd; ix += 1) {
+        const z = target[rowOffset + ix]
+        if (Number.isFinite(z) && z > blockMax) blockMax = z
+      }
+    }
+    pyramid.blockMaxZ[by * pyramid.cols + bx] = blockMax
+  }
+}
+
 function buildTargetPyramid(gridCols: number, gridRows: number, target: Float32Array): TargetPyramid {
   const cols = Math.ceil(gridCols / 4)
   const rows = Math.ceil(gridRows / 4)
-  const blockMaxZ = new Float32Array(cols * rows)
+  const pyramid: TargetPyramid = { cols, rows, blockMaxZ: new Float32Array(cols * rows) }
   for (let by = 0; by < rows; by += 1) {
-    const yStart = by * 4
-    const yEnd = Math.min(gridRows, yStart + 4)
-    for (let bx = 0; bx < cols; bx += 1) {
-      const xStart = bx * 4
-      const xEnd = Math.min(gridCols, xStart + 4)
-      let blockMax = -Infinity
-      for (let iy = yStart; iy < yEnd; iy += 1) {
-        const rowOffset = iy * gridCols
-        for (let ix = xStart; ix < xEnd; ix += 1) {
-          const z = target[rowOffset + ix]
-          if (Number.isFinite(z) && z > blockMax) blockMax = z
-        }
-      }
-      blockMaxZ[by * cols + bx] = blockMax
-    }
+    buildTargetPyramidRow(gridCols, gridRows, target, pyramid, by)
   }
-  return { cols, rows, blockMaxZ }
+  return pyramid
 }
 
 function sampleBilinearTarget(
@@ -364,47 +380,71 @@ function emptyAnalysis(): VerifyCutterContactAnalysis {
   }
 }
 
-function buildTipRubbingRegion(
-  mask: Uint8Array,
-  markedCount: number,
-  grid: VerifyCutterContactInput['grid'],
-): VerifyTipRubbingRegion | null {
-  if (markedCount <= 0) return null
-  const { cols, rows, originX, originY, cellSize, topZ } = grid
-  const cells = new Uint32Array(markedCount)
-  let out = 0
-  let minCol = cols
-  let maxCol = -1
-  let minRow = rows
-  let maxRow = -1
-  let minZ = Infinity
-  let maxZ = -Infinity
-  let sumX = 0
-  let sumY = 0
+interface TipRubbingAccumulator {
+  readonly cells: Uint32Array
+  out: number
+  minCol: number
+  maxCol: number
+  minRow: number
+  maxRow: number
+  minZ: number
+  maxZ: number
+  sumX: number
+  sumY: number
+}
 
-  for (let cell = 0; cell < mask.length; cell += 1) {
+function createTipRubbingAccumulator(markedCount: number, grid: VerifyCutterContactInput['grid']): TipRubbingAccumulator {
+  return {
+    cells: new Uint32Array(markedCount),
+    out: 0,
+    minCol: grid.cols,
+    maxCol: -1,
+    minRow: grid.rows,
+    maxRow: -1,
+    minZ: Infinity,
+    maxZ: -Infinity,
+    sumX: 0,
+    sumY: 0,
+  }
+}
+
+function accumulateTipRubbingSlice(
+  acc: TipRubbingAccumulator,
+  mask: Uint8Array,
+  grid: VerifyCutterContactInput['grid'],
+  start: number,
+  end: number,
+): void {
+  const { cols, originX, originY, cellSize, topZ } = grid
+  for (let cell = start; cell < end; cell += 1) {
     if (!mask[cell]) continue
-    cells[out] = cell
-    out += 1
+    acc.cells[acc.out] = cell
+    acc.out += 1
     const col = cell % cols
     const row = (cell - col) / cols
-    if (col < minCol) minCol = col
-    if (col > maxCol) maxCol = col
-    if (row < minRow) minRow = row
-    if (row > maxRow) maxRow = row
+    if (col < acc.minCol) acc.minCol = col
+    if (col > acc.maxCol) acc.maxCol = col
+    if (row < acc.minRow) acc.minRow = row
+    if (row > acc.maxRow) acc.maxRow = row
     const z = topZ[cell]
     if (Number.isFinite(z)) {
-      if (z < minZ) minZ = z
-      if (z > maxZ) maxZ = z
+      if (z < acc.minZ) acc.minZ = z
+      if (z > acc.maxZ) acc.maxZ = z
     }
-    sumX += originX + (col + 0.5) * cellSize
-    sumY += originY + (row + 0.5) * cellSize
+    acc.sumX += originX + (col + 0.5) * cellSize
+    acc.sumY += originY + (row + 0.5) * cellSize
   }
+}
 
-  if (out === 0) return null
-  const finalCells = out === cells.length ? cells : cells.subarray(0, out)
-  const cx = sumX / out
-  const cy = sumY / out
+function finalizeTipRubbingRegion(
+  acc: TipRubbingAccumulator,
+  grid: VerifyCutterContactInput['grid'],
+): VerifyTipRubbingRegion | null {
+  if (acc.out === 0) return null
+  const { cols, originX, originY, cellSize, topZ } = grid
+  const finalCells = acc.out === acc.cells.length ? acc.cells : acc.cells.subarray(0, acc.out)
+  const cx = acc.sumX / acc.out
+  const cy = acc.sumY / acc.out
   let bestCell = finalCells[0]
   let bestDistSq = Infinity
   for (let i = 0; i < finalCells.length; i += 1) {
@@ -423,163 +463,196 @@ function buildTipRubbingRegion(
   const repRow = (bestCell - repCol) / cols
   const atX = originX + (repCol + 0.5) * cellSize
   const atY = originY + (repRow + 0.5) * cellSize
-  const atZ = Number.isFinite(topZ[bestCell]) ? topZ[bestCell] : (Number.isFinite(minZ) ? minZ : 0)
+  const atZ = Number.isFinite(topZ[bestCell]) ? topZ[bestCell] : (Number.isFinite(acc.minZ) ? acc.minZ : 0)
 
   return {
     cells: finalCells,
     area: finalCells.length * cellSize * cellSize,
     at: { x: atX, y: atY, z: atZ },
     bounds: {
-      minX: originX + minCol * cellSize,
-      minY: originY + minRow * cellSize,
-      maxX: originX + (maxCol + 1) * cellSize,
-      maxY: originY + (maxRow + 1) * cellSize,
+      minX: originX + acc.minCol * cellSize,
+      minY: originY + acc.minRow * cellSize,
+      maxX: originX + (acc.maxCol + 1) * cellSize,
+      maxY: originY + (acc.maxRow + 1) * cellSize,
     },
     zRange: {
-      min: Number.isFinite(minZ) ? minZ : atZ,
-      max: Number.isFinite(maxZ) ? maxZ : atZ,
+      min: Number.isFinite(acc.minZ) ? acc.minZ : atZ,
+      max: Number.isFinite(acc.maxZ) ? acc.maxZ : atZ,
     },
   }
 }
 
-export function analyzeVerifyCutterContact(input: VerifyCutterContactInput): VerifyCutterContactAnalysis {
-  const { moves, tool, grid, target } = input
-  const { cols, rows, originX, originY, cellSize, topZ } = grid
-  if (cols <= 0 || rows <= 0 || !(cellSize > 0) || target.length !== cols * rows || moves.length === 0) {
-    return emptyAnalysis()
-  }
+function buildTipRubbingRegion(
+  mask: Uint8Array,
+  markedCount: number,
+  grid: VerifyCutterContactInput['grid'],
+): VerifyTipRubbingRegion | null {
+  if (markedCount <= 0) return null
+  const acc = createTipRubbingAccumulator(markedCount, grid)
+  accumulateTipRubbingSlice(acc, mask, grid, 0, mask.length)
+  return finalizeTipRubbingRegion(acc, grid)
+}
 
+interface ContactAnalysisState {
+  readonly grid: VerifyCutterContactInput['grid']
+  readonly target: Float32Array
+  readonly pyramid: TargetPyramid
+  readonly tapered: TaperedBallProfile | null
+  readonly rTip: number
+  readonly rOuter: number
+  readonly deadTipAngle: number
+  readonly airClearance: number
+  readonly rDead: number
+  readonly rDeadSq: number
+  readonly matchTol: number
+  readonly sampleStep: number
+  readonly bins: [number, number, number, number, number, number, number, number, number]
+  readonly deadMask: Uint8Array
+  markedCount: number
+  taperFlankDistance: number
+  totalCutDistance: number
+  deadTipDistance: number
+  downhillDistance: number
+  climbDistance: number
+  conventionalDistance: number
+}
+
+function createContactAnalysisState(
+  input: VerifyCutterContactInput,
+  pyramid: TargetPyramid,
+): ContactAnalysisState {
+  const { tool, grid, target } = input
+  const { cols, rows, cellSize } = grid
   const tapered = tool.type === 'tapered_ball_endmill' ? (tool.taperedBall ?? null) : null
   const rTip = Math.max(1e-6, tapered ? tapered.tipRadius : tool.radius)
   const rOuter = Math.max(rTip, tapered ? tapered.outerRadius : tool.radius)
   const deadTipAngle = toolDeadTipAngleDeg(tool)
   const axialAllowance = Math.max(0, input.stockToLeaveAxial ?? 0)
-  const airClearance = axialAllowance + Math.max(2 * cellSize, 0.5 * rTip)
   const rDead = Math.max(0.55 * cellSize, rTip * Math.sin((deadTipAngle * Math.PI) / 180))
-  const rDeadSq = rDead * rDead
-  const matchTol = Math.max(0.05 * rTip + 1e-3, 0.75 * cellSize) + axialAllowance
-  const sampleStep = Math.max(cellSize, 0.5 * rTip)
+  return {
+    grid,
+    target,
+    pyramid,
+    tapered,
+    rTip,
+    rOuter,
+    deadTipAngle,
+    airClearance: axialAllowance + Math.max(2 * cellSize, 0.5 * rTip),
+    rDead,
+    rDeadSq: rDead * rDead,
+    matchTol: Math.max(0.05 * rTip + 1e-3, 0.75 * cellSize) + axialAllowance,
+    sampleStep: Math.max(cellSize, 0.5 * rTip),
+    bins: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+    deadMask: new Uint8Array(cols * rows),
+    markedCount: 0,
+    taperFlankDistance: 0,
+    totalCutDistance: 0,
+    deadTipDistance: 0,
+    downhillDistance: 0,
+    climbDistance: 0,
+    conventionalDistance: 0,
+  }
+}
 
-  const pyramid = buildTargetPyramid(cols, rows, target)
-  const bins: [number, number, number, number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0, 0, 0, 0]
-  const deadMask = new Uint8Array(cols * rows)
-  let markedCount = 0
+function canAnalyzeInput(input: VerifyCutterContactInput): boolean {
+  const { cols, rows, cellSize } = input.grid
+  return cols > 0 && rows > 0 && cellSize > 0 && input.target.length === cols * rows && input.moves.length > 0
+}
 
-  let taperFlankDistance = 0
-  let totalCutDistance = 0
-  let deadTipDistance = 0
-  let downhillDistance = 0
-  let climbDistance = 0
-  let conventionalDistance = 0
+function processContactSample(
+  state: ContactAnalysisState,
+  px: number,
+  py: number,
+  pz: number,
+  vx: number,
+  vy: number,
+  ds: number,
+  isDownhill: boolean,
+): void {
+  const { cols, rows, originX, originY, cellSize, topZ } = state.grid
+  const { rTip, rOuter, tapered, rDead, rDeadSq, matchTol, deadTipAngle, deadMask } = state
+  const contact = findContactAt(
+    px,
+    py,
+    cols,
+    rows,
+    originX,
+    originY,
+    cellSize,
+    state.target,
+    state.pyramid,
+    rTip,
+    rOuter,
+    tapered,
+  )
+  if (!contact.hasContact) return
+  // Ignore lateral feed moves traveling well above the part (e.g. G1 retracts/links).
+  if (pz > contact.bestZReq + state.airClearance) return
 
-  for (let i = 0; i < moves.length; i += 1) {
-    const move = moves[i]
-    if (move.kind === 'rapid' || move.kind === 'plunge') continue
+  state.totalCutDistance += ds
+  if (isDownhill) state.downhillDistance += ds
 
-    const dx = move.to.x - move.from.x
-    const dy = move.to.y - move.from.y
-    const dz = move.to.z - move.from.z
-    const xyLen = Math.hypot(dx, dy)
-    if (!(xyLen > 1e-9)) continue
-
-    const segLen3D = Math.hypot(xyLen, dz)
-    const vx = dx / xyLen
-    const vy = dy / xyLen
-    const isDownhill = dz < -DOWNHILL_SLOPE_EPS * segLen3D
-    const sampleCount = Math.min(64, Math.max(1, Math.ceil(segLen3D / sampleStep)))
-    const ds = segLen3D / sampleCount
-
-    for (let s = 0; s < sampleCount; s += 1) {
-      const t = (s + 0.5) / sampleCount
-      const px = move.from.x + dx * t
-      const py = move.from.y + dy * t
-      const pz = move.from.z + dz * t
-
-      const contact = findContactAt(
-        px,
-        py,
-        cols,
-        rows,
-        originX,
-        originY,
-        cellSize,
-        target,
-        pyramid,
-        rTip,
-        rOuter,
-        tapered,
-      )
-      if (!contact.hasContact) continue
-      // Ignore lateral feed moves traveling well above the part (e.g. G1 retracts/links).
-      if (pz > contact.bestZReq + airClearance) continue
-
-      totalCutDistance += ds
-      if (isDownhill) downhillDistance += ds
-
-      if (contact.isTaperFlank) {
-        taperFlankDistance += ds
-      } else {
-        const binIndex = Math.min(8, Math.max(0, Math.floor(contact.angleDeg / 10)))
-        bins[binIndex] += ds
-        if (contact.angleDeg < deadTipAngle) {
-          deadTipDistance += ds
-          const minCol = Math.max(0, Math.floor((px - rDead - originX) / cellSize))
-          const maxCol = Math.min(cols - 1, Math.floor((px + rDead - originX) / cellSize))
-          const minRow = Math.max(0, Math.floor((py - rDead - originY) / cellSize))
-          const maxRow = Math.min(rows - 1, Math.floor((py + rDead - originY) / cellSize))
-          let matchedAny = false
-          for (let row = minRow; row <= maxRow; row += 1) {
-            const cy = originY + (row + 0.5) * cellSize
-            const dyCell = cy - py
-            const rowOffset = row * cols
-            for (let col = minCol; col <= maxCol; col += 1) {
-              const cx = originX + (col + 0.5) * cellSize
-              const dxCell = cx - px
-              const dSq = dxCell * dxCell + dyCell * dyCell
-              if (dSq > rDeadSq) continue
-              const cell = rowOffset + col
-              const zTop = topZ[cell]
-              if (!Number.isFinite(zTop)) continue
-              const d = Math.sqrt(dSq)
-              if (pz + cutterSurfaceOffset(d, rTip, rOuter, tapered) <= zTop + matchTol) {
-                matchedAny = true
-                if (!deadMask[cell]) {
-                  deadMask[cell] = 1
-                  markedCount += 1
-                }
-              }
-            }
-          }
-          if (!matchedAny) {
-            const col = Math.max(0, Math.min(cols - 1, Math.floor((px - originX) / cellSize)))
-            const row = Math.max(0, Math.min(rows - 1, Math.floor((py - originY) / cellSize)))
-            const cell = row * cols + col
-            const zTop = topZ[cell]
-            if (Number.isFinite(zTop) && pz <= zTop + matchTol + cellSize && !deadMask[cell]) {
+  if (contact.isTaperFlank) {
+    state.taperFlankDistance += ds
+  } else {
+    const binIndex = Math.min(8, Math.max(0, Math.floor(contact.angleDeg / 10)))
+    state.bins[binIndex] += ds
+    if (contact.angleDeg < deadTipAngle) {
+      state.deadTipDistance += ds
+      const minCol = Math.max(0, Math.floor((px - rDead - originX) / cellSize))
+      const maxCol = Math.min(cols - 1, Math.floor((px + rDead - originX) / cellSize))
+      const minRow = Math.max(0, Math.floor((py - rDead - originY) / cellSize))
+      const maxRow = Math.min(rows - 1, Math.floor((py + rDead - originY) / cellSize))
+      let matchedAny = false
+      for (let row = minRow; row <= maxRow; row += 1) {
+        const cy = originY + (row + 0.5) * cellSize
+        const dyCell = cy - py
+        const rowOffset = row * cols
+        for (let col = minCol; col <= maxCol; col += 1) {
+          const cx = originX + (col + 0.5) * cellSize
+          const dxCell = cx - px
+          const dSq = dxCell * dxCell + dyCell * dyCell
+          if (dSq > rDeadSq) continue
+          const cell = rowOffset + col
+          const zTop = topZ[cell]
+          if (!Number.isFinite(zTop)) continue
+          const d = Math.sqrt(dSq)
+          if (pz + cutterSurfaceOffset(d, rTip, rOuter, tapered) <= zTop + matchTol) {
+            matchedAny = true
+            if (!deadMask[cell]) {
               deadMask[cell] = 1
-              markedCount += 1
+              state.markedCount += 1
             }
           }
         }
       }
-
-      if (contact.hasDirection) {
-        // PureCutCNC Y-down convention: cross < 0 -> climb, cross > 0 -> conventional.
-        const cross = vx * contact.uy - vy * contact.ux
-        if (cross < -CLIMB_DIRECTION_SIN_THRESHOLD) {
-          climbDistance += ds
-        } else if (cross > CLIMB_DIRECTION_SIN_THRESHOLD) {
-          conventionalDistance += ds
+      if (!matchedAny) {
+        const col = Math.max(0, Math.min(cols - 1, Math.floor((px - originX) / cellSize)))
+        const row = Math.max(0, Math.min(rows - 1, Math.floor((py - originY) / cellSize)))
+        const cell = row * cols + col
+        const zTop = topZ[cell]
+        if (Number.isFinite(zTop) && pz <= zTop + matchTol + cellSize && !deadMask[cell]) {
+          deadMask[cell] = 1
+          state.markedCount += 1
         }
       }
     }
   }
 
-  const deadTipDistanceRatio = totalCutDistance > 0 ? deadTipDistance / totalCutDistance : 0
-  const downhillDistanceRatio = totalCutDistance > 0 ? downhillDistance / totalCutDistance : 0
-  const climbDistanceRatio = totalCutDistance > 0 ? climbDistance / totalCutDistance : 0
-  const conventionalDistanceRatio = totalCutDistance > 0 ? conventionalDistance / totalCutDistance : 0
+  if (contact.hasDirection) {
+    // Machine XY is right-handed (X-right, Y-up; CW spindle from +Z):
+    // material on left of feed (cross > 0) -> climb; material on right (cross < 0) -> conventional.
+    const cross = vx * contact.uy - vy * contact.ux
+    if (cross > CLIMB_DIRECTION_SIN_THRESHOLD) {
+      state.climbDistance += ds
+    } else if (cross < -CLIMB_DIRECTION_SIN_THRESHOLD) {
+      state.conventionalDistance += ds
+    }
+  }
+}
 
+function buildTelemetry(state: ContactAnalysisState): VerifyCutterContactTelemetry {
+  const { totalCutDistance, bins, taperFlankDistance, tapered } = state
   let contactSpreadIndex = 0
   if (totalCutDistance > 0) {
     const zoneCount = tapered ? 10 : 9
@@ -594,22 +667,125 @@ export function analyzeVerifyCutterContact(input: VerifyCutterContactInput): Ver
     }
     contactSpreadIndex = Math.max(0, Math.min(100, (entropy / Math.log(zoneCount)) * 100))
   }
-
-  const tipRubbing = deadTipDistanceRatio > VERIFY_TIP_RUBBING_THRESHOLD
-    ? buildTipRubbingRegion(deadMask, markedCount, grid)
-    : null
-
   return {
-    telemetry: {
-      latitudeBins: bins,
-      taperFlankDistance,
-      totalCutDistance,
-      deadTipDistanceRatio,
-      downhillDistanceRatio,
-      climbDistanceRatio,
-      conventionalDistanceRatio,
-      contactSpreadIndex,
-    },
-    tipRubbing,
+    latitudeBins: bins,
+    taperFlankDistance,
+    totalCutDistance,
+    deadTipDistanceRatio: totalCutDistance > 0 ? state.deadTipDistance / totalCutDistance : 0,
+    downhillDistanceRatio: totalCutDistance > 0 ? state.downhillDistance / totalCutDistance : 0,
+    climbDistanceRatio: totalCutDistance > 0 ? state.climbDistance / totalCutDistance : 0,
+    conventionalDistanceRatio: totalCutDistance > 0 ? state.conventionalDistance / totalCutDistance : 0,
+    contactSpreadIndex,
   }
+}
+
+export function analyzeVerifyCutterContact(input: VerifyCutterContactInput): VerifyCutterContactAnalysis {
+  if (!canAnalyzeInput(input)) return emptyAnalysis()
+  const { cols, rows } = input.grid
+  const state = createContactAnalysisState(input, buildTargetPyramid(cols, rows, input.target))
+  for (let i = 0; i < input.moves.length; i += 1) {
+    const move = input.moves[i]
+    if (move.kind === 'rapid' || move.kind === 'plunge') continue
+    const dx = move.to.x - move.from.x
+    const dy = move.to.y - move.from.y
+    const dz = move.to.z - move.from.z
+    const xyLen = Math.hypot(dx, dy)
+    if (!(xyLen > 1e-9)) continue
+    const segLen3D = Math.hypot(xyLen, dz)
+    const vx = dx / xyLen
+    const vy = dy / xyLen
+    const isDownhill = dz < -DOWNHILL_SLOPE_EPS * segLen3D
+    const sampleCount = Math.min(64, Math.max(1, Math.ceil(segLen3D / state.sampleStep)))
+    const ds = segLen3D / sampleCount
+    for (let s = 0; s < sampleCount; s += 1) {
+      const t = (s + 0.5) / sampleCount
+      processContactSample(state, move.from.x + dx * t, move.from.y + dy * t, move.from.z + dz * t, vx, vy, ds, isDownhill)
+    }
+  }
+  const telemetry = buildTelemetry(state)
+  const tipRubbing = telemetry.deadTipDistanceRatio > VERIFY_TIP_RUBBING_THRESHOLD
+    ? buildTipRubbingRegion(state.deadMask, state.markedCount, state.grid)
+    : null
+  return { telemetry, tipRubbing }
+}
+
+/** Yielding, cancellable counterpart to {@link analyzeVerifyCutterContact} for Simulation Verify (#1481). */
+export async function analyzeVerifyCutterContactChunked(
+  input: VerifyCutterContactInput,
+  options: ModelTargetYieldOptions = {},
+): Promise<VerifyCutterContactAnalysis | null> {
+  const yieldNow = options.yieldNow ?? yieldToHostMacrotask
+  if (options.signal?.aborted) return null
+  await yieldNow()
+  if (options.signal?.aborted) return null
+  if (!canAnalyzeInput(input)) return emptyAnalysis()
+
+  const { cols, rows } = input.grid
+  const pyramid: TargetPyramid = {
+    cols: Math.ceil(cols / 4),
+    rows: Math.ceil(rows / 4),
+    blockMaxZ: new Float32Array(Math.ceil(cols / 4) * Math.ceil(rows / 4)),
+  }
+  let sliceStart = Date.now()
+  let rowsInSlice = 0
+  for (let by = 0; by < pyramid.rows; by += 1) {
+    buildTargetPyramidRow(cols, rows, input.target, pyramid, by)
+    rowsInSlice += 1
+    if (rowsInSlice >= CONTACT_PYRAMID_ROWS_PER_YIELD || Date.now() - sliceStart >= CONTACT_SLICE_MS) {
+      if (options.signal?.aborted) return null
+      await yieldNow()
+      if (options.signal?.aborted) return null
+      rowsInSlice = 0
+      sliceStart = Date.now()
+    }
+  }
+
+  const state = createContactAnalysisState(input, pyramid)
+  let samplesInSlice = 0
+  for (let i = 0; i < input.moves.length; i += 1) {
+    const move = input.moves[i]
+    if (move.kind === 'rapid' || move.kind === 'plunge') continue
+    const dx = move.to.x - move.from.x
+    const dy = move.to.y - move.from.y
+    const dz = move.to.z - move.from.z
+    const xyLen = Math.hypot(dx, dy)
+    if (!(xyLen > 1e-9)) continue
+    const segLen3D = Math.hypot(xyLen, dz)
+    const vx = dx / xyLen
+    const vy = dy / xyLen
+    const isDownhill = dz < -DOWNHILL_SLOPE_EPS * segLen3D
+    const sampleCount = Math.min(64, Math.max(1, Math.ceil(segLen3D / state.sampleStep)))
+    const ds = segLen3D / sampleCount
+    for (let s = 0; s < sampleCount; s += 1) {
+      const t = (s + 0.5) / sampleCount
+      processContactSample(state, move.from.x + dx * t, move.from.y + dy * t, move.from.z + dz * t, vx, vy, ds, isDownhill)
+      samplesInSlice += 1
+      if (
+        samplesInSlice >= CONTACT_SAMPLES_PER_YIELD
+        || ((samplesInSlice & (CONTACT_CLOCK_CHECK_STRIDE - 1)) === 0 && Date.now() - sliceStart >= CONTACT_SLICE_MS)
+      ) {
+        if (options.signal?.aborted) return null
+        await yieldNow()
+        if (options.signal?.aborted) return null
+        samplesInSlice = 0
+        sliceStart = Date.now()
+      }
+    }
+  }
+
+  const telemetry = buildTelemetry(state)
+  let tipRubbing: VerifyTipRubbingRegion | null = null
+  if (telemetry.deadTipDistanceRatio > VERIFY_TIP_RUBBING_THRESHOLD && state.markedCount > 0) {
+    const acc = createTipRubbingAccumulator(state.markedCount, state.grid)
+    for (let cell = 0; cell < state.deadMask.length; cell += CONTACT_REGION_CELLS_PER_YIELD) {
+      accumulateTipRubbingSlice(acc, state.deadMask, state.grid, cell, Math.min(state.deadMask.length, cell + CONTACT_REGION_CELLS_PER_YIELD))
+      if (cell + CONTACT_REGION_CELLS_PER_YIELD < state.deadMask.length) {
+        if (options.signal?.aborted) return null
+        await yieldNow()
+        if (options.signal?.aborted) return null
+      }
+    }
+    tipRubbing = finalizeTipRubbingRegion(acc, state.grid)
+  }
+  return { telemetry, tipRubbing }
 }

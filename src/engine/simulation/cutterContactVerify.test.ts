@@ -24,9 +24,22 @@
  */
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { normalizeProject, type ProjectFormatInput } from '../../store/helpers/projectFormat'
+import { syncProjectSetups } from '../../store/helpers/setups'
 import { DEFAULT_DEAD_TIP_ANGLE_DEG, taperedBallGeometry, toolDeadTipAngleDeg } from '../../taperedBallGeometry'
+import { getManifoldModule } from '../csg'
+import { computeOperationToolpath } from '../toolpaths/generateOperation'
 import type { ToolpathMove } from '../toolpaths/types'
-import { analyzeVerifyCutterContact, isVerifyCutterContactTool, VERIFY_TIP_RUBBING_THRESHOLD } from './cutterContactVerify'
+import {
+  analyzeVerifyCutterContact,
+  analyzeVerifyCutterContactChunked,
+  isVerifyCutterContactTool,
+  VERIFY_TIP_RUBBING_THRESHOLD,
+} from './cutterContactVerify'
+import { createSimulationGrid } from './grid'
+import { modelVerificationGridOptions } from './modelDeviation'
+import { rasterModelTargetHeights } from './modelTarget'
 
 function makeFlatTarget(cols: number, rows: number, z: number): Float32Array {
   return new Float32Array(cols * rows).fill(z)
@@ -55,7 +68,7 @@ function makeSteepWallTarget(cols: number, rows: number, originX: number, cellSi
   return out
 }
 
-function run(): void {
+async function run(): Promise<void> {
   // 1. Threshold contract
   assert.equal(DEFAULT_DEAD_TIP_ANGLE_DEG, 12)
   assert.equal(toolDeadTipAngleDeg({ type: 'ball_endmill' }), 12)
@@ -134,8 +147,36 @@ function run(): void {
     assert.ok(share40to50 > 0.99, `expected ~100% in 40-50° bin, got ${(share40to50 * 100).toFixed(2)}%`)
     assert.ok(result.telemetry.deadTipDistanceRatio < VERIFY_TIP_RUBBING_THRESHOLD)
     assert.equal(result.tipRubbing, null)
-    assert.ok(result.telemetry.climbDistanceRatio > 0.5 || result.telemetry.conventionalDistanceRatio > 0.5)
+    // CCW loop around the outside of a cone (material on left of feed) is climb.
+    // The 8.485 mm radial downhill move has zero cross product, so exact climb share is ~0.881.
+    assert.ok(
+      result.telemetry.climbDistanceRatio > 0.85 && result.telemetry.conventionalDistanceRatio === 0,
+      `expected CCW cone loop to be climb, got climb=${result.telemetry.climbDistanceRatio}, conv=${result.telemetry.conventionalDistanceRatio}`,
+    )
     assert.ok(result.telemetry.downhillDistanceRatio > 0)
+
+    // CW loop around the outside of a cone (material on right of feed) is conventional.
+    const cwMoves: ToolpathMove[] = []
+    for (let i = 0; i < steps; i += 1) {
+      const a0 = -(i / steps) * Math.PI * 2
+      const a1 = -((i + 1) / steps) * Math.PI * 2
+      const rad = 10
+      cwMoves.push({
+        kind: 'cut',
+        from: { x: cx + rad * Math.cos(a0), y: cy + rad * Math.sin(a0), z: topZ - rad + offset },
+        to: { x: cx + rad * Math.cos(a1), y: cy + rad * Math.sin(a1), z: topZ - rad + offset },
+      })
+    }
+    const cwResult = analyzeVerifyCutterContact({
+      moves: cwMoves,
+      tool: { type: 'ball_endmill', diameter: 6, radius: r },
+      grid: { originX: 0, originY: 0, cellSize, cols, rows, topZ: new Float32Array(target) },
+      target,
+    })
+    assert.ok(
+      cwResult.telemetry.conventionalDistanceRatio > 0.9 && cwResult.telemetry.climbDistanceRatio === 0,
+      `expected CW cone loop to be conventional, got climb=${cwResult.telemetry.climbDistanceRatio}, conv=${cwResult.telemetry.conventionalDistanceRatio}`,
+    )
   }
 
   // 4. 1/16" 5° tapered ball on steep wall + flat floor -> taperFlankDistance > 0 & contactSpreadIndex > 0
@@ -168,7 +209,84 @@ function run(): void {
     assert.ok(result.telemetry.contactSpreadIndex > 0, `expected contactSpreadIndex > 0, got ${result.telemetry.contactSpreadIndex}`)
   }
 
+  // 5. Real waterline cone finish matches requested cutDirection (#1483 review #1)
+  {
+    const raw = JSON.parse(readFileSync(new URL('../test-fixtures/issue-401-cone-finish.camj', import.meta.url), 'utf8')) as ProjectFormatInput
+    const module = await getManifoldModule()
+    for (const direction of ['conventional', 'climb'] as const) {
+      const project = syncProjectSetups(normalizeProject(raw))
+      const operation = project.operations.find((entry) => entry.kind === 'finish_surface')!
+      operation.pocketPattern = 'waterline'
+      operation.cutDirection = direction
+      const tool = project.tools.find((entry) => entry.id === operation.toolRef)!
+      tool.type = 'ball_endmill'
+      const computed = computeOperationToolpath(project, operation)
+      assert.ok(computed && computed.result.moves.length > 0, `waterline cone ${direction} generated moves`)
+      const grid = createSimulationGrid(project, modelVerificationGridOptions(project, 160))
+      const target = rasterModelTargetHeights(module, grid, project)
+      assert.ok(target, `waterline cone ${direction} rastered target`)
+      const result = analyzeVerifyCutterContact({
+        moves: computed.result.moves,
+        tool: { type: tool.type, diameter: tool.diameter, radius: tool.diameter / 2 },
+        grid: { ...grid, topZ: target },
+        target,
+      })
+      if (direction === 'conventional') {
+        assert.ok(
+          result.telemetry.conventionalDistanceRatio > 0.9 && result.telemetry.climbDistanceRatio < 0.05,
+          `waterline cone conventional mismatch: climb=${result.telemetry.climbDistanceRatio}, conv=${result.telemetry.conventionalDistanceRatio}`,
+        )
+      } else {
+        assert.ok(
+          result.telemetry.climbDistanceRatio > 0.9 && result.telemetry.conventionalDistanceRatio < 0.05,
+          `waterline cone climb mismatch: climb=${result.telemetry.climbDistanceRatio}, conv=${result.telemetry.conventionalDistanceRatio}`,
+        )
+      }
+    }
+  }
+
+  // 6. Chunked contact check matches sync output and honours AbortSignal (#1483 review #3)
+  {
+    const cols = 40
+    const rows = 40
+    const cellSize = 0.5
+    const target = makeFlatTarget(cols, rows, 5)
+    const moves: ToolpathMove[] = []
+    for (let i = 0; i < 600; i += 1) {
+      const y = 4 + (i % 12)
+      moves.push({ kind: 'cut', from: { x: 2, y, z: 5 }, to: { x: 18, y, z: 5 } })
+    }
+    const input = {
+      moves,
+      tool: { type: 'ball_endmill', diameter: 6, radius: 3 },
+      grid: { originX: 0, originY: 0, cellSize, cols, rows, topZ: new Float32Array(target) },
+      target,
+    }
+    const expected = analyzeVerifyCutterContact(input)
+    let yields = 0
+    const actual = await analyzeVerifyCutterContactChunked(input, {
+      yieldNow: async () => { yields += 1 },
+    })
+    assert.ok(actual !== null, 'uncancelled chunked analysis returns result')
+    assert.ok(yields >= 3, `expected >= 3 yields on dense contact check, got ${yields}`)
+    assert.deepEqual(actual.telemetry, expected.telemetry)
+    assert.ok(actual.tipRubbing && expected.tipRubbing)
+    assert.ok(Buffer.from(actual.tipRubbing.cells.buffer).equals(Buffer.from(expected.tipRubbing.cells.buffer)))
+
+    const controller = new AbortController()
+    let cancelYields = 0
+    const cancelled = await analyzeVerifyCutterContactChunked(input, {
+      signal: controller.signal,
+      yieldNow: async () => {
+        cancelYields += 1
+        if (cancelYields === 2) controller.abort()
+      },
+    })
+    assert.equal(cancelled, null, 'aborted chunked analysis resolves null')
+    assert.equal(cancelYields, 2, 'stops yielding immediately after abort')
+  }
+
   console.log('cutterContactVerify tests passed')
 }
 
-run()
+await run()

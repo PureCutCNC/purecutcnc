@@ -506,6 +506,8 @@ async function testTipRubbingAdvice(): Promise<void> {
   assert(report.cutterContact && report.cutterContact.totalCutDistance > 0, 'cutterContact attached on demand')
   const advice = report.findings.find((f) => f.kind === 'tipRubbing')
   assert(advice && advice.tier === 'advice', 'tipRubbing advice emitted')
+  assert(report.findings.length >= 2 && report.findings.at(-1)?.kind === 'tipRubbing', 'tipRubbing listed after gouges and leftovers')
+  assert(report.findings.slice(0, -1).every((f) => !isAdviceFindingKind(f.kind)), 'gouges and leftovers precede tipRubbing advice')
   assert(isAdviceFindingKind('tipRubbing') && !isDeviationFindingKind('tipRubbing'), 'advice tier helper excludes tipRubbing from deviations')
   assert(!report.findings.some((f) => isDeviationFindingKind(f.kind)) ? report.verdict === 'verified' : report.verdict === 'deviation', 'verdict ignores advice-only findings')
 
@@ -514,9 +516,23 @@ async function testTipRubbingAdvice(): Promise<void> {
   const selectedCodes = activeVerifyCellCodes(result.display, advice.id)
   assert(selectedCodes.includes(VERIFY_CELL_TIP_RUBBING), 'tipRubbing tint turns on when selected')
 
-  // Pure advice-only clean check: clearing non-advice findings leaves verdict verified.
-  const onlyAdvice = report.findings.filter((f) => f.kind === 'tipRubbing')
-  assert(onlyAdvice.length === 1 && !onlyAdvice.some((f) => isDeviationFindingKind(f.kind)), 'advice alone is not a deviation')
+  // Cancel during analyzeVerifyCutterContactChunked resolves null before final progress.
+  const denseMoves = Array.from({ length: 600 }, (_, i) => {
+    const y = 12 + (i % 16)
+    return { kind: 'cut' as const, from: { x: 12, y, z: 6 }, to: { x: 48, y, z: 6 } }
+  })
+  const denseMap = new Map([[finishOp.id, { ...toolpath, moves: denseMoves }]])
+  let totalYields = 0
+  await runVerification({ request, setup, operations: [finishOp], toolpaths: denseMap, definition: null },
+    { yieldNow: async () => { totalYields += 1 } })
+  const controller = new AbortController()
+  let seen = 0, lastDone = -1, lastTotal = -1
+  const cancelled = await runVerification({ request, setup, operations: [finishOp], toolpaths: denseMap, definition: null }, {
+    signal: controller.signal,
+    onProgress: (done, total) => { lastDone = done; lastTotal = total },
+    yieldNow: async () => { if (++seen === totalYields - 1) controller.abort() },
+  })
+  assert(cancelled === null && lastDone < lastTotal, 'cancel during cutter-contact check resolves null')
 }
 
 await testEarlierFace()

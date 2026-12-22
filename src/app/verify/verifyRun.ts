@@ -47,7 +47,7 @@ import type { MachineDefinition } from '../../engine/gcode/types'
 import { canonicalToSetupPoint } from '../../engine/setupOrientation'
 import { precedingOperations, withStartingStock } from '../../engine/simulation/combinedStock'
 import {
-  analyzeVerifyCutterContact,
+  analyzeVerifyCutterContactChunked,
   isVerifyCutterContactTool,
   type VerifyCutterContactTelemetry,
 } from '../../engine/simulation/cutterContactVerify'
@@ -540,27 +540,21 @@ async function modelComparison(
     const operation = opsById.get(item.operationId)
     if (!operation || operation.kind !== 'finish_surface' || !isVerifyCutterContactTool({ type: item.toolType })) continue
     if (stage.unverifiedOperations.has(operation.id)) continue
-    await yieldNow()
-    if (signal?.aborted) return null
     const localToolpath = view ? translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) : item.toolpath
-    const analysis = analyzeVerifyCutterContact({
+    const analysis = await analyzeVerifyCutterContactChunked({
       moves: localToolpath.moves,
-      tool: {
-        type: item.toolType,
-        diameter: item.toolRadius * 2,
-        radius: item.toolRadius,
-        taperedBall: item.taperedBall ?? null,
-      },
+      tool: { type: item.toolType, diameter: item.toolRadius * 2, radius: item.toolRadius, taperedBall: item.taperedBall ?? null },
       grid: model.grid,
       target: model.target,
       stockToLeaveAxial: operation.stockToLeaveAxial,
-    })
+    }, { signal, yieldNow })
+    if (!analysis) return null
     const entry = stage.reports.get(operation.id)
     if (!entry || !(analysis.telemetry.totalCutDistance > 0)) continue
     entry.cutterContact = analysis.telemetry
     if (analysis.tipRubbing) {
       const findingId = `advice:tipRubbing:${operation.id}`
-      entry.findings.unshift({
+      entry.findings.push({
         id: findingId,
         kind: 'tipRubbing',
         tier: 'advice',
