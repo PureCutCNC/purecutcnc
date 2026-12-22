@@ -359,11 +359,15 @@ test('3D rough Follow the model surface toggles for Offset/Parallel and hides on
   test.setTimeout(120_000)
   const { page } = app
   const project = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8'))
+  project.tools[0].diameter = 0.5
   const roughOp = project.operations.find((operation: { kind: string }) => operation.kind === 'rough_surface')
   roughOp.id = 'op-follow-rough'
   roughOp.name = 'Follow rough'
+  roughOp.stepdown = 0.4
+  roughOp.stepover = 0.45
   project.operations = [roughOp]
   await seedProject(page, JSON.stringify(project))
+  await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
   await ui.operations.rowByName(page, 'Follow rough').click()
   await ui.cam.operationGroup(page, 'Strategy').click()
 
