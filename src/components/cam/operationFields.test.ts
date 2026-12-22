@@ -630,6 +630,51 @@ for (const kind of ['rough_surface', 'finish_surface', 'finish_surface_cleanup',
   assert(fields.filter(f => f.id === 'tabs').length === 1, kind + ' offers a single outline tab action')
 }
 
+// followModelSurface appears in Strategy on rough_surface for non-trochoidal patterns only.
+for (const pattern of ['offset', 'seeded_offset', 'parallel'] as const) {
+  const fields = operationFieldsForGroup('strategy', makeOperation({ kind: 'rough_surface', pocketPattern: pattern }))
+  assert(fields.some((f) => f.id === 'followModelSurface'), `rough_surface ${pattern} offers followModelSurface`)
+}
+assert(
+  !operationFieldsForGroup('strategy', makeOperation({ kind: 'rough_surface', pocketPattern: 'trochoidal' }))
+    .some((f) => f.id === 'followModelSurface'),
+  'rough_surface trochoidal hides followModelSurface',
+)
+for (const kind of ALL_KINDS) {
+  if (kind === 'rough_surface') continue
+  assert(
+    !operationFieldsForGroup('strategy', makeOperation({ kind })).some((f) => f.id === 'followModelSurface'),
+    `${kind} must not offer followModelSurface`,
+  )
+}
+
+// Settings matrix when followModelSurface is enabled (#1486):
+const visibleAll = (operation: Operation) => OPERATION_FIELD_GROUPS
+  .flatMap((group) => operationFieldsForGroup(group.id, operation))
+  .map((f) => f.id)
+for (const pattern of ['offset', 'seeded_offset', 'parallel'] as const) {
+  const followIds = visibleAll(makeOperation({
+    kind: 'rough_surface',
+    pass: 'rough',
+    pocketPattern: pattern,
+    followModelSurface: true,
+    stockToLeaveRadial: 0,
+    roundOutsideCorners: true,
+    entryStrategy: 'ramp',
+  }))
+  assert(!followIds.includes('xyLeadStrategy'), `follow ${pattern} hides xyLeadStrategy`)
+  assert(!followIds.includes('roundLinkCorners'), `follow ${pattern} hides roundLinkCorners`)
+  assert(!followIds.includes('cleanWallCorners'), `follow ${pattern} hides cleanWallCorners`)
+  assert(followIds.includes('entryStrategy') && followIds.includes('entryRampAngle'), `follow ${pattern} keeps ramp entry`)
+  assert(followIds.includes('slotFeed') && followIds.includes('engagementMode'), `follow ${pattern} keeps feed reduction`)
+  if (pattern === 'parallel') {
+    assert(!followIds.includes('roundOutsideCorners'), 'follow parallel hides roundOutsideCorners')
+    assert(followIds.includes('rasterAngle'), 'follow parallel keeps rasterAngle')
+  } else {
+    assert(followIds.includes('roundOutsideCorners'), `follow ${pattern} keeps roundOutsideCorners`)
+  }
+}
+
 console.log('operationFields tests passed')
 
 /** A collapsed group sums itself up with a setting it shows, or with nothing (#1455). */

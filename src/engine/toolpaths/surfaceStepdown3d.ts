@@ -71,6 +71,10 @@ export interface Resolved3DSurfaceLevel {
   baseRegions: ResolvedPocketRegion[]
   insetRegions: ResolvedPocketRegion[]
   isCriticalFloorLevel: boolean
+  /** Present only when `includeEnvelopeRegions` is set: roughing envelope
+   *  inset by `tool.radius + radialLeave`, keeping non-overhang target-model
+   *  area open so surface-following roughing can continue over the model. */
+  envelopeInsetPaths?: ClipperPath[]
 }
 
 export interface Resolved3DSurfaceStepdown {
@@ -104,6 +108,7 @@ export type Resolve3DSurfaceStepdownResult =
 
 interface Resolve3DSurfaceStepdownOptions {
   operationLabel?: string
+  includeEnvelopeRegions?: boolean
   resolveStepdown?: (context: {
     project: Project
     operation: Operation
@@ -903,16 +908,56 @@ export function resolve3DSurfaceStepdown(
       warnings.push({ code: 'debug', params: { text: `Debug: Z=${z.toFixed(4)} protectionZ=${protectionZ.toFixed(4)} sliceArea=${sliceArea.toFixed(4)} protectedAbovePaths=${protectedAbovePaths.length} clearable=${clearablePaths.length}` } })
     }
 
+    const isCriticalFloorLevel = criticalLevels.some((criticalLevel) => sameZ(criticalLevel, z))
+    let envelopeInsetPaths: ClipperPath[] | undefined
+    if (options?.includeEnvelopeRegions) {
+      const envelopeProtected = unionClipperPaths([
+        ...undercutPaths,
+        ...surroundingProtectedPaths,
+        ...retainedPaths,
+        ...neighbourKeepOutPaths,
+      ])
+      let envelopeClearable = differenceClipperPaths(levelOutlinePaths, envelopeProtected)
+      if (envelopeClearable.length > 0) {
+        const cleanupEpsilon = 1e-3
+        envelopeClearable = offsetClipperPaths(
+          offsetClipperPaths(envelopeClearable, -(cleanupEpsilon + appliedDecimation)),
+          cleanupEpsilon,
+        )
+        if (project.stock.shaped) {
+          const strips = sectionStrips(project.stock, z).map(points => toClipperPath(points))
+          const plan = toClipperPath(sampleProfilePoints(project.stock.profile))
+          envelopeClearable = strips.length ? intersectClipperPaths(intersectClipperPaths(envelopeClearable, [plan]), strips) : []
+        }
+        const section = barSectionAtZ(project, z)
+        if (section) {
+          envelopeClearable = section.halfWidth <= 0 ? [] : clipPathsToBarSection(section, envelopeClearable)
+        }
+      }
+      envelopeInsetPaths = envelopeClearable.length > 0
+        ? offsetClipperPaths(envelopeClearable, -initialInset)
+        : []
+    }
+
     if (clearablePaths.length > 0) {
       const baseRegions = polyTreeToRegions(executeDifference(clearablePaths, []), [], [])
       const insetRegions = baseRegions.flatMap((baseRegion) => buildInsetRegions(baseRegion, initialInset, project.meta.units))
-      const isCriticalFloorLevel = criticalLevels.some((criticalLevel) => sameZ(criticalLevel, z))
       if (insetRegions.length === 0) {
-        if (isCriticalFloorLevel) {
+        if (isCriticalFloorLevel && !(envelopeInsetPaths && envelopeInsetPaths.length > 0)) {
           warnings.push({ code: 'surface3dFloorCollapsed', params: { z: z.toFixed(4) } })
         }
         if (operation.debugToolpath) {
           warnings.push({ code: 'debug', params: { text: `Debug: Z=${z.toFixed(4)} no machinable region after initial inset` } })
+        }
+        if (envelopeInsetPaths && envelopeInsetPaths.length > 0) {
+          levels.push({
+            z,
+            clearablePaths,
+            baseRegions,
+            insetRegions: [],
+            isCriticalFloorLevel,
+            envelopeInsetPaths,
+          })
         }
       } else {
         levels.push({
@@ -921,8 +966,18 @@ export function resolve3DSurfaceStepdown(
           baseRegions,
           insetRegions,
           isCriticalFloorLevel,
+          ...(envelopeInsetPaths !== undefined ? { envelopeInsetPaths } : {}),
         })
       }
+    } else if (envelopeInsetPaths && envelopeInsetPaths.length > 0) {
+      levels.push({
+        z,
+        clearablePaths: [],
+        baseRegions: [],
+        insetRegions: [],
+        isCriticalFloorLevel,
+        envelopeInsetPaths,
+      })
     } else if (operation.debugToolpath) {
       warnings.push({ code: 'debug', params: { text: `Debug: Z=${z.toFixed(4)} fully protected — no clearance area` } })
     }

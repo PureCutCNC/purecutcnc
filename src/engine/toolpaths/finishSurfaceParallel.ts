@@ -75,7 +75,7 @@ function rotatePoint(point: Point, cosTheta: number, sinTheta: number): Point {
   }
 }
 
-function scanlineIntervalsForContours(contours: Point[][], y: number): Array<[number, number]> {
+export function scanlineIntervalsForContours(contours: Point[][], y: number): Array<[number, number]> {
   const intersections: number[] = []
   for (const contour of contours) {
     const closed = contour.length > 0 && pointEpsilonEqual(contour[0], contour[contour.length - 1])

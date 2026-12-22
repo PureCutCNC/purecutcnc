@@ -54,6 +54,7 @@ import {
   resolvedEntryStrategy,
   supportsEntryStrategy,
 } from '../../engine/toolpaths/entry'
+import { isFollowSurfaceRough } from '../../engine/toolpaths/roughSurfaceFollow'
 import type { OperationParamRefKind } from './operationParamRefData'
 
 // ── Shared operation predicates ────────────────────────────────────
@@ -104,7 +105,7 @@ function isEdgeRouteKind(kind: OperationKind): boolean {
 // the generators all ask, and a copy per surface is how a panel ends up
 // offering a setting the generator ignores. Edge routes joined the list in
 // #708, when `edge.ts` stopped carrying its own copy of pocket's motion layer.
-export { isTrochoidalOperation, resolvedEntryStrategy, supportsEntryStrategy }
+export { isFollowSurfaceRough, isTrochoidalOperation, resolvedEntryStrategy, supportsEntryStrategy }
 
 /** Countersink drilling derives its depth from a mouth diameter and a V-bit. */
 export function isCountersinkDrill(operation: Operation): boolean {
@@ -269,6 +270,7 @@ export const OPERATION_FIELD_IDS = [
   'trochoidalCarveChannel',
   'scallopHeight',
   'stepover',
+  'followModelSurface',
   'slopeFilter',
   'adaptiveRefinement',
   'adaptiveSpacing',
@@ -489,6 +491,11 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
       && !(operation.kind === 'finish_surface' && operation.pocketPattern === 'constant_scallop' && (tool?.type === 'ball_endmill' || tool?.type === 'tapered_ball_endmill'))
       && !scallopHeightReplacesSpacing(operation, tool),
   },
+  {
+    id: 'followModelSurface',
+    group: 'strategy',
+    appliesTo: (operation) => operation.kind === 'rough_surface' && !isTrochoidalOperation(operation),
+  },
   { id: 'slopeFilter', group: 'strategy', appliesTo: (operation) => operation.kind === 'finish_surface' },
   {
     id: 'adaptiveRefinement',
@@ -559,7 +566,7 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
     group: 'entry',
     paramRef: 'xyLeadStrategy',
     appliesTo: (operation) => {
-      if (isTrochoidalEdgeRoughing(operation)) return false
+      if (isTrochoidalEdgeRoughing(operation) || isFollowSurfaceRough(operation)) return false
       const carries = isEdgeRouteKind(operation.kind)
         || operation.kind === 'pocket'
         || operation.kind === 'surface_clean'
@@ -581,13 +588,15 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
   {
     id: 'roundOutsideCorners',
     group: 'corners',
-    appliesTo: (operation) => clearingControlApplies(operation.kind, 'roundOutsideCorners')
-      || operation.kind === 'edge_route_outside',
+    appliesTo: (operation) => (clearingControlApplies(operation.kind, 'roundOutsideCorners')
+      || operation.kind === 'edge_route_outside')
+      && !(isFollowSurfaceRough(operation) && operation.pocketPattern === 'parallel'),
   },
   {
     id: 'roundLinkCorners',
     group: 'corners',
-    appliesTo: (operation) => usesTangentLinks(operation.kind, operation.pocketPattern),
+    appliesTo: (operation) => usesTangentLinks(operation.kind, operation.pocketPattern)
+      && !isFollowSurfaceRough(operation),
   },
   {
     id: 'cleanWallCorners',
@@ -606,6 +615,7 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
     // wall at all, so there is nothing for it to clean — which a floor-only
     // trochoidal finish made visible, but is just as true of a contour one.
     appliesTo: (operation) => clearingControlApplies(operation.kind, 'cleanWallCorners')
+      && !isFollowSurfaceRough(operation)
       && operation.pocketPattern !== 'parallel'
       && (operation.pass === 'finish' ? operation.finishWalls : operation.pocketPattern !== 'trochoidal')
       && (operation.roundOutsideCorners ?? false),

@@ -304,6 +304,7 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
   'cam.operation.carveTrochoidalNeedsConstantDiameterTool': '摆线雕刻需要恒定直径的刀具；请使用立铣刀或切换到直接策略。',
   'cam.operation.contourSpacing': '轮廓间距',
   'cam.operation.stepoverRatio': '横向步距比',
+  'cam.operation.followModelSurface': '跟随模型表面',
   'cam.operation.trochoidalRingPitch': '环间距 {pitch}，通道宽 {width}',
   'cam.operation.scallopHeight': '残脊高度',
   'cam.operation.scallopHeightTooltip': '球头铣刀相邻精加工刀路之间的目标残脊高度。',

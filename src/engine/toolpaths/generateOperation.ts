@@ -522,7 +522,9 @@ function computeTopDownToolpath(
     const toolpath = generateSurfaceCleanToolpath(project, operation, boundary)
     result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, toolpath)), operation)
   } else if (operation.kind === 'rough_surface') {
-    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generateRoughSurfaceToolpath(project, operation))), operation)
+    const warned = applyTabWarnings(project, operation, generateRoughSurfaceToolpath(project, operation))
+    const tabbed = operation.followModelSurface === true ? applyTabsToEdgeRoute(project, operation, warned) : warned
+    result = applyClampWarnings(project, optimizeAndCapture(tabbed), operation)
   } else if (operation.kind === 'finish_surface') {
     const warned = applyTabWarnings(project, operation, generateFinishSurfaceToolpath(project, operation))
     result = applyClampWarnings(project, optimizeAndCapture(applyTabsToEdgeRoute(project, operation, warned)), operation)

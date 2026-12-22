@@ -354,3 +354,51 @@ test('tapered-ball-endmill finish uses tip-radius scallop height, hides stepover
   await ui.simSetup.playTool(page).click()
   await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-simulation-playback-surface', 'heightfield')
 })
+
+test('3D rough Follow the model surface toggles for Offset/Parallel and hides on Trochoidal', async ({ app, ui }) => {
+  test.setTimeout(120_000)
+  const { page } = app
+  const project = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8'))
+  const roughOp = project.operations.find((operation: { kind: string }) => operation.kind === 'rough_surface')
+  roughOp.id = 'op-follow-rough'
+  roughOp.name = 'Follow rough'
+  project.operations = [roughOp]
+  await seedProject(page, JSON.stringify(project))
+  await ui.operations.rowByName(page, 'Follow rough').click()
+  await ui.cam.operationGroup(page, 'Strategy').click()
+
+  const pattern = ui.cam.operationField(page, 'Pattern')
+  const follow = page.getByRole('checkbox', { name: 'Follow the model surface', exact: true })
+  const selectPattern = async (name: string): Promise<void> => {
+    await pattern.locator('.ui-select__trigger').click()
+    await page.getByRole('option', { name, exact: true }).click()
+    await expect(pattern.locator('.ui-select__label')).toHaveText(name)
+  }
+
+  await expect(pattern.locator('.ui-select__label')).toHaveText('Offset')
+  await expect(follow).toBeVisible()
+  await expect(follow).not.toBeChecked()
+  const cornersGroup = ui.cam.operationGroup(page, 'Corners')
+  await cornersGroup.click()
+  const roundLinkCorners = page.getByRole('checkbox', { name: 'Round link junctions', exact: true })
+  await expect(roundLinkCorners).toBeVisible()
+  await follow.check()
+  await expect(follow).toBeChecked()
+  await expect(roundLinkCorners).toHaveCount(0)
+  expect(((await getProject(page)).operations as Array<Record<string, unknown>>)[0].followModelSurface).toBe(true)
+
+  await selectPattern('Parallel')
+  await expect(follow).toBeVisible()
+  await expect(follow).toBeChecked()
+
+  await selectPattern('Trochoidal')
+  await expect(follow).toHaveCount(0)
+
+  await selectPattern('Offset')
+  await expect(follow).toBeVisible()
+  await expect(follow).toBeChecked()
+  await follow.uncheck()
+  await expect(roundLinkCorners).toBeVisible()
+  await follow.check()
+  await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
+})
