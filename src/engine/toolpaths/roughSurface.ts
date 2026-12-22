@@ -31,10 +31,12 @@ import {
   cutOffsetRegionNode,
   cutOffsetRegionRecursive,
   engagementRadialDepth,
+  executeDifference,
   hasFatalPocketTrochoidalWarning,
   orderClosedContoursGreedy,
   orderOpenSegmentsGreedy,
   orderRegionsGreedy,
+  polyTreeToRegions,
   resolveSlotFeedScale,
   resolveTrochoidalClearing,
   retractToSafe,
@@ -48,7 +50,7 @@ import {
   SLOT_FEED_OWN_TRAIL_FACTOR,
 } from './pocket'
 import { cornerSmoothingRadius } from './offsetSmoothing'
-import { offsetClipperPaths, segmentInsideClipperPaths } from './modelProtection'
+import { offsetClipperPaths, intersectClipperPaths, segmentInsideClipperPaths } from './modelProtection'
 import { resolve3DSurfaceStepdown } from './surfaceStepdown3d'
 import type { TrochoidalOperationBudget } from './trochoidalPath'
 import { areaCoverage, effectivePocketPattern, usesTangentLinks } from './pocketPatterns'
@@ -70,6 +72,11 @@ import { clearingControlApplies } from './clearingControls'
 import { appendAll } from './appendAll'
 import { barEntryStartZ } from './barSection'
 import { generateRoughSurfaceFollowToolpath, isFollowSurfaceRough } from './roughSurfaceFollow'
+import { computeRoughSurfaceRestRegions, type SurfaceRestInput } from './roughSurfaceRest3d'
+import { buildSurfaceInProcessStockMap, type SurfaceInProcessStockMap } from './surfaceStockMap'
+import { prepareSurfaceDomainAndSupport } from './finishSurface'
+import { isBarStock } from '../../types/barStock'
+import type { GeneratedRestRegion } from './types'
 
 /** Every closed loop of a region set, for the bar section's own tests. */
 function roughRegionLoops(regions: readonly ResolvedPocketRegion[]): Point[][] {
@@ -102,6 +109,7 @@ function everyPartKeepsAMesh(project: Project, parts: Operation[]): boolean {
 export function generateRoughSurfaceToolpath(
   project: Project,
   operation: Operation,
+  surfaceRest?: SurfaceRestInput,
 ): PocketToolpathResult {
   const featureFirstParts = isFeatureFirst(operation, project)
     ? perFeatureOperations(operation, project)
@@ -114,7 +122,7 @@ export function generateRoughSurfaceToolpath(
     // planning/TROCHOIDAL_EDGE_DESIGN.md § Machining order gives.
     const sharedTrochoidalBudget = isTrochoidal ? createPocketTrochoidalBudget() : null
     const results = parts.map((subOp) =>
-      generateRoughSurfaceToolpathSingle(project, subOp, sharedTelemetry, sharedTrochoidalBudget))
+      generateRoughSurfaceToolpathSingle(project, subOp, sharedTelemetry, sharedTrochoidalBudget, surfaceRest))
     // A target that failed closed must not be silently skipped while its
     // neighbours are cut; multi-target trochoidal stays atomic.
     if (isTrochoidal && results.some((part) => hasFatalPocketTrochoidalWarning(part.warnings))) {
@@ -128,16 +136,52 @@ export function generateRoughSurfaceToolpath(
       }
     }
     const merged = mergePocketToolpathResults(operation.id, results, { orderBlocks: 'nearest' })
-    return sharedTelemetry
-      ? { ...merged, engagementTelemetry: sharedTelemetry.toTelemetry() }
-      : merged
+    const generatedRestRegions = results.flatMap((part) => part.generatedRestRegions ?? [])
+    return {
+      ...merged,
+      ...(surfaceRest?.previousPass !== undefined ? { generatedRestRegions } : {}),
+      ...(sharedTelemetry ? { engagementTelemetry: sharedTelemetry.toTelemetry() } : {}),
+    }
   }
   return generateRoughSurfaceToolpathSingle(
     project,
     operation,
     undefined,
     isTrochoidal ? createPocketTrochoidalBudget() : null,
+    surfaceRest,
   )
+}
+
+function regionHasStockAbove(
+  stockMap: SurfaceInProcessStockMap,
+  region: ResolvedPocketRegion,
+  toolRadius: number,
+  levelZ: number,
+): boolean {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const p of region.outer) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.y > maxY) maxY = p.y
+  }
+  if (!Number.isFinite(minX)) return false
+  const pad = Math.max(0, toolRadius)
+  const c0 = Math.max(0, Math.floor((minX - pad - stockMap.minX) / stockMap.cellSize))
+  const c1 = Math.min(stockMap.width - 1, Math.floor((maxX + pad - stockMap.minX) / stockMap.cellSize))
+  const r0 = Math.max(0, Math.floor((minY - pad - stockMap.minY) / stockMap.cellSize))
+  const r1 = Math.min(stockMap.height - 1, Math.floor((maxY + pad - stockMap.minY) / stockMap.cellSize))
+  const threshold = levelZ + 1e-3
+  for (let r = r0; r <= r1; r += 1) {
+    const base = r * stockMap.width
+    for (let c = c0; c <= c1; c += 1) {
+      if (stockMap.stockZ[base + c] > threshold) return true
+    }
+  }
+  return false
 }
 
 function generateRoughSurfaceToolpathSingle(
@@ -145,9 +189,34 @@ function generateRoughSurfaceToolpathSingle(
   operation: Operation,
   sharedTelemetry?: EngagementTelemetryAccumulator | null,
   trochoidalBudget: TrochoidalOperationBudget | null = null,
+  surfaceRest?: SurfaceRestInput,
 ): PocketToolpathResult {
+  let generatedRestRegions: GeneratedRestRegion[] | undefined
+  let restClipperPaths: ReturnType<typeof computeRoughSurfaceRestRegions>['restClipperPaths'] | undefined
+  if (surfaceRest?.previousPass !== undefined) {
+    const rest = computeRoughSurfaceRestRegions(project, operation, surfaceRest)
+    generatedRestRegions = rest.generatedRestRegions
+    restClipperPaths = rest.restClipperPaths
+    if (restClipperPaths.length === 0) {
+      return {
+        operationId: operation.id,
+        moves: [],
+        warnings: [],
+        bounds: null,
+        stepLevels: [],
+        generatedRestRegions: [],
+      }
+    }
+  }
   if (isFollowSurfaceRough(operation)) {
-    return generateRoughSurfaceFollowToolpath(project, operation, { sharedTelemetry })
+    const followResult = generateRoughSurfaceFollowToolpath(project, operation, {
+      sharedTelemetry,
+      ...(restClipperPaths !== undefined ? { restClipperPaths } : {}),
+      ...(surfaceRest?.priorPasses ? { priorPasses: surfaceRest.priorPasses } : {}),
+    })
+    return generatedRestRegions !== undefined
+      ? { ...followResult, generatedRestRegions }
+      : followResult
   }
   const resolvedResult = resolve3DSurfaceStepdown(project, operation, {
     operationLabel: 'Rough surface',
@@ -230,12 +299,51 @@ function generateRoughSurfaceToolpathSingle(
   // for every saved project, which this issue explicitly does not make. That
   // prune is its own question with its own evidence.
   const wallCleanupToolRadius = wallCleanup ? resolved.tool.radius : undefined
+  const restMaterialPaths = restClipperPaths !== undefined
+    ? offsetClipperPaths(restClipperPaths, resolved.tool.radius + radialLeave + 1e-3)
+    : undefined
+  let flatRestStockMap: SurfaceInProcessStockMap | null = null
+  if (surfaceRest?.previousPass !== undefined && surfaceRest.priorPasses.length > 0) {
+    const prep = prepareSurfaceDomainAndSupport(project, operation, {
+      missingTargetCode: 'surface3dNotMesh',
+      noMeshCode: 'surface3dNotMesh',
+      noDepthCode: 'surface3dNoDepthInPocket',
+      radialLeave,
+      buildDomainAndSupport: true,
+      boundsPadding: 2 * resolved.tool.radius + radialLeave,
+    })
+    if (prep.ok && prep.data.heightMap) {
+      const stockTop = !isBarStock(project.stock) && project.stock.thickness > 0
+        ? Math.max(prep.data.modelTopZ, project.stock.thickness)
+        : prep.data.modelTopZ
+      flatRestStockMap = buildSurfaceInProcessStockMap({
+        heightMap: prep.data.heightMap,
+        initialStockZ: Math.min(prep.data.cutCeiling, stockTop),
+        passes: surfaceRest.priorPasses,
+        stockFloorZ: Number.isFinite(prep.data.stockFloor) ? prep.data.stockFloor : Number.NEGATIVE_INFINITY,
+      })
+    }
+  }
 
   for (const level of resolved.levels) {
+    let levelClearablePaths = level.clearablePaths
+    let levelInsetRegions = level.insetRegions
+    if (restMaterialPaths !== undefined) {
+      levelClearablePaths = intersectClipperPaths(level.clearablePaths, restMaterialPaths)
+      if (levelClearablePaths.length === 0) continue
+      const restBaseRegions = polyTreeToRegions(executeDifference(levelClearablePaths, []), [], [])
+      levelInsetRegions = restBaseRegions.flatMap((baseRegion) =>
+        buildInsetRegions(baseRegion, resolved.tool.radius + radialLeave, project.meta.units))
+      if (flatRestStockMap) {
+        levelInsetRegions = levelInsetRegions.filter((region) =>
+          regionHasStockAbove(flatRestStockMap!, region, resolved.tool.radius, level.z))
+      }
+      if (levelInsetRegions.length === 0) continue
+    }
     const levelStartIndex = allMoves.length
     allStepLevels.add(level.z)
 
-    const safeLinkPaths = offsetClipperPaths(level.clearablePaths, -resolved.tool.radius)
+    const safeLinkPaths = offsetClipperPaths(levelClearablePaths, -resolved.tool.radius)
     const safeLinkSampleSpacing = Math.max(resolved.tool.radius * 0.5, resolved.effectiveStepover * 0.25)
     const safeLinkCheck = safeLinkPaths.length > 0
       ? (from: ToolpathPoint, to: ToolpathPoint): boolean =>
@@ -243,7 +351,7 @@ function generateRoughSurfaceToolpathSingle(
       : undefined
 
     const orderedRegions = orderRegionsGreedy(
-      level.insetRegions,
+      levelInsetRegions,
       currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
     )
 
@@ -255,7 +363,7 @@ function generateRoughSurfaceToolpathSingle(
       ? pocketTangentLinkOptions(
         operation.roundLinkCorners,
         resolved.tool.diameter,
-        level.insetRegions,
+        levelInsetRegions,
       )
       : undefined
 
@@ -272,7 +380,7 @@ function generateRoughSurfaceToolpathSingle(
         resolveXyLeadOptions(
           operation,
           resolved.tool.diameter,
-          level.insetRegions,
+          levelInsetRegions,
           resolved.regionMasked,
           (warning) => appendUniqueWarning(warnings, warning),
         ),
@@ -395,7 +503,7 @@ function generateRoughSurfaceToolpathSingle(
         units: project.meta.units,
         toolRadius: resolved.tool.radius,
         radialLeave,
-        regions: level.insetRegions,
+        regions: levelInsetRegions,
         regionsInsetBy: resolved.tool.radius + radialLeave,
         budget: trochoidalBudget,
         warnings,
@@ -597,6 +705,7 @@ function generateRoughSurfaceToolpathSingle(
     warnings,
     bounds,
     stepLevels: [...allStepLevels].sort((a, b) => b - a),
+    ...(generatedRestRegions !== undefined ? { generatedRestRegions } : {}),
     ...(!sharedTelemetry && telemetry ? { engagementTelemetry: telemetry.toTelemetry() } : {}),
   }
 }

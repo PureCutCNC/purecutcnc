@@ -31,7 +31,7 @@ import type {
 } from '../../types/project'
 import { sampleProfilePoints } from '../../types/project'
 import { isBarStock } from '../../types/barStock'
-import { isToolCompatibleWithOperation, supportsPointRoundover } from '../../toolPolicy'
+import { isToolCompatibleWithOperation, supportsPointRoundover, supportsTaperedBall } from '../../toolPolicy'
 import { convertLength, convertToolUnits, type Units } from '../../utils/units'
 import { DEFAULT_CLIPPER_SCALE } from '../clipperScale'
 import type {
@@ -170,7 +170,7 @@ export function cutterProfileToolError(project: Project, operation: Operation): 
   }
   if (tool?.type === 'tapered_ball_endmill') {
     if (!normalizeToolForProject(tool, project).taperedBall) return { code: 'taperedBallInvalidGeometry' }
-    if (project.meta.projectType !== 'milling' || !isToolCompatibleWithOperation(tool, operation.kind)) {
+    if (project.meta.projectType !== 'milling' || !isToolCompatibleWithOperation(tool, operation.kind) || !supportsTaperedBall(project, operation)) {
       return { code: 'noToolAssigned' }
     }
     return null

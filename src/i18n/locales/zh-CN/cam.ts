@@ -279,6 +279,7 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
   'cam.operation.restTrochoidalUnavailable': '摆线沿边加工无法使用残料加工。',
   'cam.operation.createRestOp': '添加残料加工工序',
   'cam.restOp.added': '已添加残料加工工序。请分配更小的刀具。',
+  'cam.restOp.addedSurfaceRough': '已添加链接的3D粗加工残料工序。请选择更小的刀具以清除剩余材料。',
   'cam.restOp.generatedRegions': '生成的区域',
   'cam.restOp.removePass': '移除残料加工工序',
   'cam.restOp.togglePasses': '显示或隐藏链接工序',

@@ -16,15 +16,18 @@
 
 import ClipperLib from 'clipper-lib'
 import type { Operation, Point, Project } from '../../types/project'
-import { findOperationTool } from '../../toolPolicy'
+import { findOperationTool, supportsTaperedBall } from '../../toolPolicy'
 import { bowlTrayReach } from '../../bowlTrayGeometry'
+import { effectiveToolTipRadius } from '../../taperedBallGeometry'
 import { cutterSurfaceZ } from '../simulation/tools'
-import { isRestSource, linkedRestSettings } from '../operations/operationChains'
+import { isRestSource, linkedRestSettings, linkedSurfaceRestSettings } from '../operations/operationChains'
+import type { SurfaceRestInput } from './roughSurfaceRest3d'
 import { DEFAULT_CLIPPER_SCALE, fromClipperPath, normalizeToolForProject, toClipperPath } from './geometry'
 import type { ClosedGuideFragment } from './guideFragments'
 import { differenceClipperPaths, intersectClipperPaths, unionClipperPaths } from './modelProtection'
 import { buildMaskFromClipperPaths } from './regions'
 import { resolveRegionDomainCurve } from './regionDomain'
+import { precedingSurfaceStockOperations, type SurfaceStockSourcePass } from './surfaceStockMap'
 import type { ClipperPath, GeneratedRestRegion, NormalizedTool, ToolpathMove, ToolpathResult } from './types'
 import type { ToolpathWarning } from './warningCodes'
 import { warningSeverity } from './warningCodes'
@@ -127,6 +130,7 @@ function coverageFor(result: ToolpathResult, tool: NormalizedTool): CutCoverage 
 export interface LinkedRestDomain {
   area(z: number, eligible: ClipperPath[], centres: ClipperPath[]): ClipperPath[]
   curves(z: number, fragments: ClosedGuideFragment[]): ClosedGuideFragment[]
+  surfaceRest?: SurfaceRestInput
 }
 
 function remainingAreas(
@@ -208,21 +212,94 @@ export function generateLinkedRest(
     params: { operation: name },
   })
   if (!root || !isRestSource(root)
-    || (root.kind !== 'pocket' && root.edgeStrategy === 'trochoidal')) return invalid(root?.name ?? operation.name)
+    || (root.kind !== 'pocket' && root.kind !== 'rough_surface' && root.edgeStrategy === 'trochoidal')) {
+    return invalid(root?.name ?? operation.name)
+  }
+
+  const isRoughSurfaceChain = root.kind === 'rough_surface'
+  const priorSurfacePasses: SurfaceStockSourcePass[] = []
+  if (isRoughSurfaceChain) {
+    const precedingLastRoughByRoot = new Map<string, { operation: Operation; tool: NormalizedTool }>()
+    for (const precedingOp of precedingSurfaceStockOperations(project, operation)) {
+      const precedingToolRecord = findOperationTool(project, precedingOp)
+      if (!precedingToolRecord) continue
+      const precedingTool = normalizeToolForProject(precedingToolRecord, project)
+      let precedingResult: ToolpathResult | null = null
+      if (precedingOp.chainLink && precedingOp.kind === 'rough_surface') {
+        const opRoot = project.operations.find((candidate) => candidate.id === precedingOp.chainLink!.rootId)
+        const prevRough = opRoot ? precedingLastRoughByRoot.get(opRoot.id) : undefined
+        if (!opRoot || !prevRough) continue
+        const settings = linkedSurfaceRestSettings(opRoot, precedingOp)
+        precedingResult = generate(settings, {
+          area: () => [],
+          curves: () => [],
+          surfaceRest: {
+            priorPasses: [...priorSurfacePasses],
+            previousPass: prevRough,
+            hasPrecedingRough: true,
+          },
+        })
+        if (precedingResult) {
+          precedingLastRoughByRoot.set(opRoot.id, { operation: settings, tool: precedingTool })
+        }
+      } else {
+        precedingResult = generate(precedingOp)
+        if (precedingResult && precedingOp.kind === 'rough_surface') {
+          precedingLastRoughByRoot.set(precedingOp.id, { operation: precedingOp, tool: precedingTool })
+        }
+      }
+      if (precedingResult && precedingResult.moves.length > 0) {
+        priorSurfacePasses.push({ tool: precedingTool, moves: precedingResult.moves })
+      }
+    }
+  }
 
   const previous: CutCoverage[] = []
+  let previousTipRadius: number | undefined
+  let previousRoughPass: { operation: Operation; tool: NormalizedTool; tipRadius: number } | undefined
   for (const pass of [...prefix, operation]) {
     const toolRecord = findOperationTool(project, pass)
     if (!toolRecord) return pass === operation ? blocked(operation, { code: 'noToolAssigned' }) : invalid(pass.name)
     const tool = normalizeToolForProject(toolRecord, project)
-    if (!Number.isFinite(tool.radius) || tool.radius <= GRID || tool.type === 'drill') return invalid(pass.name)
-    if (pass !== root && (pass.chainLink?.role !== 'rest' || pass.kind !== root.kind)) return invalid(pass.name)
-    if (previous.length > 0 && tool.radius >= previous[previous.length - 1].radius) {
-      return blocked(operation, { code: 'restChainSmallerTool', params: { operation: pass.name } })
+    const tipRadius = effectiveToolTipRadius(tool)
+    if (!Number.isFinite(tool.radius) || tool.radius <= GRID
+      || !Number.isFinite(tipRadius) || tipRadius <= GRID || tool.type === 'drill') {
+      return invalid(pass.name)
+    }
+    if (isRoughSurfaceChain) {
+      if (tool.type === 'tapered_ball_endmill' && (!tool.taperedBall || !supportsTaperedBall(project, pass))) {
+        return invalid(pass.name)
+      }
+      if (pass !== root && (pass.chainLink?.role !== 'rest' || pass.kind !== 'rough_surface')) {
+        return invalid(pass.name)
+      }
+      if (previousRoughPass !== undefined) {
+        const smallerTool = tipRadius < previousRoughPass.tipRadius - 1e-9
+        if (!smallerTool) {
+          return blocked(operation, { code: 'restChainSmallerTool', params: { operation: pass.name } })
+        }
+      }
+    } else {
+      if (pass !== root && (pass.chainLink?.role !== 'rest' || pass.kind !== root.kind)) return invalid(pass.name)
+      if (previousTipRadius !== undefined && tipRadius >= previousTipRadius) {
+        return blocked(operation, { code: 'restChainSmallerTool', params: { operation: pass.name } })
+      }
     }
     const settings = pass === root ? pass : linkedRestSettings(root, pass)
     const levels = new Map<number, ClipperPath[]>()
-    const domain = pass === root ? undefined : remainingAreas(previous, tool.bowlTray?.flatRadius ?? tool.radius, levels)
+    const domain: LinkedRestDomain | undefined = pass === root
+      ? undefined
+      : isRoughSurfaceChain
+        ? {
+            area: () => [],
+            curves: () => [],
+            surfaceRest: {
+              priorPasses: [...priorSurfacePasses],
+              previousPass: { operation: previousRoughPass!.operation, tool: previousRoughPass!.tool },
+              hasPrecedingRough: true,
+            },
+          }
+        : remainingAreas(previous, tool.bowlTray?.flatRadius ?? tool.radius, levels)
     const result = generate(settings, domain)
     if (!result || (pass === root && !hasCut(result))) return invalid(pass.name)
     if (pass !== operation && result.collidingMoveIndices?.length) return invalid(pass.name)
@@ -231,8 +308,16 @@ export function generateLinkedRest(
       || warning.code === 'operationStepoverRatioRange' || warning.code === 'toolDiameterPositive')) {
       return pass === operation ? result : invalid(pass.name)
     }
-    if (pass === operation) return { ...result, generatedRestRegions: generatedRegions(levels) }
-    previous.push(coverageFor(result, tool))
+    if (pass === operation) {
+      return isRoughSurfaceChain ? result : { ...result, generatedRestRegions: generatedRegions(levels) }
+    }
+    if (isRoughSurfaceChain) {
+      priorSurfacePasses.push({ tool, moves: result.moves })
+      previousRoughPass = { operation: settings, tool, tipRadius }
+    } else {
+      previousTipRadius = tipRadius
+      previous.push(coverageFor(result, tool))
+    }
   }
   return invalid(operation.name)
 }

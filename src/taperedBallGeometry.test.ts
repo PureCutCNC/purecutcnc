@@ -32,11 +32,13 @@ import { defaultOperationForTarget } from './store/helpers/operationDefaults'
 import { useProjectStore } from './store/projectStore'
 import { parseToolLibraryFile, readCustomToolLibrary, serializeProjectToolLibrary } from './toolLibrary'
 import { isToolCompatibleWithOperation, supportsTaperedBall } from './toolPolicy'
+import { cutterProfileToolError } from './engine/toolpaths/geometry'
 import { toolDefaultStepover } from './toolPresets'
 import {
   TAPERED_BALL_PROJECT_VERSION,
   defaultTool,
   newProject,
+  type Operation,
   type Tool,
 } from './types/project'
 import { convertToolUnits } from './utils/units'
@@ -131,8 +133,53 @@ strictEqual(section[0]?.height, 0)
 near(section[section.length - 1]!.radius, shortFlute.outerRadius)
 near(section[section.length - 1]!.height, shortFlute.cuttingLength)
 
-// 8. Policy: 3-axis milling finish_surface only
+// 8. Policy: 3-axis milling finish_surface and linked rough_surface rest only
 strictEqual(isToolCompatibleWithOperation({ type: 'tapered_ball_endmill' }, 'finish_surface'), true)
+strictEqual(isToolCompatibleWithOperation({ type: 'tapered_ball_endmill' }, 'rough_surface'), true)
+{
+  const policyTool: Tool = {
+    ...defaultTool('mm'),
+    id: 'tb-policy',
+    name: 'Policy Tapered Ball',
+    type: 'tapered_ball_endmill',
+    diameter: 6,
+    tipRadius: 0.5,
+    taperAngle: 5,
+    cuttingLength: 20,
+  }
+  const policyProject = { ...newProject('Policy', 'mm'), tools: [policyTool] }
+  const baseOp: Operation = {
+    id: 'op-policy',
+    name: 'Policy',
+    kind: 'rough_surface',
+    pass: 'rough',
+    enabled: true,
+    showToolpath: true,
+    debugToolpath: false,
+    target: { source: 'features', featureIds: [] },
+    toolRef: policyTool.id,
+    stepdown: 1,
+    stepover: 0.4,
+    feed: 1000,
+    plungeFeed: 500,
+    rpm: 12000,
+    pocketPattern: 'offset',
+    pocketAngle: 0,
+    stockToLeaveRadial: 0,
+    stockToLeaveAxial: 0,
+    finishWalls: false,
+    finishFloor: false,
+    carveDepth: 1,
+    maxCarveDepth: 1,
+    cutDirection: 'conventional',
+    machiningOrder: 'feature_first',
+  }
+  strictEqual(supportsTaperedBall(policyProject, baseOp), false, 'unchained rough_surface rejects tapered ball')
+  strictEqual(cutterProfileToolError(policyProject, baseOp)?.code, 'noToolAssigned', 'preflight rejects tapered ball on unchained rough_surface')
+  strictEqual(supportsTaperedBall(policyProject, { ...baseOp, chainLink: { rootId: 'r0', role: 'rest' } }), true, 'linked rough_surface rest accepts tapered ball')
+  strictEqual(cutterProfileToolError(policyProject, { ...baseOp, chainLink: { rootId: 'r0', role: 'rest' } }), null, 'preflight accepts tapered ball on linked rough_surface rest')
+  strictEqual(supportsTaperedBall(policyProject, { ...baseOp, kind: 'finish_surface', pass: 'finish' }), true, 'finish_surface accepts tapered ball')
+}
 for (const kind of [
   'pocket',
   'v_carve',
@@ -142,7 +189,6 @@ for (const kind of [
   'surface_clean',
   'rotary_rough',
   'rotary_finish',
-  'rough_surface',
   'finish_surface_cleanup',
   'follow_line',
   'drilling',

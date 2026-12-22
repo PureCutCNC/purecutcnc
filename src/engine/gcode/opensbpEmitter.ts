@@ -65,6 +65,7 @@ import type { ToolpathWarning } from '../toolpaths/warningCodes'
 import type { ToolpathPoint } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
 import { preparationComment } from '../toolpaths/surfacePreparation'
+import { surfaceRestAssumptionComment } from '../toolpaths/surfaceRestAssumptions'
 import { resolveVerticalOvercut, verticalOvercutCommentText } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
 import { bandSafeZ } from '../toolpaths/bandFrame'
@@ -226,6 +227,8 @@ export function emitOpenSbpProgram(input: PostProcessorInput, linkedComments: re
     emitComment(`Tool ${toolNumber}: ${commentText(tool.name)}`)
     const preparation = preparationComment(toolpath)
     if (preparation) emitComment(commentText(preparation))
+    const restAssumption = surfaceRestAssumptionComment(project, operation)
+    if (restAssumption) emitComment(commentText(restAssumption))
     // An intentional spoilboard cut is said where the operator reads it (#834).
     const overcut = resolveVerticalOvercut(project, operation)
     if (overcut.kind === 'ok' && edgeRouteOvercutApplies(project, operation)) emitComment(commentText(verticalOvercutCommentText(overcut.amount, project.meta.units)))

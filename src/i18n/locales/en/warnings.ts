@@ -341,6 +341,6 @@ export const warningsEn = {
   'warnings.restChainSmallerTool': 'Assign a smaller cutter to {operation} than the preceding pass.',
   'warnings.restChainMissingPrerequisite': 'Include {prerequisite} before running {operation}.',
   'warnings.restOperationNotFound': 'Operation not found',
-  'warnings.restOnlyPocketEdgeTargets': 'Rest operations can only be created from pocket or edge-route operations with feature targets',
+  'warnings.restOnlyPocketEdgeTargets': 'Rest operations can only be created from pocket, edge-route, or rough surface operations with feature targets',
   'warnings.restTrochoidalUnsupported': 'Rest machining is unavailable for trochoidal edge routing because its swept channel cannot yet be represented as a rest region.',
 } as const satisfies Record<string, string>

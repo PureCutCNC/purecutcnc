@@ -275,6 +275,7 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.operation.restTrochoidalUnavailable': 'Restbearbeitung ist für trochoidale Konturfräsung nicht verfügbar.',
   'cam.operation.createRestOp': 'Restdurchgang hinzufügen',
   'cam.restOp.added': 'Restdurchgang hinzugefügt. Wählen Sie einen kleineren Fräser.',
+  'cam.restOp.addedSurfaceRough': 'Verknüpfter 3D-Schrupp-Restdurchgang hinzugefügt. Wählen Sie einen kleineren Fräser, um verbleibendes Material zu entfernen.',
   'cam.restOp.generatedRegions': 'Erzeugte Regionen',
   'cam.restOp.removePass': 'Restdurchgang entfernen',
   'cam.restOp.togglePasses': 'Verknüpfte Durchgänge ein- oder ausblenden',

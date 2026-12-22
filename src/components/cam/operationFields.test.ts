@@ -691,6 +691,22 @@ assert(seededStoredIds.includes('xyLeadStrategy'), 'seeded_offset keeps xyLeadSt
 assert(seededStoredIds.includes('roundLinkCorners'), 'seeded_offset keeps roundLinkCorners when followModelSurface is saved true')
 assert(seededStoredIds.includes('cleanWallCorners'), 'seeded_offset keeps cleanWallCorners when followModelSurface is saved true')
 
+// Linked rough_surface rest keeps full 3D Rough UI (restMachining, pattern, followModelSurface).
+{
+  const linkedRoughRest = makeOperation({
+    kind: 'rough_surface',
+    pass: 'rough',
+    pocketPattern: 'parallel',
+    followModelSurface: true,
+    chainLink: { rootId: 'op-root', role: 'rest' },
+  })
+  const ids = visibleAll(linkedRoughRest)
+  assert(ids.includes('restMachining'), 'linked rough_surface rest keeps restMachining')
+  assert(ids.includes('pattern'), 'linked rough_surface rest keeps pattern')
+  assert(ids.includes('followModelSurface'), 'linked rough_surface rest keeps followModelSurface')
+  assert(ids.includes('rasterAngle'), 'linked rough_surface rest keeps rasterAngle on parallel')
+}
+
 console.log('operationFields tests passed')
 
 /** A collapsed group sums itself up with a setting it shows, or with nothing (#1455). */

@@ -29,7 +29,10 @@ export function isFlatBottomVCarveTarget(project: Project, target: OperationTarg
 
 export function isRestSource(operation: Operation): boolean {
   return operation.target.source === 'features'
-    && (operation.kind === 'pocket' || operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside')
+    && (operation.kind === 'pocket'
+      || operation.kind === 'edge_route_inside'
+      || operation.kind === 'edge_route_outside'
+      || operation.kind === 'rough_surface')
 }
 
 export function operationChain(operations: readonly Operation[], rootId: string): Operation[] {
@@ -69,6 +72,17 @@ export function operationChainPrefix(
     return null
   }
   const children = operations.slice(rootIndex + 1, index + 1)
+  if (root.kind === 'rough_surface') {
+    if (link.role !== 'rest') return null
+    if (children.some((child) => child.chainLink?.rootId !== root.id
+      || child.chainLink.role !== 'rest'
+      || child.setupId !== root.setupId
+      || child.enabled !== root.enabled
+      || child.kind !== 'rough_surface')) {
+      return null
+    }
+    return operations.slice(rootIndex, index)
+  }
   if (children.some((child) => child.chainLink?.rootId !== root.id
     || child.setupId !== root.setupId
     || child.enabled !== root.enabled
@@ -86,8 +100,26 @@ export function missingOperationChainPass(
   return operationChainPrefix(operations, operation)?.find((pass) => !selectedIds.has(pass.id))
 }
 
+/**
+ * Linked 3D rough rest passes keep the child's stepdown, stepover, raster
+ * angle, tool, stock-to-leave allowances, and feeds while inheriting the root
+ * target, setup, and enabled state.
+ */
+export function linkedSurfaceRestSettings(source: Operation, pass: Operation): Operation {
+  return {
+    ...pass,
+    target: source.target,
+    setupId: source.setupId,
+    enabled: source.enabled,
+    pass: 'rough',
+  }
+}
+
 /** Rest tools share the source domain and its protected stock allowance. */
 export function linkedRestSettings(source: Operation, pass: Operation): Operation {
+  if (source.kind === 'rough_surface') {
+    return linkedSurfaceRestSettings(source, pass)
+  }
   return {
     ...pass,
     target: source.target,

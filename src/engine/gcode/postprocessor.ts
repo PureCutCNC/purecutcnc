@@ -33,6 +33,7 @@ import { effectiveFeed } from '../toolpaths/feed'
 import { cutterProfileToolError } from '../toolpaths/geometry'
 import { bandProblem, bandProgram } from '../zBands'
 import { postedPreparation, preparationComment } from '../toolpaths/surfacePreparation'
+import { surfaceRestAssumptionComment } from '../toolpaths/surfaceRestAssumptions'
 import { bandSafeZ } from '../toolpaths/bandFrame'
 import { setupFrameForOperation, setupToCanonicalPoint } from '../setupOrientation'
 import { projectInSetupFrame } from '../setupFrameProject'
@@ -1480,6 +1481,8 @@ function emitGcodeProgram(input: PostProcessorInput, linkedComments: string[]): 
     }
     const preparation = preparationComment(toolpath)
     if (preparation) emitLine(definition.program.commentPrefix + ' ' + safeCommentText(preparation, definition) + definition.program.commentSuffix)
+    const restAssumption = surfaceRestAssumptionComment(project, operation)
+    if (restAssumption) emitLine(definition.program.commentPrefix + ' ' + safeCommentText(restAssumption, definition) + definition.program.commentSuffix)
     // An intentional spoilboard cut is said in the program too, where the
     // operator at the machine reads it (issue #834). No overcut, no line.
     const overcut = resolveVerticalOvercut(project, operation)

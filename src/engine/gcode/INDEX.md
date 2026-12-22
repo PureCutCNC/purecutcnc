@@ -78,7 +78,8 @@ the G-code emitter restated. An emitter keeps only what it has written so far
   field against every injection pattern.
 - `postprocessor.ts` — `runPostProcessor` (the dialect switch, linked pass selection and run-order comments, plus dropping a
   plasma cut before a non-plasma machine's emitter with `postPlasmaCutSkipped`,
-  #960) and the G-code emitter: templates, modal tracking, canned drill cycles,
+  #960) and the G-code emitter (also emits `surfaceRestAssumptionComment` before
+  linked 3D surface rest operations, #1478, matched in `opensbpEmitter.ts`): templates, modal tracking, canned drill cycles,
   line numbers. Its
   G-code plasma branch blocks a missing, non-finite, non-positive or
   round-to-zero effective drop/cut feed as an error before export (#983), and

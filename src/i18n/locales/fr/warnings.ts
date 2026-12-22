@@ -318,6 +318,6 @@ export const warningsFr: Record<keyof typeof warningsEn, string> = {
   'warnings.restChainSmallerTool': 'Attribuez à {operation} une fraise plus petite que celle de la passe précédente.',
   'warnings.restChainMissingPrerequisite': 'Incluez {prerequisite} avant d’exécuter {operation}.',
   'warnings.restOperationNotFound': 'Opération introuvable',
-  'warnings.restOnlyPocketEdgeTargets': 'Les opérations de reprise ne peuvent être créées qu’à partir d’opérations de poche ou de contournage avec des entités cibles',
+  'warnings.restOnlyPocketEdgeTargets': 'Les opérations de reprise ne peuvent être créées qu’à partir d’opérations de poche, contournage ou ébauche 3D avec des entités cibles',
   'warnings.restTrochoidalUnsupported': 'La reprise n’est pas disponible pour le contournage trochoïdal, car son canal balayé ne peut pas encore être représenté comme une région de reprise.',
 }

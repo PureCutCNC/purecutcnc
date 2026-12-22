@@ -253,6 +253,7 @@ export const camFr: Record<keyof typeof camEn, string> = {
   'cam.operation.restTrochoidalUnavailable': 'L’usinage de reprise n’est pas disponible pour le contournage trochoïdal.',
   'cam.operation.createRestOp': 'Ajouter une passe de reprise',
   'cam.restOp.added': 'Passe de reprise ajoutée. Attribuez une fraise plus petite.',
+  'cam.restOp.addedSurfaceRough': 'Passe de reprise d’ébauche 3D liée ajoutée. Sélectionnez une fraise plus petite pour retirer la matière restante.',
   'cam.restOp.generatedRegions': 'Régions générées',
   'cam.restOp.removePass': 'Supprimer la passe de reprise',
   'cam.restOp.togglePasses': 'Afficher ou masquer les passes liées',

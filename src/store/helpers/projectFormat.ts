@@ -690,14 +690,26 @@ export function decodeProjectFormat(
       return { ...restored, toolRef: linkedPassToolRef, enabled: flatBottomVCarveEnabled }
     }
     if (!operation.chainLink || linkedPassToolRef === undefined) return restored
-    const owner = owners.get(operation.chainLink.rootId) as (typeof operation & { flatBottomVCarveEnabled?: unknown }) | undefined
+    const owner = owners.get(operation.chainLink.rootId) as (typeof operation & {
+      flatBottomVCarveEnabled?: unknown
+      taperedBallToolState?: unknown
+      bowlTrayToolState?: unknown
+      pointRoundoverToolState?: unknown
+      numberedToolState?: unknown
+    }) | undefined
+    const ownerSavedState = [
+      owner?.taperedBallToolState,
+      owner?.bowlTrayToolState,
+      owner?.pointRoundoverToolState,
+      owner?.numberedToolState,
+    ].find((state) => isRecord(state) && typeof state.enabled === 'boolean') as { enabled: boolean } | undefined
     if (linkedPassToolRef !== null && typeof linkedPassToolRef !== 'string') {
       throw new Error('Invalid tool reference in an operation chain.')
     }
     return {
       ...restored,
       toolRef: linkedPassToolRef,
-      enabled: (owner?.flatBottomVCarveEnabled ?? owner?.enabled) === true,
+      enabled: (ownerSavedState?.enabled ?? owner?.flatBottomVCarveEnabled ?? owner?.enabled) === true,
     }
   })
   const project = normalizeProject({ ...input, operations, nests: undefined }, migrationInfo)

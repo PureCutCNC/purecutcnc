@@ -884,8 +884,11 @@ export function CAMPanel({
     }
 
     const result = createRestOperation(selectedOperation.id)
+    const createdOp = result.operationId
+      ? useProjectStore.getState().project.operations.find((op) => op.id === result.operationId)
+      : undefined
     const text = result.operationId
-      ? camT('cam.restOp.added')
+      ? camT(createdOp?.kind === 'rough_surface' ? 'cam.restOp.addedSurfaceRough' : 'cam.restOp.added')
       : (result.warnings[0] ? toolpathWarningText(result.warnings[0]) : camT('cam.restOp.empty'))
     setOperationActionMessage({ operationId: result.operationId ?? selectedOperation.id, text })
     if (result.operationId) {
@@ -2214,7 +2217,7 @@ export function CAMPanel({
     const visibleGroups = OPERATION_FIELD_GROUPS.map((group) => ({
       group,
       fields: operationFieldsForGroup(group.id, operation, selectedOperationTool)
-        .filter((field) => !(operation.chainLink || flatBottomPass)
+        .filter((field) => !((Boolean(operation.chainLink) && operation.kind !== 'rough_surface') || flatBottomPass)
           || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
         .filter((field) => !flatBottomPass || !['stockToLeaveRadial', 'stockToLeaveAxial', 'machiningOrder', 'arcFittingEnabled'].includes(field.id)),
     })).filter(({ fields }) => fields.length > 0)

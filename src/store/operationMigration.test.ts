@@ -23,6 +23,7 @@
 
 import {
   BASE_PROJECT_VERSION,
+  LATEST_PROJECT_VERSION,
   circleProfile,
   defaultGrid,
   defaultStock,
@@ -30,10 +31,13 @@ import {
   rectProfile,
   type DimensionRef,
   type Operation,
+  type Project,
   type SketchFeature,
   type Tool,
 } from '../types/project'
 import { decodeProjectFormat, normalizeProject, type ProjectFormatInput } from './helpers/projectFormat'
+import { projectWithFeatures } from '../test/projectFixtures'
+import { useProjectStore } from './projectStore'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -449,6 +453,69 @@ test('a migrated file is stamped with the current version, so the reset happens 
   const saved = JSON.parse(JSON.stringify(first.project)) as ProjectFormatInput
   const again = decodeProjectFormat(saved)
   assert(again.edgeEntryStrategiesReset === 0, `a re-load must not reset again, got ${again.edgeEntryStrategiesReset}`)
+})
+
+test('linked rough_surface rest pass with tapered_ball_endmill round-trips at version 3.8 without bumping schema', () => {
+  const base = normalizeProject(legacyProjectWithRecursiveOp())
+  const flatQuarter: Tool = { ...defaultTool('mm', 1), id: 'flat-q', type: 'flat_endmill', diameter: 6.35, maxCutDepth: 20 }
+  const taperedSixteenth: Tool = {
+    ...defaultTool('mm', 2),
+    id: 'tap-16',
+    type: 'tapered_ball_endmill',
+    diameter: 6.35,
+    tipRadius: 0.79375,
+    taperAngle: 5,
+    cuttingLength: 15,
+    maxCutDepth: 20,
+  }
+  const model: SketchFeature = {
+    ...subtractFeature('model-1'),
+    kind: 'stl',
+    operation: 'model',
+    z_top: 10,
+    z_bottom: 0,
+  }
+  const roughRoot: Operation = {
+    ...recursiveOperation(),
+    id: 'rough-root',
+    name: 'Rough Root',
+    kind: 'rough_surface',
+    pass: 'rough',
+    target: { source: 'features', featureIds: ['model-1'] },
+    toolRef: flatQuarter.id,
+    enabled: true,
+    stockToLeaveAxial: 0.3,
+    stockToLeaveRadial: 0.3,
+  }
+  const roughRest: Operation = {
+    ...roughRoot,
+    id: 'rough-rest',
+    name: 'Rough Rest',
+    toolRef: taperedSixteenth.id,
+    chainLink: { rootId: roughRoot.id, role: 'rest' },
+  }
+  const project: Project = projectWithFeatures({
+    ...base,
+    version: LATEST_PROJECT_VERSION,
+    tools: [flatQuarter, taperedSixteenth],
+    operations: [roughRoot, roughRest],
+  }, [model])
+  assert(project.version === '3.8', `expected LATEST_PROJECT_VERSION to remain 3.8, got ${project.version}`)
+  const store = useProjectStore.getState()
+  useProjectStore.setState({ project, filePath: null })
+  const savedJson = store.saveProject()
+  const savedRaw = JSON.parse(savedJson) as { version: string; operations: Array<Record<string, unknown>> }
+  assert(savedRaw.version === '3.8', `expected saved version 3.8, got ${savedRaw.version}`)
+  assert(savedRaw.operations[1].toolRef === null, 'older readers must not receive tapered ball toolRef on linked rough rest')
+  assert(savedRaw.operations[1].enabled === false, 'older readers must see linked rough rest disabled')
+  assert(savedRaw.operations[1].taperedBallToolState !== undefined, 'taperedBallToolState must be stored for linked rough rest')
+
+  const decoded = decodeProjectFormat(savedRaw)
+  const decodedRest = decoded.project.operations.find((op) => op.id === 'rough-rest')
+  assert(decodedRest !== undefined, 'rough-rest must survive decode')
+  assert(decodedRest.toolRef === taperedSixteenth.id, 'rough-rest toolRef must round-trip')
+  assert(decodedRest.enabled === true, 'rough-rest enabled must round-trip')
+  assert(decodedRest.chainLink?.rootId === 'rough-root' && decodedRest.chainLink.role === 'rest', 'rough-rest chainLink must round-trip')
 })
 
 console.log(`\noperationMigration.test.ts: ${passed} passed, ${failed} failed`)

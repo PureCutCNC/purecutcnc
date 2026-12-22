@@ -322,6 +322,6 @@ export const warningsZhCN: Record<keyof typeof warningsEn, string> = {
   'warnings.restChainSmallerTool': '请为 {operation} 分配比上一道工序更小的刀具。',
   'warnings.restChainMissingPrerequisite': '请先运行 {prerequisite}，再运行 {operation}。',
   'warnings.restOperationNotFound': '未找到加工操作',
-  'warnings.restOnlyPocketEdgeTargets': '剩余加工操作仅能从具有特征目标的挖槽或沿边加工操作创建',
+  'warnings.restOnlyPocketEdgeTargets': '剩余加工操作仅能从具有特征目标的挖槽、沿边或3D粗加工操作创建',
   'warnings.restTrochoidalUnsupported': '摆线沿边加工无法创建剩余加工，因为其扫掠通道尚无法表示为剩余区域。',
 }

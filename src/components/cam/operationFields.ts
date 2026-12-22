@@ -341,7 +341,8 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
     group: 'target',
     appliesTo: (operation) => operation.kind === 'pocket'
       || operation.kind === 'edge_route_inside'
-      || operation.kind === 'edge_route_outside',
+      || operation.kind === 'edge_route_outside'
+      || operation.kind === 'rough_surface',
   },
   {
     id: 'tabs',

@@ -58,7 +58,8 @@ function RegionPreview({ region }: { region: GeneratedRestRegion }) {
 
 export function GeneratedRestRegions({ regions, units }: { regions: GeneratedRestRegion[]; units: Units }) {
   const [selectedDepth, setSelectedDepth] = useState<number>()
-  const selected = regions.find((region) => region.z === selectedDepth) ?? regions[0]
+  const previewable = regions.filter((region) => regionPreviewShape(region) !== null)
+  const selected = previewable.find((region) => region.z === selectedDepth) ?? previewable[0]
   return (
     <DisclosureSection title={camT('cam.restOp.generatedRegions')} storageKey="cam-op-generated-regions">
       {selected ? (
@@ -67,7 +68,7 @@ export function GeneratedRestRegions({ regions, units }: { regions: GeneratedRes
             <span>Z</span>
             <Select
               value={String(selected.z)}
-              options={regions.map(({ z }) => ({ value: String(z), label: formatLength(z, units) }))}
+              options={previewable.map(({ z }) => ({ value: String(z), label: formatLength(z, units) }))}
               onChange={(z) => setSelectedDepth(Number(z))}
             />
           </label>

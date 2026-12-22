@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { isToolCompatibleWithOperation, withCompatibleOperationTool } from '../../toolPolicy'
+import { isToolCompatibleWithOperation, supportsTaperedBall, withCompatibleOperationTool } from '../../toolPolicy'
 import type { StateCreator } from 'zustand'
 import { flatBottomVCarveChain, isFlatBottomVCarveTarget, isRestSource, operationChain, operationChainPrefix } from '../../engine/operations/operationChains'
 import { selectToolForOperation, toolInUnits } from '../../engine/operations/toolSelection'
@@ -257,7 +257,8 @@ export function createOperationsSlice(
         const tool = s.project.tools.find((candidate) => candidate.id === next.toolRef)
         if (flatBottom && tool && patch.toolRef !== undefined
           && tool.type !== (current.chainLink?.role === 'required' ? 'v_bit' : 'flat_endmill')) return {}
-        if (tool && !isToolCompatibleWithOperation(tool, next.kind)
+        if (tool && ((tool.type === 'tapered_ball_endmill' && !supportsTaperedBall(s.project, next))
+          || !isToolCompatibleWithOperation(tool, next.kind))
           && (patch.toolRef !== undefined || patch.kind !== undefined)) return {}
         const nextProject = {
           ...s.project,
@@ -329,7 +330,7 @@ export function createOperationsSlice(
       if (!root || !isRestSource(root)) {
         return { operationId: null, regionIds: [], warnings: [{ code: 'restOnlyPocketEdgeTargets' as const }] }
       }
-      if (root.kind !== 'pocket' && root.edgeStrategy === 'trochoidal') {
+      if (root.kind !== 'pocket' && root.kind !== 'rough_surface' && root.edgeStrategy === 'trochoidal') {
         return { operationId: null, regionIds: [], warnings: [{ code: 'restTrochoidalUnsupported' as const }] }
       }
       const chain = operationChain(project.operations, root.id)
@@ -339,17 +340,37 @@ export function createOperationsSlice(
       }
       const insertAt = project.operations.indexOf(chain[chain.length - 1]) + (flatBottom ? 0 : 1)
       const id = nextUniqueGeneratedId(project, 'op')
-      const { flatBottomVCarve: _flatBottomVCarve, ...template } = root
-      const operation: Operation = {
-        ...template,
-        id,
-        name: uniqueName(root.name + ' Rest', project.operations.map((item) => item.name)),
-        showToolpath: true,
-        toolRef: null,
-        pass: root.kind === 'pocket' ? 'rough' : root.pass,
-        stockToLeaveAxial: 0,
-        stockToLeaveRadial: 0,
-        chainLink: { rootId: root.id, role: 'rest' },
+      const names = project.operations.map((item) => item.name)
+      let operation: Operation
+      if (root.kind === 'rough_surface') {
+        const lastPass = chain[chain.length - 1] ?? root
+        operation = {
+          ...lastPass,
+          id,
+          name: uniqueName(root.name + ' Rest', names),
+          showToolpath: true,
+          toolRef: null,
+          pass: 'rough',
+          setupId: root.setupId,
+          target: root.target,
+          enabled: root.enabled,
+          stockToLeaveAxial: lastPass.stockToLeaveAxial,
+          stockToLeaveRadial: lastPass.stockToLeaveRadial,
+          chainLink: { rootId: root.id, role: 'rest' },
+        }
+      } else {
+        const { flatBottomVCarve: _flatBottomVCarve, ...template } = root
+        operation = {
+          ...template,
+          id,
+          name: uniqueName(root.name + ' Rest', names),
+          showToolpath: true,
+          toolRef: null,
+          pass: root.kind === 'pocket' ? 'rough' : root.pass,
+          stockToLeaveAxial: 0,
+          stockToLeaveRadial: 0,
+          chainLink: { rootId: root.id, role: 'rest' },
+        }
       }
       set((s) => ({
         project: {

@@ -409,3 +409,54 @@ test('3D rough Follow the model surface toggles for Offset/Parallel and hides on
   await follow.check()
   await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
 })
+
+test('linked 3D rough rest pass keeps full 3D Rough UI, Follow the model surface, and tapered ball', async ({ app, ui }) => {
+  test.setTimeout(120_000)
+  const { page } = app
+  const project = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8'))
+  const roughOp = project.operations.find((operation: { kind: string }) => operation.kind === 'rough_surface')
+  roughOp.id = 'op-rough-root'
+  roughOp.name = 'Root rough'
+  roughOp.stepdown = 0.4
+  roughOp.stepover = 0.45
+  project.operations = [roughOp]
+  project.tools.push({
+    ...project.tools[0],
+    id: 't-taper-rest',
+    name: '3/32" Tip 5° Tapered',
+    type: 'tapered_ball_endmill',
+    units: 'inch',
+    diameter: 0.25,
+    tipRadius: 0.046875,
+    taperAngle: 5,
+    cuttingLength: 1.25,
+    vBitAngle: null,
+    defaultStepover: 0.45,
+    defaultStepdown: 0.3,
+    maxCutDepth: 1.25,
+  })
+  await seedProject(page, JSON.stringify(project))
+  await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
+  await ui.operations.rowByName(page, 'Root rough').click()
+  await page.getByRole('button', { name: 'Add rest pass', exact: true }).click()
+
+  const toolSelect = ui.cam.operationField(page, 'Tool').locator('.ui-select__trigger')
+  await toolSelect.click()
+  await page.getByRole('option', { name: /3\/32" Tip 5° Tapered/ }).click()
+  await expect(toolSelect).toContainText('Tapered')
+  await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
+
+  const strategy = ui.cam.operationGroup(page, 'Strategy')
+  if (!(await ui.cam.operationField(page, 'Pattern').isVisible())) await strategy.click()
+  await expect(ui.cam.operationField(page, 'Pattern')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Follow the model surface', exact: true })).toBeVisible()
+  await expect(page.getByText('Generated Regions', { exact: true })).toBeVisible()
+  await expect(page.getByText('No rest regions were generated.')).toHaveCount(0)
+
+  const stored = (await getProject(page)).operations as Array<Record<string, unknown>>
+  expect(stored.length).toBe(2)
+  expect(stored[1].kind).toBe('rough_surface')
+  expect(stored[1].toolRef).toBeNull()
+  expect((stored[1].taperedBallToolState as { toolRef: string; enabled: boolean }).toolRef).toBe('t-taper-rest')
+  expect((stored[1].chainLink as { rootId: string; role: string }).rootId).toBe('op-rough-root')
+})

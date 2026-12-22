@@ -253,6 +253,7 @@ export const camEs: Record<keyof typeof camEn, string> = {
   'cam.operation.restTrochoidalUnavailable': 'El mecanizado de restos no está disponible para el fresado de borde trocoidal.',
   'cam.operation.createRestOp': 'Añadir pasada de restos',
   'cam.restOp.added': 'Pasada de restos añadida. Asigne una fresa más pequeña.',
+  'cam.restOp.addedSurfaceRough': 'Pasada de desbaste 3D de restos vinculada añadida. Seleccione una fresa más pequeña para eliminar el material restante.',
   'cam.restOp.generatedRegions': 'Regiones generadas',
   'cam.restOp.removePass': 'Quitar pasada de restos',
   'cam.restOp.togglePasses': 'Mostrar u ocultar pasadas vinculadas',

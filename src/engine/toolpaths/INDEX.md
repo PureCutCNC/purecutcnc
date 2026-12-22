@@ -321,4 +321,6 @@ Generators and rest calculations resolve tools through `src/toolPolicy.ts` so mi
 - `layerProjection.ts` — caches each transformed mesh projection by blank height, preserving disjoint contours and the original assembly definitions. Resolves the contact outline directly at the tab base without generating cuts.
 
 - `surfacePreparation.ts` — checks prepared-surface operations against the original shaped blank across the cutter sweep, in CAM and at posting.
+- `surfaceRestAssumptions.ts` — emits per-operation G-code / OpenSBP prerequisite comments naming earlier passes a linked 3D surface rest pass assumes have already cleared stock (#1478).
+- `roughSurfaceRest3d.ts` / `roughSurfaceRest3d.test.ts` — unreached-only 3D rest region computation for linked `rough_surface -> rough_surface` chains (#1478), isolating surface areas the preceding cutter geometry could not reach while ignoring flat Z-steps and stepover scallops.
 - `shapedMachining.test.ts` — ramp facing, raised tab retention, prepared-surface operations, flips, layer drilling and posted output.

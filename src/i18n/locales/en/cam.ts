@@ -278,6 +278,7 @@ export const camEn = {
   'cam.operation.restTrochoidalUnavailable': 'Rest machining is unavailable for trochoidal edge routing.',
   'cam.operation.createRestOp': 'Add rest pass',
   'cam.restOp.added': 'Rest pass added. Assign a smaller cutter.',
+  'cam.restOp.addedSurfaceRough': 'Added linked 3D rough rest pass. Select a smaller cutter to clear remaining stock.',
   'cam.restOp.generatedRegions': 'Generated Regions',
   'cam.restOp.removePass': 'Remove rest pass',
   'cam.restOp.togglePasses': 'Show or hide linked passes',

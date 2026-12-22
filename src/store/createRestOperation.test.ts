@@ -240,7 +240,90 @@ function testTrochoidalEdgeRestIsRejectedWithoutMutation(): void {
   assert(useProjectStore.getState().history.past.length === 0, 'trochoidal edge rest rejection must not add history')
 }
 
+function testRoughSurfaceLinkedRestChains(): void {
+  console.log('Testing linked rough_surface rest creation and tool policy...')
+  const { project } = makeProject()
+  const model: SketchFeature = {
+    ...makeFeature('model-1', 'Relief Model', 'model'),
+    kind: 'stl',
+  }
+  const taperedTool = {
+    ...project.tools[0],
+    id: 't-taper',
+    name: 'Tapered Ball',
+    type: 'tapered_ball_endmill' as const,
+    diameter: 6.35,
+    tipRadius: 0.79375,
+    taperAngle: 5,
+    cuttingLength: 15,
+  }
+  const roughRoot: Operation = {
+    ...project.operations[0],
+    id: 'op-rough-3d',
+    name: 'Rough 3D',
+    kind: 'rough_surface',
+    pass: 'rough',
+    target: { source: 'features', featureIds: ['model-1'] },
+    stockToLeaveAxial: 0.3,
+    stockToLeaveRadial: 0.25,
+    stepdown: 4,
+  }
+  const baseProject = projectWithFeatures({
+    ...project,
+    tools: [...project.tools, taperedTool],
+    operations: [roughRoot],
+  }, [model])
+  useProjectStore.setState({
+    project: baseProject,
+    history: { past: [], future: [], transactionStart: null },
+  })
+  const store = useProjectStore.getState()
+
+  // Unchained rough_surface rejects tapered_ball_endmill.
+  store.updateOperation(roughRoot.id, { toolRef: taperedTool.id })
+  assert(useProjectStore.getState().project.operations[0].toolRef === 't1', 'unchained rough_surface rejects tapered_ball_endmill')
+
+  // Linked rough rest preserves allowances and starts unassigned.
+  const r1 = store.createRestOperation(roughRoot.id)
+  assert(r1.operationId !== null, 'linked rough rest pass created')
+  const r1Op = useProjectStore.getState().project.operations.find((op) => op.id === r1.operationId)!
+  assert(r1Op.kind === 'rough_surface' && r1Op.pass === 'rough', 'rough rest keeps rough kind/pass')
+  assert(r1Op.stockToLeaveAxial === 0.3 && r1Op.stockToLeaveRadial === 0.25, 'rough rest preserves axial/radial leave')
+  assert(r1Op.toolRef === null, 'rough rest starts with unassigned tool')
+  assert(r1Op.chainLink?.rootId === roughRoot.id && r1Op.chainLink.role === 'rest', 'rough rest links to rough root')
+
+  // Linked rough rest accepts tapered_ball_endmill.
+  store.updateOperation(r1Op.id, { toolRef: taperedTool.id, stockToLeaveAxial: 0.2, stockToLeaveRadial: 0.15 })
+  const r1Updated = useProjectStore.getState().project.operations.find((op) => op.id === r1Op.id)!
+  assert(r1Updated.toolRef === taperedTool.id, 'linked rough rest accepts tapered_ball_endmill')
+
+  // Second rough rest copies allowance from the preceding rough rest pass.
+  const r2 = store.createRestOperation(r1Op.id)
+  assert(r2.operationId !== null, 'second rough rest created')
+  const ops = useProjectStore.getState().project.operations
+  assert(ops.map((op) => op.id).join(',') === [roughRoot.id, r1.operationId, r2.operationId].join(','), 'rough rest chain stays ordered')
+  const r2Op = ops[2]
+  assert(r2Op.stockToLeaveAxial === 0.2 && r2Op.stockToLeaveRadial === 0.15, 'second rough rest preserves last pass allowance')
+  assert(ops.every((op) => op.id === roughRoot.id || operationChainPrefix(ops, op) !== null), 'chain prefix valid for every rough rest')
+
+  // Reject createRestOperation on finish_surface in #1478.
+  const finishRoot: Operation = {
+    ...roughRoot,
+    id: 'op-finish-root',
+    name: 'Finish Root',
+    kind: 'finish_surface',
+    pass: 'finish',
+  }
+  useProjectStore.setState({
+    project: { ...baseProject, operations: [finishRoot] },
+    history: { past: [], future: [], transactionStart: null },
+  })
+  const rejected = useProjectStore.getState().createRestOperation(finishRoot.id)
+  assert(rejected.operationId === null && rejected.warnings[0]?.code === 'restOnlyPocketEdgeTargets', 'finish_surface rest creation rejected in #1478')
+}
+
 testLinkedRestLifecycle()
 testTrochoidalEdgeRestIsRejectedWithoutMutation()
+testRoughSurfaceLinkedRestChains()
 
 console.log('createRestOperation tests passed')
