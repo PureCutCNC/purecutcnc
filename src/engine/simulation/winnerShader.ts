@@ -330,12 +330,14 @@ export const WINNER_SURFACE_GLSL = /* glsl */ `
     int seen[4];
     int seenCount = 0;
     int best = -1;
+    bool anyWinner = false;
     for (int corner = 0; corner < 4; corner += 1) {
       ivec2 cell = low + ivec2(corner & 1, corner >> 1);
       if (cell.x < 0 || cell.y < 0 || cell.x >= size.x || cell.y >= size.y) continue;
       uint winner = texelFetch(uWinners, cell, 0).r;
       if (winner == 0xfffffffeu) return false;
       if (winner == 0xffffffffu) continue;
+      anyWinner = true;
       int entry = int(winner);
       bool repeated = false;
       for (int k = 0; k < 4; k += 1) {
@@ -356,7 +358,11 @@ export const WINNER_SURFACE_GLSL = /* glsl */ `
         }
       }
     }
-    if (best >= 0) slope = winnerEntrySlope(best, p, bottom);
+    if (best < 0) {
+      if (anyWinner) return false;
+      return true;
+    }
+    slope = winnerEntrySlope(best, p, bottom);
     return true;
   }
 `

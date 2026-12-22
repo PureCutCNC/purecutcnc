@@ -40,7 +40,7 @@ import { MOVE_TABLE_STRIDE, WINNER_NONE, WINNER_UNKNOWN, type SimulationMoveTabl
 import { PlaybackController } from './playback'
 import { applyMoveToGrid, replayItemsIntoGrid } from './replay'
 import type { SimulationGrid, SimulationReplayItem } from './types'
-import { WINNER_CUT_GLSL, WINNER_NO_CUT } from './winnerShader'
+import { WINNER_CUT_GLSL, WINNER_NO_CUT, WINNER_SURFACE_GLSL } from './winnerShader'
 import { moveToolCutLength, moveToolUniform } from './winnerShading'
 import * as THREE from 'three'
 
@@ -452,6 +452,168 @@ function testTaperedBallWinnersRebuild(): void {
   console.log(`tapered ball winners rebuild the exact height: PASSED (${(100 * share).toFixed(2)}% within 1e-4)`)
 }
 
+function glslSmoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)))
+  return t * t * (3 - 2 * t)
+}
+
+function evalWinnerBlend(minCellsPerPixel: number, maxCellsPerPixel: number): number {
+  return (1 - glslSmoothstep(0.45, 0.90, minCellsPerPixel))
+    * (1 - glslSmoothstep(1.75, 3.50, maxCellsPerPixel))
+}
+
+/**
+ * Reference mirror of `WINNER_SURFACE_GLSL`'s `winnerSurface` lookup (including
+ * `anyWinner` partial-cut fallback), evaluated against a real `SimulationGrid`.
+ */
+function winnerSurfaceLookup(
+  grid: SimulationGrid,
+  px: number,
+  py: number,
+): { ok: boolean; height: number; best: number; anyWinner: boolean } {
+  const table = grid.moveTable!
+  const winners = grid.winners!
+  const cx = (px - grid.originX) / grid.cellSize - 0.5
+  const cy = (py - grid.originY) / grid.cellSize - 0.5
+  const lowX = Math.floor(cx)
+  const lowY = Math.floor(cy)
+  let height = grid.stockTopZ
+  let best = -1
+  let anyWinner = false
+  const seen = new Set<number>()
+  for (let corner = 0; corner < 4; corner += 1) {
+    const col = lowX + (corner & 1)
+    const row = lowY + (corner >> 1)
+    if (col < 0 || row < 0 || col >= grid.cols || row >= grid.rows) continue
+    const w = winners[row * grid.cols + col]
+    if (w === WINNER_UNKNOWN) return { ok: false, height, best, anyWinner }
+    if (w === WINNER_NONE) continue
+    anyWinner = true
+    if (seen.has(w)) continue
+    seen.add(w)
+    const slot = table.data[w * MOVE_TABLE_STRIDE + 3]
+    for (let step = -1; step <= 1; step += 1) {
+      const candidate = w + step
+      if (candidate < 0 || candidate >= table.count) continue
+      if (step !== 0 && table.data[candidate * MOVE_TABLE_STRIDE + 3] !== slot) continue
+      const cut = tableCut(grid, table, candidate, px, py, 1)
+      if (cut < height) {
+        height = cut
+        best = candidate
+      }
+    }
+  }
+  if (best < 0) {
+    if (anyWinner) return { ok: false, height, best, anyWinner }
+    return { ok: true, height, best, anyWinner }
+  }
+  return { ok: true, height, best, anyWinner }
+}
+
+function testWinnerSurfacePartialCutFallback(): void {
+  assert(
+    WINNER_SURFACE_GLSL.includes('bool anyWinner = false;')
+    && WINNER_SURFACE_GLSL.includes('anyWinner = true;')
+    && WINNER_SURFACE_GLSL.includes('if (best < 0)')
+    && WINNER_SURFACE_GLSL.includes('if (anyWinner) return false;'),
+    'winnerSurface must track anyWinner and return false when best < 0 && anyWinner',
+  )
+
+  // Carve a shallow ball groove on a 1 mm cell grid so cut cell col=9 (x in
+  // [9, 10], centre 9.5 lowered to ~9.914) borders uncut cell col=8 (x=8.5,
+  // WINNER_NONE), with top-Z contact half-width sqrt(4 - 1.85^2) ≈ 0.760 mm
+  // ending inside col=9 at x ≈ 9.24. At px = 9.10 inside lowered col=9, the 2×2
+  // lookup sees winner 0 (anyWinner = true) whose ball surface is > stockTopZ
+  // (best = -1), so winnerSurface must return false instead of flat stockTopZ.
+  const grid: SimulationGrid = {
+    originX: 0,
+    originY: 0,
+    cellSize: 1,
+    cols: 20,
+    rows: 20,
+    stockBottomZ: 0,
+    stockTopZ: 10,
+    topZ: new Float32Array(20 * 20).fill(10),
+    winners: new Uint32Array(20 * 20).fill(WINNER_NONE),
+    moveTable: blockGrid(60).moveTable!,
+  }
+  grid.moveTable!.count = 0
+  grid.moveTable!.tools.length = 0
+  replayItemsIntoGrid(grid, [
+    item('ball_endmill', 2, [move(10, 2, 9.85, 10, 18, 9.85)]),
+  ])
+
+  const uncut = winnerSurfaceLookup(grid, 1.25, 1.25)
+  assert(!uncut.anyWinner && uncut.ok && uncut.height === grid.stockTopZ, 'wholly uncut 2×2 corners stay at stockTopZ')
+
+  const rimCellIdx = 10 * grid.cols + 9
+  assert(grid.topZ[rimCellIdx] < grid.stockTopZ - 0.05, `col=9 centre must be lowered (got ${grid.topZ[rimCellIdx]})`)
+  assert(grid.winners![10 * grid.cols + 8] === WINNER_NONE, 'adjacent col=8 must remain uncut WINNER_NONE')
+  const rimProbe = winnerSurfaceLookup(grid, 9.10, 10.5)
+  assert(rimProbe.anyWinner && rimProbe.best < 0 && !rimProbe.ok, 'partial-winner rim point with best < 0 must fall back to grid surfaceNormal')
+
+  const texture = createHeightfieldTexture(grid)
+  const shading = { uniforms: {}, invalidate() {}, update() {}, setProgress() {}, dispose() {} }
+  const block = createHeightfieldMaterial(texture, grid, new THREE.Color('#888888'), undefined, undefined, undefined, undefined, shading)
+  assert(
+    block.fragmentShader.includes('exactHeight >= uStockTopZ - 0.000001 && vHeight < uStockTopZ - 0.00001'),
+    'winner fragment shader must guard lowered rim cells against flat-top exactHeight fallback',
+  )
+  const wideDecls = block.fragmentShader.match(/float wide = gradientWidening/g) ?? []
+  assert(wideDecls.length === 1, `winner fragment shader must declare wide once in uniform control flow (got ${wideDecls.length})`)
+  const plain = createHeightfieldMaterial(texture, grid, new THREE.Color('#888888'))
+  const plainWideDecls = plain.fragmentShader.match(/float wide = gradientWidening/g) ?? []
+  assert(plainWideDecls.length === 1, `non-winner fragment shader must still declare wide once (got ${plainWideDecls.length})`)
+  texture.dispose()
+  console.log('winnerSurface partial-cut fallback: PASSED')
+}
+
+function testWinnerAnisotropicBlend(): void {
+  const grid = blockGrid(60)
+  const texture = createHeightfieldTexture(grid)
+  const tint = new THREE.DataTexture(new Uint8Array(grid.cols * grid.rows * 4), grid.cols, grid.rows)
+  const shading = { uniforms: {}, invalidate() {}, update() {}, setProgress() {}, dispose() {} }
+  for (const cellTint of [undefined, tint]) {
+    const mat = createHeightfieldMaterial(texture, grid, new THREE.Color('#888888'), undefined, undefined, undefined, undefined, shading, cellTint)
+    const fs = mat.fragmentShader
+    assert(!fs.includes('cellsPerPixel < 0.5'), 'hard isotropic cellsPerPixel < 0.5 cutoff must be removed')
+    assert(
+      fs.includes('float minCellsPerPixel = min(length(dxCellVec), length(dyCellVec));')
+      && fs.includes('float maxCellsPerPixel = max(length(dxCellVec), length(dyCellVec));')
+      && fs.includes('smoothstep(0.45, 0.90, minCellsPerPixel)')
+      && fs.includes('smoothstep(1.75, 3.50, maxCellsPerPixel)')
+      && fs.includes('if (winnerBlend > 0.001)')
+      && fs.includes('else if (winnerBlend >= 0.999)')
+      && fs.includes('vec3 blendedNormal = normalize(mix(gridNormal, exactNormal, winnerBlend));')
+      && fs.includes('float blendedHeight = mix(vHeight, exactHeight, winnerBlend);'),
+      'winner fragment shader must emit smooth anisotropic winnerBlend normal and height transition',
+    )
+  }
+  tint.dispose()
+  texture.dispose()
+
+  // Close-up grazing foreshortening (min < 0.45, max crossing 0.5 up to 1.75) stays at full winner precision.
+  assert(evalWinnerBlend(0.15, 0.40) === 1, 'close-up isotropic view has winnerBlend = 1')
+  assert(evalWinnerBlend(0.20, 0.55) === 1, 'grazing view crossing old 0.5 maxCellsPerPixel keeps winnerBlend = 1')
+  assert(evalWinnerBlend(0.30, 1.74) === 1, 'anisotropic grazing view below 1.75 maxCellsPerPixel keeps winnerBlend = 1')
+  assert(evalWinnerBlend(0.90, 0.90) === 0, 'minCellsPerPixel >= 0.90 fades winnerBlend to 0')
+  assert(evalWinnerBlend(0.25, 3.50) === 0, 'extreme grazing maxCellsPerPixel >= 3.50 fades winnerBlend to 0')
+
+  // Smooth C1 continuity across both transition axes without any step jump.
+  let prev = evalWinnerBlend(0.10, 0.35)
+  for (let s = 1; s <= 200; s += 1) {
+    const t = s / 200
+    const minC = 0.10 + t * 0.90
+    const maxC = minC * 3.6
+    const cur = evalWinnerBlend(minC, maxC)
+    assert(cur <= prev + 1e-12, `winnerBlend must be monotonically non-increasing (${cur} > ${prev})`)
+    assert(Math.abs(cur - prev) < 0.03, `winnerBlend step delta must stay continuous (${Math.abs(cur - prev)})`)
+    prev = cur
+  }
+  assert(prev === 0, 'trajectory reaches winnerBlend = 0 when zoomed out')
+  console.log('winner anisotropic blend transition: PASSED')
+}
+
 testHeightsUnchanged()
 testTieRuleIsOrderIndependent()
 testPlaybackWinnersMatchBatch()
@@ -461,4 +623,6 @@ testWinnersRebuildTheExactHeight()
 testTaperedBallWinnersRebuild()
 testPlaybackClampShowsNothingAhead()
 testOtherScenesKeepTheirShader()
+testWinnerSurfacePartialCutFallback()
+testWinnerAnisotropicBlend()
 console.log('All winner shading tests PASSED.')

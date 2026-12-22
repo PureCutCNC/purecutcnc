@@ -780,12 +780,19 @@ ${flatRoundBar ? `  ${ROUND_BAR_SILHOUETTE_GLSL}
     float threshold = uStockBottomZ + 0.000001;
 ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surface is the
     // exact cutter surface of the moves that won the cells around this point,
-    // not the cell's sampled height. A cell whose centre is cut through still
-    // draws here, so material inside it (a thin skin) shows; one with no
-    // material beside it at all is skipped before any of that work.
+    // not the cell's sampled height. Smoothly blend under anisotropic
+    // foreshortening so grazing angles never snap hard. A cell whose centre is
+    // cut through still draws here, so material inside it (a thin skin) shows;
+    // one with no material beside it at all is skipped before any of that work.
+    float wide = gradientWidening(vec3(vLocal, 0.0));
     vec2 cellPos = (vSheet - uOrigin) / uCellSize;
-    float cellsPerPixel = max(length(dFdx(cellPos)), length(dFdy(cellPos)));
-    if (cellsPerPixel < 0.5) {
+    vec2 dxCellVec = dFdx(cellPos);
+    vec2 dyCellVec = dFdy(cellPos);
+    float minCellsPerPixel = min(length(dxCellVec), length(dyCellVec));
+    float maxCellsPerPixel = max(length(dxCellVec), length(dyCellVec));
+    float winnerBlend = (1.0 - smoothstep(0.45, 0.90, minCellsPerPixel))
+      * (1.0 - smoothstep(1.75, 3.50, maxCellsPerPixel));
+    if (winnerBlend > 0.001) {
       bool skip = false;
       if (vHeight <= threshold) {
         ivec2 size = textureSize(uHeightfield, 0);
@@ -799,10 +806,26 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
       float exactHeight;
       vec2 exactSlope;
       if (!skip && winnerSurface(vSheet, cellPos, uStockTopZ, uStockBottomZ, exactHeight, exactSlope)) {
-        if (exactHeight <= threshold) discard;
-        vec3 exactLighting = calcLighting(normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y)));
-        fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ))' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ)'}, 1.0));
-        return;
+        if (exactHeight >= uStockTopZ - 0.000001 && vHeight < uStockTopZ - 0.00001) {
+          // Partial-cut rim fell back to flat top; let grid surfaceNormal handle it.
+        } else if (winnerBlend >= 0.999) {
+          if (exactHeight <= threshold) discard;
+          vec3 exactLighting = calcLighting(normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y)));
+          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ))' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ)'}, 1.0));
+          return;
+        } else {
+          if (mix(vHeight, exactHeight, winnerBlend) <= threshold) discard;
+          vec3 gridNormal = surfaceNormal(vCell, vLocal, wide);
+#ifdef AROUND_WRAP
+          gridNormal = normalize(mat3(modelMatrix) * aroundSurfaceNormal(gridNormal, vAcross));
+#endif
+          vec3 exactNormal = normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y));
+          vec3 blendedNormal = normalize(mix(gridNormal, exactNormal, winnerBlend));
+          float blendedHeight = mix(vHeight, exactHeight, winnerBlend);
+          vec3 blendedLighting = calcLighting(blendedNormal);
+          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(blendedLighting * depthDarken(blendedHeight, uStockTopZ))' : 'uColor * blendedLighting * depthDarken(blendedHeight, uStockTopZ)'}, 1.0));
+          return;
+        }
       }
     }
 ` : ''}    if (vHeight <= threshold) {
@@ -818,8 +841,7 @@ ${flatRoundBar ? `    // The flat top is part of the bar's silhouette: an outerm
     // This cell is a flat tread, lit by the smoothed surface it samples. A step
     // takes no part in that: the wall mesh draws the riser, and borrowing its
     // normal is what painted a dark band along every tab.
-    float wide = gradientWidening(vec3(vLocal, 0.0));
-    vec3 lighting = calcLighting(surfaceNormal(vCell, vLocal, wide));
+${winners ? '' : '    float wide = gradientWidening(vec3(vLocal, 0.0));\n'}    vec3 lighting = calcLighting(surfaceNormal(vCell, vLocal, wide));
 #ifdef AROUND_WRAP
     lighting = calcLighting(normalize(mat3(modelMatrix) * aroundSurfaceNormal(surfaceNormal(vCell, vLocal, wide), vAcross)));
 #endif
