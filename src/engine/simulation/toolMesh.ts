@@ -16,6 +16,7 @@
 
 import { bowlTraySection, type BowlTrayGeometry } from '../../bowlTrayGeometry'
 import { pointRoundoverSection } from '../../pointRoundoverGeometry'
+import type { TaperedBallProfile } from '../../taperedBallGeometry'
 import * as THREE from 'three'
 import type { ToolType } from '../../types/project'
 import type { ThreeThemePalette } from '../../theme/palette'
@@ -25,6 +26,7 @@ export interface ToolMeshInfo {
   toolRadius: number
   vBitAngle: number | null
   bowlTray?: BowlTrayGeometry
+  taperedBall?: TaperedBallProfile
   /** Length of the flute / cutting portion. Falls back to ~3× diameter when omitted. */
   cutLength?: number
   /** Length of the shank above the flutes. Falls back to ~4× diameter, clamped. */
@@ -96,6 +98,43 @@ export function buildToolMesh(info: ToolMeshInfo): THREE.Group {
 
       cutterTopY = radius + cylinderLength
       cutterMesh = cylinder
+      break
+    }
+    case 'tapered_ball_endmill': {
+      const profile = info.taperedBall
+      if (!profile) return group
+      const betaRad = (profile.taperAngle * Math.PI) / 180
+      const tipSphereGeom = new THREE.SphereGeometry(
+        profile.tipRadius, 24, 16, 0, Math.PI * 2, 0, Math.max(0.01, Math.PI / 2 - betaRad),
+      )
+      const tipSphere = new THREE.Mesh(tipSphereGeom, cutterMaterial)
+      tipSphere.rotation.x = Math.PI
+      tipSphere.position.y = profile.tipRadius
+      group.add(tipSphere)
+
+      const coneHeight = Math.max(0, (profile.fluteTopRadius - profile.tanRadius) * profile.cotBeta)
+      if (coneHeight > 1e-6) {
+        const frustumGeom = new THREE.CylinderGeometry(
+          profile.fluteTopRadius, profile.tanRadius, coneHeight, 24, 1, false,
+        )
+        const frustum = new THREE.Mesh(frustumGeom, cutterMaterial)
+        frustum.position.y = profile.tanHeight + coneHeight / 2
+        group.add(frustum)
+      }
+
+      const effectiveCutLength = Math.max(profile.tanHeight + coneHeight, info.cutLength ?? profile.cuttingLength)
+      const upperCylinderLength = effectiveCutLength - (profile.tanHeight + coneHeight)
+      if (upperCylinderLength > 1e-6) {
+        const upperGeom = new THREE.CylinderGeometry(
+          profile.fluteTopRadius, profile.fluteTopRadius, upperCylinderLength, 24, 1, false,
+        )
+        const upper = new THREE.Mesh(upperGeom, cutterMaterial)
+        upper.position.y = profile.tanHeight + coneHeight + upperCylinderLength / 2
+        group.add(upper)
+      }
+
+      cutterTopY = effectiveCutLength
+      cutterMesh = tipSphere
       break
     }
     case 'bowl_tray': {

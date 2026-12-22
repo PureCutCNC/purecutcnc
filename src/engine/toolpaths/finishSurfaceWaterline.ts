@@ -35,6 +35,7 @@ import {
   toClipperPath,
 } from './geometry'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
+import { buildIntersectingAddClearance } from './intersectingAddClearance'
 import { getMeshSliceIndex, sliceMeshAtZ } from './meshSlicing'
 import { simplifyClosedRing } from './arcReconstruction'
 import {
@@ -64,6 +65,12 @@ import { buildRegionMask } from './regions'
 import type { ClipperPath, NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
 import { appendAll } from './appendAll'
 import { finishScallopSpacing, finishScallopWaterlineStepdown } from './scallopHeight'
+import {
+  effectiveToolTipRadius,
+  taperedBallGeometry,
+  taperedBallReach,
+  type TaperedBallProfile,
+} from '../../taperedBallGeometry'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
 import {
@@ -104,6 +111,24 @@ export function buildWaterlineCutterSupport(
   projectsToTargetContact: boolean,
 ): ExactCutterSupport | null {
   if (!projectsToTargetContact) return null
+  if (tool.type === 'tapered_ball_endmill' && tool.taperedBall) {
+    const profile = tool.taperedBall
+    if (profile.outerRadius <= lengthEpsilon) return null
+    const shrunkOuter = Math.max(profile.outerRadius - lengthEpsilon, profile.tipRadius + 1e-6)
+    const shrunk = taperedBallGeometry({
+      diameter: 2 * shrunkOuter,
+      tipRadius: profile.tipRadius,
+      taperAngle: profile.taperAngle,
+      cuttingLength: profile.cuttingLength,
+    })
+    if (!shrunk) return null
+    return buildExactCutterSupport(mesh, heightMap, {
+      ...tool,
+      radius: shrunk.outerRadius,
+      diameter: 2 * shrunk.outerRadius,
+      taperedBall: shrunk,
+    })
+  }
   if ((tool.type !== 'flat_endmill' && tool.type !== 'v_bit') || tool.radius <= lengthEpsilon) return null
   return buildExactCutterSupport(mesh, heightMap, { ...tool, radius: tool.radius - lengthEpsilon })
 }
@@ -647,17 +672,365 @@ function uniqueDescendingZLevels(zLevels: number[]): number[] {
   return [...unique.values()].sort((a, b) => b - a)
 }
 
+interface TaperedBallEnvelopeConfig {
+  profile: TaperedBallProfile
+  radialLeave: number
+  topZ: number
+  bottomZ: number
+  stepoverDistance: number
+  lengthEpsilon: number
+  extraSliceZs?: ReadonlyArray<number>
+  onShankClearance: () => void
+}
+
+interface TaperedBallEnvelopeEvaluator {
+  getSlice(z: number): ClipperPath[]
+  envelopeAt(z: number): ClipperPath[]
+}
+
+function buildEnvelopeSliceZs(
+  sortedCoarseZs: number[],
+  bottomZ: number,
+  topZ: number,
+  dzEnv: number,
+  extraSliceZs?: ReadonlyArray<number>,
+): number[] {
+  const unique = new Map<string, number>()
+  for (const z of sortedCoarseZs) unique.set(waterlineZKey(z), z)
+  if (extraSliceZs) {
+    for (const z of extraSliceZs) {
+      if (!Number.isFinite(z) || z < bottomZ - 1e-9 || z > topZ + 1e-9) continue
+      const key = waterlineZKey(z)
+      if (!unique.has(key)) unique.set(key, z)
+    }
+  }
+  if (dzEnv > 0 && topZ > bottomZ) {
+    const minZ = sortedCoarseZs.length > 0 ? Math.min(bottomZ, sortedCoarseZs[sortedCoarseZs.length - 1]) : bottomZ
+    const maxZ = sortedCoarseZs.length > 0 ? Math.max(topZ, sortedCoarseZs[0]) : topZ
+    const steps = Math.min(48, Math.ceil((maxZ - minZ) / dzEnv))
+    for (let i = 1; i < steps; i += 1) {
+      const z = maxZ - ((maxZ - minZ) * i) / steps
+      const key = waterlineZKey(z)
+      if (!unique.has(key)) unique.set(key, z)
+    }
+  }
+  return [...unique.values()].sort((a, b) => b - a)
+}
+
+function simplifyEnvelopePaths(paths: ClipperPath[], tolerance: number): ClipperPath[] {
+  if (paths.length === 0 || tolerance <= 0) return paths
+  const out: ClipperPath[] = []
+  for (const path of paths) {
+    if (path.length < 3) continue
+    const area = ClipperLib.Clipper.Area(path)
+    const pts = path.map((pt) => ({
+      x: pt.X / DEFAULT_CLIPPER_SCALE,
+      y: pt.Y / DEFAULT_CLIPPER_SCALE,
+    }))
+    const simp = simplifyClosedRing(pts, tolerance).points
+    if (simp.length < 3) {
+      out.push(path)
+      continue
+    }
+    const cp = simp.map((pt) => ({
+      X: Math.round(pt.x * DEFAULT_CLIPPER_SCALE),
+      Y: Math.round(pt.y * DEFAULT_CLIPPER_SCALE),
+    }))
+    if (Math.sign(ClipperLib.Clipper.Area(cp)) !== Math.sign(area)) cp.reverse()
+    out.push(cp)
+  }
+  return out
+}
+
+function offsetClipperPathsRound(
+  paths: ClipperPath[],
+  delta: number,
+  arcTolerance: number,
+): ClipperPath[] {
+  if (paths.length === 0) return []
+  const scaledDelta = Math.round(delta * DEFAULT_CLIPPER_SCALE)
+  if (scaledDelta === 0) return paths
+  const offset = new ClipperLib.ClipperOffset()
+  offset.ArcTolerance = arcTolerance
+  offset.AddPaths(paths, ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon)
+  const solution = new ClipperLib.Paths()
+  offset.Execute(solution, scaledDelta)
+  return solution as ClipperPath[]
+}
+
+function rawUnionClipperPaths(paths: ClipperPath[]): ClipperPath[] {
+  if (paths.length === 0) return []
+  const clipper = new ClipperLib.Clipper()
+  clipper.AddPaths(paths, ClipperLib.PolyType.ptSubject, true)
+  const solution = new ClipperLib.Paths()
+  clipper.Execute(
+    ClipperLib.ClipType.ctUnion,
+    solution,
+    ClipperLib.PolyFillType.pftNonZero,
+    ClipperLib.PolyFillType.pftNonZero,
+  )
+  return solution as ClipperPath[]
+}
+
+function createTaperedBallEnvelopeEvaluator(
+  sliceAtZ: (z: number) => ClipperPath[],
+  sortedCoarseZs: number[],
+  budget: WaterlineSliceBudget,
+  config: TaperedBallEnvelopeConfig,
+): TaperedBallEnvelopeEvaluator {
+  const { profile, radialLeave, topZ, bottomZ, stepoverDistance, lengthEpsilon, extraSliceZs, onShankClearance } = config
+  const cachedSlices = new Map<string, ClipperPath[]>()
+  const getSlice = (z: number): ClipperPath[] => {
+    const key = waterlineZKey(z)
+    const cached = cachedSlices.get(key)
+    if (cached !== undefined) return cached
+    if (budget.exceeded) return []
+    const slice = sliceAtZ(z)
+    cachedSlices.set(key, slice)
+    return slice
+  }
+
+  for (const z of sortedCoarseZs) {
+    if (budget.exceeded) break
+    getSlice(z)
+  }
+
+  const dzEnv = Math.max((topZ - bottomZ) / 48, Math.min(profile.tipRadius * 0.5, stepoverDistance))
+  const envelopeZs = !budget.exceeded && budget.maxSlice < 2000
+    ? buildEnvelopeSliceZs(sortedCoarseZs, bottomZ, topZ, dzEnv, extraSliceZs)
+    : sortedCoarseZs
+
+  if (!budget.exceeded && envelopeZs.length > sortedCoarseZs.length) {
+    for (const z of envelopeZs) {
+      if (budget.exceeded) break
+      getSlice(z)
+    }
+  }
+
+  const useSlabEnvelope = !budget.exceeded && (envelopeZs.length > 24 || budget.maxSlice >= 2000)
+  const slabSimpTol = Math.min(profile.tipRadius * 0.1, 3.5 * lengthEpsilon)
+  const roundArcTol = Math.max(0.75, 0.75 * slabSimpTol * DEFAULT_CLIPPER_SCALE)
+  const slabDeltaStep = Math.max(2, Math.round(2 * lengthEpsilon * DEFAULT_CLIPPER_SCALE))
+  const quantizeSlabDelta = (delta: number): { intDelta: number; delta: number } => {
+    const raw = Math.ceil(delta * DEFAULT_CLIPPER_SCALE)
+    const snapped = Math.ceil(raw / slabDeltaStep) * slabDeltaStep
+    return { intDelta: snapped, delta: snapped / DEFAULT_CLIPPER_SCALE }
+  }
+
+  const cachedSimpSlices = new Map<string, ClipperPath[]>()
+  const getSimplifiedSlice = (z: number): ClipperPath[] => {
+    const key = waterlineZKey(z)
+    const cached = cachedSimpSlices.get(key)
+    if (cached !== undefined) return cached
+    const raw = getSlice(z)
+    const simp = raw.length > 0 ? simplifyEnvelopePaths(raw, slabSimpTol) : []
+    cachedSimpSlices.set(key, simp)
+    return simp
+  }
+
+  const hasEnvelopeSliceNear = (targetZ: number, tol: number): boolean => {
+    // envelopeZs is sorted descending; binary search for nearest entry.
+    let lo = 0
+    let hi = envelopeZs.length - 1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const v = envelopeZs[mid]
+      if (Math.abs(v - targetZ) <= tol) return true
+      if (v > targetZ) lo = mid + 1
+      else hi = mid - 1
+    }
+    return false
+  }
+
+  const sliceOffsetCache = new Map<string, ClipperPath[]>()
+  const cachedSliceOffset = (
+    z: number,
+    paths: ClipperPath[],
+    delta: number,
+    roundArcTolOpt: number | null,
+  ): ClipperPath[] => {
+    if (paths.length === 0) return []
+    const intDelta = Math.round(delta * DEFAULT_CLIPPER_SCALE)
+    if (intDelta === 0) return paths
+    const key = `${waterlineZKey(z)}:${intDelta}`
+    const cached = sliceOffsetCache.get(key)
+    if (cached !== undefined) return cached
+    const res = roundArcTolOpt !== null
+      ? offsetClipperPathsRound(paths, delta, roundArcTolOpt)
+      : offsetClipperPaths(paths, delta)
+    sliceOffsetCache.set(key, res)
+    return res
+  }
+
+  interface EnvelopeSlab {
+    topZ: number
+    botZ: number
+    zs: number[]
+    union: ClipperPath[]
+  }
+  const slabs: EnvelopeSlab[] = []
+  if (useSlabEnvelope && envelopeZs.length > 0) {
+    const slabCount = Math.min(16, envelopeZs.length)
+    const slabSize = Math.ceil(envelopeZs.length / slabCount)
+    for (let i = 0; i < envelopeZs.length; i += slabSize) {
+      const zs = envelopeZs.slice(i, i + slabSize)
+      const raw: ClipperPath[] = []
+      for (const zU of zs) appendAll(raw, getSlice(zU))
+      const union = raw.length > 0
+        ? simplifyEnvelopePaths(rawUnionClipperPaths(raw), slabSimpTol)
+        : []
+      slabs.push({ topZ: zs[0], botZ: zs[zs.length - 1], zs, union })
+    }
+  }
+  const slabOffsetCache = new Map<string, ClipperPath[]>()
+  const upperEnvelopeCache = new Map<string, ClipperPath[]>()
+
+  const envelopeAt = (z: number): ClipperPath[] => {
+    if (budget.exceeded) return []
+    const fluteParts: ClipperPath[] = []
+    const selfSlice = getSlice(z)
+    if (selfSlice.length > 0) {
+      if (radialLeave > 0) {
+        const selfInput = useSlabEnvelope ? getSimplifiedSlice(z) : selfSlice
+        const selfDelta = useSlabEnvelope ? radialLeave + slabSimpTol : radialLeave
+        appendAll(fluteParts, cachedSliceOffset(z, selfInput, selfDelta, useSlabEnvelope ? roundArcTol : null))
+      } else {
+        appendAll(fluteParts, selfSlice)
+      }
+    }
+
+    const tipFracs = budget.maxSlice < 2000 ? [0.05, 0.2, 0.5, 1.0] : [0.25, 1.0]
+    for (const frac of tipFracs) {
+      const zSub = z + frac * profile.tanHeight
+      if (zSub > topZ + 1e-6) continue
+      if (useSlabEnvelope && hasEnvelopeSliceNear(zSub, 0.25 * profile.tanHeight)) continue
+      const sliceSub = useSlabEnvelope ? getSimplifiedSlice(zSub) : getSlice(zSub)
+      if (sliceSub.length === 0) continue
+      const offset = taperedBallReach(profile, zSub - z) + radialLeave + (useSlabEnvelope ? slabSimpTol : 0)
+      appendAll(fluteParts, cachedSliceOffset(zSub, sliceSub, offset, useSlabEnvelope ? roundArcTol : null))
+    }
+
+    const aboveFluteRaw: ClipperPath[] = []
+    if (useSlabEnvelope) {
+      const upperKeyParts: string[] = []
+      const upperSlabIndices: Array<{ idx: number; intDelta: number; delta: number }> = []
+      const aboveFluteSlabs: ClipperPath[] = []
+
+      for (let idx = 0; idx < slabs.length; idx += 1) {
+        const slab = slabs[idx]
+        if (slab.topZ <= z + 1e-9 || slab.union.length === 0) continue
+        const minH = slab.botZ - z
+        const maxH = slab.topZ - z
+        if (minH > profile.cuttingLength + 1e-9) {
+          appendAll(aboveFluteSlabs, slab.union)
+          continue
+        }
+        if (slab.botZ > z + 1e-9 && maxH <= profile.cuttingLength + 1e-9) {
+          const rawDelta = taperedBallReach(profile, maxH) + radialLeave + slabSimpTol
+          const { intDelta, delta } = quantizeSlabDelta(rawDelta)
+          upperKeyParts.push(`${idx}:${intDelta}`)
+          upperSlabIndices.push({ idx, intDelta, delta })
+          continue
+        }
+        for (const zU of slab.zs) {
+          if (zU <= z + 1e-9) continue
+          const h = zU - z
+          const s = getSimplifiedSlice(zU)
+          if (s.length === 0) continue
+          if (h <= profile.cuttingLength + 1e-9) {
+            appendAll(fluteParts, cachedSliceOffset(zU, s, taperedBallReach(profile, h) + radialLeave + slabSimpTol, roundArcTol))
+          } else {
+            appendAll(aboveFluteRaw, s)
+          }
+        }
+      }
+
+      if (upperSlabIndices.length > 0) {
+        const upperKey = upperKeyParts.join('|')
+        let cachedUpper = upperEnvelopeCache.get(upperKey)
+        if (cachedUpper === undefined) {
+          const upperParts: ClipperPath[] = []
+          for (const item of upperSlabIndices) {
+            const slabKey = `${item.idx}:${item.intDelta}`
+            let offsetSlab = slabOffsetCache.get(slabKey)
+            if (offsetSlab === undefined) {
+              offsetSlab = offsetClipperPathsRound(slabs[item.idx].union, item.delta, roundArcTol)
+              slabOffsetCache.set(slabKey, offsetSlab)
+            }
+            appendAll(upperParts, offsetSlab)
+          }
+          cachedUpper = upperParts.length > 0 ? rawUnionClipperPaths(upperParts) : []
+          upperEnvelopeCache.set(upperKey, cachedUpper)
+        }
+        appendAll(fluteParts, cachedUpper)
+      }
+
+      if (aboveFluteRaw.length > 0 || aboveFluteSlabs.length > 0) {
+        const fluteEnvelope = rawUnionClipperPaths(fluteParts)
+        const shankSource = rawUnionClipperPaths([...aboveFluteRaw, ...aboveFluteSlabs])
+        const shankEnvelope = offsetClipperPathsRound(
+          shankSource,
+          profile.outerRadius + radialLeave + slabSimpTol,
+          roundArcTol,
+        )
+        if (differenceClipperPaths(shankEnvelope, fluteEnvelope).length > 0) {
+          onShankClearance()
+        }
+        return rawUnionClipperPaths([...fluteEnvelope, ...shankEnvelope])
+      }
+      return rawUnionClipperPaths(fluteParts)
+    }
+
+    for (const zU of envelopeZs) {
+      if (zU <= z + 1e-9) continue
+      const h = zU - z
+      const s = getSlice(zU)
+      if (s.length === 0) continue
+      if (h <= profile.cuttingLength + 1e-9) {
+        appendAll(fluteParts, cachedSliceOffset(zU, s, taperedBallReach(profile, h) + radialLeave, null))
+      } else {
+        appendAll(aboveFluteRaw, s)
+      }
+    }
+
+    if (aboveFluteRaw.length > 0) {
+      const fluteEnvelope = unionClipperPaths(fluteParts)
+      const shankEnvelope = offsetClipperPaths(unionClipperPaths(aboveFluteRaw), profile.outerRadius + radialLeave)
+      if (differenceClipperPaths(shankEnvelope, fluteEnvelope).length > 0) {
+        onShankClearance()
+      }
+      return unionClipperPaths([...fluteEnvelope, ...shankEnvelope])
+    }
+    return unionClipperPaths(fluteParts)
+  }
+
+  return { getSlice, envelopeAt }
+}
+
 function buildWaterlineLevels(
   zLevels: number[],
   sliceAtZ: (z: number) => ClipperPath[],
   toolOffset: number,
   budget: WaterlineSliceBudget,
-): WaterlineLevelBuild {
+  taperedBallConfig?: TaperedBallEnvelopeConfig,
+): WaterlineLevelBuild & { envelopeEvaluator?: TaperedBallEnvelopeEvaluator } {
   const levels: WaterlineLevel[] = []
   const sliceMaterialByZ = new Map<number, ClipperPath[]>()
+  const sortedZs = uniqueDescendingZLevels(zLevels)
+
+  if (taperedBallConfig) {
+    const evaluator = createTaperedBallEnvelopeEvaluator(sliceAtZ, sortedZs, budget, taperedBallConfig)
+    for (const z of sortedZs) {
+      if (budget.exceeded) break
+      sliceMaterialByZ.set(z, evaluator.getSlice(z))
+      levels.push({ z, contourPaths: evaluator.envelopeAt(z) })
+    }
+    return { levels, sliceMaterialByZ, envelopeEvaluator: evaluator }
+  }
+
   let shadow: ClipperPath[] = []
 
-  for (const z of uniqueDescendingZLevels(zLevels)) {
+  for (const z of sortedZs) {
     // The shadow only grows, so every level past the budget costs more than the
     // one that blew it. The caller refuses the operation outright; stopping here
     // is what keeps the refusal cheap rather than arriving after the freeze.
@@ -840,6 +1213,7 @@ function generateProjectedWaterlineLevels(
   projectTerminalCapsToTargetContact: boolean,
   budget: WaterlineSliceBudget,
   pass: WaterlineRefinementPass,
+  taperedBall?: { profile: TaperedBallProfile; radialLeave: number; envelopeEvaluator?: TaperedBallEnvelopeEvaluator },
 ): WaterlineLevelBuild & { metrics: WaterlineRefinementMetrics; suppressedCoarsePaths: WaterlineSuppressedPath[] } {
   // Active intersecting-add footprints expanded by toolOffset, so projected
   // band/cap rings can be subtracted away from areas occupied by add features
@@ -855,11 +1229,17 @@ function generateProjectedWaterlineLevels(
   // ring's z contribute. We skip adds with zero footprint defensively.
   const expandedAddFootprintAtZ = (z: number): ClipperPath[] => {
     if (intersectingAdds.length === 0) return []
-    const active = intersectingAdds
-      .filter((add) => z >= add.bottomZ - 1e-9 && z <= add.topZ + 1e-9)
-      .flatMap((add) => add.paths)
+    const active = intersectingAdds.filter((add) => z >= add.bottomZ - 1e-9 && z <= add.topZ + 1e-9)
     if (active.length === 0) return []
-    return offsetClipperPaths(unionClipperPaths(active), toolOffset)
+    if (taperedBall) {
+      const expanded: ClipperPath[] = []
+      for (const add of active) {
+        const reach = taperedBallReach(taperedBall.profile, Math.max(0, add.topZ - z)) + taperedBall.radialLeave
+        appendAll(expanded, offsetClipperPaths(add.paths, reach))
+      }
+      return unionClipperPaths(expanded)
+    }
+    return offsetClipperPaths(unionClipperPaths(active.flatMap((add) => add.paths)), toolOffset)
   }
   const clipRingsAgainstAdds = (paths: ClipperPath[], z: number): ClipperPath[] => {
     const expanded = expandedAddFootprintAtZ(z)
@@ -905,6 +1285,12 @@ function generateProjectedWaterlineLevels(
     const key = zCacheKey(z)
     const cached = pass.contourCache.get(key)
     if (cached) return cached
+    if (taperedBall?.envelopeEvaluator) {
+      const envelope = taperedBall.envelopeEvaluator.envelopeAt(z)
+      const contours = envelope.length === 0 ? [] : clipRingsAgainstAdds(envelope, z)
+      pass.contourCache.set(key, contours)
+      return contours
+    }
     const slice = sliceProjectedAtZ(z)
     const contours = slice.length === 0
       ? []
@@ -1550,11 +1936,7 @@ function splitContourByTargetMeshSafety(
   meshBoundaryDistance: number,
   meshBoundaryTolerance: number,
 ): Array<{ contour: XYPoint[]; closed: boolean }> {
-  if (contour.length < 2) return []
-  const dense = densifyContour(contour, maxSegmentLength, waterlineLengthEpsilon, closed)
-  if (dense.length < 2) return []
-
-  const tolerance = Math.max(1e-5, tool.radius * 0.05)
+  const tolerance = Math.max(1e-5, effectiveToolTipRadius(tool) * 0.05)
   const isNearMeshBoundary = (point: XYPoint): boolean => {
     if (meshBoundaryPaths.length === 0) return false
     const distance = distanceToClipperPathsBoundary(meshBoundaryPaths, point)
@@ -1564,6 +1946,21 @@ function splitContourByTargetMeshSafety(
     const safeZ = safeToolTipZAt(point.x, point.y, heightMap, tool)
     return !Number.isFinite(safeZ) || safeZ <= zAtPoint(point) + tolerance || isNearMeshBoundary(point)
   }
+  return splitContourWhereSafe(contour, closed, isSafe, maxSegmentLength, waterlineLengthEpsilon)
+}
+
+/** The runs of a contour that pass `isSafe`, sampled every `maxSegmentLength`; an all-safe contour is returned as is. */
+function splitContourWhereSafe(
+  contour: XYPoint[],
+  closed: boolean,
+  isSafe: (point: XYPoint) => boolean,
+  maxSegmentLength: number,
+  waterlineLengthEpsilon: number,
+): Array<{ contour: XYPoint[]; closed: boolean }> {
+  if (contour.length < 2) return []
+  const dense = densifyContour(contour, maxSegmentLength, waterlineLengthEpsilon, closed)
+  if (dense.length < 2) return []
+
   const safe = dense.map(isSafe)
   if (safe.every(Boolean)) return [{ contour, closed }]
   if (safe.every((value) => !value)) return []
@@ -1648,11 +2045,12 @@ export function generateFinishSurfaceWaterline(
   stockFloor = -Infinity,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const radialLeave = Math.max(0, operation.stockToLeaveRadial)
+  const tipRadius = effectiveToolTipRadius(tool)
   const toolOffset = tool.radius + radialLeave
   const direction: CutDirection = operation.cutDirection ?? 'conventional'
   const stepoverRatio = operation.stepover ?? 0.5
   const waterlineLengthEpsilon = convertLength(WATERLINE_LENGTH_EPSILON_MM, 'mm', project.meta.units)
-  const autoStepoverDistance = stepoverRatio * tool.diameter
+  const autoStepoverDistance = stepoverRatio * (2 * tipRadius)
   const scallopSpacing = finishScallopSpacing(operation, tool)
   const stepoverDistance = Math.max(
     scallopSpacing
@@ -1832,10 +2230,33 @@ export function generateFinishSurfaceWaterline(
       : subtractMask
   }
 
-  const coarseLevelBuild = buildWaterlineLevels(stepLevels, sliceAtZ, toolOffset, sliceBudget)
+  let shankClearanceHit = false
+  const taperedBallEnvelopeTopZ = Math.max(
+    modelTopZ,
+    intersectingAdds.reduce((m, add) => Math.max(m, add.topZ), -Infinity),
+  )
+  const taperedBallCoarseConfig: TaperedBallEnvelopeConfig | undefined = tool.type === 'tapered_ball_endmill' && tool.taperedBall
+    ? {
+        profile: tool.taperedBall,
+        radialLeave,
+        topZ: taperedBallEnvelopeTopZ,
+        bottomZ: effectiveBottom,
+        stepoverDistance,
+        lengthEpsilon: waterlineLengthEpsilon,
+        extraSliceZs: intersectingAdds.length > 0 ? intersectingAdds.map((add) => add.topZ) : undefined,
+        onShankClearance: () => { shankClearanceHit = true },
+      }
+    : undefined
+  const coarseLevelBuild = buildWaterlineLevels(stepLevels, sliceAtZ, toolOffset, sliceBudget, taperedBallCoarseConfig)
   const projectedSliceAtZ = intersectingAdds.length > 0 ? sliceMeshOnlyAtZ : sliceAtZ
   const projectedInputBuild = intersectingAdds.length > 0
-    ? buildWaterlineLevels(stepLevels, projectedSliceAtZ, toolOffset, sliceBudget)
+    ? buildWaterlineLevels(
+        stepLevels,
+        projectedSliceAtZ,
+        toolOffset,
+        sliceBudget,
+        taperedBallCoarseConfig ? { ...taperedBallCoarseConfig, topZ: modelTopZ } : undefined,
+      )
     : coarseLevelBuild
   // Refuse before the height map, the adaptive refinement and the move
   // emission, all of which scale with what the level build just produced.
@@ -1845,7 +2266,7 @@ export function generateFinishSurfaceWaterline(
   // safety later in this function. Cell size mirrors the parallel-finish
   // choice so a project that runs both strategies pays the build cost once.
   const heightMapBbox = computeXYBounds(stlData.positions)
-  const requestedCellSize = Math.min(tool.radius / 3, stepoverDistance * 0.5)
+  const requestedCellSize = Math.min(tipRadius / 3, stepoverDistance * 0.5)
   const heightMapCellSize = chooseHeightMapCellSize(heightMapBbox, requestedCellSize, warnings)
   const baseHeightMap = getCachedHeightMap(
     stlData as FinishSurfaceParallelCacheHost,
@@ -1887,13 +2308,24 @@ export function generateFinishSurfaceWaterline(
     waterlineLengthEpsilon,
     shouldProjectToTargetContact,
   )
+  // What keeps a projected ring out of the intersecting adds. It binds only
+  // where the cutter reaches one, so the rest of the model is finished as if
+  // the add were not there (issue #1470).
+  const addClearance = shouldProjectToTargetContact
+    ? buildIntersectingAddClearance(intersectingAdds, tool, waterlineLengthEpsilon)
+    : null
   const targetToolTipZCache = new Map<string, number>()
+  const shankTracker = tool.taperedBall ? { hit: false } : undefined
   const targetToolTipZAtPoint = (point: XYPoint): number => {
     const key = `${point.x.toFixed(6)},${point.y.toFixed(6)}`
     const cached = targetToolTipZCache.get(key)
     if (cached !== undefined) return cached
-    const mapped = safeToolTipZAt(point.x, point.y, baseHeightMap, tool)
+    if (shankTracker) shankTracker.hit = false
+    const mapped = safeToolTipZAt(point.x, point.y, baseHeightMap, tool, 0, shankTracker)
     const z = exactSupport ? exactSupport.tipZAt(point.x, point.y, mapped) : mapped
+    if (exactSupport?.lastTipHitShank?.() || (shankTracker?.hit && z === mapped)) {
+      shankClearanceHit = true
+    }
     targetToolTipZCache.set(key, z)
     return z
   }
@@ -1956,6 +2388,13 @@ export function generateFinishSurfaceWaterline(
     shouldProjectToTargetContact,
     sliceBudget,
     activePass,
+    tool.taperedBall
+      ? {
+          profile: tool.taperedBall,
+          radialLeave,
+          envelopeEvaluator: projectedInputBuild.envelopeEvaluator,
+        }
+      : undefined,
   )
   const refinementFootprintArea = heightMapFootprintArea(baseHeightMap)
   const refinementBudgetArea = WATERLINE_REFINEMENT_COVERAGE * refinementFootprintArea
@@ -2222,7 +2661,7 @@ export function generateFinishSurfaceWaterline(
   )
   const columnLinkDistance = Math.max(
     waterlineLengthEpsilon,
-    Math.min(stepoverDistance * 1.5, tool.radius * 0.5),
+    Math.min(stepoverDistance * 1.5, tipRadius * 0.5),
   )
 
   // Intersecting-add proximity test for plunge safety. Build the union of
@@ -2431,10 +2870,14 @@ export function generateFinishSurfaceWaterline(
 
         if (isClosed && currentPosition) {
           contour = rotateContourToNearestEntry(contour, { x: currentPosition.x, y: currentPosition.y })
-          if (slopeDomain === null) contour = snapClosedContourEntryToAnchor(contour, currentPosition, entrySnapTolerance)
+          if (slopeDomain === null && tool.type !== 'tapered_ball_endmill') {
+            contour = snapClosedContourEntryToAnchor(contour, currentPosition, entrySnapTolerance)
+          }
         }
 
-        const meshBoundaryPaths = intersectingAdds.length > 0 ? sliceMeshOnlyAtZ(ringEntry.z) : []
+        const meshBoundaryPaths = intersectingAdds.length > 0 && !shouldProjectToTargetContact
+          ? sliceMeshOnlyAtZ(ringEntry.z)
+          : []
         const meshBoundaryTolerance = Math.max(stepoverDistance * 1.5, tool.radius * 0.15, 1e-5)
         const isNearMeshBoundary = (point: XYPoint): boolean => {
           if (meshBoundaryPaths.length === 0) return false
@@ -2448,9 +2891,7 @@ export function generateFinishSurfaceWaterline(
         // rings onto the same swept-cutter contact surface used by Parallel;
         // otherwise the remaining material equals the slope-induced height
         // change across one tool radius.
-        const shouldProjectRingToTargetContact = shouldProjectToTargetContact
-          && (intersectingAdds.length === 0 || ringEntry.source === 'projectedCap')
-        const zAtPoint = shouldProjectRingToTargetContact
+        const contactZAtPoint = shouldProjectToTargetContact
           ? (point: XYPoint): number => {
               const contactZ = targetToolTipZAtPoint(point)
               const projectedZ = Number.isFinite(contactZ) ? contactZ : projectedZAtPoint(point)
@@ -2462,12 +2903,29 @@ export function generateFinishSurfaceWaterline(
               // that geometric lower bound as the boundary fallback.
               const sideContactFloorZ = tool.type === 'ball_endmill'
                 ? ringEntry.z - tool.radius
-                : Number.NEGATIVE_INFINITY
+                : tool.taperedBall
+                  ? ringEntry.z
+                  : Number.NEGATIVE_INFINITY
               const minimumZ = Math.max(stockFloor, pocketFloorZ, sideContactFloorZ)
               return Math.max(projectedZ, minimumZ)
             }
           : projectedZAtPoint
-        const shouldLiftForMeshSafety = !shouldProjectRingToTargetContact
+        const addLimitZAt = (x: number, y: number, baseZ: number): number => {
+          if (addClearance === null) return Number.NEGATIVE_INFINITY
+          const addTipZ = addClearance.tipZAt(x, y)
+          const wallZ = addClearance.wallTraceZAt(x, y, ringEntry.z)
+          if (addTipZ > Math.max(baseZ, wallZ) + 1e-9 && addClearance.lastTipHitShank?.()) {
+            shankClearanceHit = true
+          }
+          return Math.max(addTipZ, wallZ)
+        }
+        const zAtPoint = addClearance === null
+          ? contactZAtPoint
+          : (point: XYPoint): number => {
+              const baseZ = contactZAtPoint(point)
+              return Math.max(baseZ, addLimitZAt(point.x, point.y, baseZ))
+            }
+        const shouldLiftForMeshSafety = !shouldProjectToTargetContact
           && (intersectingAdds.length > 0 || Boolean(ringEntry.projectZAtPoint))
         const liftedZAtPoint = shouldLiftForMeshSafety
           ? (point: XYPoint): number => {
@@ -2495,20 +2953,35 @@ export function generateFinishSurfaceWaterline(
             continue
           }
         }
-        const safeRuns = intersectingAdds.length > 0
-          ? splitContourByTargetMeshSafety(
-              contour,
-              isClosed,
-              zAtPoint,
-              safetyHeightMap,
-              tool,
-              Math.max(1e-5, Math.min(stepoverDistance / 2, tool.radius / 4)),
-              waterlineLengthEpsilon,
-              meshBoundaryPaths,
-              toolOffset,
-              meshBoundaryTolerance,
-            )
-          : [{ contour, closed: isClosed }]
+        // Projected fill comes from mesh slices alone and can run straight
+        // through an add; it is broken there rather than sent up and over it.
+        // An ordinary ring already goes around every add it is level with.
+        const safeSampleLength = Math.max(1e-5, Math.min(stepoverDistance / 2, tipRadius / 4))
+        const safeRuns = addClearance !== null
+          ? ringEntry.source
+            ? splitContourWhereSafe(
+                contour,
+                isClosed,
+                (point) => addClearance.tipZAt(point.x, point.y)
+                  <= contactZAtPoint(point) + Math.max(1e-5, tipRadius * 0.05),
+                safeSampleLength,
+                waterlineLengthEpsilon,
+              )
+            : [{ contour, closed: isClosed }]
+          : intersectingAdds.length > 0
+            ? splitContourByTargetMeshSafety(
+                contour,
+                isClosed,
+                zAtPoint,
+                safetyHeightMap,
+                tool,
+                safeSampleLength,
+                waterlineLengthEpsilon,
+                meshBoundaryPaths,
+                toolOffset,
+                meshBoundaryTolerance,
+              )
+            : [{ contour, closed: isClosed }]
         // Nothing upstream of here knows about retained 2.5D material: a
         // containing add is excluded from `intersectingAdds` and skipped by the
         // protected-footprint builder, so a ring runs straight through a plate
@@ -2527,10 +3000,13 @@ export function generateFinishSurfaceWaterline(
             .splitPolyline(run.contour, run.closed, emittedZAtPoint, (x, y) => ({ x, y }), emittedZAtPoint)
             .map((piece) => ({ contour: piece.points, closed: piece.closed })))
 
+        const minOpenRunLength = tool.taperedBall
+          ? Math.max((tipRadius + radialLeave) * 0.5, stepoverDistance)
+          : Math.max(toolOffset * 0.5, stepoverDistance)
         let canLinkFromPreviousRing = previousRingHadCut && protectedAtLevel.length === 0
         for (const safeRun of clearRuns) {
           if (safeRun.contour.length < 2) continue
-          if (!safeRun.closed && contourPolylineLength(safeRun.contour, false) <= Math.max(toolOffset * 0.5, stepoverDistance)) {
+          if (!safeRun.closed && contourPolylineLength(safeRun.contour, false) <= minOpenRunLength) {
             continue
           }
           if (
@@ -2586,21 +3062,28 @@ export function generateFinishSurfaceWaterline(
             transitionMove.source = ringEntry.source
           }
           canLinkFromPreviousRing = false
-          const sideContactFloorZ = tool.type === 'ball_endmill' ? ringEntry.z - tool.radius : Number.NEGATIVE_INFINITY
+          const sideContactFloorZ = tool.type === 'ball_endmill'
+            ? ringEntry.z - tool.radius
+            : tool.taperedBall
+              ? ringEntry.z
+              : Number.NEGATIVE_INFINITY
           const ringMinFloorCeil = Math.max(stockFloor, relatedSubtractsMaxBottom, sideContactFloorZ)
-          const waterlineProbeZ = shouldProjectRingToTargetContact
+          const waterlineProbeZ = shouldProjectToTargetContact
             ? (x: number, y: number): number => {
-                const mapped = safeToolTipZAt(x, y, baseHeightMap, tool)
-                const contactZ = exactSupport ? exactSupport.tipZAt(x, y, mapped) : mapped
+                const contactZ = targetToolTipZAtPoint({ x, y })
                 const projectedZ = Number.isFinite(contactZ) ? contactZ : projectedZAtPoint({ x, y })
                 const pocketFloorZ = safeSubtractBottomZAtPoint(relatedSubtracts, { x, y }) ?? effectiveBottom
-                return Math.max(projectedZ, stockFloor, pocketFloorZ, sideContactFloorZ)
+                const baseZ = Math.max(projectedZ, stockFloor, pocketFloorZ, sideContactFloorZ)
+                return Math.max(baseZ, addLimitZAt(x, y, baseZ))
               }
             : undefined
-          const waterlineCheckSegment = shouldProjectRingToTargetContact
+          const waterlineCheckSegment = shouldProjectToTargetContact
             ? (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number): SegmentCliffCheckResult => {
                 const threshold = (a.z < b.z ? a.z : b.z) + tolerance
                 if (ringMinFloorCeil > threshold) return 'fallback'
+                // The height map below holds the model alone; near an add the
+                // probe, which holds both, has to decide.
+                if (addClearance?.mayConstrainSegment(a.x, a.y, b.x, b.y, threshold)) return 'fallback'
                 const needsOffMeshFallback = Boolean(ringEntry.projectZAtPoint) || Math.max(stockFloor, ringEntry.z) > threshold
                 return checkHeightMapSegment(
                   baseHeightMap, a, b, tool, tolerance, sampleSpacing, 0, false, true,
@@ -2648,6 +3131,10 @@ export function generateFinishSurfaceWaterline(
     if (move.kind !== 'cut') continue
     finalStepLevels.add(move.from.z)
     finalStepLevels.add(move.to.z)
+  }
+
+  if (shankClearanceHit) {
+    warnings.push({ code: 'taperedBallShankClearance' })
   }
 
   return {

@@ -15,7 +15,9 @@
  */
 
 import { bowlTrayGeometry, bowlTraySection } from '../../bowlTrayGeometry'
-import { invalidCutterProfileField, pointRoundoverSection } from '../../pointRoundoverGeometry'
+import { pointRoundoverSection } from '../../pointRoundoverGeometry'
+import { invalidToolCutterProfileField } from '../../taperedBallGeometry'
+import { TaperedBallFields } from './TaperedBallFields'
 import { toolDefaultStepover } from '../../toolPresets'
 import { operationChain } from '../../engine/operations/operationChains'
 import { GeneratedRestRegions } from './GeneratedRestRegions'
@@ -68,7 +70,7 @@ import type {
   ToolType,
   XyLeadStrategy,
 } from '../../types/project'
-import { findMillingOperationTool, isSelectableQtPlasmacMaterialNumber, isToolCompatibleWithOperation, defaultPlasmaTool, supportsPointRoundover } from '../../toolPolicy'
+import { findMillingOperationTool, isSelectableQtPlasmacMaterialNumber, isToolCompatibleWithOperation, defaultPlasmaTool, supportsPointRoundover, supportsTaperedBall } from '../../toolPolicy'
 import { defaultTool, defaultRetractOffset, isTrochoidalEdgeRoughing, isTrochoidalPocket } from '../../types/project'
 import type { ToolpathResult } from '../../engine/toolpaths'
 import { normalizeToolForProject } from '../../engine/toolpaths/geometry'
@@ -91,7 +93,7 @@ import { UncutWorkBadge } from '../common/UncutWorkBadge'
 import { UncutWorkNote } from '../common/UncutWorkNote'
 import { machineMode, operationCutOnMachine, selectableToolTypes, showsMillingAuthoring, uncutOperationCount } from './machineMode'
 import { projectType } from '../../store/helpers/projectType'
-import { convertToolUnits, formatLength, parseLengthInput } from '../../utils/units'
+import { convertToolUnits, formatAngle, formatLength, parseLengthInput } from '../../utils/units'
 import { formatScallopHeight, formatStoredScallopHeight } from '../../utils/scallopHeightFormat'
 import { Icon } from '../Icon'
 import { GenerationSettingsMenu, type GenerationSettingsMenuProps } from './GenerationSettingsMenu'
@@ -316,7 +318,7 @@ function DraftNumberInput({ value, min, max, onCommit }: DraftNumberInputProps) 
 
 function CutterSection({ tool }: { tool: Tool }) {
   const cuttingLength = tool.cuttingLength
-  if (cuttingLength === undefined || invalidCutterProfileField(tool)) return null
+  if (cuttingLength === undefined || invalidToolCutterProfileField(tool)) return null
   const toolRadius = tool.diameter / 2
   const bowl = bowlTrayGeometry(tool)
   const section = bowl ? bowlTraySection(bowl) : pointRoundoverSection(toolRadius, cuttingLength)
@@ -342,6 +344,8 @@ function toolTypeLabel(type: ToolType): string {
       return camT('cam.toolType.flatEndmill')
     case 'ball_endmill':
       return camT('cam.toolType.ballEndmill')
+    case 'tapered_ball_endmill':
+      return camT('cam.toolType.taperedBallEndmill')
     case 'bowl_tray':
       return camT('cam.toolType.bowlTray')
     case 'point_roundover':
@@ -364,9 +368,15 @@ function toolInProjectUnits(tool: Tool | null, units: Project['meta']['units']):
   return tool.units === units ? tool : convertToolUnits(tool, units)
 }
 
+function toolTipDiameterInUnits(tool: Tool): number {
+  return tool.type === 'tapered_ball_endmill' && tool.tipRadius && tool.tipRadius > 0
+    ? tool.tipRadius * 2
+    : tool.diameter
+}
+
 function defaultWaterlineAdaptiveSpacing(tool: Tool | null, units: Project['meta']['units']): number {
   const normalizedTool = toolInProjectUnits(tool, units)
-  return normalizedTool ? Math.max(0, normalizedTool.defaultStepover * normalizedTool.diameter) : 0
+  return normalizedTool ? Math.max(0, normalizedTool.defaultStepover * toolTipDiameterInUnits(normalizedTool)) : 0
 }
 
 function resolvedWaterlineAdaptiveSpacing(
@@ -378,7 +388,7 @@ function resolvedWaterlineAdaptiveSpacing(
     return operation.waterlineMicroStepover
   }
   const normalizedTool = toolInProjectUnits(tool, units)
-  return normalizedTool ? Math.max(0, operation.stepover * normalizedTool.diameter) : 0
+  return normalizedTool ? Math.max(0, operation.stepover * toolTipDiameterInUnits(normalizedTool)) : 0
 }
 
 function operationSupportsPassSelection(kind: OperationKind): boolean {
@@ -1072,14 +1082,21 @@ export function CAMPanel({
     const operationTool = selectedOperationTool
       ? normalizeToolForProject(selectedOperationTool, project)
       : null
-    const ballRadius = operationTool?.type === 'ball_endmill' ? operationTool.radius : null
+    const operationToolInUnits = toolInProjectUnits(selectedOperationTool, project.meta.units)
+    const ballRadius = operationTool?.type === 'ball_endmill'
+      ? operationTool.radius
+      : operationTool?.type === 'tapered_ball_endmill'
+        ? (operationTool.taperedBall?.tipRadius ?? operationToolInUnits?.tipRadius ?? null)
+        : null
     const slopeThreshold = operation.finishSlopeMin ?? DEFAULT_WATERLINE_STEEP_SLOPE_DEGREES
     const impliedScallop = (spacing: number): string | null => {
       if (ballRadius === null) return null
       const height = spacingToScallopHeight(ballRadius, spacing)
       return height === null ? null : formatScallopHeight(height, project.meta.units)
     }
-    const stepoverScallop = impliedScallop(operation.stepover * (operationTool?.diameter ?? 0))
+    const stepoverScallop = impliedScallop(
+      operation.stepover * (operationToolInUnits ? toolTipDiameterInUnits(operationToolInUnits) : (operationTool?.diameter ?? 0)),
+    )
     const adaptiveScallop = impliedScallop(selectedOperationWaterlineSpacing)
     const slopeSin = Math.sin(slopeThreshold * Math.PI / 180)
     const stepdownScallop = slopeSin > 0 ? impliedScallop(operation.stepdown / slopeSin) : null
@@ -1301,10 +1318,11 @@ export function CAMPanel({
             value={operation.toolRef ?? ''}
             options={[
               { value: '', label: camT('cam.operation.noTool') },
-              ...project.tools.filter((tool) => ((tool.type === 'bowl_tray' || tool.type === 'point_roundover') && tool.id === operation.toolRef)
+              ...project.tools.filter((tool) => ((tool.type === 'bowl_tray' || tool.type === 'point_roundover' || tool.type === 'tapered_ball_endmill') && tool.id === operation.toolRef)
                 || (isToolCompatibleWithOperation(tool, operation.kind)
                 && (tool.type !== 'bowl_tray' || project.meta.projectType === 'milling')
                 && (tool.type !== 'point_roundover' || supportsPointRoundover(project, operation))
+                && (tool.type !== 'tapered_ball_endmill' || supportsTaperedBall(project, operation))
                 && (!flatBottomPass || tool.type === (operation.chainLink?.role === 'required' ? 'v_bit' : 'flat_endmill'))
                 && (operation.kind !== 'v_carve' && operation.kind !== 'v_carve_medial' || tool.type === 'v_bit'))).map((tool) => ({
                 value: tool.id,
@@ -1499,7 +1517,7 @@ export function CAMPanel({
           key={`${operation.id}:${ballRadius}:${operation.finishScallopHeight}:${operation.stepover}:${project.meta.units}`}
           height={operation.finishScallopHeight}
           radius={ballRadius}
-          legacySpacing={operation.stepover * ballRadius * 2}
+          legacySpacing={operation.stepover * (operationToolInUnits ? toolTipDiameterInUnits(operationToolInUnits) : (operationTool?.diameter ?? ballRadius * 2))}
           units={project.meta.units}
           onCommit={(value) => updateOperation(operation.id, { finishScallopHeight: value })}
         />
@@ -2317,6 +2335,12 @@ export function CAMPanel({
                               } : {}),
                               ...(nextType === 'point_roundover' && selectedTool.type !== 'point_roundover'
                                 ? { cuttingLength: millingDefaults.diameter } : {}),
+                              ...(nextType === 'tapered_ball_endmill' && selectedTool.type !== 'tapered_ball_endmill' ? {
+                                tipRadius: millingDefaults.diameter / 8,
+                                taperAngle: 5,
+                                cuttingLength: millingDefaults.diameter * 4,
+                                defaultStepover: Math.min(millingDefaults.defaultStepover, 0.16),
+                              } : {}),
                               id: selectedTool.id, name: selectedTool.name,
                               type: nextType,
                               vBitAngle: nextType === 'v_bit' ? (selectedTool.vBitAngle ?? 60) : null,
@@ -2336,7 +2360,13 @@ export function CAMPanel({
                         />
                       </label>
                       <label className="properties-field">
-                        <span>{camT(selectedTool.type === 'plasma' ? 'cam.tool.kerfWidth' : 'cam.tool.diameter')}</span>
+                        <span>
+                          {camT(selectedTool.type === 'plasma'
+                            ? 'cam.tool.kerfWidth'
+                            : selectedTool.type === 'tapered_ball_endmill'
+                              ? 'cam.tool.shankDiameter'
+                              : 'cam.tool.diameter')}
+                        </span>
                         <DraftLengthInput
                           value={selectedTool.diameter}
                           units={selectedTool.units}
@@ -2374,6 +2404,12 @@ export function CAMPanel({
                             <p className="properties-hint">{camT('cam.tool.pointRoundoverPlacement')}</p>
                           )}
                         </>
+                      )}
+                      {selectedTool.type === 'tapered_ball_endmill' && (
+                        <TaperedBallFields
+                          tool={selectedTool}
+                          onUpdate={(patch) => updateTool(selectedTool.id, patch)}
+                        />
                       )}
                       {selectedTool.type === 'plasma' ? (
                         <>
@@ -2993,7 +3029,11 @@ export function CAMPanel({
                                 <span className="cam-tool-label__name">{tool.name}</span>
                                 <span className="cam-tool-label__meta">
                                   {tool.type !== 'plasma' ? `${toolNumberLabel(tool.number, effectiveToolNumber(tool, index + 1))} · ` : ''}
-                                  {toolTypeLabel(tool.type)} · {tool.type === 'plasma' ? camT('cam.tool.kerfWidth') + ' ' : '⌀'}{formatLength(tool.diameter, tool.units)} {toolUnitsLabel(tool.units)}{tool.type !== 'plasma' && tool.maxCutDepth > 0 ? ` · max ${formatLength(tool.maxCutDepth, tool.units)} ${toolUnitsLabel(tool.units)}` : ''}
+                                  {toolTypeLabel(tool.type)} · {tool.type === 'plasma' ? camT('cam.tool.kerfWidth') + ' ' : '⌀'}{formatLength(tool.diameter, tool.units)} {toolUnitsLabel(tool.units)}
+                                  {tool.type === 'tapered_ball_endmill' && tool.tipRadius !== undefined && tool.taperAngle !== undefined
+                                    ? ` · R${formatLength(tool.tipRadius, tool.units)} ${toolUnitsLabel(tool.units)} · ${formatAngle(tool.taperAngle)}`
+                                    : ''}
+                                  {tool.type !== 'plasma' && tool.maxCutDepth > 0 ? ` · max ${formatLength(tool.maxCutDepth, tool.units)} ${toolUnitsLabel(tool.units)}` : ''}
                                 </span>
                               </span>
                               <div className="tree-row-actions" onClick={(e) => e.stopPropagation()}>

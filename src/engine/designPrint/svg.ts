@@ -381,7 +381,7 @@ function buildBackdrop(project: Project): string[] {
       : ''
   const opacity = Math.min(Math.max(backdrop.opacity, 0), 1)
   return [
-    `<image class="pc-backdrop" href="${backdrop.imageDataUrl}" x="${fmt(x)}" y="${fmt(y)}"` +
+    `<image class="pc-backdrop" href="${escapeXml(backdrop.imageDataUrl)}" x="${fmt(x)}" y="${fmt(y)}"` +
       ` width="${fmt(backdrop.width)}" height="${fmt(backdrop.height)}"` +
       ` opacity="${fmt(opacity)}" preserveAspectRatio="none"${transform}/>`,
   ]
@@ -438,7 +438,7 @@ function buildFeatures(project: Project, ctx: WorldContext, groupPerFeature = fa
         if (path.length < 2) continue
         const points = path.map((p) => `${fmt(p.x)},${fmt(p.y)}`).join(' ')
         featureParts.push(
-          `<polygon class="pc-feature" data-op="${feature.operation}" points="${points}"` +
+          `<polygon class="pc-feature" data-op="${escapeXml(String(feature.operation))}" points="${points}"` +
             ` fill="${ctx.fills ? hexToRgba(stroke, 0.08) : 'none'}" stroke="${stroke}" stroke-width="${strokeWidth}"/>`,
         )
       }
@@ -447,7 +447,7 @@ function buildFeatures(project: Project, ctx: WorldContext, groupPerFeature = fa
         const fill =
           profile.closed && !construction && ctx.fills ? hexToRgba(stroke, 0.08) : 'none'
         featureParts.push(
-          `<path class="pc-feature" data-op="${feature.operation}" d="${profileToPathD(profile)}"` +
+          `<path class="pc-feature" data-op="${escapeXml(String(feature.operation))}" d="${profileToPathD(profile)}"` +
             ` fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}"${dashAttr}/>`,
         )
       }

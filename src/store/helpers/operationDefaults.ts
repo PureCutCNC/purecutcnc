@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { effectiveToolTipRadius } from '../../taperedBallGeometry'
 import { sameToolPresets, toolDefaultStepover } from '../../toolPresets'
 import { featureHasClosedGeometry, featureHasShapeWithOperation } from '../../text'
 import { convertLength } from '../../utils/units'
@@ -68,6 +69,8 @@ export function toolMatchesTemplate(existingTool: Tool, candidate: Omit<Tool, 'i
     && existingTool.type === candidate.type
     && existingTool.diameter === candidate.diameter
     && existingTool.cornerRadius === candidate.cornerRadius
+    && existingTool.tipRadius === candidate.tipRadius
+    && existingTool.taperAngle === candidate.taperAngle
     && existingTool.cuttingLength === candidate.cuttingLength
     && existingTool.vBitAngle === candidate.vBitAngle
     && existingTool.flutes === candidate.flutes
@@ -383,8 +386,12 @@ export function defaultOperationName(kind: OperationKind, pass: OperationPass, o
   return `${baseName} ${index}`
 }
 
+function toolTipDiameter(tool: Tool): number {
+  return effectiveToolTipRadius({ radius: tool.diameter / 2, tipRadius: tool.tipRadius, type: tool.type }) * 2
+}
+
 function defaultWaterlineMicroStepover(tool: Tool): number {
-  return Math.max(0, tool.defaultStepover * tool.diameter)
+  return Math.max(0, tool.defaultStepover * toolTipDiameter(tool))
 }
 
 export function defaultOperationForTarget(
@@ -413,6 +420,7 @@ export function defaultOperationForTarget(
   const vCarveMaxDepth = tool.maxCutDepth > 0
     ? tool.maxCutDepth
     : (project.stock.thickness > 0 ? project.stock.thickness : convertLength(1, 'mm', project.meta.units))
+  const finishTipDiameter = toolTipDiameter(tool)
 
   return {
     id: `op${index + 1}`,
@@ -480,8 +488,8 @@ export function defaultOperationForTarget(
     machiningOrder: 'feature_first',
     // Rounded before it is stored (#893): the field shows the stored value as
     // is, so an unrounded default would read 0.0008051866.
-    finishScallopHeight: kind === 'finish_surface' && tool.type === 'ball_endmill'
-      ? roundScallopHeight(spacingToScallopHeight(tool.diameter / 2, tool.defaultStepover * tool.diameter) ?? 0, project.meta.units)
+    finishScallopHeight: kind === 'finish_surface' && (tool.type === 'ball_endmill' || tool.type === 'tapered_ball_endmill')
+      ? roundScallopHeight(spacingToScallopHeight(finishTipDiameter / 2, tool.defaultStepover * finishTipDiameter) ?? 0, project.meta.units)
       : 0,
     waterlineAdaptiveRefinement: true,
     waterlineMicroStepover: defaultWaterlineMicroStepover(tool),

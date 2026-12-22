@@ -84,6 +84,7 @@ playwright test`.
 Current smoke targets:
 
 - `appearance.smoke.spec.ts` — Dark/Light/System switching, persistence, system-media response, project-state isolation, and tablet touch targets.
+- `backdropLoad.smoke.spec.ts` — backdrop images on load (#1467): a normal one shows on the canvas and in the Print Design preview; one that is not image data is removed with a message.
 - `ellipseRadiusHandle.smoke.spec.ts` — a canned ellipse's two radius handles (issue #1112 w3e-a): a placed, rotated ellipse's X and Y handles are dragged on the canvas one at a time; each drag writes only its own radius in the ellipse's rotated frame, and a single undo restores both.
 - `featureReferences.smoke.spec.ts` — linked-feature tree badges, context menu wiring, properties grouping, and load round-trip.
 - `camOperations.smoke.spec.ts` — feature-row quick operation wiring into CAM operation state.

@@ -1974,7 +1974,10 @@ function testWaterlineClipsIntersectingWallToActualModelSpan(): void {
     const dy = Math.abs(move.to.y - move.from.y)
     return dx > 0.5 && dy > 0.5
   })
-  const hasUpperRightCornerCap = overlapCuts.some((move) => {
+  // Ordinary rings only: they are what the model outline clips. A projected
+  // fill ring turning a corner on the shelf beside the add is real coverage,
+  // and may end in a short leg where the add stops it (issue #1470).
+  const hasUpperRightCornerCap = overlapCuts.filter((move) => !move.source).some((move) => {
     const endpoints = [move.from, move.to]
     if (!endpoints.every((point) => point.x >= 3.45 && point.y >= 1.5)) return false
     return Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y) < 0.2

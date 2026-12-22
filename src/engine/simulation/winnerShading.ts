@@ -44,9 +44,17 @@ export interface WinnerShading {
   dispose(): void
 }
 
-/** The tool slot's shader profile: code, radius, V-bit inverse slope. */
-export function moveToolUniform(tool: MoveTableTool | undefined): THREE.Vector3 {
-  if (!tool) return new THREE.Vector3()
+/**
+ * The tool slot's shader profile:
+ * (code, radius, V-bit/cone inverse slope, tapered-ball tip radius).
+ * Existing cutters keep `.w = 0.0`; `tapered_ball_endmill` packs
+ * `(5.0, R_shank, cot(beta), r_tip)`.
+ */
+export function moveToolUniform(tool: MoveTableTool | undefined): THREE.Vector4 {
+  if (!tool) return new THREE.Vector4(0, 0, 0, 0)
+  if (tool.toolType === 'tapered_ball_endmill' && tool.taperedBall) {
+    return new THREE.Vector4(5, tool.toolRadius, tool.taperedBall.cotBeta, tool.taperedBall.tipRadius)
+  }
   const code = tool.toolType === 'ball_endmill' ? 1 : tool.toolType === 'v_bit' ? 2 : tool.toolType === 'plasma' ? 3 : 0
   let invSlope = 0
   if (tool.toolType === 'v_bit') {
@@ -54,7 +62,12 @@ export function moveToolUniform(tool: MoveTableTool | undefined): THREE.Vector3 
     const slope = Math.tan((angle * Math.PI) / 360)
     invSlope = slope > 1e-9 ? 1 / slope : 0
   }
-  return new THREE.Vector3(code, tool.toolRadius, invSlope)
+  return new THREE.Vector4(code, tool.toolRadius, invSlope, 0)
+}
+
+/** Per-slot cutting length for tapered-ball shank shoulder evaluation (0 for other cutters). */
+export function moveToolCutLength(tool: MoveTableTool | undefined): number {
+  return tool?.toolType === 'tapered_ball_endmill' && tool.taperedBall ? tool.taperedBall.cuttingLength : 0
 }
 
 let loggedTooLarge = false
@@ -94,10 +107,12 @@ export function createWinnerShading(grid: SimulationGrid): WinnerShading | null 
   winnerTexture.needsUpdate = true
 
   const tools = Array.from({ length: MOVE_TABLE_MAX_TOOLS }, (_, slot) => moveToolUniform(table.tools[slot]))
+  const toolCutLengths = Array.from({ length: MOVE_TABLE_MAX_TOOLS }, (_, slot) => moveToolCutLength(table.tools[slot]))
   const uniforms: Record<string, THREE.IUniform> = {
     uWinners: { value: winnerTexture },
     uMoveTable: { value: tableTexture },
     uMoveTools: { value: tools },
+    uMoveToolCutLengths: { value: toolCutLengths },
     uMoveCount: { value: table.count },
     uMoveCurrent: { value: table.count },
     uMoveElapsed: { value: 1 },

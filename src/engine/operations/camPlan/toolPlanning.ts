@@ -78,6 +78,8 @@ function compareTools(kind: OperationKind, reusedToolIds: ReadonlySet<string>, p
     if (reusedDelta !== 0) return reusedDelta
     const diameterDelta = b.tool.diameter - a.tool.diameter
     if (Math.abs(diameterDelta) > 1e-9) return diameterDelta
+    const tipDelta = (b.tool.tipRadius ?? b.tool.diameter / 2) - (a.tool.tipRadius ?? a.tool.diameter / 2)
+    if (Math.abs(tipDelta) > 1e-9) return tipDelta
     return a.tool.name.localeCompare(b.tool.name) || a.id.localeCompare(b.id)
   }
 }

@@ -17,7 +17,7 @@
 import { refreshedStock } from './shapedSource'
 
 import { validBandProject } from '../../engine/zBands'
-import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
+import { invalidToolCutterProfileField } from '../../taperedBallGeometry'
 import {
   circleProfile,
   defaultClampClearanceXY,
@@ -28,7 +28,7 @@ import {
   defaultTopSetup,
   getStockBounds,
   IDENTITY_MATRIX,
-  BASE_PROJECT_VERSION, BOWL_TRAY_PROJECT_VERSION, LATEST_PROJECT_VERSION, TOOL_TYPES, cloneTextLayout,
+  BASE_PROJECT_VERSION, BOWL_TRAY_PROJECT_VERSION, POINT_ROUNDOVER_PROJECT_VERSION, TAPERED_BALL_PROJECT_VERSION, TOOL_TYPES, cloneTextLayout,
   normalizeRoundStock,
 } from '../../types/project'
 import type {
@@ -91,9 +91,10 @@ export type ProjectMetaFormatInput = Omit<ProjectMeta, 'projectType'> & { projec
 
 /** The oldest project schema that represents every tool and layer in this file. */
 export function projectFormatVersion({ tools, bands, stock }: Pick<Project, 'tools' | 'bands'> & { stock?: { shaped?: unknown } }): Project['version'] {
-  if (stock?.shaped) return LATEST_PROJECT_VERSION
+  if (tools.some(tool => tool.type === 'tapered_ball_endmill')) return TAPERED_BALL_PROJECT_VERSION
+  if (stock?.shaped) return '3.7'
   if (bands) return '3.6'
-  if (tools.some(tool => tool.type === 'point_roundover')) return '3.5'
+  if (tools.some(tool => tool.type === 'point_roundover')) return POINT_ROUNDOVER_PROJECT_VERSION
   if (tools.some(tool => tool.type === 'bowl_tray')) return BOWL_TRAY_PROJECT_VERSION
   return BASE_PROJECT_VERSION
 }
@@ -132,6 +133,9 @@ export interface DecodedProjectFormat {
   /** Edge-route entry strategies reset to plunge by the format-3.2 migration
    *  on this decode (#891); 0 when nothing changed. */
   edgeEntryStrategiesReset: number
+  /** True when the backdrop was dropped because its image is not valid image
+   *  data (#1467). */
+  backdropRemoved: boolean
   machineMigration: DecodedMachineMigration
 }
 
@@ -140,6 +144,8 @@ export interface DecodedProjectFormat {
 export interface ProjectMigrationInfo {
   retractHeightsReexpressed: number
   edgeEntryStrategiesReset: number
+  /** Set when the backdrop was dropped because its image is not valid (#1467). */
+  backdropRemoved?: boolean
   /**
    * What machine reading rescued or retained (#1119). A caller that has an
    * application-library seam (`loadProject`, save, template extraction) merges
@@ -602,7 +608,7 @@ export function decodeProjectFormat(
     if (!isRecord(tool) || (tool.type !== undefined && !TOOL_TYPES.includes(tool.type))) {
       throw new Error('Invalid cutting tool type in row ' + (index + 1) + '.')
     }
-    const field = invalidCutterProfileField(tool)
+    const field = invalidToolCutterProfileField(tool)
     if (field) throw new Error('Invalid cutting profile field ' + field + ' in tool row ' + (index + 1) + '.')
   }
   const sourceVersion = typeof input.version === 'string' ? input.version : null
@@ -627,10 +633,11 @@ export function decodeProjectFormat(
   const savedOperations = input.operations
   const owners = new Map(savedOperations.map((operation) => [operation.id, operation]))
   const operations = savedOperations.map((operation) => {
-    const { linkedPassToolRef, bowlTrayToolState, pointRoundoverToolState, numberedToolState, flatBottomVCarveEnabled, flatBottomVCarve, ...rest } = operation as typeof operation & {
+    const { linkedPassToolRef, bowlTrayToolState, pointRoundoverToolState, taperedBallToolState, numberedToolState, flatBottomVCarveEnabled, flatBottomVCarve, ...rest } = operation as typeof operation & {
       linkedPassToolRef?: unknown
       bowlTrayToolState?: unknown
       pointRoundoverToolState?: unknown
+      taperedBallToolState?: unknown
       flatBottomVCarveEnabled?: unknown
       numberedToolState?: unknown
     }
@@ -654,12 +661,17 @@ export function decodeProjectFormat(
         ...(flatBottomVCarve.excludedWallIds !== undefined ? { excludedWallIds: flatBottomVCarve.excludedWallIds } : {}),
       },
     } : rest
-    if (bowlTrayToolState !== undefined || pointRoundoverToolState !== undefined) {
-      const type = pointRoundoverToolState === undefined ? 'bowl_tray' : 'point_roundover'
-      const state = type === 'bowl_tray' ? bowlTrayToolState : pointRoundoverToolState
+    if (bowlTrayToolState !== undefined || pointRoundoverToolState !== undefined || taperedBallToolState !== undefined) {
+      const type = taperedBallToolState !== undefined
+        ? 'tapered_ball_endmill'
+        : pointRoundoverToolState !== undefined ? 'point_roundover' : 'bowl_tray'
+      const state = type === 'tapered_ball_endmill'
+        ? taperedBallToolState
+        : type === 'point_roundover' ? pointRoundoverToolState : bowlTrayToolState
       if (!isRecord(state) || typeof state.enabled !== 'boolean' || typeof state.toolRef !== 'string'
         || !input.tools.some((tool) => tool.type === type && tool.id === state.toolRef)) {
-        const label = type === 'bowl_tray' ? 'bowl / tray' : 'point-cutting roundover'
+        const label = type === 'tapered_ball_endmill' ? 'tapered ball'
+          : type === 'bowl_tray' ? 'bowl / tray' : 'point-cutting roundover'
         throw new Error(`Invalid saved operation settings for the ${label} cutter.`)
       }
       return { ...restored, toolRef: state.toolRef, enabled: state.enabled }
@@ -697,6 +709,7 @@ export function decodeProjectFormat(
     convertedLegacy,
     retractHeightsReexpressed: migrationInfo.retractHeightsReexpressed,
     edgeEntryStrategiesReset: migrationInfo.edgeEntryStrategiesReset,
+    backdropRemoved: migrationInfo.backdropRemoved === true,
     machineMigration: {
       customDefinitions: machines.customDefinitions,
       compacted: machines.compacted,
@@ -936,10 +949,14 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
     normalizedBase.tabs = normalizedBase.bands.layerTabs[index]
   }
   assertOperationSetupsExist(operations, setups)
+  const backdrop = normalizeBackdrop(authoritativeProject.backdrop, normalizedBase)
+  if (migrationInfo) {
+    migrationInfo.backdropRemoved = Boolean(authoritativeProject.backdrop?.imageDataUrl) && backdrop === null
+  }
   // Stamps every operation with its setup and rebuilds each setup's list.
   const prunedProject = syncProjectSetups(pruneUnusedModelAssets({
     ...normalizedBase,
-    backdrop: normalizeBackdrop(authoritativeProject.backdrop, normalizedBase),
+    backdrop,
     operations,
   }))
   const resolvedStockSource = prunedProject.stock.sourceFeature

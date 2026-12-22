@@ -100,9 +100,10 @@ export function preferredToolTypes(kind: OperationKind): ToolType[] {
       return ['drill', 'flat_endmill']
     case 'rotary_rough':
     case 'rotary_finish':
-    case 'finish_surface':
     case 'finish_surface_cleanup':
       return ['ball_endmill', 'flat_endmill']
+    case 'finish_surface':
+      return ['ball_endmill', 'tapered_ball_endmill', 'flat_endmill']
     case 'rough_surface':
       return ['flat_endmill', 'ball_endmill']
     case 'pocket':
@@ -214,6 +215,10 @@ function entryToProjectTool(entry: ToolLibraryEntry): Omit<Tool, 'id'> {
     defaultStepdown: entry.defaultStepdown,
     defaultStepover: entry.defaultStepover,
     maxCutDepth: entry.maxCutDepth,
+    ...(entry.cornerRadius === undefined ? {} : { cornerRadius: entry.cornerRadius }),
+    ...(entry.tipRadius === undefined ? {} : { tipRadius: entry.tipRadius }),
+    ...(entry.taperAngle === undefined ? {} : { taperAngle: entry.taperAngle }),
+    ...(entry.cuttingLength === undefined ? {} : { cuttingLength: entry.cuttingLength }),
     // Plasma consumables are not optional extras to this list: a G-code pierce
     // program writes its pierce height, cut height and dwell straight from
     // them, so dropping them hands the first torch an operator ever gets (Add

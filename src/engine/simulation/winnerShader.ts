@@ -57,14 +57,14 @@ export const WINNER_CUT_GLSL = /* glsl */ `
   // moves, falling back to winnerMoveT when horizontal, stationary, or plasma.
   float winnerSweptT(
     float x0, float y0, float z0, float x1, float y1, float z1,
-    float toolType, float radius, float invSlope,
+    float toolType, float radius, float invSlope, float tipRadius, float cutLength,
     float px, float py, float maxT
   ) {
     float dx = x1 - x0;
     float dy = y1 - y0;
     float lengthSq = dx * dx + dy * dy;
     float dz = z1 - z0;
-    if (lengthSq <= 1e-12 || abs(dz) <= 1e-12 || toolType > 2.5) {
+    if (lengthSq <= 1e-12 || abs(dz) <= 1e-12 || (toolType > 2.5 && toolType < 4.5)) {
       return winnerMoveT(x0, y0, x1, y1, px, py, maxT);
     }
     float segLength = sqrt(lengthSq);
@@ -78,6 +78,46 @@ export const WINNER_CUT_GLSL = /* glsl */ `
     float tLo = clamp((u - rSec) * invL, 0.0, maxT);
     float tHi = clamp((u + rSec) * invL, tLo, maxT);
     float slopeM = dz * invL;
+    if (toolType > 4.5) {
+      float cscBeta = sqrt(1.0 + invSlope * invSlope);
+      float tanRadius = tipRadius * invSlope / cscBeta;
+      float tanHeight = tipRadius * (1.0 - 1.0 / cscBeta);
+      float coneOffset = tipRadius * (1.0 - cscBeta);
+      float fluteTopRadius = min(radius, tanRadius + max(0.0, cutLength - tanHeight) / invSlope);
+      float tShank = dz > 0.0 ? tLo : tHi;
+      float shankCut = z0 + dz * tShank + cutLength;
+      float cSq = crossPerp * crossPerp;
+      float fluteTopSq = fluteTopRadius * fluteTopRadius;
+      if (cSq <= fluteTopSq) {
+        float rFluteSec = sqrt(max(fluteTopSq - cSq, 0.0));
+        float rawLo = (u - rFluteSec) * invL;
+        float rawHi = (u + rFluteSec) * invL;
+        if (rawHi >= 0.0 && rawLo <= maxT) {
+          float fLo = max(0.0, rawLo);
+          float fHi = min(maxT, rawHi);
+          float fStar = dz > 0.0 ? fLo : fHi;
+          if (abs(slopeM) < invSlope) {
+            float sStar = 0.0;
+            if (cSq * invSlope * invSlope <= tanRadius * tanRadius * (invSlope * invSlope - slopeM * slopeM)) {
+              sStar = slopeM / sqrt(1.0 + slopeM * slopeM) * sqrt(max(tipRadius * tipRadius - cSq, 0.0));
+            } else {
+              sStar = slopeM / sqrt(invSlope * invSlope - slopeM * slopeM) * dPerp;
+            }
+            sStar = clamp(sStar, -rFluteSec, rFluteSec);
+            fStar = clamp((u - sStar) * invL, fLo, fHi);
+          }
+          float duF = u - segLength * fStar;
+          float dSqF = min(fluteTopSq, duF * duF + cSq);
+          float fluteOff = dSqF <= tanRadius * tanRadius
+            ? tipRadius - sqrt(max(tipRadius * tipRadius - dSqF, 0.0))
+            : min(cutLength, coneOffset + sqrt(dSqF) * invSlope);
+          if (z0 + dz * fStar + fluteOff <= shankCut) {
+            return fStar;
+          }
+        }
+      }
+      return tShank;
+    }
     if (toolType > 1.5) {
       if (abs(slopeM) >= invSlope) {
         return dz > 0.0 ? tLo : tHi;
@@ -94,10 +134,10 @@ export const WINNER_CUT_GLSL = /* glsl */ `
 
   // The move's cutter surface at (px, py), never below the stock bottom, or
   // WINNER_NO_CUT outside its reach. toolType: 0 flat/drill, 1 ball, 2 V-bit,
-  // 3 plasma torch (a full-depth kerf).
+  // 3 plasma torch (a full-depth kerf), 5 tapered ball nose.
   float winnerCutZ(
     float x0, float y0, float z0, float x1, float y1, float z1,
-    float toolType, float radius, float invSlope,
+    float toolType, float radius, float invSlope, float tipRadius, float cutLength,
     float px, float py, float bottom, float maxT
   ) {
     float txy = winnerMoveT(x0, y0, x1, y1, px, py, maxT);
@@ -109,17 +149,26 @@ export const WINNER_CUT_GLSL = /* glsl */ `
     if (ddx * ddx + ddy * ddy > reach * reach) {
       return ${WINNER_NO_CUT.toExponential()};
     }
-    if (toolType > 2.5) {
+    if (toolType > 2.5 && toolType < 3.5) {
       return bottom;
     }
-    float t = winnerSweptT(x0, y0, z0, x1, y1, z1, toolType, radius, invSlope, px, py, maxT);
+    float t = winnerSweptT(x0, y0, z0, x1, y1, z1, toolType, radius, invSlope, tipRadius, cutLength, px, py, maxT);
     float ex = px - (x0 + dx * t);
     float ey = py - (y0 + dy * t);
     float distanceSq = min(radius * radius, ex * ex + ey * ey);
     float lengthSq = dx * dx + dy * dy;
     float centerZ = lengthSq <= 1e-12 ? min(z0, z0 + (z1 - z0) * maxT) : z0 + (z1 - z0) * t;
     float cut = centerZ;
-    if (toolType > 1.5) {
+    if (toolType > 4.5) {
+      float cscBeta = sqrt(1.0 + invSlope * invSlope);
+      float tanRadius = tipRadius * invSlope / cscBeta;
+      if (distanceSq <= tanRadius * tanRadius) {
+        cut = centerZ + tipRadius - sqrt(max(tipRadius * tipRadius - distanceSq, 0.0));
+      } else {
+        float coneOffset = tipRadius * (1.0 - cscBeta);
+        cut = centerZ + min(cutLength, coneOffset + sqrt(distanceSq) * invSlope);
+      }
+    } else if (toolType > 1.5) {
       cut = centerZ + sqrt(distanceSq) * invSlope;
     } else if (toolType > 0.5) {
       cut = centerZ + radius - sqrt(max(radius * radius - distanceSq, 0.0));
@@ -131,13 +180,13 @@ export const WINNER_CUT_GLSL = /* glsl */ `
   // alongX, else d/dy. Zero where the surface sits on the stock bottom.
   float winnerCutSlope(
     float x0, float y0, float z0, float x1, float y1, float z1,
-    float toolType, float radius, float invSlope,
+    float toolType, float radius, float invSlope, float tipRadius, float cutLength,
     float px, float py, float bottom, float maxT, bool alongX
   ) {
-    if (winnerCutZ(x0, y0, z0, x1, y1, z1, toolType, radius, invSlope, px, py, bottom, maxT) <= bottom) {
+    if (winnerCutZ(x0, y0, z0, x1, y1, z1, toolType, radius, invSlope, tipRadius, cutLength, px, py, bottom, maxT) <= bottom) {
       return 0.0;
     }
-    if (toolType > 2.5) {
+    if (toolType > 2.5 && toolType < 3.5) {
       return 0.0;
     }
     float dx = x1 - x0;
@@ -149,6 +198,20 @@ export const WINNER_CUT_GLSL = /* glsl */ `
       float ex = px - (x0 + dx * t);
       float ey = py - (y0 + dy * t);
       float e = alongX ? ex : ey;
+      if (toolType > 4.5) {
+        float cscBeta = sqrt(1.0 + invSlope * invSlope);
+        float tanRadius = tipRadius * invSlope / cscBeta;
+        float tanHeight = tipRadius * (1.0 - 1.0 / cscBeta);
+        float fluteTopRadius = min(radius, tanRadius + max(0.0, cutLength - tanHeight) / invSlope);
+        float dSq = ex * ex + ey * ey;
+        if (dSq <= tanRadius * tanRadius) {
+          return e / sqrt(max(tipRadius * tipRadius - dSq, 1e-12));
+        }
+        if (dSq <= fluteTopRadius * fluteTopRadius) {
+          return invSlope * e / max(sqrt(dSq), 1e-9);
+        }
+        return 0.0;
+      }
       if (toolType > 1.5) {
         return invSlope * e / max(sqrt(ex * ex + ey * ey), 1e-9);
       }
@@ -165,7 +228,7 @@ export const WINNER_CUT_GLSL = /* glsl */ `
     float crossPerp = (relX * dy - relY * dx) * invL;
     float dPerp = abs(crossPerp);
     float rSec = sqrt(max(radius * radius - crossPerp * crossPerp, 0.0));
-    float t = winnerSweptT(x0, y0, z0, x1, y1, z1, toolType, radius, invSlope, px, py, maxT);
+    float t = winnerSweptT(x0, y0, z0, x1, y1, z1, toolType, radius, invSlope, tipRadius, cutLength, px, py, maxT);
     float ex = px - (x0 + dx * t);
     float ey = py - (y0 + dy * t);
     float e = alongX ? ex : ey;
@@ -177,6 +240,29 @@ export const WINNER_CUT_GLSL = /* glsl */ `
     }
     if (toolType <= 1.5) {
       return e / sqrt(max(radius * radius - ex * ex - ey * ey, 1e-12));
+    }
+    if (toolType > 4.5) {
+      float cscBeta = sqrt(1.0 + invSlope * invSlope);
+      float tanRadius = tipRadius * invSlope / cscBeta;
+      float tanHeight = tipRadius * (1.0 - 1.0 / cscBeta);
+      float fluteTopRadius = min(radius, tanRadius + max(0.0, cutLength - tanHeight) / invSlope);
+      float fluteTopSq = fluteTopRadius * fluteTopRadius;
+      float dSq = ex * ex + ey * ey;
+      if (dSq > fluteTopSq + 1e-9) {
+        if ((dz > 0.0 && (u - rSec <= 0.0 || u - rSec >= segLength * maxT)) || (dz < 0.0 && (u + rSec >= segLength * maxT || u + rSec <= 0.0))) {
+          return 0.0;
+        }
+        return (abs(dz) * invL) * (e / max(rSec, 1e-6));
+      }
+      float rFluteSec = sqrt(max(fluteTopSq - crossPerp * crossPerp, 0.0));
+      float m = dz * invL;
+      if (t > 0.0 && t < maxT && (abs(m) >= invSlope || abs(m) * dPerp >= sqrt(max(invSlope * invSlope - m * m, 0.0)) * rFluteSec)) {
+        return (abs(dz) * invL) * (e / max(rFluteSec, 1e-6));
+      }
+      if (dSq <= tanRadius * tanRadius) {
+        return e / sqrt(max(tipRadius * tipRadius - dSq, 1e-12));
+      }
+      return invSlope * e / max(sqrt(dSq), 1e-9);
     }
     float m = dz * invL;
     if (t > 0.0 && t < maxT && (abs(m) >= invSlope || abs(m) * dPerp >= sqrt(max(invSlope * invSlope - m * m, 0.0)) * rSec)) {
@@ -197,8 +283,10 @@ export const WINNER_CUT_GLSL = /* glsl */ `
 export const WINNER_SURFACE_GLSL = /* glsl */ `
   uniform highp usampler2D uWinners;
   uniform highp sampler2D uMoveTable;
-  // Per tool slot: profile code, radius, V-bit inverse slope.
-  uniform vec3 uMoveTools[8];
+  // Per tool slot: profile code, radius, V-bit/cone inverse slope, tapered-ball tip radius.
+  uniform vec4 uMoveTools[8];
+  // Per tool slot: tapered-ball cutting length for shank-shoulder evaluation (0 for other cutters).
+  uniform float uMoveToolCutLengths[8];
   uniform int uMoveCount;
   // Playback: entries below uMoveCurrent are complete, uMoveCurrent has reached
   // uMoveElapsed of its length, later ones have not started.
@@ -213,19 +301,21 @@ export const WINNER_SURFACE_GLSL = /* glsl */ `
   float winnerEntryCut(int entry, vec2 p, float bottom) {
     vec4 from = moveTableTexel(2 * entry);
     vec4 to = moveTableTexel(2 * entry + 1);
-    vec3 tool = uMoveTools[int(from.w)];
+    vec4 tool = uMoveTools[int(from.w)];
+    float cutLength = uMoveToolCutLengths[int(from.w)];
     float maxT = entry == uMoveCurrent ? uMoveElapsed : 1.0;
-    return winnerCutZ(from.x, from.y, from.z, to.x, to.y, to.z, tool.x, tool.y, tool.z, p.x, p.y, bottom, maxT);
+    return winnerCutZ(from.x, from.y, from.z, to.x, to.y, to.z, tool.x, tool.y, tool.z, tool.w, cutLength, p.x, p.y, bottom, maxT);
   }
 
   vec2 winnerEntrySlope(int entry, vec2 p, float bottom) {
     vec4 from = moveTableTexel(2 * entry);
     vec4 to = moveTableTexel(2 * entry + 1);
-    vec3 tool = uMoveTools[int(from.w)];
+    vec4 tool = uMoveTools[int(from.w)];
+    float cutLength = uMoveToolCutLengths[int(from.w)];
     float maxT = entry == uMoveCurrent ? uMoveElapsed : 1.0;
     return vec2(
-      winnerCutSlope(from.x, from.y, from.z, to.x, to.y, to.z, tool.x, tool.y, tool.z, p.x, p.y, bottom, maxT, true),
-      winnerCutSlope(from.x, from.y, from.z, to.x, to.y, to.z, tool.x, tool.y, tool.z, p.x, p.y, bottom, maxT, false)
+      winnerCutSlope(from.x, from.y, from.z, to.x, to.y, to.z, tool.x, tool.y, tool.z, tool.w, cutLength, p.x, p.y, bottom, maxT, true),
+      winnerCutSlope(from.x, from.y, from.z, to.x, to.y, to.z, tool.x, tool.y, tool.z, tool.w, cutLength, p.x, p.y, bottom, maxT, false)
     );
   }
 

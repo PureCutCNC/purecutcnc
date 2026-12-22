@@ -294,3 +294,63 @@ test.describe('Constant scallop single quality control on tablet', () => {
     }
   }
 })
+
+test('tapered-ball-endmill finish uses tip-radius scallop height, hides stepover overrides, and plays simulation', async ({ app, ui }) => {
+  test.setTimeout(120_000)
+  const { page } = app
+  const project = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8'))
+  const finishOp = project.operations.find((operation: { kind: string }) => operation.kind === 'finish_surface')
+  finishOp.name = 'Tapered finish'
+  finishOp.finishScallopHeight = 0.005
+  finishOp.stepover = 0.2
+  finishOp.stepdown = 0.05
+  project.operations = [finishOp]
+  project.tools[0] = {
+    ...project.tools[0],
+    name: '1/16" Tip 5° Tapered',
+    type: 'tapered_ball_endmill',
+    units: 'inch',
+    diameter: 0.25,
+    tipRadius: 0.03125,
+    taperAngle: 5,
+    cuttingLength: 1.25,
+    vBitAngle: null,
+    defaultStepover: 0.12,
+    defaultStepdown: 0.03,
+    maxCutDepth: 1.25,
+  }
+  await seedProject(page, JSON.stringify(project))
+  await ui.operations.rowByName(page, 'Tapered finish').click()
+  await ui.cam.operationGroup(page, 'Strategy').click()
+
+  const pattern = ui.cam.operationField(page, 'Pattern')
+  const scallopHeight = page.locator('.cam-operation-properties .properties-field')
+    .filter({ has: page.getByText(/^Scallop height(?: \((?:in|mm)\))?$/) })
+  await expect(pattern.locator('.ui-select__label')).toHaveText('Parallel')
+  await expect(scallopHeight).toHaveCount(1)
+  await expect(ui.cam.operationField(page, 'Stepover ratio')).not.toBeVisible()
+
+  await pattern.locator('.ui-select__trigger').click()
+  await page.getByRole('option', { name: 'Constant scallop', exact: true }).click()
+  await expect(pattern.locator('.ui-select__label')).toHaveText('Constant scallop')
+  const input = scallopHeight.locator('input')
+  // 0.05 is < shankRadius (0.125) but >= tipRadius (0.03125), so validation must reject it.
+  await input.fill('0.05')
+  await input.blur()
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByRole('alert')).toBeVisible()
+
+  await input.fill('0.005')
+  await input.press('Enter')
+  await expect(input).toHaveAttribute('aria-invalid', 'false')
+  const stored = (await getProject(page)).operations as Array<Record<string, unknown>>
+  expect(stored[0].pocketPattern).toBe('constant_scallop')
+  expect(stored[0].finishScallopHeight).toBe(0.005)
+
+  await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
+  await ui.viewMenu.tabSimulation(page).click()
+  await ui.simSetup.modeSelected(page).click()
+  await expect(ui.simSetup.playTool(page)).toBeEnabled({ timeout: 60_000 })
+  await ui.simSetup.playTool(page).click()
+  await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-simulation-playback-surface', 'heightfield')
+})

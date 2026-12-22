@@ -712,7 +712,7 @@ export interface GridSettings {
 // Tools
 // ============================================================
 
-export const TOOL_TYPES = ['flat_endmill', 'ball_endmill', 'bowl_tray', 'point_roundover', 'v_bit', 'drill', 'plasma'] as const
+export const TOOL_TYPES = ['flat_endmill', 'ball_endmill', 'tapered_ball_endmill', 'bowl_tray', 'point_roundover', 'v_bit', 'drill', 'plasma'] as const
 export type ToolType = typeof TOOL_TYPES[number]
 
 export interface ToolPreset {
@@ -737,7 +737,11 @@ export interface Tool {
   diameter: number
   /** Bowl/tray corner radius in tool units. */
   cornerRadius?: number
-  /** Cutting length of a bowl/tray or point-cutting roundover tool, in tool units. */
+  /** Spherical tip radius of a tapered ball endmill, in tool units. */
+  tipRadius?: number
+  /** Side taper half-angle from vertical of a tapered ball endmill, in degrees (0 < beta < 90). */
+  taperAngle?: number
+  /** Cutting length of a bowl/tray, point-cutting roundover, or tapered ball tool, in tool units. */
   cuttingLength?: number
   /** Plasma heights in tool units; delay in seconds. Absent on milling tools. */
   pierceHeight?: number
@@ -1381,8 +1385,11 @@ export interface Project {
  *  (issue #953). 3.3 changes no stored data: it exists so a build that would
  *  ignore the dialect and export G-code announces that the file is newer.
    *  3.4 marks projects containing a bowl/tray cutting profile (#1286).
-   *  3.5 marks projects containing a point-cutting roundover profile (#1365). */
-  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7'
+   *  3.5 marks projects containing a point-cutting roundover profile (#1365).
+   *  3.6 marks projects with separate stock layers / Z bands (#1406).
+   *  3.7 marks projects with shaped stock (#1404).
+   *  3.8 marks projects containing a tapered ball endmill (#1395). */
+  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7' | '3.8'
   meta: ProjectMeta
   grid: GridSettings
   stock: Stock
@@ -2214,7 +2221,9 @@ export function profileExceedsStock(profile: SketchProfile, stock: Stock): boole
 
 /** The newest project schema version this build understands. */
 export const BOWL_TRAY_PROJECT_VERSION = '3.4'
-export const LATEST_PROJECT_VERSION = '3.7'
+export const POINT_ROUNDOVER_PROJECT_VERSION = '3.5'
+export const TAPERED_BALL_PROJECT_VERSION = '3.8'
+export const LATEST_PROJECT_VERSION = TAPERED_BALL_PROJECT_VERSION
 export const BASE_PROJECT_VERSION = '3.3'
 
 /**
