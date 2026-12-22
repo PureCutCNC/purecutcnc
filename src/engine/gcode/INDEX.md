@@ -46,7 +46,8 @@ the G-code emitter restated. An emitter keeps only what it has written so far
   for a machine-coordinate rapid, absent meaning G-code's `G53 <rapid>` and
   `null` meaning none — `motion.machineSafeZ`, the machine-coordinate retract
   height in **millimetres**, converted to the program's units at emission,
-  default 0 = the top of travel after homing — `outputDialect`,
+  default 0 = the top of travel after homing — the optional
+  `motion.rapidSpeedXY` / `rapidSpeedZ` (mm/min, #642), `outputDialect`,
   `machineKind`, `plasma` and `rotary`
   blocks), `resolveOutputDialect`, `machineCoordinateRapidCommand`, the rotary
   helpers `rotaryWord` / `rotaryBorrowedWord` / `rotaryBorrowedAxis` /
@@ -434,6 +435,10 @@ the G-code emitter restated. An emitter keeps only what it has written so far
   angle at each endpoint as well as X/Y/Z, and does not compare a borrowed
   axis's coordinate the program cannot carry — and the three-layer model
   builder.
+- `rapidSpeed.ts` — rapid speeds for time estimates (#642): the low defaults for
+  a machine that states none, `resolveRapidSpeeds` (project units per minute),
+  `statesRapidSpeeds`, and `rapidMoveSeconds` (slowest axis, no acceleration).
+  No emitter reads the speeds.
 - `utils.ts` — number formatting, `projectToMachinePoint` and its inverse
   `machineToProjectPoint`. Both take an optional setup frame
   (`src/engine/setupOrientation.ts`): the point is turned into the setup-local

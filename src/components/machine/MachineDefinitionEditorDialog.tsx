@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { pinRotaryAxis, resolveOutputDialect, rotaryWord } from '../../engine/gcode/types'
 import type { MachineDefinition } from '../../engine/gcode/types'
+import { DEFAULT_RAPID_SPEED_XY, DEFAULT_RAPID_SPEED_Z } from '../../engine/gcode/rapidSpeed'
 import { DisclosureSection } from '../common/DisclosureSection'
 import { formHasChanges } from '../common/formDraft'
 import {
@@ -200,6 +201,10 @@ function renderVar(name: string, desc: string, context?: string) {
     ? validationError
     : null
 
+  const rapidSpeedError = validationError && /\(at motion\.rapidSpeed/.test(validationError)
+    ? validationError
+    : null
+
   function renderTextAreaField(label: string, value: string, onChange: (v: string) => void) {
     return (
       <label className="machine-editor-field">
@@ -262,6 +267,34 @@ function renderVar(name: string, desc: string, context?: string) {
                   onChange={(e) => handleFormChange({ fileExtension: e.target.value })}
                 />
               </label>
+              <label className="machine-editor-field">
+                <span className="machine-editor-label">{td('dialogs.machineEditor.rapidSpeedXY')}</span>
+                <input
+                  className="machine-editor-input"
+                  type="text"
+                  inputMode="decimal"
+                  data-testid="machine-rapid-speed-xy"
+                  value={form.rapidSpeedXY}
+                  placeholder={String(DEFAULT_RAPID_SPEED_XY)}
+                  onChange={(e) => handleFormChange({ rapidSpeedXY: e.target.value })}
+                />
+              </label>
+              <label className="machine-editor-field">
+                <span className="machine-editor-label">{td('dialogs.machineEditor.rapidSpeedZ')}</span>
+                <input
+                  className="machine-editor-input"
+                  type="text"
+                  inputMode="decimal"
+                  data-testid="machine-rapid-speed-z"
+                  value={form.rapidSpeedZ}
+                  placeholder={String(DEFAULT_RAPID_SPEED_Z)}
+                  onChange={(e) => handleFormChange({ rapidSpeedZ: e.target.value })}
+                />
+              </label>
+              {rapidSpeedError ? (
+                <div className="machine-editor-error" role="alert">{rapidSpeedError}</div>
+              ) : null}
+              <p className="machine-editor-note">{td('dialogs.machineEditor.rapidSpeedHint')}</p>
               {usesGcodeFields ? null : (
                 <p className="machine-editor-note">{td('dialogs.machineEditor.opensbpNote')}</p>
               )}
@@ -457,7 +490,7 @@ function renderVar(name: string, desc: string, context?: string) {
                 </div>
               ) : null}
             </DisclosureSection>
-            {validationError && !rotaryError ? (
+            {validationError && !rotaryError && !rapidSpeedError ? (
               <div className="machine-editor-error" role="alert">
                 {validationError}
               </div>
