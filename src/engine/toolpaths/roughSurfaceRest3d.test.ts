@@ -21,6 +21,8 @@
  * - Narrow carved groove unreached by the large cutter isolates only the groove
  *   for flat, ball, and tapered_ball_endmill across both flat-layer and
  *   surface-following modes (`Offset` and `Parallel`).
+ * - Fine `tapered_ball_endmill` rough-rest pass detects narrow concave fillet
+ *   stock left by a larger cutter (`tipR / 5` height-map sampling).
  * - Same-diameter cutter (even with smaller stepdown) is rejected with
  *   `restChainSmallerTool`.
  * - Positive radial/axial leave produces zero Verify gouges across the chain.
@@ -119,6 +121,26 @@ function groovedBlockStl(size = 48, steps = 32): string {
     const y = ys[iy]
     const inGroove = Math.abs(x - 24) <= 3.5 && y >= 10 && y <= 38
     return inGroove ? 4 : 12
+  })
+}
+
+function narrowConcaveFilletStl(): string {
+  const xs: number[] = [0, 4]
+  for (let x = 8.8; x <= 11.2 + 1e-9; x += 0.04) {
+    xs.push(Number(x.toFixed(4)))
+  }
+  xs.push(16, 20)
+  const ys = [0, 4, 6, 8, 10, 12, 14, 16, 20]
+  const x0 = 9.9917
+  const rf = 0.51
+  const plateauZ = 8
+  return encodeGridHeightfieldStl('narrow_concave_fillet', xs, ys, (ix, iy) => {
+    const y = ys[iy]
+    if (y < 6 || y > 14) return plateauZ
+    const d = Math.abs(xs[ix] - x0)
+    if (d >= rf) return plateauZ
+    const t = d / rf
+    return plateauZ - rf * Math.sqrt(Math.max(0, 1 - t * t))
   })
 }
 
@@ -336,4 +358,34 @@ test('surfacePrecedingOps invalidates cache on parent rough edits and unchained 
   const direct = generateRoughSurfaceToolpath(project, root)
   const explicitUndef = generateRoughSurfaceToolpath(project, root, undefined)
   assert.deepEqual(explicitUndef.moves, direct.moves, 'unchained rough_surface stays byte-identical')
+})
+
+test('fine tapered-ball rough-rest pass detects narrow concave fillet stock left by a larger cutter', () => {
+  const bigBall: Tool = { ...defaultTool('mm', 1), id: 't-big-ball', type: 'ball_endmill', diameter: 1.1 }
+  const fineTaper: Tool = {
+    ...defaultTool('mm', 2),
+    id: 't-fine-taper',
+    type: 'tapered_ball_endmill',
+    diameter: 3.175,
+    tipRadius: 0.5,
+    taperAngle: 5,
+    cuttingLength: 12,
+  }
+  const { project: builtProj, modelId } = buildProject(narrowConcaveFilletStl(), 20, 8, [bigBall, fineTaper])
+  const baseProj: Project = { ...builtProj, stock: { ...builtProj.stock, thickness: 9 } }
+  const { rest, project } = makeChain(
+    baseProj,
+    modelId,
+    bigBall.id,
+    fineTaper.id,
+    { stepdown: 2, stepover: 0.45, stockToLeaveAxial: 0, stockToLeaveRadial: 0, followModelSurface: false, pocketPattern: 'offset' },
+    { stepdown: 1, stepover: 0.45, stockToLeaveAxial: 0, stockToLeaveRadial: 0, followModelSurface: true, pocketPattern: 'offset' },
+  )
+  const res = computeOperationToolpath(project, rest)
+  assert.ok(res, 'fine tapered-ball rough-rest produces a result')
+  assert.ok((res.result.generatedRestRegions?.length ?? 0) > 0, 'detects unreached narrow concave fillet stock')
+  const cuts = res.result.moves.filter((m) => m.kind === 'cut')
+  assert.ok(cuts.length > 0, 'emits rest cut moves inside the narrow concave fillet')
+  const outsideFillet = cuts.filter((m) => Math.min(m.from.x, m.to.x) <= 6.5 || Math.max(m.from.x, m.to.x) >= 13.5)
+  assert.equal(outsideFillet.length, 0, 'rest cut moves stay localized to the narrow fillet band')
 })

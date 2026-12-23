@@ -213,7 +213,7 @@ export function computeRoughSurfaceRestRegions(
     requestedCellSize: (t, op) => {
       const tipR = effectiveToolTipRadius(t)
       const sp = Math.max(op.stepover * (2 * tipR), 1e-3)
-      return Math.max(1e-6, Math.min(tipR / 3, sp * 0.5, roughCellCap))
+      return Math.max(1e-6, Math.min(tipR / 5, sp * 0.5, roughCellCap))
     },
   })
   if (!prepared.ok || !prepared.data.heightMap) {
