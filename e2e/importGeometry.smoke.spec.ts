@@ -23,7 +23,7 @@
  * integration through the real import path.
  */
 
-import { chromium } from '@playwright/test'
+import { chromium, type Locator } from '@playwright/test'
 import { test, expect } from './fixtures'
 import { getProject } from './helpers'
 import {
@@ -534,6 +534,61 @@ test.describe('height image import', () => {
     const definitions = project.featureDefinitions as Record<string, { kind: string; stl?: { format: string } }>
     expect(features.map((feature) => feature.name)).toEqual(['dome'])
     expect(definitions[features[0].definitionId]).toMatchObject({ kind: 'stl', stl: { format: 'stl' } })
+  })
+
+  test('the height curve shapes a relief, is saved with it and can be edited again', async ({ app }) => {
+    const { page } = app
+    const dome = Buffer.from(pngFile({
+      width: 60, height: 40, bitDepth: 16, colorType: 0,
+      pixel: (x, y) => [Math.round(65535 * Math.max(0, 1 - Math.hypot(x - 30, y - 20) / 20))],
+    }))
+    const savedCurve = async () => {
+      const project = await getProject(page)
+      const assets = Object.values(project.modelAssets as Record<string, { heightImage?: { fileName: string; settings: { relief: number; curve?: number[][] } } }>)
+      expect(assets).toHaveLength(1)
+      return assets[0].heightImage
+    }
+    const picture = (scope: Locator) => scope.locator('[data-testid="relief-preview"]').evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())
+    const pressGraph = async (scope: Locator, level: number, height: number) => {
+      const graph = scope.locator('[data-testid="height-curve"]')
+      await graph.scrollIntoViewIfNeeded()
+      const box = await graph.boundingBox()
+      if (!box) throw new Error('no graph')
+      await page.mouse.move(box.x + box.width * (0.05 + 0.9 * level), box.y + box.height * (0.95 - 0.9 * height))
+      await page.mouse.down()
+    }
+
+    const dialog = await openImportDialog(page)
+    await dialog.locator('input[type="file"]').setInputFiles({ name: 'dome.png', mimeType: 'image/png', buffer: dome })
+    const straight = await picture(dialog)
+    await pressGraph(dialog, 0.5, 0.8)
+    await page.mouse.up()
+    await expect(dialog.locator('[data-testid="height-curve"] circle')).toHaveCount(3)
+    expect(await picture(dialog)).not.toBe(straight)
+    // The added point is selected and focused, so keys and fields act on it.
+    await dialog.locator('[data-testid="height-curve-level"]').fill('40')
+    await dialog.locator('[data-testid="height-curve-height"]').fill('70')
+    await dialog.locator('.dialog-footer .btn-primary').click()
+    await expect(dialog).not.toBeVisible({ timeout: 30_000 })
+    expect((await savedCurve())?.settings.curve).toEqual([[0, 0], [0.4, 0.7], [1, 1]])
+    const before = await getProject(page)
+
+    await page.locator('[data-testid="edit-relief-open"]').click()
+    const edit = page.locator('[data-testid="edit-relief-dialog"]')
+    await expect(edit.locator('[data-testid="height-curve"] circle')).toHaveCount(3)
+    await pressGraph(edit, 0.4, 0.7)
+    await page.mouse.up()
+    await page.keyboard.press('Delete')
+    await expect(edit.locator('[data-testid="height-curve"] circle')).toHaveCount(2)
+    expect((await getProject(page)).features).toHaveLength(1)
+    await edit.locator('[data-testid="import-image-relief"]').fill('0.1')
+    await edit.locator('.dialog-footer .btn-primary').click()
+    await expect(edit).not.toBeVisible({ timeout: 30_000 })
+    expect((await savedCurve())?.settings).toMatchObject({ relief: 0.1 })
+    expect((await savedCurve())?.settings.curve).toBeUndefined()
+
+    await page.locator('button[aria-label="Undo"]').click()
+    expect(await getProject(page)).toMatchObject({ modelAssets: before.modelAssets as object, features: before.features as object })
   })
 
   test('a JPG is read by the browser and its height steps are pointed out', async ({ app }) => {

@@ -18,6 +18,7 @@
 
 import { heightImageLength, type HeightImage, type HeightImageSettings } from '../../import/heightImage/heightImage'
 import type { HeightImageError } from '../../import/heightImage/errors'
+import { LINEAR_HEIGHT_CURVE, type HeightCurve } from '../../import/heightImage/heightCurve'
 import type { dialogsEn } from '../../i18n/locales/en/dialogs'
 import type { MessageParams } from '../../i18n/catalog'
 import { getStockBounds, type Stock } from '../../types/project'
@@ -29,9 +30,10 @@ export interface HeightImageForm {
   base: string
   smoothing: string
   invert: boolean
+  curve: HeightCurve
 }
 
-export const EMPTY_HEIGHT_IMAGE_FORM: HeightImageForm = { width: '', relief: '', base: '', smoothing: '0', invert: false }
+export const EMPTY_HEIGHT_IMAGE_FORM: HeightImageForm = { width: '', relief: '', base: '', smoothing: '0', invert: false, curve: LINEAR_HEIGHT_CURVE }
 
 /** Rounded down, so a relief sized from the stock never stands outside it. */
 function lengthText(value: number, units: Units): string {
@@ -56,6 +58,20 @@ export function defaultHeightImageForm(image: Pick<HeightImage, 'width' | 'heigh
     base: lengthText(stock.thickness - relief, units),
     smoothing: '0',
     invert: false,
+    curve: LINEAR_HEIGHT_CURVE,
+  }
+}
+
+/** Saved settings back as fields. Rounded far below any tolerance, so a converted length reads cleanly. */
+export function formFromSettings(settings: HeightImageSettings): HeightImageForm {
+  const text = (value: number): string => String(Number(value.toFixed(5)))
+  return {
+    width: text(settings.width),
+    relief: text(settings.relief),
+    base: text(settings.base),
+    smoothing: text(settings.smoothing),
+    invert: settings.invert,
+    curve: settings.curve ?? LINEAR_HEIGHT_CURVE,
   }
 }
 
@@ -68,6 +84,7 @@ export function parseHeightImageForm(form: HeightImageForm): HeightImageSettings
     base: number(form.base),
     smoothing: number(form.smoothing),
     invert: form.invert,
+    curve: form.curve,
   }
 }
 

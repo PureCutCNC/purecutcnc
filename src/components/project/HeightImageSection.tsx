@@ -14,9 +14,13 @@
  * limitations under the License.
  */
 
+import { useMemo } from 'react'
 import { heightImageLength, type HeightImage } from '../../import/heightImage/heightImage'
+import { heightImageHistogram, reduceHeightImage } from '../../import/heightImage/heightImagePreview'
 import { useI18n } from '../../i18n/i18nContext'
 import type { Units } from '../../utils/units'
+import { HeightCurveEditor } from './HeightCurveEditor'
+import { ReliefPreview } from './ReliefPreview'
 import { parseHeightImageForm, type HeightImageForm } from './heightImageForm'
 
 interface HeightImageSectionProps {
@@ -27,6 +31,9 @@ interface HeightImageSectionProps {
   onChange: (form: HeightImageForm) => void
 }
 
+const PREVIEW_SIDE = 320
+const HISTOGRAM_BINS = 64
+
 const FIELDS = [
   { key: 'width', label: 'dialogs.importGeometry.imageWidth' },
   { key: 'relief', label: 'dialogs.importGeometry.imageRelief' },
@@ -34,12 +41,15 @@ const FIELDS = [
   { key: 'smoothing', label: 'dialogs.importGeometry.imageSmoothing' },
 ] as const
 
-/** Import geometry settings for a PNG or JPG read as heights (issue #1506). */
+/** Settings for a PNG or JPG read as heights, at import (issue #1506) and when editing the relief (issue #1508). */
 export function HeightImageSection({ image, previewUrl, form, units, onChange }: HeightImageSectionProps) {
   const { t, languageTag } = useI18n()
   const unit = units === 'inch' ? 'in' : 'mm'
   const digits = units === 'inch' ? 3 : 2
-  const { width, relief, base, smoothing } = parseHeightImageForm(form)
+  const settings = parseHeightImageForm(form)
+  const { width, relief, base, smoothing } = settings
+  const reduced = useMemo(() => reduceHeightImage(image, PREVIEW_SIDE), [image])
+  const histogram = useMemo(() => heightImageHistogram(reduced, form.invert, HISTOGRAM_BINS), [reduced, form.invert])
   const length = (value: number, places = digits) => (
     Number.isFinite(value) && value > 0 ? value.toLocaleString(languageTag, { maximumFractionDigits: places }) : '–'
   )
@@ -99,6 +109,11 @@ export function HeightImageSection({ image, previewUrl, form, units, onChange }:
           onChange={(event) => onChange({ ...form, invert: event.target.checked })}
         />
       </label>
+      <div className="relief-shape">
+        <HeightCurveEditor curve={form.curve} histogram={histogram} onChange={(curve) => onChange({ ...form, curve })} />
+        <ReliefPreview image={reduced} settings={settings} />
+      </div>
+      <div className="import-dialog__field-note">{t('dialogs.relief.curveHint')}</div>
     </>
   )
 }

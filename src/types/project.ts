@@ -469,6 +469,27 @@ export interface PersistedImportedMesh {
   positions: string // base64 Float32Array bytes
   indices: string // base64 Uint32Array bytes
   bounds: PersistedImportedMeshBounds
+  /** Present on a relief made from a picture; the mesh stays authoritative. */
+  heightImage?: PersistedHeightImage
+}
+
+/**
+ * The picture a relief was made from and how, so it can be edited again (issue
+ * #1508). Optional and additive: a build that does not know it keeps the mesh.
+ */
+export interface PersistedHeightImage {
+  fileName: string
+  data: string // base64 bytes of the original PNG or JPG
+  /** Lengths are in the mesh's own units, so `STLFeatureData.scale` applies to them too. */
+  settings: {
+    width: number
+    relief: number
+    base: number
+    smoothing: number
+    invert: boolean
+    /** Grey level to height points, both 0 to 1. Absent is a straight line. */
+    curve?: [number, number][]
+  }
 }
 
 /**

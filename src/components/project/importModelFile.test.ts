@@ -565,9 +565,10 @@ function near(actual: number, expected: number, label: string): void {
 
 async function heightImageParams(settings: { width: number }): Promise<ImportModelFileParams> {
   // White only in the picture's top-left quarter.
-  const image = await readHeightImage(pngFile({
+  const picture = pngFile({
     width: 60, height: 40, bitDepth: 16, colorType: 0, pixel: (x, y) => [x < 30 && y < 20 ? 65535 : 0],
-  }).buffer)
+  }).buffer
+  const image = await readHeightImage(picture)
   return {
     modelFormat: 'image',
     modelBuffer: new ArrayBuffer(0),
@@ -576,7 +577,7 @@ async function heightImageParams(settings: { width: number }): Promise<ImportMod
     sourceUnits: project().meta.units,
     axisSwap: 'none',
     silhouetteZSteps: '',
-    heightImage: { image, settings: { width: settings.width, relief: 10, base: 4, smoothing: 0, invert: false } },
+    heightImage: { file: { fileName: 'Lion.PNG', bytes: picture }, image, settings: { width: settings.width, relief: 10, base: 4, smoothing: 0, invert: false } },
     meshHeightImage: async (request) => {
       const { positions, index } = meshHeightImage(request.image, request.settings, request.units)
       return { positions, index, bounds: computeMeshBounds(positions) }
