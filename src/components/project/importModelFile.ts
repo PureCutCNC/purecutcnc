@@ -38,6 +38,7 @@ import type { TessellateClip3dOptions, VectricMeshBody } from '../../import/vect
 import { getStockBounds, type ImportedModelSourceFormat, type PersistedImportedMesh, type Stock } from '../../types/project'
 import type { Units } from '../../utils/units'
 import { assertHeightImageSettings, type HeightImage, type HeightImageSettings } from '../../import/heightImage/heightImage'
+import { saveHeightImage, type HeightImageFile } from '../../import/heightImage/savedHeightImage'
 import { meshHeightImageInWorker, type MeshHeightImageFn } from '../../import/heightImage/heightImageClient'
 
 /** Maximum number of disjoint bodies the model importer will split. */
@@ -94,6 +95,8 @@ export interface HeightImageImport {
   image: HeightImage
   /** Lengths in project units. */
   settings: HeightImageSettings
+  /** Kept in the project so the relief can be edited later. */
+  file: HeightImageFile
 }
 
 export interface ImportModelFileParams {
@@ -304,7 +307,9 @@ async function loadHeightImageBody(params: ImportModelFileParams): Promise<Loade
   if (!heightImage) throw new Error('A height image import needs its picture and settings.')
   assertHeightImageSettings(heightImage.settings)
   onProgress(translate('dialogs.importGeometry.meshingImage'), 5)
-  const mesh = await (params.meshHeightImage ?? meshHeightImageInWorker)({ ...heightImage, units: projectUnits }, signal)
+  const mesh = await (params.meshHeightImage ?? meshHeightImageInWorker)(
+    { image: heightImage.image, settings: heightImage.settings, units: projectUnits }, signal,
+  )
   const placed = normalizeImportedMeshForStorage(flipImportedMeshPlanY(mesh, 'none'), 1)
   return { bodies: [{ name: '', mesh: placed }], height: placed.bounds.maxZ - placed.bounds.minZ, truncationWarning: null }
 }
@@ -389,7 +394,10 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
     }
     prepared.push({
       artifacts,
-      mesh: serializeImportedMesh(bodies[bodyIndex].mesh, storedFormat),
+      mesh: {
+        ...serializeImportedMesh(bodies[bodyIndex].mesh, storedFormat),
+        ...(params.heightImage ? { heightImage: saveHeightImage(params.heightImage.file, params.heightImage.settings) } : {}),
+      },
       bodyMesh: bodies[bodyIndex].mesh,
     })
   }

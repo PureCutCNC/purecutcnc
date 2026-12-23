@@ -21,7 +21,7 @@
  */
 
 import { getStockBounds, newProject } from '../../types/project'
-import { defaultHeightImageForm, parseHeightImageForm } from './heightImageForm'
+import { defaultHeightImageForm, formFromSettings, parseHeightImageForm } from './heightImageForm'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -45,8 +45,12 @@ for (const [width, height] of [[400, 100], [100, 400], [300, 300], [1000, 3]]) {
   }
 }
 
-const typed = parseHeightImageForm({ width: ' ', relief: '1.5', base: 'x', smoothing: '0', invert: true })
+const typed = parseHeightImageForm({ width: ' ', relief: '1.5', base: 'x', smoothing: '0', invert: true, curve: [[0, 0], [1, 1]] })
 assert(Number.isNaN(typed.width) && Number.isNaN(typed.base), 'blank and malformed numbers are refused, not read as zero')
 assert(typed.relief === 1.5 && typed.smoothing === 0 && typed.invert, 'valid entries are kept')
+
+const settings = { width: 60 / 25.4, relief: 0.25, base: 0.1, smoothing: 0, invert: true, curve: [[0, 0.1], [1, 1]] as const }
+const back = parseHeightImageForm(formFromSettings(settings))
+assert(Math.abs(back.width - settings.width) < 1e-5 && back.invert && back.curve === settings.curve, 'saved settings come back as fields')
 
 console.log('heightImageForm.test.ts: all tests passed')

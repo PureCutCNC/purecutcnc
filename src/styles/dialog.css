@@ -3536,6 +3536,114 @@
   filter: invert(1);
 }
 
+.relief-shape {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.height-curve,
+.relief-preview {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.height-curve__title {
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.height-curve__graph,
+.relief-preview__canvas {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-panel);
+}
+
+.height-curve__graph {
+  aspect-ratio: 1;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.relief-preview__canvas {
+  height: auto;
+  max-height: 320px;
+  object-fit: contain;
+}
+
+.height-curve__histogram {
+  fill: var(--text-dim);
+  opacity: 0.25;
+}
+
+.height-curve__grid {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 0.75;
+}
+
+.height-curve__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.height-curve__point {
+  fill: var(--surface-panel);
+  stroke: var(--accent);
+  stroke-width: 2;
+  cursor: grab;
+}
+
+.height-curve__point--selected {
+  fill: var(--accent);
+}
+
+.height-curve__point:focus {
+  outline: none;
+}
+
+.height-curve__point:focus-visible {
+  stroke: var(--text);
+}
+
+.height-curve__fields,
+.height-curve__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.height-curve__field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.height-curve__field input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface-panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.height-curve__actions .btn-secondary {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
 .vectric-clip-summary__meta {
   display: grid;
   gap: 4px;

@@ -41,6 +41,7 @@ import { useImportGeometryAnalysis } from './useImportGeometryAnalysis'
 import { ImportGeometryModeSection } from './ImportGeometryModeSection'
 import { HeightImageError } from '../../import/heightImage/errors'
 import { readHeightImage, type HeightImage } from '../../import/heightImage/heightImage'
+import { MAX_SAVED_PICTURE_BYTES } from '../../import/heightImage/savedHeightImage'
 import { HeightImageSection } from './HeightImageSection'
 import { EMPTY_HEIGHT_IMAGE_FORM, defaultHeightImageForm, heightImageErrorMessage, parseHeightImageForm } from './heightImageForm'
 import { importModelFile, type ModelImportFormat } from './importModelFile'
@@ -62,8 +63,8 @@ interface LoadedImportFile {
   step?: StepUnitInspection
   /** Parsed container metadata and embedded PNG preview, for .3dClip files only. */
   clip3d?: Clip3dInspection
-  /** Decoded samples and an object URL for the thumbnail, for PNG and JPG files only. */
-  heightImage?: { image: HeightImage; previewUrl: string }
+  /** Decoded samples, an object URL for the thumbnail and the file itself, for PNG and JPG files only. */
+  heightImage?: { image: HeightImage; previewUrl: string; bytes: ArrayBuffer }
 }
 
 interface ImportGeometryDialogProps {
@@ -251,14 +252,15 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
 
   async function loadHeightImage(file: File, loadId: number): Promise<void> {
     try {
-      const image = await readHeightImage(await file.arrayBuffer())
+      const bytes = await file.arrayBuffer()
+      const image = await readHeightImage(bytes)
       if (loadId !== loadIdRef.current) return
       resetDialogState()
       setLoadedFile({
         fileName: file.name,
         text: '',
         sourceType: 'image',
-        heightImage: { image, previewUrl: URL.createObjectURL(file) },
+        heightImage: { image, previewUrl: URL.createObjectURL(file), bytes },
         inspection: {
           layers: [], warnings: [], sourceUnitScale: 1, detectedUnits: project.meta.units, unitsReliable: true, summary: '',
         },
@@ -492,7 +494,11 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
             ? { tolerance: stepTolerance }
             : undefined,
           heightImage: heightImage
-            ? { image: heightImage.image, settings: parseHeightImageForm(heightImageForm) }
+            ? {
+                image: heightImage.image,
+                settings: parseHeightImageForm(heightImageForm),
+                file: { fileName: loadedFile.fileName, bytes: heightImage.bytes },
+              }
             : undefined,
           signal: controller.signal,
           onProgress: (stage, pct) => { setLoadingStage(stage); setLoadingProgress(pct) },
@@ -681,6 +687,11 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
                     units={project.meta.units}
                     onChange={setHeightImageForm}
                   />
+                ) : null}
+                {loadedFile.heightImage && loadedFile.heightImage.bytes.byteLength > MAX_SAVED_PICTURE_BYTES ? (
+                  <div className="import-dialog__field-note import-dialog__field-note--warn">
+                    {td('dialogs.relief.notKept', { limit: MAX_SAVED_PICTURE_BYTES / (1024 * 1024) })}
+                  </div>
                 ) : null}
 
                 {/* Source Units; a picture has none, its size is typed in project units */}

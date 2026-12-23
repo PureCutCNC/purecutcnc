@@ -22,6 +22,7 @@
 import type { Units } from '../../utils/units'
 import type { DecodedReliefGrid } from '../vectric/clip3d'
 import { HeightImageError } from './errors'
+import { heightCurveLookup, isHeightCurve, isLinearHeightCurve, type HeightCurve } from './heightCurve'
 import { decodePng, isPng, readPngHeader } from './png'
 
 /** Largest picture read, in pixels. */
@@ -59,6 +60,8 @@ export interface HeightImageSettings {
   /** Gaussian blur radius (one standard deviation); 0 is off. */
   smoothing: number
   invert: boolean
+  /** Grey level to height; absent is a straight line. Applied after invert and smoothing. */
+  curve?: HeightCurve
 }
 
 /** Averages pixels into a grid no longer than `MAX_GRID_SIDE` as they arrive. */
@@ -154,6 +157,7 @@ export function assertHeightImageSettings(settings: HeightImageSettings): void {
   if (!Number.isFinite(smoothing) || smoothing < 0 || smoothing > width / 20) {
     throw new HeightImageError({ code: 'invalid-smoothing' })
   }
+  if (settings.curve && !isHeightCurve(settings.curve)) throw new Error('The height curve is not valid.')
 }
 
 /** Separable Gaussian blur; edges repeat, so a flat picture stays flat to its border. */
@@ -180,19 +184,31 @@ function blur(values: Float32Array, cols: number, rows: number, sigma: number): 
   return pass(pass(values, cols, rows, 1, cols), rows, cols, cols, 1)
 }
 
+/** Every sample's height, 0 to 1, row 0 at the top. */
+export function heightImageLevels(image: HeightImage, settings: HeightImageSettings): Float32Array {
+  const { cols, rows, gray, alpha } = image
+  const sigma = settings.smoothing / (settings.width / cols)
+  // Transparent areas are bare base either way round.
+  const level = blur(settings.invert ? gray.map((value, i) => (alpha ? alpha[i] : 1) - value) : gray, cols, rows, sigma)
+  if (!settings.curve || isLinearHeightCurve(settings.curve)) return level
+  const curve = heightCurveLookup(settings.curve)
+  if (!alpha) return level.map(curve)
+  // The curve reads the grey level itself, then opacity brings it down to the base.
+  const opacity = blur(alpha, cols, rows, sigma)
+  return level.map((value, i) => (opacity[i] > 1e-6 ? curve(value / opacity[i]) * opacity[i] : 0))
+}
+
 /** The picture as heights above the underside, in the file's world frame (Y up, row 0 at the bottom). */
 export function heightImageGrid(image: HeightImage, settings: HeightImageSettings, units: Units): DecodedReliefGrid {
   assertHeightImageSettings(settings)
-  const { cols, rows, gray, alpha } = image
-  // Transparent areas are bare base either way round.
-  const level = settings.invert ? gray.map((value, i) => (alpha ? alpha[i] : 1) - value) : gray
-  const smooth = blur(level, cols, rows, settings.smoothing / (settings.width / cols))
+  const { cols, rows } = image
+  const levels = heightImageLevels(image, settings)
   const heights = new Float32Array(cols * rows)
   let zMin = Infinity
   let zMax = -Infinity
   for (let y = 0; y < rows; y += 1) {
     for (let x = 0; x < cols; x += 1) {
-      const z = settings.base + Math.min(1, Math.max(0, smooth[(rows - 1 - y) * cols + x])) * settings.relief
+      const z = settings.base + Math.min(1, Math.max(0, levels[(rows - 1 - y) * cols + x])) * settings.relief
       heights[y * cols + x] = z
       if (z < zMin) zMin = z
       if (z > zMax) zMax = z
