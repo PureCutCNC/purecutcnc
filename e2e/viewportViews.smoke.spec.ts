@@ -1241,14 +1241,15 @@ test('simulation shades curved ball-carved rim without flat blotches and orbits 
       const sunlitMeanLum = sunlitSamples.reduce((a, b) => a + b, 0) / Math.max(1, sunlitSamples.length);
       const minPartialRimLum = partialRimLums.length > 0 ? Math.min(...partialRimLums) : 0;
 
-      // Smooth orbit + dolly sequence across the old cellsPerPixel = 0.5 boundary
-      // and across the full anisotropic winnerBlend [1 -> 0] transition band.
+      // Smooth orbit + dolly sequence across the [0.30, 0.50] winnerBlend
+      // transition band from full winner precision (< 0.25 cells/px) to zoomed
+      // out (> 2.5 cells/px).
       const radPerPx = (2 * Math.tan((fovDeg * Math.PI) / 360)) / HEIGHT;
       const orbitFrames = [];
       const stepsCount = 14;
       for (let i = 0; i < stepsCount; i += 1) {
         const u = i / (stepsCount - 1);
-        const dist = 24 + u * 166; // 24 mm -> 190 mm
+        const dist = 14 + u * 176; // 14 mm -> 190 mm
         const az = ((12 - u * 24) * Math.PI) / 180;
         const el = ((16 - u * 2) * Math.PI) / 180;
         camera.position.set(
@@ -1285,6 +1286,98 @@ test('simulation shades curved ball-carved rim without flat blotches and orbits 
         if (jump > maxOrbitJump) maxOrbitJump = jump;
       }
 
+      // Shallow flat-cutter circular pocket (depth 0.18 < 0.5*cellSize so
+      // edgeIsStep is false): uncut border cells must stay flat stock top
+      // without jagged grid-normal smear from the sloped-rim fallback.
+      const flatGrid = {
+        originX: 0,
+        originY: 0,
+        cellSize,
+        cols: 48,
+        rows: 48,
+        stockBottomZ,
+        stockTopZ,
+        topZ: new Float32Array(48 * 48).fill(stockTopZ),
+        edgeCrossings: new Uint8Array(48 * 48 * 4),
+        winners: new Uint32Array(48 * 48).fill(0xffffffff),
+        moveTable: createMoveTable(),
+      };
+      const flatMoves = [];
+      const fcx = 12, fcy = 12;
+      for (let r = 0; r <= 4; r += 1.0) {
+        if (r === 0) {
+          flatMoves.push({ kind: 'cut', from: { x: fcx, y: fcy, z: stockTopZ - 0.18 }, to: { x: fcx, y: fcy, z: stockTopZ - 0.18 } });
+        } else {
+          for (let s = 0; s < 48; s += 1) {
+            const a0 = (s / 48) * Math.PI * 2;
+            const a1 = ((s + 1) / 48) * Math.PI * 2;
+            flatMoves.push({
+              kind: 'cut',
+              from: { x: fcx + r * Math.cos(a0), y: fcy + r * Math.sin(a0), z: stockTopZ - 0.18 },
+              to: { x: fcx + r * Math.cos(a1), y: fcy + r * Math.sin(a1), z: stockTopZ - 0.18 },
+            });
+          }
+        }
+      }
+      replayItemsIntoGrid(flatGrid, [{
+        operationId: 'op-flat-shallow-1492',
+        operationName: 'Flat shallow pocket',
+        toolRef: 'flat-4mm',
+        toolType: 'flat_endmill',
+        toolRadius: 2,
+        vBitAngle: null,
+        toolpath: {
+          operationId: 'op-flat-shallow-1492',
+          moves: flatMoves,
+          bounds: { minX: 6, minY: 6, minZ: stockTopZ - 0.18, maxX: 18, maxY: 18, maxZ: stockTopZ },
+          warnings: [],
+        },
+      }]);
+      const builtFlat = buildSimulationStockScene(flatGrid, color);
+      const flatScene = new THREE.Scene();
+      flatScene.background = new THREE.Color(0x000000);
+      flatScene.add(builtFlat.group);
+      builtFlat.outline?.update(renderer);
+      builtFlat.winners?.update(renderer);
+      const flatCam = new THREE.PerspectiveCamera(fovDeg, WIDTH / HEIGHT, 0.1, 1000);
+      const flatTarget = new THREE.Vector3(16, stockTopZ, 12);
+      flatCam.position.set(16, stockTopZ + 12 * Math.sin((35 * Math.PI) / 180), 12 + 12 * Math.cos((35 * Math.PI) / 180));
+      flatCam.lookAt(flatTarget);
+      flatCam.updateProjectionMatrix();
+      flatCam.updateMatrixWorld();
+      renderer.setRenderTarget(target);
+      renderer.render(flatScene, flatCam);
+      renderer.readRenderTargetPixels(target, 0, 0, WIDTH, HEIGHT, pixels);
+      const flatRefSp = projectToPx(flatCam, 20.5, stockTopZ, 12.0);
+      const flatBorderRefLum = lumAtPx(flatRefSp.x, flatRefSp.y);
+      let flatBorderMaxDev = 0;
+      let flatBorderChecked = 0;
+      for (let row = 1; row < 47; row += 1) {
+        for (let col = 1; col < 47; col += 1) {
+          const idx = row * 48 + col;
+          if (flatGrid.winners[idx] !== 0xffffffff) continue;
+          const touchesCut =
+            flatGrid.winners[idx + 1] !== 0xffffffff ||
+            flatGrid.winners[idx - 1] !== 0xffffffff ||
+            flatGrid.winners[idx + 48] !== 0xffffffff ||
+            flatGrid.winners[idx - 48] !== 0xffffffff;
+          if (!touchesCut) continue;
+          const sp = projectToPx(flatCam, (col + 0.5) * cellSize, stockTopZ, (row + 0.5) * cellSize);
+          if (!sp.inView) continue;
+          flatBorderChecked += 1;
+          flatBorderMaxDev = Math.max(flatBorderMaxDev, Math.abs(lumAtPx(sp.x, sp.y) - flatBorderRefLum));
+        }
+      }
+      builtFlat.group.traverse((object) => {
+        if (object.isMesh) {
+          object.geometry.dispose();
+          object.material.dispose();
+        }
+      });
+      builtFlat.outline?.dispose();
+      builtFlat.winners?.dispose();
+      builtFlat.heightfieldTexture.dispose();
+
       result = {
         hasWinners: built.winners !== null,
         flatSampleCount: flatSamples.length,
@@ -1296,6 +1389,8 @@ test('simulation shades curved ball-carved rim without flat blotches and orbits 
         blotchCount,
         orbitFrames,
         maxOrbitJump,
+        flatBorderChecked,
+        flatBorderMaxDev,
       };
     } finally {
       built.group.traverse((object) => {
@@ -1325,6 +1420,8 @@ test('simulation shades curved ball-carved rim without flat blotches and orbits 
     blotchCount: number
     orbitFrames: Array<{ meanLum: number; sampleCount: number; minCellsPerPx: number; maxCellsPerPx: number }>
     maxOrbitJump: number
+    flatBorderChecked: number
+    flatBorderMaxDev: number
   }
 
   expect(result.hasWinners).toBe(true)
@@ -1337,11 +1434,16 @@ test('simulation shades curved ball-carved rim without flat blotches and orbits 
   expect(result.minPartialRimLum).toBeGreaterThan(result.flatStockLum + 6)
   expect(result.blotchCount).toBe(0)
 
-  // Trajectory spans from close-up winner shading (< 0.45 cells/px, below old 0.5
-  // cutoff) through full zoomed-out grid shading (> 2.5 foreshortened cells/px)
+  // Uncut stock bordering a shallow flat-cutter pocket stays uniform flat top
+  // (no jagged grid-normal smear).
+  expect(result.flatBorderChecked).toBeGreaterThan(10)
+  expect(result.flatBorderMaxDev).toBeLessThan(2)
+
+  // Trajectory spans from close-up winner shading (< 0.25 cells/px, below the
+  // 0.30..0.50 blend band) through full zoomed-out grid shading (> 2.5 cells/px)
   // with smooth, pop-free luminance transitions.
   expect(result.orbitFrames).toHaveLength(14)
-  expect(result.orbitFrames[0].maxCellsPerPx).toBeLessThan(0.45)
+  expect(result.orbitFrames[0].maxCellsPerPx).toBeLessThan(0.25)
   expect(result.orbitFrames[result.orbitFrames.length - 1].maxCellsPerPx).toBeGreaterThan(2.5)
   for (const frame of result.orbitFrames) {
     expect(frame.sampleCount).toBeGreaterThanOrEqual(16)

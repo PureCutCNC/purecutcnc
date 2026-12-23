@@ -330,14 +330,12 @@ export const WINNER_SURFACE_GLSL = /* glsl */ `
     int seen[4];
     int seenCount = 0;
     int best = -1;
-    bool anyWinner = false;
     for (int corner = 0; corner < 4; corner += 1) {
       ivec2 cell = low + ivec2(corner & 1, corner >> 1);
       if (cell.x < 0 || cell.y < 0 || cell.x >= size.x || cell.y >= size.y) continue;
       uint winner = texelFetch(uWinners, cell, 0).r;
       if (winner == 0xfffffffeu) return false;
       if (winner == 0xffffffffu) continue;
-      anyWinner = true;
       int entry = int(winner);
       bool repeated = false;
       for (int k = 0; k < 4; k += 1) {
@@ -358,11 +356,19 @@ export const WINNER_SURFACE_GLSL = /* glsl */ `
         }
       }
     }
-    if (best < 0) {
-      if (anyWinner) return false;
-      return true;
-    }
-    slope = winnerEntrySlope(best, p, bottom);
+    if (best >= 0) slope = winnerEntrySlope(best, p, bottom);
     return true;
+  }
+
+  // True when a cell's winning cut came from a continuous sloped cutter
+  // (ball, V-bit, or tapered ball) rather than a vertical-walled flat, drill,
+  // or plasma cutter (or an in-progress playback move).
+  bool winnerCellIsSloped(ivec2 cell) {
+    uint winner = texelFetch(uWinners, cell, 0).r;
+    if (winner >= 0xfffffffeu) return false;
+    int entry = int(winner);
+    if (entry < 0 || entry >= uMoveCount || entry >= uMoveCurrent) return false;
+    float toolType = uMoveTools[int(moveTableTexel(2 * entry).w)].x;
+    return toolType > 0.5 && (toolType < 2.5 || toolType > 4.5);
   }
 `

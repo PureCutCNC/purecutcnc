@@ -780,18 +780,16 @@ ${flatRoundBar ? `  ${ROUND_BAR_SILHOUETTE_GLSL}
     float threshold = uStockBottomZ + 0.000001;
 ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surface is the
     // exact cutter surface of the moves that won the cells around this point,
-    // not the cell's sampled height. Smoothly blend under anisotropic
-    // foreshortening so grazing angles never snap hard. A cell whose centre is
-    // cut through still draws here, so material inside it (a thin skin) shows;
-    // one with no material beside it at all is skipped before any of that work.
+    // not the cell's sampled height. Blend smoothly across [0.30, 0.50]
+    // cells/pixel so orbits never snap hard while never pushing exact
+    // point-sampled shading past the 0.5 cutoff (where sub-pixel scallops
+    // shimmer and zoomed-out frame time rises). A cell whose centre is cut
+    // through still draws here, so material inside it (a thin skin) shows; one
+    // with no material beside it at all is skipped before any of that work.
     float wide = gradientWidening(vec3(vLocal, 0.0));
     vec2 cellPos = (vSheet - uOrigin) / uCellSize;
-    vec2 dxCellVec = dFdx(cellPos);
-    vec2 dyCellVec = dFdy(cellPos);
-    float minCellsPerPixel = min(length(dxCellVec), length(dyCellVec));
-    float maxCellsPerPixel = max(length(dxCellVec), length(dyCellVec));
-    float winnerBlend = (1.0 - smoothstep(0.45, 0.90, minCellsPerPixel))
-      * (1.0 - smoothstep(1.75, 3.50, maxCellsPerPixel));
+    float cellsPerPixel = max(length(dFdx(cellPos)), length(dFdy(cellPos)));
+    float winnerBlend = 1.0 - smoothstep(0.30, 0.50, cellsPerPixel);
     if (winnerBlend > 0.001) {
       bool skip = false;
       if (vHeight <= threshold) {
@@ -806,8 +804,11 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
       float exactHeight;
       vec2 exactSlope;
       if (!skip && winnerSurface(vSheet, cellPos, uStockTopZ, uStockBottomZ, exactHeight, exactSlope)) {
-        if (exactHeight >= uStockTopZ - 0.000001 && vHeight < uStockTopZ - 0.00001) {
-          // Partial-cut rim fell back to flat top; let grid surfaceNormal handle it.
+        if (exactHeight >= uStockTopZ - 0.000001 && vHeight < uStockTopZ - 0.00001 && vHeight > threshold && winnerCellIsSloped(vCell)) {
+          // Lowered rim cell of a sloped cutter had no covering candidate move;
+          // fall back to grid surfaceNormal so it matches its slope riser
+          // instead of stamping a flat stock-top blotch. Flat/drill/plasma
+          // edges, uncut cells, and through-cut skins keep exact stock top.
         } else if (winnerBlend >= 0.999) {
           if (exactHeight <= threshold) discard;
           vec3 exactLighting = calcLighting(normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y)));
@@ -816,9 +817,6 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
         } else {
           if (mix(vHeight, exactHeight, winnerBlend) <= threshold) discard;
           vec3 gridNormal = surfaceNormal(vCell, vLocal, wide);
-#ifdef AROUND_WRAP
-          gridNormal = normalize(mat3(modelMatrix) * aroundSurfaceNormal(gridNormal, vAcross));
-#endif
           vec3 exactNormal = normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y));
           vec3 blendedNormal = normalize(mix(gridNormal, exactNormal, winnerBlend));
           float blendedHeight = mix(vHeight, exactHeight, winnerBlend);
