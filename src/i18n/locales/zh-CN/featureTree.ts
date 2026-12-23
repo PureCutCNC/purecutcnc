@@ -449,6 +449,8 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.model.linkedHint.other': '朝向属于共享形状，因此全部 {count} 个副本会一起旋转。使用“设为唯一”可单独调整某个副本。',
   'featureTree.properties.model.busy': '正在重新定位模型…',
   'featureTree.properties.model.rotateFailed': '无法旋转该模型。其网格可能缺失或无效。',
+  'featureTree.properties.model.outlineCorrectedOnLoad': '来自早期版本的已旋转 3D 模型的位置已校正，其轮廓与 3D 形状重新对齐。切削前请检查刀具路径。在您保存之前，原始文件不会更改。',
+  'featureTree.properties.model.outlineCorrectedOnImport': '来自早期版本的已旋转 3D 模型的位置已校正，其轮廓与 3D 形状重新对齐。',
   'featureTree.properties.model.resetOrientation': '重置朝向',
   'featureTree.findCavities.command': '查找槽和孔…',
   'featureTree.findCavities.sectionTitle': '槽和孔',

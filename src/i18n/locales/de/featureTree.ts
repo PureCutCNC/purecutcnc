@@ -443,6 +443,8 @@ export const featureTreeDe: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.model.linkedHint.other': 'Die Ausrichtung gehört zur gemeinsamen Form, daher drehen sich alle {count} Kopien gemeinsam. Mit „Eindeutig machen“ lässt sich eine Kopie einzeln ausrichten.',
   'featureTree.properties.model.busy': 'Modell wird neu ausgerichtet …',
   'featureTree.properties.model.rotateFailed': 'Dieses Modell konnte nicht gedreht werden. Sein Netz fehlt möglicherweise oder ist ungültig.',
+  'featureTree.properties.model.outlineCorrectedOnLoad': 'Die Position eines gedrehten 3D-Modells aus einer früheren Version wurde korrigiert, sodass Umriss und 3D-Form wieder übereinstimmen. Prüfen Sie die Werkzeugwege vor dem Fräsen. Die Originaldatei bleibt unverändert, bis Sie speichern.',
+  'featureTree.properties.model.outlineCorrectedOnImport': 'Die Position eines gedrehten 3D-Modells aus einer früheren Version wurde korrigiert, sodass Umriss und 3D-Form wieder übereinstimmen.',
   'featureTree.properties.model.resetOrientation': 'Ausrichtung zurücksetzen',
   'featureTree.findCavities.command': 'Taschen und Bohrungen suchen…',
   'featureTree.findCavities.sectionTitle': 'Taschen und Bohrungen',

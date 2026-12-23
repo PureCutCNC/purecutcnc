@@ -460,6 +460,8 @@ export const featureTreeEn = {
   'featureTree.properties.model.linkedHint.other': 'Orientation is part of the shared shape, so all {count} copies rotate together. Use make unique to orient one on its own.',
   'featureTree.properties.model.busy': 'Repositioning model…',
   'featureTree.properties.model.rotateFailed': 'Could not rotate this model. Its mesh may be missing or invalid.',
+  'featureTree.properties.model.outlineCorrectedOnLoad': 'The position of a rotated 3D model from an earlier version was corrected, so its outline and 3D shape line up again. Check the toolpaths before cutting. The original file is unchanged until you save.',
+  'featureTree.properties.model.outlineCorrectedOnImport': 'The position of a rotated 3D model from an earlier version was corrected, so its outline and 3D shape line up again.',
   'featureTree.properties.model.resetOrientation': 'Reset orientation',
   'featureTree.findCavities.command': 'Find pockets and holes…',
   'featureTree.findCavities.sectionTitle': 'Pockets and holes',
