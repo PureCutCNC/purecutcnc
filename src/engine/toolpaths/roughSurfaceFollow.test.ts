@@ -26,6 +26,9 @@
  * - Full-footprint stock cap prevents > `stepdown` bites on steep slopes.
  * - `cellSize` sampling + cliff refinement keeps zero Verify gouges with positive leave.
  * - Holding tabs (rect & smooth), operation booklet row, and cache invalidation.
+ * - Undercut overhang models clear open stock without cutting under the lip.
+ * - Raised features on a flat block leave no deep uncut collar.
+ * - Cone Offset and Parallel lift counts and < 1 mm cuts stay bounded.
  *
  * Run with: npx tsx src/engine/toolpaths/roughSurfaceFollow.test.ts
  */
@@ -59,6 +62,7 @@ import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { computeOperationToolpath } from './generateOperation'
 import { normalizeToolForProject } from './geometry'
 import { buildHeightMap, computeXYBounds, safeToolTipZAt } from './finishSurfaceParallel'
+import { modelMayHaveUndercut } from './modelSection'
 import { generateRoughSurfaceFollowToolpath, inflateToolForRadialLeave } from './roughSurfaceFollow'
 import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap, createSurfaceStockMap } from './surfaceStockMap'
 import { warningSeverity } from './warningCodes'
@@ -678,17 +682,117 @@ test('stepdown-cap cleanup converges with small stepdown over deep steep stock',
   )
 })
 
+function latheStl(
+  name: string,
+  cx: number,
+  cy: number,
+  profileRZ: ReadonlyArray<readonly [number, number]>,
+  segs = 48,
+): string {
+  const lines: string[] = []
+  for (let s = 0; s < segs; s += 1) {
+    const a0 = (2 * Math.PI * s) / segs
+    const a1 = (2 * Math.PI * (s + 1)) / segs
+    const c0 = Math.cos(a0)
+    const s0 = Math.sin(a0)
+    const c1 = Math.cos(a1)
+    const s1 = Math.sin(a1)
+    pushTri(
+      lines,
+      [cx, cy, profileRZ[0][1]],
+      [cx + profileRZ[0][0] * c1, cy + profileRZ[0][0] * s1, profileRZ[0][1]],
+      [cx + profileRZ[0][0] * c0, cy + profileRZ[0][0] * s0, profileRZ[0][1]],
+    )
+    for (let k = 0; k < profileRZ.length - 1; k += 1) {
+      const [r0, z0] = profileRZ[k]
+      const [r1, z1] = profileRZ[k + 1]
+      pushTri(lines, [cx + r0 * c0, cy + r0 * s0, z0], [cx + r0 * c1, cy + r0 * s1, z0], [cx + r1 * c1, cy + r1 * s1, z1])
+      pushTri(lines, [cx + r0 * c0, cy + r0 * s0, z0], [cx + r1 * c1, cy + r1 * s1, z1], [cx + r1 * c0, cy + r1 * s0, z1])
+    }
+    const [rt, zt] = profileRZ[profileRZ.length - 1]
+    if (rt > 0) {
+      pushTri(lines, [cx, cy, zt], [cx + rt * c0, cy + rt * s0, zt], [cx + rt * c1, cy + rt * s1, zt])
+    }
+  }
+  const stl = [`solid ${name}`, ...lines, `endsolid ${name}`].join('\n')
+  return `data:model/stl;base64,${Buffer.from(stl, 'utf8').toString('base64')}`
+}
+
+function addBoxTris(lines: string[], x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
+  const c: Vertex[] = [
+    [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+    [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+  ]
+  const faces = [
+    [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+    [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5],
+    [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7],
+  ] as const
+  for (const [i, j, k] of faces) pushTri(lines, c[i], c[j], c[k])
+}
+
+function addFrustumTris(
+  lines: string[],
+  cx: number,
+  cy: number,
+  r0: number,
+  r1: number,
+  z0: number,
+  z1: number,
+  segs = 48,
+): void {
+  for (let i = 0; i < segs; i += 1) {
+    const a0 = (2 * Math.PI * i) / segs
+    const a1 = (2 * Math.PI * (i + 1)) / segs
+    const c0 = Math.cos(a0)
+    const s0 = Math.sin(a0)
+    const c1 = Math.cos(a1)
+    const s1 = Math.sin(a1)
+    pushTri(lines, [cx, cy, z1], [cx + r1 * c0, cy + r1 * s0, z1], [cx + r1 * c1, cy + r1 * s1, z1])
+    pushTri(lines, [cx, cy, z0], [cx + r0 * c1, cy + r0 * s1, z0], [cx + r0 * c0, cy + r0 * s0, z0])
+    pushTri(lines, [cx + r0 * c0, cy + r0 * s0, z0], [cx + r0 * c1, cy + r0 * s1, z0], [cx + r1 * c1, cy + r1 * s1, z1])
+    pushTri(lines, [cx + r0 * c0, cy + r0 * s0, z0], [cx + r1 * c1, cy + r1 * s1, z1], [cx + r1 * c0, cy + r1 * s0, z1])
+  }
+}
+
+function countLiftsAndShortCuts(moves: readonly ToolpathMove[], units: 'mm' | 'inch'): { lifts: number; shortCuts: number } {
+  const oneMm = units === 'inch' ? 1 / 25.4 : 1
+  let lifts = 0
+  let shortCuts = 0
+  let inCut = false
+  let pieceLen = 0
+  for (const m of moves) {
+    if (m.kind === 'rapid') {
+      if (m.to.z > m.from.z + 1e-6) lifts += 1
+      if (inCut) {
+        if (pieceLen < oneMm) shortCuts += 1
+        inCut = false
+        pieceLen = 0
+      }
+    } else if (m.kind === 'cut') {
+      if (!inCut) {
+        inCut = true
+        pieceLen = 0
+      }
+      pieceLen += Math.hypot(m.to.x - m.from.x, m.to.y - m.from.y)
+    }
+  }
+  if (inCut && pieceLen < oneMm) shortCuts += 1
+  return { lifts, shortCuts }
+}
+
 test('warns surface3dFollowCleanupIncomplete when cleanup passes stop with capped stock still remaining', () => {
-  const xs = Array.from({ length: 25 }, (_, i) => i * 2)
-  const ys = Array.from({ length: 25 }, (_, i) => i * 2)
-  const coneStl = encodeGridHeightfieldStl('steep_cone', xs, ys, (ix, iy) => {
-    const r = Math.hypot(xs[ix] - 24, ys[iy] - 24)
-    return Math.max(2, Math.min(15.5, 15.5 - r * 0.8))
-  })
+  // Crown overhang above a wide lower shoulder shields the shoulder on upper
+  // levels and re-opens it on the deepest level, deterministically requiring
+  // more than one cleanup pass before converging.
+  const prof: ReadonlyArray<readonly [number, number]> = [
+    [22, 0], [22, 2.0], [6, 3.2], [6, 13.5], [11, 14.5], [0, 15.8],
+  ]
+  const overhangStl = latheStl('overhang_shoulder', 24, 24, prof, 48)
   const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 10 }
-  const { project, modelId } = buildProject(coneStl, 48, 48, 16, [tool])
+  const { project, modelId } = buildProject(overhangStl, 48, 48, 16, [tool])
   const op = makeRoughOp(project, modelId, tool.id, {
-    pocketPattern: 'offset', stepdown: 1.5, stepover: 0.65, stockToLeaveAxial: 0.2, stockToLeaveRadial: 0.2, followModelSurface: true,
+    pocketPattern: 'offset', stepdown: 1.5, stepover: 0.5, stockToLeaveAxial: 0.2, stockToLeaveRadial: 0.2, followModelSurface: true,
   })
   const fullProject = { ...project, operations: [op] }
 
@@ -711,7 +815,7 @@ test('warns surface3dFollowCleanupIncomplete when cleanup passes stop with cappe
   const resAll = generateRoughSurfaceFollowToolpath(fullProject, op)
   assert.ok(
     !resAll.warnings.some((w) => w.code === 'surface3dFollowCleanupIncomplete'),
-    `unconstrained cone cleanup must converge without warning: ${JSON.stringify(resAll.warnings)}`,
+    `unconstrained cleanup must converge without warning: ${JSON.stringify(resAll.warnings)}`,
   )
 })
 
@@ -824,4 +928,271 @@ test('existing 3D Finish and Finish Cleanup toolpaths stay byte-identical to mai
   assert.equal(digest({ ...base, operations: [opWl] }, opWl), '0ff9c26654a1cd897b86fe3f4b955a360fdf2d03881889d18f16d6d3a7f8a7af', 'finish_surface waterline')
   assert.equal(digest({ ...base, tools: [...base.tools, ballTool], operations: [opCs] }, opCs), 'fb1d638a17605e9a52c90d328bbeceff02143097183124475873029f76b24791', 'finish_surface constant_scallop')
   assert.equal(digest({ ...base, operations: [opClean] }, opClean), '5d789b7d8419de3065d083e17621012f0a2d492e1d70e021479e57f9b9cfc8a9', 'finish_surface_cleanup offset')
+})
+
+test('followModelSurface clears open stock around undercut models without cutting under the overhang', () => {
+  const cx = 25
+  const cy = 25
+  const prof: ReadonlyArray<readonly [number, number]> = [
+    [16, 0], [20, 1.4], [19.2, 3.0], [16, 7.0], [11, 11.5], [5, 14.5], [0, 16],
+  ]
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6.35 }
+  const { project, modelId } = buildProject(latheStl('curved_overhang', cx, cy, prof, 64), 50, 50, 16, [tool])
+  const feat = resolvedProjectFeatures(project).find((f) => f.id === modelId)!
+  const geom = loadSTLTransformedGeometry(feat, project)!
+  assert.equal(modelMayHaveUndercut(geom, 0), true, 'fixture must trigger undercut detection')
+
+  const norm = normalizeToolForProject(tool, project)
+  for (const pocketPattern of ['offset', 'parallel'] as const) {
+    const offOp = makeRoughOp(project, modelId, tool.id, {
+      pocketPattern, stepdown: 3.0, stepover: 0.4, stockToLeaveAxial: 0, stockToLeaveRadial: 0, followModelSurface: false,
+    })
+    const onOp: Operation = { ...offOp, followModelSurface: true }
+    const offRes = computeOperationToolpath({ ...project, operations: [offOp] }, offOp)
+    const onRes = computeOperationToolpath({ ...project, operations: [onOp] }, onOp)
+    assert.ok(offRes && onRes)
+    assert.ok(
+      !onRes.result.warnings.some((w) => w.code === 'surface3dFollowCleanupIncomplete'),
+      `${pocketPattern}: unexpected cleanup warning: ${JSON.stringify(onRes.result.warnings)}`,
+    )
+
+    const prep = prepareSurfaceDomainAndSupport(project, onOp, {
+      radialLeave: 0, transformSupportTool: inflateToolForRadialLeave, buildDomainAndSupport: true, boundsPadding: 10,
+    })
+    assert.ok(prep.ok && prep.data.heightMap)
+    const hm = prep.data.heightMap
+    const offS = buildSurfaceInProcessStockMap({ heightMap: hm, initialStockZ: 16, passes: [{ tool: norm, moves: offRes.result.moves }], stockFloorZ: 0 })
+    const onS = buildSurfaceInProcessStockMap({ heightMap: hm, initialStockZ: 16, passes: [{ tool: norm, moves: onRes.result.moves }], stockFloorZ: 0 })
+    let extraVolCm3 = 0
+    let maxNbExtra = 0
+    const cellArea = hm.cellSize * hm.cellSize
+    for (let r = 0; r < hm.height; r += 1) {
+      for (let c = 0; c < hm.width; c += 1) {
+        const i = r * hm.width + c
+        const diff = onS.stockZ[i] - offS.stockZ[i]
+        if (diff > 1e-4) extraVolCm3 += (diff * cellArea) / 1000
+        let minNb = onS.stockZ[i]
+        for (let dr = -1; dr <= 1; dr += 1) {
+          const rr = r + dr
+          if (rr < 0 || rr >= hm.height) continue
+          for (let dc = -1; dc <= 1; dc += 1) {
+            const cc = c + dc
+            if (cc < 0 || cc >= hm.width) continue
+            const zNb = onS.stockZ[rr * hm.width + cc]
+            if (zNb < minNb) minNb = zNb
+          }
+        }
+        if (minNb - offS.stockZ[i] > maxNbExtra) maxNbExtra = minNb - offS.stockZ[i]
+      }
+    }
+    assert.ok(extraVolCm3 < 0.05, `${pocketPattern}: extra leftover volume ${extraVolCm3.toFixed(3)} cm3 exceeds 0.05 cm3`)
+    assert.ok(maxNbExtra <= 0.35, `${pocketPattern}: max 3x3 extra leftover ${maxNbExtra.toFixed(3)} mm exceeds 0.35 mm`)
+
+    // 3D undercut clearance: cutter cylinder must never drop below the Z=1.4 mm lip while overlapping r < 20 mm.
+    for (const move of onRes.result.moves) {
+      if (move.kind !== 'cut' && move.kind !== 'plunge' && move.kind !== 'lead_in') continue
+      const segLen = Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y, move.to.z - move.from.z)
+      const steps = Math.max(1, Math.ceil(segLen / 0.5))
+      for (let s = 0; s <= steps; s += 1) {
+        const t = s / steps
+        const x = move.from.x + (move.to.x - move.from.x) * t
+        const y = move.from.y + (move.to.y - move.from.y) * t
+        const z = move.from.z + (move.to.z - move.from.z) * t
+        if (z < 1.35) {
+          const r = Math.hypot(x - cx, y - cy)
+          assert.ok(
+            r - norm.radius >= 20 - 0.08,
+            `${pocketPattern}: cutter dropped under overhang at (${x.toFixed(2)}, ${y.toFixed(2)}, z=${z.toFixed(2)}, r-R=${(r - norm.radius).toFixed(2)})`,
+          )
+        }
+      }
+    }
+  }
+})
+
+test('followModelSurface leaves no uncut collar around raised features on a flat block', async () => {
+  const lines: string[] = []
+  addBoxTris(lines, 0, 0, 0, 60, 60, 8)
+  addFrustumTris(lines, 20, 30, 8, 8, 8, 14, 48)
+  addFrustumTris(lines, 43, 30, 8, 7.2, 8, 14, 48)
+  const stl = `data:model/stl;base64,${Buffer.from(['solid block_boss', ...lines, 'endsolid block_boss'].join('\n'), 'utf8').toString('base64')}`
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6.35 }
+  const { project, modelId } = buildProject(stl, 60, 60, 14, [tool])
+  const norm = normalizeToolForProject(tool, project)
+
+  for (const pocketPattern of ['offset', 'parallel'] as const) {
+    for (const leave of [0, 0.4] as const) {
+      const offOp = makeRoughOp(project, modelId, tool.id, {
+        pocketPattern, stepdown: 2.5, stepover: 0.4, stockToLeaveAxial: leave, stockToLeaveRadial: leave, followModelSurface: false,
+      })
+      const onOp: Operation = { ...offOp, followModelSurface: true }
+      const offRes = computeOperationToolpath({ ...project, operations: [offOp] }, offOp)
+      const onRes = computeOperationToolpath({ ...project, operations: [onOp] }, onOp)
+      assert.ok(offRes && onRes)
+      const prep = prepareSurfaceDomainAndSupport(project, onOp, {
+        radialLeave: leave, transformSupportTool: inflateToolForRadialLeave, buildDomainAndSupport: true, boundsPadding: 10,
+      })
+      assert.ok(prep.ok && prep.data.heightMap)
+      const hm = prep.data.heightMap
+      const offS = buildSurfaceInProcessStockMap({ heightMap: hm, initialStockZ: 14, passes: [{ tool: norm, moves: offRes.result.moves }], stockFloorZ: 0 })
+      const onS = buildSurfaceInProcessStockMap({ heightMap: hm, initialStockZ: 14, passes: [{ tool: norm, moves: onRes.result.moves }], stockFloorZ: 0 })
+      let maxNbExtra = 0
+      for (let r = 0; r < hm.height; r += 1) {
+        for (let c = 0; c < hm.width; c += 1) {
+          const i = r * hm.width + c
+          if (!Number.isFinite(hm.data[i])) continue
+          let minNb = onS.stockZ[i]
+          for (let dr = -1; dr <= 1; dr += 1) {
+            const rr = r + dr
+            if (rr < 0 || rr >= hm.height) continue
+            for (let dc = -1; dc <= 1; dc += 1) {
+              const cc = c + dc
+              if (cc < 0 || cc >= hm.width) continue
+              const zNb = onS.stockZ[rr * hm.width + cc]
+              if (zNb < minNb) minNb = zNb
+            }
+          }
+          if (minNb - offS.stockZ[i] > maxNbExtra) maxNbExtra = minNb - offS.stockZ[i]
+        }
+      }
+      assert.ok(
+        maxNbExtra <= 0.35,
+        `${pocketPattern} leave=${leave}: max 3x3 extra collar on flat block ${maxNbExtra.toFixed(3)} mm exceeds 0.35 mm`,
+      )
+      if (leave > 0) {
+        const fullProject = { ...project, operations: [onOp] }
+        const report = await verifyAgainstModel({
+          project: fullProject,
+          setup: fullProject.setups[0],
+          items: [toReplayItem(fullProject, onOp, onRes.result)],
+          detailCells: 180,
+        })
+        assert.equal(report.status, 'verified')
+        assert.equal(report.summary.gougeCells, 0, `${pocketPattern} leave=${leave}: expected 0 gougeCells`)
+      }
+    }
+  }
+
+  // Also guard the committed inch block fixture across all finite model cells.
+  const raw = readFileSync(new URL('../test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8')
+  const blockProj = normalizeProject(JSON.parse(raw))
+  const blockOp = blockProj.operations.find((o) => o.kind === 'rough_surface')!
+  const blockTool = normalizeToolForProject(findOperationTool(blockProj, blockOp)!, blockProj)
+  const blockPrep = prepareSurfaceDomainAndSupport(blockProj, blockOp, {
+    radialLeave: Math.max(0, blockOp.stockToLeaveRadial),
+    transformSupportTool: inflateToolForRadialLeave,
+    buildDomainAndSupport: true,
+    boundsPadding: 2 * blockTool.radius + Math.max(0, blockOp.stockToLeaveRadial) + 0.05,
+  })
+  assert.ok(blockPrep.ok && blockPrep.data.heightMap)
+  const bhm = blockPrep.data.heightMap
+  const bStockTop = Math.min(blockPrep.data.cutCeiling, Math.max(blockPrep.data.modelTopZ, blockProj.stock.thickness))
+  for (const pocketPattern of ['offset', 'parallel'] as const) {
+    const offOp: Operation = { ...blockOp, pocketPattern, followModelSurface: false }
+    const onOp: Operation = { ...blockOp, pocketPattern, followModelSurface: true }
+    const offRes = computeOperationToolpath({ ...blockProj, operations: [offOp] }, offOp)!
+    const onRes = computeOperationToolpath({ ...blockProj, operations: [onOp] }, onOp)!
+    const offS = buildSurfaceInProcessStockMap({ heightMap: bhm, initialStockZ: bStockTop, passes: [{ tool: blockTool, moves: offRes.result.moves }], stockFloorZ: blockPrep.data.stockFloor })
+    const onS = buildSurfaceInProcessStockMap({ heightMap: bhm, initialStockZ: bStockTop, passes: [{ tool: blockTool, moves: onRes.result.moves }], stockFloorZ: blockPrep.data.stockFloor })
+    let maxNbExtra = 0
+    for (let r = 0; r < bhm.height; r += 1) {
+      for (let c = 0; c < bhm.width; c += 1) {
+        const i = r * bhm.width + c
+        if (!Number.isFinite(bhm.data[i])) continue
+        let minNb = onS.stockZ[i]
+        for (let dr = -1; dr <= 1; dr += 1) {
+          const rr = r + dr
+          if (rr < 0 || rr >= bhm.height) continue
+          for (let dc = -1; dc <= 1; dc += 1) {
+            const cc = c + dc
+            if (cc < 0 || cc >= bhm.width) continue
+            const zNb = onS.stockZ[rr * bhm.width + cc]
+            if (zNb < minNb) minNb = zNb
+          }
+        }
+        if (minNb - offS.stockZ[i] > maxNbExtra) maxNbExtra = minNb - offS.stockZ[i]
+      }
+    }
+    assert.ok(
+      maxNbExtra <= 0.015,
+      `3d-imported-block-test3 ${pocketPattern}: max 3x3 extra on model ${maxNbExtra.toFixed(4)} in exceeds 0.015 in`,
+    )
+  }
+})
+
+test('followModelSurface keeps Offset and Parallel lift counts bounded without micro-cut storms on cones', () => {
+  const raw = readFileSync(new URL('../test-fixtures/issue-401-cone-finish.camj', import.meta.url), 'utf8')
+  const coneProj = normalizeProject(JSON.parse(raw))
+  const baseOp: Operation = {
+    ...coneProj.operations[0],
+    kind: 'rough_surface',
+    stepdown: 0.1,
+    stepover: 0.4,
+    stockToLeaveAxial: 0,
+    stockToLeaveRadial: 0,
+  }
+  const coneTool = normalizeToolForProject(findOperationTool(coneProj, baseOp)!, coneProj)
+  const conePrep = prepareSurfaceDomainAndSupport(coneProj, baseOp, {
+    radialLeave: 0, transformSupportTool: inflateToolForRadialLeave, buildDomainAndSupport: true, boundsPadding: 2 * coneTool.radius + 0.05,
+  })
+  assert.ok(conePrep.ok && conePrep.data.heightMap)
+  const chm = conePrep.data.heightMap
+  const cStockTop = Math.min(conePrep.data.cutCeiling, Math.max(conePrep.data.modelTopZ, coneProj.stock.thickness))
+  const inchToCm3 = (25.4 * 25.4 * 25.4) / 1000
+
+  for (const [pocketPattern, maxLifts] of [['offset', 250], ['parallel', 750]] as const) {
+    const offOp: Operation = { ...baseOp, pocketPattern, followModelSurface: false }
+    const onOp: Operation = { ...baseOp, pocketPattern, followModelSurface: true }
+    const offRes = computeOperationToolpath({ ...coneProj, operations: [offOp] }, offOp)!
+    const onRes = computeOperationToolpath({ ...coneProj, operations: [onOp] }, onOp)!
+    const { lifts, shortCuts } = countLiftsAndShortCuts(onRes.result.moves, coneProj.meta.units)
+    assert.ok(lifts <= maxLifts, `issue-401-cone-finish ${pocketPattern}: lifts ${lifts} exceeds ${maxLifts}`)
+    assert.ok(shortCuts <= 15, `issue-401-cone-finish ${pocketPattern}: <1mm cuts ${shortCuts} exceeds 15`)
+
+    const offS = buildSurfaceInProcessStockMap({ heightMap: chm, initialStockZ: cStockTop, passes: [{ tool: coneTool, moves: offRes.result.moves }], stockFloorZ: conePrep.data.stockFloor })
+    const onS = buildSurfaceInProcessStockMap({ heightMap: chm, initialStockZ: cStockTop, passes: [{ tool: coneTool, moves: onRes.result.moves }], stockFloorZ: conePrep.data.stockFloor })
+    let extraVolCm3 = 0
+    const cellArea = chm.cellSize * chm.cellSize
+    for (let i = 0; i < chm.data.length; i += 1) {
+      const d = onS.stockZ[i] - offS.stockZ[i]
+      if (d > 1e-4) extraVolCm3 += d * cellArea * inchToCm3
+    }
+    assert.ok(extraVolCm3 < 0.05, `issue-401-cone-finish ${pocketPattern}: extraVol ${extraVolCm3.toFixed(3)} cm3 exceeds 0.05 cm3`)
+  }
+
+  // Procedural 48x48x16 mm cone with Offset: bounded lifts, minimal <1mm cuts, bite <= stepdown.
+  const xs = Array.from({ length: 25 }, (_, i) => i * 2)
+  const ys = Array.from({ length: 25 }, (_, i) => i * 2)
+  const procConeStl = encodeGridHeightfieldStl('proc_cone', xs, ys, (ix, iy) => (
+    Math.max(2, Math.min(15.5, 15.5 - Math.hypot(xs[ix] - 24, ys[iy] - 24) * 0.65))
+  ))
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6.35 }
+  const { project, modelId } = buildProject(procConeStl, 48, 48, 16, [tool])
+  const stepdown = 2.5
+  const op = makeRoughOp(project, modelId, tool.id, {
+    pocketPattern: 'offset', stepdown, stepover: 0.4, stockToLeaveAxial: 0.2, stockToLeaveRadial: 0.2, followModelSurface: true,
+  })
+  const res = computeOperationToolpath({ ...project, operations: [op] }, op)!
+  const stats = countLiftsAndShortCuts(res.result.moves, 'mm')
+  assert.ok(stats.lifts <= 120, `procedural cone offset: lifts ${stats.lifts} exceeds 120`)
+  assert.ok(stats.shortCuts <= 10, `procedural cone offset: <1mm cuts ${stats.shortCuts} exceeds 10`)
+
+  const norm = normalizeToolForProject(tool, project)
+  const checkTool = { ...norm, radius: norm.radius - 0.02, diameter: norm.diameter - 0.04 }
+  const stock = createSurfaceStockMap({ width: 144, height: 144, minX: -12, minY: -12, cellSize: 0.5, initialStockZ: 16 })
+  let maxBite = 0
+  for (const move of res.result.moves) {
+    if (move.kind === 'cut') {
+      const grid = { data: stock.stockZ, width: stock.width, height: stock.height, originX: stock.minX, originY: stock.minY, cellSize: stock.cellSize }
+      for (const t of [0, 0.5, 1]) {
+        const x = move.from.x + (move.to.x - move.from.x) * t
+        const y = move.from.y + (move.to.y - move.from.y) * t
+        const z = move.from.z + (move.to.z - move.from.z) * t
+        const highest = safeToolTipZAt(x, y, grid, checkTool)
+        if (Number.isFinite(highest)) maxBite = Math.max(maxBite, highest - z)
+      }
+    }
+    applyToolpathToSurfaceStockMap(stock, norm, [move], 0)
+  }
+  assert.ok(maxBite <= stepdown + 0.35, `procedural cone offset: max bite ${maxBite.toFixed(3)} mm exceeds ${(stepdown + 0.35).toFixed(2)} mm`)
 })

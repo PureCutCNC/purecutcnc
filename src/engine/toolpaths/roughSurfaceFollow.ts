@@ -162,8 +162,10 @@ function interpolateCrossing(a: Point, b: Point, va: number, vb: number, level: 
   if (!Number.isFinite(va) || !Number.isFinite(vb)) {
     return { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 }
   }
-  const span = vb - va
-  const raw = Math.abs(span) <= 1e-12 ? 0.5 : (level - va) / span
+  const ca = va < 0 ? 0 : va
+  const cb = vb < 0 ? 0 : vb
+  const span = cb - ca
+  const raw = Math.abs(span) <= 1e-12 ? 0.5 : (level - ca) / span
   const t = Math.max(1e-3, Math.min(1 - 1e-3, raw))
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
 }
@@ -448,8 +450,35 @@ export function generateRoughSurfaceFollowToolpath(
   // rim cannot clip an adjacent taller stock cell by sub-micron rounding.
   const stockProbeTool: NormalizedTool = inflateToolForRadialLeave(tool, -supportRadiusTol)
 
+  // Compute the lowest stock height physically reachable at each cell under
+  // any valid cutter placement so cells inside a raised feature's radial
+  // collar or unreachable corner stop capping adjacent passes once reached.
+  const negTargetData = new Float32Array(width * height)
+  for (let i = 0; i < width * height; i += 1) {
+    negTargetData[i] = Number.isFinite(targetZGrid[i]) ? -targetZGrid[i] : Number.NEGATIVE_INFINITY
+  }
+  const negTargetMap: HeightMap = { data: negTargetData, width, height, originX, originY, cellSize }
+  const minReachableZGrid = new Float32Array(width * height)
+  for (let row = 0; row < height; row += 1) {
+    const cy = originY + (row + 0.5) * cellSize
+    const rowBase = row * width
+    for (let col = 0; col < width; col += 1) {
+      const i = rowBase + col
+      const mz = heightMap.data[i]
+      const modelMin = Number.isFinite(mz) ? mz + axialLeave : Number.NEGATIVE_INFINITY
+      const dual = stockProbeTool.radius > 0
+        ? safeToolTipZAt(originX + (col + 0.5) * cellSize, cy, negTargetMap, stockProbeTool)
+        : negTargetData[i]
+      const sweptMin = Number.isFinite(dual) ? -dual : targetZGrid[i]
+      minReachableZGrid[i] = Number.isFinite(sweptMin) ? Math.max(modelMin, sweptMin) : modelMin
+    }
+  }
+
   const minFloor = project.meta.units === 'inch' ? MIN_RESIDUAL_MM / 25.4 : MIN_RESIDUAL_MM
   const minResidual = Math.max(AIR_SKIP_EPS, Math.min(minFloor, 0.1 * operation.stepdown))
+  const unitMm = project.meta.units === 'inch' ? 1 / 25.4 : 1
+  const minCutPieceLength = Math.min(unitMm, Math.max(cellSize, resolved.effectiveStepover * 0.5))
+  const maxFinishedBridgeLength = Math.max(4 * tool.diameter, 8 * resolved.effectiveStepover)
   const residualField = new Float32Array(width * height)
   const sampleStep = cellSize
   const linkSpacing = cellSize * 0.5
@@ -493,19 +522,30 @@ export function generateRoughSurfaceFollowToolpath(
   const capStockData = new Float32Array(width * height)
   const buildCapStockGrid = (): HeightMap => {
     for (let i = 0; i < width * height; i += 1) {
-      const mz = heightMap.data[i]
-      const finishedModel = Number.isFinite(mz) && stockMap.stockZ[i] <= mz + axialLeave + minResidual
-      capStockData[i] = insideClearable[i] && !finishedModel ? stockMap.stockZ[i] : Number.NEGATIVE_INFINITY
+      const minReachZ = minReachableZGrid[i]
+      const finishedCell = Number.isFinite(minReachZ) && stockMap.stockZ[i] <= minReachZ + minResidual
+      capStockData[i] = insideClearable[i] && !finishedCell ? stockMap.stockZ[i] : Number.NEGATIVE_INFINITY
     }
     // Fresh wrapper object so `tileMaxCache` (WeakMap<HeightMap>) never serves
     // stale max-Z summaries after in-place `stockZ` updates.
     return { data: capStockData, width, height, originX, originY, cellSize }
   }
 
+  const sampleCapGridZ = (grid: HeightMap, x: number, y: number): number => {
+    const col = Math.floor((x - originX) / cellSize)
+    const row = Math.floor((y - originY) / cellSize)
+    const centerCap = col >= 0 && col < width && row >= 0 && row < height
+      ? grid.data[row * width + col]
+      : Number.NEGATIVE_INFINITY
+    if (!(stockProbeTool.radius > 0)) return centerCap
+    const footprintMax = safeToolTipZAt(x, y, grid, stockProbeTool)
+    return Math.max(centerCap, footprintMax)
+  }
+
   const deepestLevel = levels[levels.length - 1]
   const expandedClamps = expandedClampBounds(project, tool.radius)
   const clampMargin = 1e-4
-  const runLayer = (level: typeof deepestLevel): { emitted: boolean; remainingCappedStock: number } => {
+  const runLayer = (level: typeof deepestLevel, isCleanupPass = false): { emitted: boolean; remainingCappedStock: number } => {
     let envelopePaths = level.envelopeInsetPaths ?? []
     if (envelopePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
     if (expandedClamps.length > 0) {
@@ -525,12 +565,7 @@ export function generateRoughSurfaceFollowToolpath(
 
     updateInsideClearable(envelopePaths)
     let layerStockGrid = buildCapStockGrid()
-    const stockCapTipZ = (x: number, y: number): number => {
-      const centerStock = stockMap.sampleStockZ(x, y)
-      if (!(stockProbeTool.radius > 0)) return centerStock
-      const footprintMax = safeToolTipZAt(x, y, layerStockGrid, stockProbeTool)
-      return Number.isFinite(footprintMax) ? Math.max(centerStock, footprintMax) : centerStock
-    }
+    const stockCapTipZ = (x: number, y: number): number => sampleCapGridZ(layerStockGrid, x, y)
 
     let maxResid = 0
     for (let row = 0; row < height; row += 1) {
@@ -597,11 +632,17 @@ export function generateRoughSurfaceFollowToolpath(
     }
     if (maxResid < minResidual && flatPaths.length === 0 && seedPaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
 
-    const surfacePaths = maxResid >= minResidual
+    let surfacePaths = maxResid >= minResidual
       ? extractSuperlevelClipperPaths(residualField, width, height, originX, originY, cellSize, minResidual)
       : []
+    if (surfacePaths.length > 0 && !isCleanupPass) {
+      const openRadius = cellSize * 0.75
+      surfacePaths = offsetClipperPaths(offsetClipperPaths(surfacePaths, -openRadius), openRadius)
+    }
     let activePaths = unionClipperPaths([...surfacePaths, ...flatPaths, ...seedPaths])
     if (activePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
+    const closeRadius = resolved.effectiveStepover * 1.5
+    activePaths = offsetClipperPaths(offsetClipperPaths(activePaths, closeRadius), -closeRadius)
     activePaths = intersectClipperPaths(activePaths, envelopePaths)
     if (options.restClipperPaths) {
       if (options.restClipperPaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
@@ -633,9 +674,10 @@ export function generateRoughSurfaceFollowToolpath(
       cutCeiling,
       maxDistance: linkMaxDistance,
     })
-    const maxLinkZStep = Math.max(AIR_SKIP_EPS, operation.stepdown * 0.5)
+    const maxStraightLinkZStep = Math.max(AIR_SKIP_EPS, operation.stepdown * 0.5)
+    const maxLinkZStep = Math.max(AIR_SKIP_EPS, operation.stepdown * 1.25)
     const straightLinkCheck = (from: ToolpathPoint, to: ToolpathPoint): boolean => {
-      if (Math.abs(to.z - from.z) > maxLinkZStep) return false
+      if (Math.abs(to.z - from.z) > maxStraightLinkZStep) return false
       if (!linkInside(from, to)) return false
       if (retainedCheck !== null && !retainedCheck.segmentIsClear(from, to)) return false
       const length = Math.hypot(to.x - from.x, to.y - from.y)
@@ -724,7 +766,9 @@ export function generateRoughSurfaceFollowToolpath(
     const emitSurfacePolyline = (rawPts: Point[], closed: boolean): void => {
       if (rawPts.length < (closed ? 3 : 2)) return
       const edgeCount = closed ? rawPts.length : rawPts.length - 1
-      const samples: Array<{ pt: ToolpathPoint; capZ: number; floorZ: number; targetZ: number; active: boolean }> = []
+      type Sample = { pt: ToolpathPoint; capZ: number; floorZ: number; targetZ: number; canFollow: boolean; cuts: boolean }
+      const samples: Sample[] = []
+      let hasCut = false
       for (let e = 0; e < edgeCount; e += 1) {
         const a = rawPts[e]
         const b = rawPts[(e + 1) % rawPts.length]
@@ -737,58 +781,158 @@ export function generateRoughSurfaceFollowToolpath(
           const y = a.y + (b.y - a.y) * t
           const tZ = targetAllowanceZ(x, y)
           if (!Number.isFinite(tZ)) {
-            samples.push({ pt: { x, y, z: levelSafeZ }, capZ: Number.NEGATIVE_INFINITY, floorZ: Number.NaN, targetZ: Number.NEGATIVE_INFINITY, active: false })
+            samples.push({ pt: { x, y, z: levelSafeZ }, capZ: Number.NEGATIVE_INFINITY, floorZ: Number.NaN, targetZ: Number.NEGATIVE_INFINITY, canFollow: false, cuts: false })
             continue
           }
           const capZ = stockCapTipZ(x, y)
           const floorTargetZ = Math.max(level.z, tZ)
           const z = Math.max(floorTargetZ, capZ - operation.stepdown)
-          const active = z < capZ - AIR_SKIP_EPS
-          samples.push({ pt: { x, y, z }, capZ, floorZ: roughFloorAtPoint({ x, y }), targetZ: tZ, active })
+          const canFollow = z <= cutCeiling + 1e-9
+          const cuts = canFollow && (capZ - z >= minResidual)
+          if (cuts) hasCut = true
+          samples.push({ pt: { x, y, z }, capZ, floorZ: roughFloorAtPoint({ x, y }), targetZ: tZ, canFollow, cuts })
         }
       }
-      if (samples.length < 2) return
+      if (samples.length < 2 || !hasCut) return
 
-      const runs: ToolpathPoint[][] = []
-      let currentRun: ToolpathPoint[] = []
-      let prevFloor = Number.NaN
-      for (let i = 0; i < samples.length; i += 1) {
-        const s = samples[i]
-        if (!s.active) {
-          if (currentRun.length >= 2) runs.push(currentRun)
-          currentRun = []
-          prevFloor = Number.NaN
-          continue
+      const sameFloor = (a: Sample, b: Sample): boolean => (
+        Number.isFinite(a.floorZ) && Number.isFinite(b.floorZ) && Math.abs(a.floorZ - b.floorZ) <= FLOOR_SPLIT_EPS
+      )
+      const edgeLen = (a: Sample, b: Sample): number => Math.hypot(b.pt.x - a.pt.x, b.pt.y - a.pt.y)
+
+      const runs: Array<{ points: ToolpathPoint[]; closed: boolean }> = []
+      let ordered: Sample[] | null = samples
+      if (closed) {
+        const n = samples.length
+        let firstUnfollowable = -1
+        let firstFloorBreak = -1
+        for (let i = 0; i < n; i += 1) {
+          if (!samples[i].canFollow && firstUnfollowable < 0) firstUnfollowable = i
+          if (firstFloorBreak < 0 && !sameFloor(samples[(i + n - 1) % n], samples[i])) firstFloorBreak = i
         }
-        if (Number.isFinite(prevFloor) && Math.abs(s.floorZ - prevFloor) > FLOOR_SPLIT_EPS) {
-          if (currentRun.length >= 2) runs.push(currentRun)
-          currentRun = []
+        let longGapStart = -1
+        if (firstUnfollowable < 0 && firstFloorBreak < 0) {
+          let firstCut = -1
+          for (let i = 0; i < n; i += 1) {
+            if (samples[i].cuts) { firstCut = i; break }
+          }
+          if (firstCut >= 0) {
+            let idx = 0
+            while (idx < n) {
+              const sIdx = (firstCut + idx) % n
+              if (samples[sIdx].cuts) { idx += 1; continue }
+              const gapStart = sIdx
+              let gapLen = edgeLen(samples[(sIdx + n - 1) % n], samples[sIdx])
+              while (idx < n && !samples[(firstCut + idx) % n].cuts) {
+                const cur = (firstCut + idx) % n
+                const nxt = (cur + 1) % n
+                gapLen += edgeLen(samples[cur], samples[nxt])
+                idx += 1
+              }
+              if (gapLen > maxFinishedBridgeLength) {
+                longGapStart = gapStart
+                break
+              }
+            }
+          }
         }
-        prevFloor = s.floorZ
-        currentRun.push(s.pt)
+        if (firstUnfollowable < 0 && firstFloorBreak < 0 && longGapStart < 0) {
+          runs.push({ points: samples.map((s) => s.pt), closed: true })
+          ordered = null
+        } else {
+          const breakIdx = firstUnfollowable >= 0 ? firstUnfollowable : (firstFloorBreak >= 0 ? firstFloorBreak : longGapStart)
+          ordered = [...samples.slice(breakIdx), ...samples.slice(0, breakIdx)]
+        }
       }
-      if (currentRun.length >= 2) runs.push(currentRun)
 
-      // Stitch wrap-around active run on closed rings so there is no artificial lift seam.
-      const wholeClosed = closed && runs.length === 1 && samples.every((s) => s.active)
-        && Number.isFinite(samples[0].floorZ)
-        && Math.abs(samples[0].floorZ - samples[samples.length - 1].floorZ) <= FLOOR_SPLIT_EPS
-      if (!wholeClosed && closed && runs.length >= 2 && samples[0].active && samples[samples.length - 1].active
-        && Math.abs(samples[0].floorZ - samples[samples.length - 1].floorZ) <= FLOOR_SPLIT_EPS) {
-        const tail = runs.pop()!
-        runs[0] = [...tail, ...runs[0]]
+      if (ordered !== null) {
+        let currentRun: ToolpathPoint[] = []
+        let pendingBridge: ToolpathPoint[] = []
+        let pendingGapLen = 0
+        let prevSample: Sample | null = null
+        for (const s of ordered) {
+          if (!s.canFollow || (prevSample !== null && !sameFloor(prevSample, s))) {
+            if (currentRun.length >= 2) runs.push({ points: currentRun, closed: false })
+            currentRun = []
+            pendingBridge = []
+            pendingGapLen = 0
+            prevSample = s.canFollow ? s : null
+            if (s.cuts) currentRun.push(s.pt)
+            continue
+          }
+          if (s.cuts) {
+            if (pendingBridge.length > 0) {
+              if (currentRun.length > 0 && pendingGapLen + edgeLen(prevSample!, s) <= maxFinishedBridgeLength) {
+                appendAll(currentRun, pendingBridge)
+              } else {
+                if (currentRun.length >= 2) runs.push({ points: currentRun, closed: false })
+                currentRun = []
+              }
+              pendingBridge = []
+              pendingGapLen = 0
+            }
+            currentRun.push(s.pt)
+          } else if (currentRun.length > 0) {
+            pendingGapLen += edgeLen(prevSample!, s)
+            if (pendingGapLen > maxFinishedBridgeLength) {
+              if (currentRun.length >= 2) runs.push({ points: currentRun, closed: false })
+              currentRun = []
+              pendingBridge = []
+              pendingGapLen = 0
+            } else {
+              pendingBridge.push(s.pt)
+            }
+          }
+          prevSample = s
+        }
+        if (currentRun.length >= 2) runs.push({ points: currentRun, closed: false })
       }
 
       for (const run of runs) {
-        const refined = refineSurfacePathAtCliffs(run, layerCutZ, cellSize, wholeClosed)
+        const refined = refineSurfacePathAtCliffs(run.points, layerCutZ, cellSize, run.closed)
         const retainedRuns = retainedCheck === null
-          ? [{ points: refined, closed: wholeClosed }]
-          : retainedCheck.splitPolyline(refined, wholeClosed, (p) => p.z, (x, y, z) => ({ x, y, z }))
+          ? [{ points: refined, closed: run.closed }]
+          : retainedCheck.splitPolyline(refined, run.closed, (p) => p.z, (x, y, z) => ({ x, y, z }))
         const inStock = cutCeiling === Infinity
           ? retainedRuns
           : retainedRuns.flatMap((entry) => runsBelowStockTop(entry, cutCeiling))
         for (const piece of inStock) {
           if (piece.points.length < (piece.closed ? 3 : 2)) continue
+          const count = piece.closed ? piece.points.length : piece.points.length - 1
+          let pieceLen = 0
+          for (let i = 0; i < count; i += 1) {
+            const a = piece.points[i]
+            const b = piece.points[(i + 1) % piece.points.length]
+            pieceLen += Math.hypot(b.x - a.x, b.y - a.y)
+          }
+          const effectiveMinLen = isCleanupPass ? cellSize * 0.5 : minCutPieceLength
+          if (pieceLen < effectiveMinLen) continue
+          if (piece.closed && !isCleanupPass) {
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+            for (const pt of piece.points) {
+              if (pt.x < minX) minX = pt.x
+              if (pt.x > maxX) maxX = pt.x
+              if (pt.y < minY) minY = pt.y
+              if (pt.y > maxY) maxY = pt.y
+            }
+            if (Math.hypot(maxX - minX, maxY - minY) < minCutPieceLength) continue
+          }
+          let engagesStock = false
+          for (let i = 0; i < piece.points.length; i += 1) {
+            const pt = piece.points[i]
+            if (stockCapTipZ(pt.x, pt.y) - pt.z >= AIR_SKIP_EPS) { engagesStock = true; break }
+          }
+          if (!engagesStock) {
+            for (let i = 0; i < count; i += 1) {
+              const a = piece.points[i]
+              const b = piece.points[(i + 1) % piece.points.length]
+              const mx = (a.x + b.x) * 0.5
+              const my = (a.y + b.y) * 0.5
+              const mz = (a.z + b.z) * 0.5
+              if (stockCapTipZ(mx, my) - mz >= AIR_SKIP_EPS) { engagesStock = true; break }
+            }
+          }
+          if (!engagesStock) continue
           for (const pt of piece.points) {
             const tZ = targetAllowanceZ(pt.x, pt.y)
             if (!Number.isFinite(tZ)) continue
@@ -813,7 +957,7 @@ export function generateRoughSurfaceFollowToolpath(
               for (let i = 1; i < refinedLink.length; i += 1) {
                 const a = refinedLink[i - 1]
                 const b = refinedLink[i]
-                if (Math.abs(b.z - a.z) > maxLinkZStep) { linkSafe = false; break }
+                if (Math.abs(b.z - a.z) > operation.stepdown) { linkSafe = false; break }
                 const mx = (a.x + b.x) * 0.5
                 const my = (a.y + b.y) * 0.5
                 const mz = (a.z + b.z) * 0.5
@@ -831,7 +975,6 @@ export function generateRoughSurfaceFollowToolpath(
             currentPosition = retractToSafe(allMoves, currentPosition, levelSafeZ)
           }
           currentPosition = transitionToSurfaceEntry(entry)
-          const count = piece.closed ? piece.points.length : piece.points.length - 1
           const cliffJumpZ = Math.max(cellSize * 0.5, operation.stepdown * 0.25)
           for (let i = 0; i < count; i += 1) {
             const from = piece.points[i]
@@ -956,11 +1099,7 @@ export function generateRoughSurfaceFollowToolpath(
     if (cappedCells.size > 0) {
       const postStockGrid = buildCapStockGrid()
       for (const sample of cappedCells.values()) {
-        const centerZ = stockMap.sampleStockZ(sample.x, sample.y)
-        const footprintMax = stockProbeTool.radius > 0
-          ? safeToolTipZAt(sample.x, sample.y, postStockGrid, stockProbeTool)
-          : centerZ
-        const postCapZ = Number.isFinite(footprintMax) ? Math.max(centerZ, footprintMax) : centerZ
+        const postCapZ = sampleCapGridZ(postStockGrid, sample.x, sample.y)
         const resid = postCapZ - sample.floorTargetZ
         if (resid > minResidual) nextPending.push({ x: sample.x, y: sample.y })
         if (resid > remainingCappedStock) remainingCappedStock = resid
@@ -973,7 +1112,7 @@ export function generateRoughSurfaceFollowToolpath(
 
   let remainingCappedStock = 0
   for (const level of levels) {
-    const res = runLayer(level)
+    const res = runLayer(level, false)
     if (level === deepestLevel) remainingCappedStock = res.remainingCappedStock
   }
   const maxCleanupPasses = options.maxCleanupPasses !== undefined
@@ -982,11 +1121,15 @@ export function generateRoughSurfaceFollowToolpath(
         MIN_CLEANUP_PASSES,
         Math.ceil(Math.max(0, stockTop - deepestLevel.z) / operation.stepdown) + 4,
       )
+  const subCellCleanupTol = Math.max(minResidual * 4, cellSize * 0.25)
   let cleanupPassesRun = 0
   for (let extra = 0; extra < maxCleanupPasses && remainingCappedStock > 0; extra += 1) {
     const prevStock = stockMap.stockZ.slice()
-    const res = runLayer(deepestLevel)
-    if (!res.emitted) break
+    const res = runLayer(deepestLevel, true)
+    if (!res.emitted) {
+      if (remainingCappedStock <= subCellCleanupTol) remainingCappedStock = 0
+      break
+    }
     cleanupPassesRun += 1
     if (res.remainingCappedStock <= 0) {
       remainingCappedStock = 0

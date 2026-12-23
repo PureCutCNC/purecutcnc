@@ -631,9 +631,10 @@ export function resolve3DSurfaceStepdown(
   // top. A model that cannot have one skips the plan and its slab raster, and
   // resolves exactly as before.
   const lowestProtectionZ = roughLevels[roughLevels.length - 1] - axialLeave
+  const hasTargetUndercut = operation.kind === 'rough_surface'
+    && targetModels.some(({ geometry }) => modelMayHaveUndercut(geometry, lowestProtectionZ))
   const protectsTargetUndercuts = operation.kind === 'rough_surface' && (
-    useModelFloorEnvelope
-    || targetModels.some(({ geometry }) => modelMayHaveUndercut(geometry, lowestProtectionZ))
+    useModelFloorEnvelope || hasTargetUndercut
   )
   const envelopeProtectionLevels = protectsTargetUndercuts ? roughLevels.map((z) => z - axialLeave) : []
   const modelSectionPlan = protectsTargetUndercuts
@@ -748,6 +749,7 @@ export function resolve3DSurfaceStepdown(
     : null
 
   let protectedAbovePaths: ClipperPath[] = []
+  let previousModelKeepOutPaths: ClipperPath[] = []
   let usedOpenSliceFallback = false
   // Running maximum of what decimation has actually cost so far. It is a
   // running maximum rather than this level's own figure because
@@ -911,8 +913,22 @@ export function resolve3DSurfaceStepdown(
     const isCriticalFloorLevel = criticalLevels.some((criticalLevel) => sameZ(criticalLevel, z))
     let envelopeInsetPaths: ClipperPath[] | undefined
     if (options?.includeEnvelopeRegions) {
+      let blockingUndercutPaths: ClipperPath[] = []
+      if (hasTargetUndercut) {
+        const sourceKeepOut = modelSection.openChainCount > 0 && slicePaths.length === 0
+          ? modelKeepOutPaths
+          : previousModelKeepOutPaths
+        if (sourceKeepOut.length > 0) {
+          const sliceMargin = Math.max(2 * decimationTolerance, 2 * appliedDecimation, 8 / DEFAULT_CLIPPER_SCALE)
+          const grownSlice = slicePaths.length > 0 ? offsetClipperPaths(slicePaths, sliceMargin) : []
+          const rawOverhang = grownSlice.length > 0 ? differenceClipperPaths(sourceKeepOut, grownSlice) : sourceKeepOut
+          blockingUndercutPaths = rawOverhang.length > 0
+            ? offsetClipperPaths(offsetClipperPaths(rawOverhang, -decimationTolerance), decimationTolerance)
+            : []
+        }
+      }
       const envelopeProtected = unionClipperPaths([
-        ...undercutPaths,
+        ...blockingUndercutPaths,
         ...surroundingProtectedPaths,
         ...retainedPaths,
         ...neighbourKeepOutPaths,
@@ -1003,6 +1019,7 @@ export function resolve3DSurfaceStepdown(
         ...slicePaths,
       ])
     }
+    previousModelKeepOutPaths = modelKeepOutPaths
   }
 
   if (levels.length === 0) {
