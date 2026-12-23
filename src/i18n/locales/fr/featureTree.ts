@@ -386,6 +386,8 @@ export const featureTreeFr: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.model.linkedHint.other': 'L’orientation fait partie de la forme partagée, donc les {count} copies pivotent ensemble. Utilisez « Rendre unique » pour en orienter une seule.',
   'featureTree.properties.model.busy': 'Repositionnement du modèle…',
   'featureTree.properties.model.rotateFailed': 'Impossible de faire pivoter ce modèle. Son maillage est peut-être absent ou invalide.',
+  'featureTree.properties.model.outlineCorrectedOnLoad': 'La position d’un modèle 3D pivoté provenant d’une version antérieure a été corrigée : son contour et sa forme 3D coïncident à nouveau. Vérifiez les parcours d’outil avant l’usinage. Le fichier d’origine reste inchangé jusqu’à l’enregistrement.',
+  'featureTree.properties.model.outlineCorrectedOnImport': 'La position d’un modèle 3D pivoté provenant d’une version antérieure a été corrigée : son contour et sa forme 3D coïncident à nouveau.',
   'featureTree.properties.model.resetOrientation': 'Réinitialiser l’orientation',
   'featureTree.findCavities.command': 'Trouver les poches et les trous…',
   'featureTree.findCavities.sectionTitle': 'Poches et trous',

@@ -47,6 +47,10 @@ function backdropLoadWarning(removed: boolean | undefined): string | null {
   return removed ? translate('featureTree.properties.backdrop.removedOnLoad') : null
 }
 
+function modelOutlineLoadWarning(corrected: number | undefined): string | null {
+  return corrected ? translate('featureTree.properties.model.outlineCorrectedOnLoad') : null
+}
+
 export interface ProjectLifecycleSliceDependencies {
   rawSet: Parameters<StateCreator<ProjectStore>>[0]
   normalizeProject: (project: Project, migrationInfo?: ProjectMigrationInfo) => Project
@@ -251,7 +255,10 @@ export function createProjectLifecycleSlice(
         clearProjectMemoryCaches()
         const info = freshMigrationInfo()
         const normalizedProject = normalizeProject(p, info)
-        const backdropWarning = backdropLoadWarning(info.backdropRemoved)
+        const contentWarning = joinWarnings(
+          backdropLoadWarning(info.backdropRemoved),
+          modelOutlineLoadWarning(info.modelOutlinesCorrected),
+        )
         const stockDefaults = defaultStock(undefined, undefined, undefined, normalizedProject.meta.units)
         const gridDefaults = defaultGrid(normalizedProject.meta.units)
         const nextProject = {
@@ -276,8 +283,8 @@ export function createProjectLifecycleSlice(
           lastExportPath: null,
           ...(options?.filePath !== undefined ? { filePath: options.filePath } : {}),
           ...(options?.markDirty !== undefined ? { dirty: options.markDirty } : {}),
-          ...(options !== undefined || backdropWarning
-            ? { loadWarning: joinWarnings(options?.loadWarning ?? null, backdropWarning) }
+          ...(options !== undefined || contentWarning
+            ? { loadWarning: joinWarnings(options?.loadWarning ?? null, contentWarning) }
             : {}),
           pendingAdd: null,
           pendingMove: null,
@@ -420,6 +427,7 @@ export function createProjectLifecycleSlice(
             ? `${decoded.edgeEntryStrategiesReset === 1 ? 'One edge route entry strategy was' : `${decoded.edgeEntryStrategiesReset} edge route entry strategies were`} reset to Plunge to match how this file cut in v0.4 (issue #891). The original file is unchanged until you save.`
             : null,
           backdropLoadWarning(decoded.backdropRemoved),
+          modelOutlineLoadWarning(decoded.modelOutlinesCorrected),
           machineWarning,
         ),
         pendingAdd: null,

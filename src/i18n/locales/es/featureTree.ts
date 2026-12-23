@@ -386,6 +386,8 @@ export const featureTreeEs: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.model.linkedHint.other': 'La orientación forma parte de la forma compartida, por lo que las {count} copias giran juntas. Usa «Hacer único» para orientar una por separado.',
   'featureTree.properties.model.busy': 'Reposicionando el modelo…',
   'featureTree.properties.model.rotateFailed': 'No se pudo girar este modelo. Puede que falte su malla o que no sea válida.',
+  'featureTree.properties.model.outlineCorrectedOnLoad': 'Se corrigió la posición de un modelo 3D girado de una versión anterior, de modo que su contorno y su forma 3D vuelven a coincidir. Revise las trayectorias antes de cortar. El archivo original no cambia hasta que guarde.',
+  'featureTree.properties.model.outlineCorrectedOnImport': 'Se corrigió la posición de un modelo 3D girado de una versión anterior, de modo que su contorno y su forma 3D vuelven a coincidir.',
   'featureTree.properties.model.resetOrientation': 'Restablecer orientación',
   'featureTree.findCavities.command': 'Buscar cajeras y agujeros…',
   'featureTree.findCavities.sectionTitle': 'Cajeras y agujeros',

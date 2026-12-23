@@ -40,7 +40,7 @@ import { MOVE_TABLE_STRIDE, WINNER_NONE, WINNER_UNKNOWN, type SimulationMoveTabl
 import { PlaybackController } from './playback'
 import { applyMoveToGrid, replayItemsIntoGrid } from './replay'
 import type { SimulationGrid, SimulationReplayItem } from './types'
-import { WINNER_CUT_GLSL, WINNER_NO_CUT } from './winnerShader'
+import { WINNER_CUT_GLSL, WINNER_NO_CUT, WINNER_SURFACE_GLSL } from './winnerShader'
 import { moveToolCutLength, moveToolUniform } from './winnerShading'
 import * as THREE from 'three'
 
@@ -452,6 +452,134 @@ function testTaperedBallWinnersRebuild(): void {
   console.log(`tapered ball winners rebuild the exact height: PASSED (${(100 * share).toFixed(2)}% within 1e-4)`)
 }
 
+function glslSmoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)))
+  return t * t * (3 - 2 * t)
+}
+
+function evalWinnerBlend(cellsPerPixel: number): number {
+  return 1 - glslSmoothstep(0.30, 0.50, cellsPerPixel)
+}
+
+/** Reference mirror of `WINNER_SURFACE_GLSL`'s `winnerCellIsSloped`. */
+function cellIsSloped(grid: SimulationGrid, col: number, row: number, current = Infinity): boolean {
+  const w = grid.winners![row * grid.cols + col]
+  if (w >= WINNER_UNKNOWN) return false
+  const table = grid.moveTable!
+  if (w >= table.count || w >= current) return false
+  const slot = table.data[w * MOVE_TABLE_STRIDE + 3]
+  const tt = moveToolUniform(table.tools[slot]).x
+  return tt > 0.5 && (tt < 2.5 || tt > 4.5)
+}
+
+function testSlopedRimFallbackDistinguishesFlatEdges(): void {
+  assert(
+    WINNER_SURFACE_GLSL.includes('if (best >= 0) slope = winnerEntrySlope(best, p, bottom);')
+    && WINNER_SURFACE_GLSL.includes('bool winnerCellIsSloped(ivec2 cell)')
+    && WINNER_SURFACE_GLSL.includes('return toolType > 0.5 && (toolType < 2.5 || toolType > 4.5);'),
+    'winnerSurface must stay pure and expose winnerCellIsSloped for shaped cutters only',
+  )
+
+  // Put a ball groove, a V-bit groove, a tapered-ball groove, and a shallow flat
+  // pocket on one grid: only lowered cells won by sloped cutters should fall back
+  // when no candidate covers the fragment; flat/drill/plasma and uncut cells stay
+  // on the exact uncut stock top.
+  const grid: SimulationGrid = {
+    originX: 0,
+    originY: 0,
+    cellSize: 1,
+    cols: 30,
+    rows: 20,
+    stockBottomZ: 0,
+    stockTopZ: 10,
+    topZ: new Float32Array(30 * 20).fill(10),
+    winners: new Uint32Array(30 * 20).fill(WINNER_NONE),
+    moveTable: blockGrid(60).moveTable!,
+  }
+  grid.moveTable!.count = 0
+  grid.moveTable!.tools.length = 0
+  const tb = taperedBallGeometry({ diameter: 4, tipRadius: 0.5, taperAngle: 5, cuttingLength: 8 })!
+  replayItemsIntoGrid(grid, [
+    item('ball_endmill', 2, [move(5, 2, 9.85, 5, 18, 9.85)]),
+    item('flat_endmill', 2, [move(14, 2, 9.82, 14, 18, 9.82)]),
+    item('v_bit', 2, [move(22.5, 2, 9.0, 22.5, 18, 9.0)], 60),
+    item('tapered_ball_endmill', tb.outerRadius, [move(27.5, 2, 9.0, 27.5, 18, 9.0)], null, tb),
+  ])
+
+  // Ball rim cell (col=4, centre 4.5 lowered, borders uncut col=3): sloped = true,
+  // while uncut neighbour col=3 is sloped = false.
+  assert(grid.topZ[10 * grid.cols + 4] < grid.stockTopZ - 0.05, 'ball rim cell col=4 must be lowered')
+  assert(cellIsSloped(grid, 4, 10), 'ball rim cell must classify as sloped')
+  assert(!cellIsSloped(grid, 3, 10), 'uncut neighbour beside ball rim must not classify as sloped')
+  // During active playback of that move, entry >= current stays false so ahead-of-tool clamp holds.
+  assert(!cellIsSloped(grid, 4, 10, grid.winners![10 * grid.cols + 4]), 'in-progress move must not trigger sloped fallback')
+
+  // Flat pocket rim cell (col=12, lowered to 9.82): sloped = false so exact pocket edge stays crisp.
+  assert(grid.topZ[10 * grid.cols + 12] < grid.stockTopZ - 0.1, 'flat rim cell col=12 must be lowered')
+  assert(!cellIsSloped(grid, 12, 10), 'flat-cutter rim cell must not classify as sloped')
+
+  // V-bit and tapered ball cells classify as sloped.
+  assert(cellIsSloped(grid, 22, 10), 'v_bit cell must classify as sloped')
+  assert(cellIsSloped(grid, 27, 10), 'tapered_ball_endmill cell must classify as sloped')
+
+  const texture = createHeightfieldTexture(grid)
+  const shading = { uniforms: {}, invalidate() {}, update() {}, setProgress() {}, dispose() {} }
+  const block = createHeightfieldMaterial(texture, grid, new THREE.Color('#888888'), undefined, undefined, undefined, undefined, shading)
+  assert(
+    block.fragmentShader.includes(
+      'exactHeight >= uStockTopZ - 0.000001 && vHeight < uStockTopZ - 0.00001 && vHeight > threshold && winnerCellIsSloped(vCell)',
+    ),
+    'winner fragment shader must gate flat-top fallback on lowered non-through-cut sloped-cutter cells',
+  )
+  const wideDecls = block.fragmentShader.match(/float wide = gradientWidening/g) ?? []
+  assert(wideDecls.length === 1, `winner fragment shader must declare wide once in uniform control flow (got ${wideDecls.length})`)
+  const plain = createHeightfieldMaterial(texture, grid, new THREE.Color('#888888'))
+  const plainWideDecls = plain.fragmentShader.match(/float wide = gradientWidening/g) ?? []
+  assert(plainWideDecls.length === 1, `non-winner fragment shader must still declare wide once (got ${plainWideDecls.length})`)
+  texture.dispose()
+  console.log('sloped rim fallback distinguishes flat edges: PASSED')
+}
+
+function testWinnerSmoothLodBlend(): void {
+  const grid = blockGrid(60)
+  const texture = createHeightfieldTexture(grid)
+  const tint = new THREE.DataTexture(new Uint8Array(grid.cols * grid.rows * 4), grid.cols, grid.rows)
+  const shading = { uniforms: {}, invalidate() {}, update() {}, setProgress() {}, dispose() {} }
+  for (const cellTint of [undefined, tint]) {
+    const mat = createHeightfieldMaterial(texture, grid, new THREE.Color('#888888'), undefined, undefined, undefined, undefined, shading, cellTint)
+    const fs = mat.fragmentShader
+    assert(!fs.includes('cellsPerPixel < 0.5'), 'hard cellsPerPixel < 0.5 cutoff must be removed')
+    assert(
+      fs.includes('float cellsPerPixel = max(length(dFdx(cellPos)), length(dFdy(cellPos)));')
+      && fs.includes('float winnerBlend = 1.0 - smoothstep(0.30, 0.50, cellsPerPixel);')
+      && fs.includes('if (winnerBlend > 0.001)')
+      && fs.includes('else if (winnerBlend >= 0.999)')
+      && fs.includes('vec3 blendedNormal = normalize(mix(gridNormal, exactNormal, winnerBlend));')
+      && fs.includes('float blendedHeight = mix(vHeight, exactHeight, winnerBlend);'),
+      'winner fragment shader must emit smooth [0.30, 0.50] winnerBlend transition without exceeding the 0.50 ceiling',
+    )
+  }
+  tint.dispose()
+  texture.dispose()
+
+  assert(evalWinnerBlend(0.15) === 1, 'close-up view has winnerBlend = 1')
+  assert(evalWinnerBlend(0.30) === 1, 'at 0.30 cells/pixel winnerBlend = 1')
+  assert(evalWinnerBlend(0.40) > 0.49 && evalWinnerBlend(0.40) < 0.51, 'midpoint 0.40 cells/pixel has winnerBlend = 0.5')
+  assert(evalWinnerBlend(0.50) === 0, 'at 0.50 cells/pixel winnerBlend reaches 0 (never extends past original cutoff)')
+  assert(evalWinnerBlend(0.75) === 0, 'zoomed-out view stays at winnerBlend = 0')
+
+  let prev = evalWinnerBlend(0.20)
+  for (let s = 1; s <= 100; s += 1) {
+    const c = 0.20 + (s / 100) * 0.40
+    const cur = evalWinnerBlend(c)
+    assert(cur <= prev + 1e-12, `winnerBlend must be monotonically non-increasing (${cur} > ${prev})`)
+    assert(Math.abs(cur - prev) < 0.04, `winnerBlend step delta must stay continuous (${Math.abs(cur - prev)})`)
+    prev = cur
+  }
+  assert(prev === 0, 'trajectory reaches winnerBlend = 0 by 0.50 cells/pixel')
+  console.log('winner smooth LOD blend transition: PASSED')
+}
+
 testHeightsUnchanged()
 testTieRuleIsOrderIndependent()
 testPlaybackWinnersMatchBatch()
@@ -461,4 +589,6 @@ testWinnersRebuildTheExactHeight()
 testTaperedBallWinnersRebuild()
 testPlaybackClampShowsNothingAhead()
 testOtherScenesKeepTheirShader()
+testSlopedRimFallbackDistinguishesFlatEdges()
+testWinnerSmoothLodBlend()
 console.log('All winner shading tests PASSED.')
