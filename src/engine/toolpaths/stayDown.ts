@@ -23,6 +23,11 @@
  * stock the operation would leave: a wall, an island, a tab, a clamp or a
  * neighbouring part stands where the operation itself did not cut. Ground that
  * an earlier operation cleared counts as uncut.
+ *
+ * Where that depth is not clear all the way (#1501), the cutter steps up to just
+ * above ground cut at a higher level, crosses it at feed and goes down again.
+ * Where a lift stays, the descent after it is fed only from just above the
+ * remaining stock.
  */
 
 import type { Operation, Project } from '../../types/project'
@@ -30,7 +35,7 @@ import { convertLength } from '../../utils/units'
 import { projectRapidSpeeds, rapidMoveSeconds } from '../gcode/rapidSpeed'
 import { appendAll } from './appendAll'
 import { canStayDown } from './clearingControls'
-import { normalizeToolForProject } from './geometry'
+import { getOperationClearance, normalizeToolForProject } from './geometry'
 import { resolveSlotFeedScale, updateBounds } from './pocket'
 import type { ToolpathBounds, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
 
@@ -45,6 +50,12 @@ const LIFT_SAVES_SECONDS = 3
 /** Bounds on the search for a way along earlier cuts. */
 const ROUTE_TRIES = 100
 const ROUTE_PLACES = 4000
+/** A rapid below safe Z keeps at least this far above the ground, in mm. */
+const LEAST_CLEARANCE_MM = 0.5
+/** Going lower than safe Z is not worth checking for less than this, in mm. */
+const LEAST_GAIN_MM = 1
+/** How far above cleared ground the cutter crosses it, in mm, so vibration leaves no marks. */
+const STEP_GAP_MM = 0.25
 
 interface Span { a: ToolpathPoint; b: ToolpathPoint }
 
@@ -136,6 +147,8 @@ export class SweptGround {
   private readonly cells = new Map<string, Span[]>()
   /** Spans by the places they start and end, for walking along them. */
   private readonly ends = new Map<string, Span[]>()
+  /** Heights the cutter worked at, lowest first. */
+  private levels: number[] = []
   private readonly radius: number
   private readonly tolerance: number
 
@@ -166,6 +179,9 @@ export class SweptGround {
   add(moves: readonly ToolpathMove[]): void {
     for (const { from: a, to: b } of moves) {
       const span = { a, b }
+      if (Math.abs(a.z - b.z) <= Z_EPS && !this.levels.some((z) => Math.abs(z - a.z) <= Z_EPS)) {
+        this.levels = [...this.levels, a.z].sort((p, q) => p - q)
+      }
       for (const key of this.cellsNear(a, b, 0)) {
         const cell = this.cells.get(key)
         if (cell) cell.push(span)
@@ -227,6 +243,22 @@ export class SweptGround {
       }
     }
     return this.pathInside(path, spans)
+  }
+
+  /** The lowest level from `least` to `most` at which the whole path is on swept ground, or null. */
+  lowestClear(path: readonly Span[], least: number, most: number): number | null {
+    const levels = this.levels.filter((z) => z >= least - Z_EPS && z <= most)
+    const clearAt = (z: number): boolean => this.coversPaths(path.map(({ a, b }) => ({ a: { ...a, z }, b: { ...b, z } })))
+    // Ground clear at one height is clear at every height above it.
+    let high = levels.length - 1
+    if (high < 0 || !clearAt(levels[high])) return null
+    let low = 0
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (clearAt(levels[middle])) high = middle
+      else low = middle + 1
+    }
+    return levels[high]
   }
 
   private near(a: ToolpathPoint, b: ToolpathPoint, reach: number): Span[] {
@@ -397,6 +429,26 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
   const speeds = projectRapidSpeeds(project.meta)
   const slotScale = resolveSlotFeedScale(operation)
   const ground = new SweptGround(tool.radius, convertLength(EDGE_TOLERANCE_MM, 'mm', units))
+  const stepGap = convertLength(STEP_GAP_MM, 'mm', units)
+  const leastGain = convertLength(LEAST_GAIN_MM, 'mm', units)
+  const clearance = Math.max(getOperationClearance(project), convertLength(LEAST_CLEARANCE_MM, 'mm', units))
+
+  /** Where a descent goes, seen from above. */
+  const footprint = (path: readonly ToolpathMove[], z: number): Span[] => {
+    // Each turn of a helix repeats the last, and one of them is enough.
+    const kept: Span[] = []
+    const near = convertLength(EDGE_TOLERANCE_MM, 'mm', units) / 4
+    for (const { from: a, to: b } of path) {
+      const repeats = [a, between(a, b, 0.5), b].every((p) => kept.some((span) => distanceTo(span, p.x, p.y) <= near))
+      if (!repeats) kept.push({ a: { ...a, z }, b: { ...b, z } })
+    }
+    return kept
+  }
+
+  const descentIsClear = (path: readonly ToolpathMove[], count: number, z: number): boolean => {
+    const kept = footprint(path.slice(0, count), z)
+    return kept.length === 0 || ground.coversPaths(kept)
+  }
 
   /** Moves that replace `travel` and the start of `next`, or null to keep both. */
   const link = (from: ToolpathPoint, travel: readonly ToolpathMove[], next: readonly ToolpathMove[]): ToolpathMove[] | null => {
@@ -437,19 +489,43 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
     return [...moves, ...rest]
   }
 
-  const descentIsClear = (path: readonly ToolpathMove[], count: number, z: number): boolean => {
-    // Each turn of a helix repeats the last, and one of them is enough.
-    const kept: Span[] = []
-    const near = convertLength(EDGE_TOLERANCE_MM, 'mm', units) / 4
-    for (const { from: a, to: b } of path.slice(0, count)) {
-      const repeats = [a, between(a, b, 0.5), b].every((p) => kept.some((span) => distanceTo(span, p.x, p.y) <= near))
-      if (!repeats) kept.push({ a: { ...a, z }, b: { ...b, z } })
-    }
-    return kept.length === 0 || ground.coversPaths(kept)
+  /** A lift that stays, with the descent after it fed only from just above the ground already cut. */
+  const shorterDescent = (travel: readonly ToolpathMove[], next: readonly ToolpathMove[]): ToolpathMove[] => {
+    const { descent, at } = runStart(next)
+    const top = next[0].from
+    const kept = [...travel, ...next]
+    if (descent === 0) return kept
+    const under = ground.lowestClear(footprint(next.slice(0, descent), at.z), at.z, top.z - clearance - leastGain)
+    const entry = under === null ? null : descentFrom(next, descent, under + clearance)
+    if (!entry) return kept
+    const start = entry[0].from
+    const above = { ...start, z: top.z }
+    const down: ToolpathMove[] = [{ kind: 'rapid', from: above, to: start }]
+    // A ramp or helix is joined part way along, so the rapid over it ends there.
+    if (xyLength(top, above) > XY_EPS) down.unshift({ kind: 'rapid', from: top, to: above })
+    return [...travel, ...down, ...entry]
+  }
+
+  /** Step up to just above ground already cut, cross it at feed and go down again, or null. */
+  const stepOver = (from: ToolpathPoint, travel: readonly ToolpathMove[], next: readonly ToolpathMove[]): ToolpathMove[] | null => {
+    const { descent, at } = runStart(next)
+    if (descent === 0 || !(operation.feed > 0 && operation.plungeFeed > 0)) return null
+    const top = next[0].from
+    const floor = ground.lowestClear([{ a: from, b: from }, ...footprint(next.slice(0, descent), at.z)], Math.max(from.z, at.z), top.z - stepGap)
+    const entry = floor === null ? null : descentFrom(next, descent, floor + stepGap)
+    if (!entry) return null
+    const start = entry[0].from
+    const up = { ...from, z: start.z }
+    const seconds = [...travel, { from: top, to: start }].reduce((sum, move) => sum + rapidMoveSeconds(move.from, move.to, speeds), 0)
+    const limit = (Math.max(seconds + LIFT_SAVES_SECONDS, seconds * 2) / 60) * operation.feed - (up.z - from.z)
+    const route = ground.route(up, start, [], limit)
+    if (!route) return null
+    const way = [from, up, ...route.points]
+    return [...way.slice(1).map((to, index): ToolpathMove => ({ kind: 'cut', from: way[index], to, source: STAY_DOWN_SOURCE })), ...entry]
   }
 
   const output: ToolpathMove[] = []
-  let linked = false
+  let changed = false
   let index = 0
   while (index < result.moves.length) {
     const travelStart = index
@@ -459,19 +535,16 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
     while (index < result.moves.length && result.moves[index].kind !== 'rapid') index += 1
     let run = result.moves.slice(runStartIndex, index)
     const last = output.at(-1)
-    const replaced = last && run.length > 0 && travel.some(({ from, to }) => to.z > from.z + Z_EPS)
-      ? link(last.to, travel, run)
-      : null
-    if (replaced) {
-      run = replaced
-      linked = true
+    if (last && run.length > 0 && travel.some(({ from, to }) => to.z > from.z + Z_EPS)) {
+      run = link(last.to, travel, run) ?? stepOver(last.to, travel, run) ?? shorterDescent(travel, run)
+      changed = true
     } else {
       appendAll(output, travel)
     }
     ground.add(run)
     appendAll(output, run)
   }
-  if (!linked) return result
+  if (!changed) return result
 
   let bounds: ToolpathBounds | null = null
   for (const { from, to } of output) bounds = updateBounds(updateBounds(bounds, from), to)

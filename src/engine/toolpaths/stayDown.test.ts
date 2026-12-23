@@ -111,6 +111,30 @@ const loop = cut(at(0, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0))
   assert.deepEqual(links(output).map(({ to }) => to), [at(0, 40), at(40, 40), target], 'a link never crosses a tab')
 }
 {
+  // Two deep cuts with only a higher level cleared between them (#1501).
+  const clear = 0.5
+  const gap = 0.25
+  const level = (x: number): ToolpathMove[] => cut(...Array.from({ length: 11 }, (_, row) => (row % 2 === 0 ? [at(x, row * 3, -1), at(x + 40, row * 3, -1)] : [at(x + 40, row * 3, -1), at(x, row * 3, -1)])).flat())
+  const first = [...lift(at(40, 30), at(0, 0, -3)), ...cut(at(0, 0, -3), at(5, 0, -3))]
+  const start = at(30, 24, -3)
+  const stepped = run([...level(0), ...first, ...lift(at(5, 0, -3), start), ...cut(start, at(35, 24, -3))], {}, { operationClearanceZ: clear })
+  assert.equal(lifts(stepped), 0, 'neither deep cut needs a lift')
+  const up = stepped.findIndex(({ from, to }) => from.x === 5 && from.y === 0 && to.z > from.z)
+  assert.deepEqual(stepped.slice(up, up + 3).map(({ kind, to }) => ({ kind, to })), [
+    { kind: 'cut', to: at(5, 0, -1 + gap) }, { kind: 'cut', to: at(30, 24, -1 + gap) }, { kind: 'plunge', to: start },
+  ], 'up to just above the cleared level, across and down')
+
+  // Uncut stock on the way keeps the lift, and the descent is fed only from just above the ground cut there.
+  const far = at(130, 24, -3)
+  const kept = run([...level(0), ...lift(at(40, 30), at(100, 0, -1)), ...level(100), ...lift(at(140, 30), at(0, 0, -3)), ...first.slice(3), ...lift(at(5, 0, -3), far), ...cut(far, at(135, 24, -3))], {}, { operationClearanceZ: clear })
+  const down = kept.findIndex(({ kind, to }) => kind === 'plunge' && to.x === far.x && to.y === far.y)
+  assert.deepEqual(kept[down], { kind: 'plunge', from: at(130, 24, -1 + clear), to: far }, 'fed only from just above the stock')
+  assert.deepEqual(kept[down - 1], { kind: 'rapid', from: at(130, 24, SAFE), to: at(130, 24, -1 + clear) }, 'a rapid straight down before it')
+  // Nothing was cut above this start, so all of its descent is fed.
+  const alone = [...loop, ...lift(at(0, 0), at(60, 2)), ...cut(at(60, 2), at(70, 2))]
+  assert.deepEqual(run(alone), alone, 'over uncut ground the descent stays')
+}
+{
   // Settings: the operation's own choice wins over the project's.
   const input = [...loop, ...lift(at(0, 0), at(30, 0)), ...cut(at(30, 0), at(30, 20))]
   assert.equal(run(input, {}, { movesBetweenCuts: 'full_retract' }).length, input.length)

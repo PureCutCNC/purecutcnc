@@ -210,7 +210,8 @@ assert(deepestCut(banded, 2) <= 2.5 + 1e-9, 'two bands: stepdown holds')
 const crossed = moves(pocketProject([
   { id: 'pocket', outline: box(10, 10, 80, 30), top: TOP, bottom: 2 }, lowIsland(box(45, 5, 10, 40)),
 ], 'feature_first'), 'rough')
-const crossedLevels = crossed.filter(({ kind }) => kind === 'cut').map(({ to }) => to.z)
+// A move between cuts may step up over ground already cut (#1501).
+const crossedLevels = crossed.filter(({ kind, source }) => kind === 'cut' && source !== STAY_DOWN_SOURCE).map(({ to }) => to.z)
 assert.deepEqual(crossedLevels, [...crossedLevels].sort((a, b) => b - a), 'areas joined above go level by level')
 assert(deepestCut(crossed, 2) <= 2.5 + 1e-9, 'joined areas: stepdown holds')
 
