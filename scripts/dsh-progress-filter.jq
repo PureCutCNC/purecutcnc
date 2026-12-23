@@ -22,10 +22,13 @@ def assistant_text:
 
 def tool_result_text:
   [.data.message.content[]?
-   | select(.type == "tool-result")
-   | .content[]?
-   | select(.type == "text")
-   | .text // empty]
+   | if .type == "tool-result" then
+       .content[]? | select(.type == "text") | .text // empty
+     elif .type == "text" then
+       .text // empty
+     else
+       empty
+     end]
   | join(" ")
   | one_line($tool_result_max_chars);
 

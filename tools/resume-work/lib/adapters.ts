@@ -185,8 +185,16 @@ function readFirstLine(path: string): string {
 
 function contentText(value: unknown): string {
   if (typeof value === 'string') return value
+  if (Array.isArray(value)) {
+    return value.map((part) => {
+      if (isRecord(part) && Array.isArray(part.content) && typeof part.text !== 'string') {
+        return contentText(part.content)
+      }
+      return contentText(part)
+    }).filter((text) => text !== '').join(' ')
+  }
   if (!isRecord(value)) return textParts(value).join(' ')
-  return textParts(value.content ?? value.text).join(' ')
+  return contentText(value.content ?? value.text)
 }
 
 function messageContent(record: Record<string, unknown>): unknown {
@@ -319,8 +327,12 @@ const dshAdapter: Adapter = {
     if (!existsSync(root)) return []
     return readdirSync(root, { withFileTypes: true }).flatMap<SessionCandidate>((entry) => {
       if (!entry.isDirectory()) return []
-      const path = join(root, entry.name, 'session.jsonl.zstd')
-      return existsSync(path) ? [{ agent: 'dsh' as const, id: entry.name, path, updatedAtMs: safeStat(path) }] : []
+      const path = ['session.v4.jsonl.zstd', 'session.jsonl.zstd']
+        .map((name) => join(root, entry.name, name))
+        .find((candidatePath) => existsSync(candidatePath))
+      return path === undefined
+        ? []
+        : [{ agent: 'dsh' as const, id: entry.name, path, updatedAtMs: safeStat(path) }]
     }).sort((left, right) => right.updatedAtMs - left.updatedAtMs)
   },
   read(candidate, config) {
