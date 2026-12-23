@@ -502,7 +502,7 @@ function computeTopDownToolpath(
   if (operation.kind === 'plasma_profile') {
     result = applyClampWarnings(project, optimizeAndCapture(generatePlasmaProfileToolpath(project, operation)), operation)
   } else if (operation.kind === 'pocket') {
-    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain, clearance?.kind === 'pocket' ? clearance.resolved : undefined)))), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain, clearance?.kind === 'pocket' ? clearance.resolved : undefined)), restDomain?.earlier)), operation)
   } else if (operation.kind === 'v_carve') {
     result = applyClampWarnings(project, optimizeAndCapture(generateVCarveToolpath(project, operation)), operation)
   } else if (operation.kind === 'v_carve_medial') {
@@ -520,7 +520,7 @@ function computeTopDownToolpath(
     )
     // applyEdgeRouteTabs, not applyTabsToEdgeRoute: trochoidal roughing owns
     // its own tab motion and must not be tabbed twice. See its docstring.
-    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, applyEdgeRouteTabs(project, operation, warned))), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, applyEdgeRouteTabs(project, operation, warned), restDomain?.earlier)), operation)
   } else if (operation.kind === 'surface_clean') {
     const boundary = clearance?.kind === 'surface' ? { ...clearance.boundary, restDomain } : undefined
     const toolpath = generateSurfaceCleanToolpath(project, operation, boundary)

@@ -20,6 +20,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { normalizeToolForProject } from './geometry'
 import { restPocketProject, restProfileProject } from '../../test/linkCensusFixtures'
 import type { Operation, Project } from '../../types/project'
 import { computeOperationToolpath } from './generateOperation'
@@ -135,6 +136,21 @@ const loop = cut(at(0, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0))
   assert.deepEqual(run(alone), alone, 'over uncut ground the descent stays')
 }
 {
+  // A Rest pass also crosses what an earlier pass cut, as wide as its cutter was (#1499).
+  const tool = normalizeToolForProject(project.tools[0], project)
+  const wide = { ...tool, type: 'flat_endmill' as const, radius: tool.radius * 3, diameter: tool.diameter * 3 }
+  const reach = wide.radius - tool.radius
+  const target = at(30, reach)
+  const input = [...cut(at(-5, reach), at(0, reach)), ...lift(at(0, reach), target), ...cut(target, at(35, reach))]
+  const after = (y: number, cutter: typeof wide | (Omit<typeof wide, 'type'> & { type: 'ball_endmill' }) = wide): ToolpathMove[] => (
+    stayDownBetweenCuts(project, operation, { operationId: operation.id, moves: input, warnings: [], bounds: null }, [{ moves: cut(at(-5, y), at(35, y)), tool: cutter }]).moves
+  )
+  assert.deepEqual(links(after(0)).map(({ to }) => to), [target], 'straight across the edge of what the wide cutter cut')
+  assert.equal(lifts(after(-0.1)), 1, 'not past that edge')
+  assert.equal(lifts(after(0, { ...wide, type: 'ball_endmill' })), 1, 'a ball leaves stock beside its tip')
+  assert.equal(lifts(run(input)), 1, 'without an earlier pass, the lift stays')
+}
+{
   // Settings: the operation's own choice wins over the project's.
   const input = [...loop, ...lift(at(0, 0), at(30, 0)), ...cut(at(30, 0), at(30, 20))]
   assert.equal(run(input, {}, { movesBetweenCuts: 'full_retract' }).length, input.length)
@@ -172,11 +188,11 @@ const loop = cut(at(0, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0))
   assert.equal(lifts(moves), 1)
 }
 
-// The Rest projects: each area goes from level to level without a lift. The
-// Rest profile cuts U shapes whose ends face each other across ground that only
-// the rough pass cleared, so its way back is round the U.
+// The Rest projects: each area goes from level to level without a lift, and the
+// ground the rough pass cleared counts too (#1499), so only a move between areas
+// with uncut stock in the way lifts.
 for (const [base, ops] of [
-  [restPocketProject(), [['rough', 0], ['rest', 6]]], [restProfileProject(), [['rest', 2]]],
+  [restPocketProject(), [['rough', 0], ['rest', 1]]], [restProfileProject(), [['rest', 2]]],
 ] as const) {
   const generate = (movesBetweenCuts: Operation['movesBetweenCuts'], id: string): ToolpathMove[] => {
     const source = { ...base, operations: base.operations.map((candidate) => ({ ...candidate, movesBetweenCuts })) }
