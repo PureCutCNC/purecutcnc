@@ -45,6 +45,7 @@ import { TURN_CANNED_KIND } from '../cannedShapes/generators/kinds'
 import type { CannedShapeData } from '../types/project'
 import { uniqueName } from './normalize'
 import { decodeProjectFormat } from '../store/helpers/projectFormat'
+import { translate } from '../i18n/store'
 import type { MachineLoadDiagnostic } from '../machine/diagnostics'
 import type { MachineDefinition } from '../engine/gcode/types'
 import { findSetupWithTurn, syncProjectSetups } from '../store/helpers/setups'
@@ -151,6 +152,9 @@ export function inspectCamjString(text: string): CamjInspection {
     warnings: [
       ...(convertedLegacy
         ? [`Converted legacy file format ${sourceVersion ?? '1.0'} to 3.0 for import.`]
+        : []),
+      ...(decoded.modelOutlinesCorrected > 0
+        ? [translate('featureTree.properties.model.outlineCorrectedOnImport')]
         : []),
       ...decoded.machineMigration.diagnostics.map((diagnostic) => diagnostic.message),
     ],
