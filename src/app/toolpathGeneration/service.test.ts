@@ -509,6 +509,66 @@ async function main(): Promise<void> {
     assert(h.executor().inFlight.length === 0, 'the undemanded operation is not computed')
   })
 
+  await test('reverting an edit back to the in-flight operation clears queuedCount when it completes', async () => {
+    const h = harness(base)
+    h.service.setAutomaticDemand(h.context(), ['a'], false)
+    await flush()
+    assert(h.service.getSnapshot().activeOperationId === 'a', 'initial job starts active')
+    assert(h.service.getSnapshot().queuedCount === 0, 'queue starts empty')
+
+    const editedA: Operation = { ...opA, stepdown: opA.stepdown + 1 }
+    h.setContext(projectWith([editedA, opB]))
+    h.service.setAutomaticDemand(h.context(), ['a'], false)
+    await flush()
+    assert(h.service.getSnapshot().queuedCount === 1, 'edited job is queued behind the active job')
+
+    // Revert back to the in-flight operation so demand coalesces onto the active job.
+    h.setContext(base)
+    h.service.setAutomaticDemand(h.context(), ['a'], false)
+    await flush()
+
+    h.executor().release({ status: 'completed', result: makeResult('a', 3), raw: null })
+    await flush()
+    const snap = h.service.getSnapshot()
+    assert(snap.activeOperationId === null, 'no job remains active after completion')
+    assert(snap.queuedCount === 0, `expected queuedCount 0 after dropping superseded job, got ${snap.queuedCount}`)
+    assert(snap.operations.get('a') === 'ready', `expected status ready, got ${snap.operations.get('a')}`)
+    assert(h.service.peekCurrent(h.context(), 'a') !== null, 'reverted result is cached as current')
+    assert(h.executor().inFlight.length === 0, 'superseded queued job is never dispatched')
+  })
+
+  await test('reverting an edit back to an already-cached state settles queuedCount to 0 and keeps ready', async () => {
+    const h = harness(base)
+    h.service.setAutomaticDemand(h.context(), ['a'], false)
+    await flush()
+    h.executor().release({ status: 'completed', result: makeResult('a', 3), raw: null })
+    await flush()
+    assert(h.service.peekCurrent(h.context(), 'a') !== null, 'initial state is cached')
+
+    const editedA2: Operation = { ...opA, stepdown: opA.stepdown + 1 }
+    h.setContext(projectWith([editedA2, opB]))
+    h.service.setAutomaticDemand(h.context(), ['a'], false)
+    await flush()
+
+    const editedA3: Operation = { ...opA, stepdown: opA.stepdown + 2 }
+    h.setContext(projectWith([editedA3, opB]))
+    h.service.setAutomaticDemand(h.context(), ['a'], false)
+    await flush()
+    assert(h.service.getSnapshot().queuedCount === 1, 'third edit queues behind second edit')
+
+    // Revert back to the already-cached initial state while edit 2 is still in flight.
+    h.setContext(base)
+    h.service.setAutomaticDemand(h.context(), ['a'], false)
+    await flush()
+
+    h.executor().release({ status: 'completed', result: makeResult('a', 4), raw: null })
+    await flush()
+    const snap = h.service.getSnapshot()
+    assert(snap.activeOperationId === null, 'no job remains active after obsolete job completes')
+    assert(snap.queuedCount === 0, `expected queuedCount 0 after dropping superseded job, got ${snap.queuedCount}`)
+    assert(snap.operations.get('a') === 'ready', `expected status ready to be preserved, got ${snap.operations.get('a')}`)
+  })
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed > 0) process.exit(1)
 }
