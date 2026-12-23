@@ -651,7 +651,7 @@ export const dialogsEn = {
   'dialogs.importGeometry.imageRelief': 'Relief height ({unit})',
   'dialogs.importGeometry.imageBase': 'Base thickness ({unit})',
   'dialogs.importGeometry.imageSmoothing': 'Smoothing ({unit})',
-  'dialogs.importGeometry.imageSteps': 'A {bits}-bit picture has height steps of about {step} {unit}. A little smoothing hides them.',
+  'dialogs.importGeometry.imageSteps': 'With {bits} bits per pixel, height steps are about {step} {unit}. A little smoothing hides them.',
   'dialogs.importGeometry.imageInvert': 'Invert (black is high)',
   'dialogs.importGeometry.meshingImage': 'Building relief',
   'dialogs.importGeometry.error.imageUnreadable': 'The picture could not be read. Use a PNG or JPG file.',
