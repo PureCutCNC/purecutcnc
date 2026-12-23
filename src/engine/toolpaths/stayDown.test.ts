@@ -111,6 +111,59 @@ const loop = cut(at(0, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0))
   assert.deepEqual(links(output).map(({ to }) => to), [at(0, 40), at(40, 40), target], 'a link never crosses a tab')
 }
 {
+  // A lift that stays rises only above the ground in between (#1501).
+  const clear = 0.5
+  const meta = { operationClearanceZ: clear }
+  const high = (moves: ToolpathMove[]): number => Math.max(...moves.filter(({ kind }) => kind === 'rapid').map(({ to }) => to.z))
+  const level = (z: number): ToolpathMove[] => cut(...Array.from({ length: 11 }, (_, row) => (row % 2 === 0 ? [at(0, row * 3, z), at(40, row * 3, z)] : [at(40, row * 3, z), at(0, row * 3, z)])).flat())
+  const deep = [...cut(at(0, 0, -3), at(5, 0, -3)), ...lift(at(5, 0, -3), at(30, 24, -3)), ...cut(at(30, 24, -3), at(35, 24, -3))]
+  const output = run([...level(-1), ...lift(at(40, 30), at(0, 0, -3)), ...deep], {}, meta)
+  const second = output.slice(output.findIndex(({ to }) => to.x === 5 && to.z === -3) + 1)
+  assert.equal(high(second), -1 + clear, 'over the level above, not over the whole part')
+  const plunge = second.find(({ kind }) => kind === 'plunge')
+  assert.deepEqual(plunge, { kind: 'plunge', from: at(30, 24, -1 + clear), to: at(30, 24, -3) }, 'fed only from just above the stock')
+  for (const { kind, from, to } of output) {
+    if (kind !== 'rapid') continue
+    const moved = (['x', 'y', 'z'] as const).filter((axis) => from[axis] !== to[axis])
+    assert(moved.length <= 1 || (from.z === to.z && from.z === SAFE), 'below safe Z a rapid moves one axis at a time')
+  }
+  // Only the slanted line is clear here, and a controller may not follow it.
+  const rows = [
+    ...cut(at(0, 0), at(40, 30)),
+  ]
+  const across = run([...rows, ...lift(at(40, 30), at(0, 0, -3)), ...deep.slice(0, 1), ...lift(at(5, 0, -3), at(30, 22.5, -3)), ...cut(at(30, 22.5, -3), at(35, 22.5, -3))], {}, meta)
+  assert.equal(high(across.slice(across.findIndex(({ to }) => to.x === 5 && to.z === -3) + 1)), SAFE, 'a rapid may not move in a straight line')
+}
+{
+  // Cleared ground beside the next cut takes the place of a plunge into stock.
+  const start = at(60, 2)
+  const input = [
+    ...loop, ...lift(at(0, 0), at(50, 0)), ...cut(at(50, 0), at(70, 0)), ...lift(at(70, 0), at(100, 0)), ...cut(at(100, 0), at(110, 0)),
+    ...lift(at(110, 0), start), ...cut(start, at(70, 2)),
+  ]
+  const output = run(input)
+  assert(!output.some(({ kind, to }) => kind === 'plunge' && to.x === start.x && to.y === start.y), 'no plunge at the start itself')
+  const into = output.findIndex(({ to }) => to.x === start.x && to.y === start.y)
+  assert.equal(output[into].kind, 'cut')
+  assert.equal(output[into].feedScale, 0.5, 'the way in uses the slot feed')
+  const down = output.findLast(({ kind }) => kind === 'plunge')
+  assert(down)
+  const ground = new SweptGround(2, 0.01)
+  ground.add(output.slice(0, output.indexOf(down)))
+  assert(ground.covers(down.to, down.to), 'the cutter comes down over cleared ground')
+  const alone = [...loop, ...lift(at(0, 0), at(60, 2)), ...cut(at(60, 2), at(70, 2))]
+  assert.deepEqual(run(alone), alone, 'with none beside it, the entry stays as chosen')
+}
+{
+  // A way back keeps off the wall it just cut where there is room.
+  const inner = [...cut(at(3, 3), at(37, 3), at(37, 37), at(3, 37), at(3, 3)), ...cut(at(3, 3), at(0, 0)), ...loop]
+  const corner = at(40, 10)
+  const output = run([...inner, ...lift(at(0, 0), corner), ...cut(corner, at(60, 10))])
+  assert.equal(lifts(output), 0)
+  const way = links(output).slice(0, -1).map(({ to }) => to)
+  assert(way.length > 0 && way.every(({ x, y }) => x <= 40 - 0.09 && y >= 0.09), 'inside the loop, off its wall')
+}
+{
   // Settings: the operation's own choice wins over the project's.
   const input = [...loop, ...lift(at(0, 0), at(30, 0)), ...cut(at(30, 0), at(30, 20))]
   assert.equal(run(input, {}, { movesBetweenCuts: 'full_retract' }).length, input.length)
