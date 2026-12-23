@@ -3532,6 +3532,10 @@
   background: var(--surface-panel);
 }
 
+.import-dialog__image-thumb--inverted {
+  filter: invert(1);
+}
+
 .vectric-clip-summary__meta {
   display: grid;
   gap: 4px;

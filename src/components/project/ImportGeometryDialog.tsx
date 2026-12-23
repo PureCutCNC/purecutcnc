@@ -36,11 +36,14 @@ import { StepImportError } from '../../import/stepProtocol'
 import { useProjectStore } from '../../store/projectStore'
 import { activeFace } from '../../store/helpers/activeFace'
 import type { ModelAxisOrientation } from '../../engine/importedMesh'
-import type { ImportedModelSourceFormat } from '../../types/project'
 import type { Units } from '../../utils/units'
 import { useImportGeometryAnalysis } from './useImportGeometryAnalysis'
 import { ImportGeometryModeSection } from './ImportGeometryModeSection'
-import { importModelFile } from './importModelFile'
+import { HeightImageError } from '../../import/heightImage/errors'
+import { readHeightImage, type HeightImage } from '../../import/heightImage/heightImage'
+import { HeightImageSection } from './HeightImageSection'
+import { EMPTY_HEIGHT_IMAGE_FORM, defaultHeightImageForm, heightImageErrorMessage, parseHeightImageForm } from './heightImageForm'
+import { importModelFile, type ModelImportFormat } from './importModelFile'
 import { camjImportWarnings } from './camjImportWarnings'
 import { vectricImportErrorMessage } from './vectricImportErrors'
 import { dialogsEn } from '../../i18n/locales/en/dialogs'
@@ -59,6 +62,8 @@ interface LoadedImportFile {
   step?: StepUnitInspection
   /** Parsed container metadata and embedded PNG preview, for .3dClip files only. */
   clip3d?: Clip3dInspection
+  /** Decoded samples and an object URL for the thumbnail, for PNG and JPG files only. */
+  heightImage?: { image: HeightImage; previewUrl: string }
 }
 
 interface ImportGeometryDialogProps {
@@ -75,14 +80,15 @@ function sourceTypeLabel(sourceType: ImportSourceType, td: DialogTranslate): str
   if (sourceType === 'obj') return 'OBJ'
   if (sourceType === 'step') return 'STEP'
   if (sourceType === '3dclip') return td('dialogs.importGeometry.formatLabel.3dclip')
+  if (sourceType === 'image') return td('dialogs.importGeometry.formatLabel.image')
   if (sourceType === 'camj') return td('dialogs.importGeometry.formatLabel.camj')
   return td('dialogs.importGeometry.formatLabel.unknown')
 }
 
 function isModelSourceType(
   sourceType: ImportSourceType,
-): sourceType is Extract<ImportSourceType, ImportedModelSourceFormat> {
-  return sourceType === 'stl' || sourceType === 'obj' || sourceType === 'step' || sourceType === '3dclip'
+): sourceType is Extract<ImportSourceType, ModelImportFormat> {
+  return sourceType === 'stl' || sourceType === 'obj' || sourceType === 'step' || sourceType === '3dclip' || sourceType === 'image'
 }
 
 function defaultJoinTolerance(units: Units): string {
@@ -156,6 +162,9 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
   const [importStock, setImportStock] = useState(false)
   const [geometryMode, setGeometryMode] = useState<ImportGeometryMode>('auto')
   const [stepTolerance, setStepTolerance] = useState(() => defaultStepTolerance(project.meta.units))
+  const [heightImageForm, setHeightImageForm] = useState(EMPTY_HEIGHT_IMAGE_FORM)
+  // The newest file choice: a picture is read asynchronously and must not replace a later one.
+  const loadIdRef = useRef(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
   // The model import in flight. Closing the dialog aborts it, which terminates a
   // STEP tessellation and stops the import from landing after the dialog is gone.
@@ -173,6 +182,12 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
     const importAbort = importAbortRef
     return () => importAbort.current?.abort()
   }, [])
+
+  const previewUrl = loadedFile?.heightImage?.previewUrl
+  useEffect(() => {
+    if (!previewUrl) return
+    return () => URL.revokeObjectURL(previewUrl)
+  }, [previewUrl])
 
   // ── analysis hook (SVG/DXF parse + classify) ──────────────────────────
   const sourceType = loadedFile?.sourceType
@@ -229,7 +244,36 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
     setStepTolerance(defaultStepTolerance(project.meta.units))
   }
 
+  async function loadHeightImage(file: File, loadId: number): Promise<void> {
+    try {
+      const image = await readHeightImage(await file.arrayBuffer())
+      if (loadId !== loadIdRef.current) return
+      resetDialogState()
+      setLoadedFile({
+        fileName: file.name,
+        text: '',
+        sourceType: 'image',
+        heightImage: { image, previewUrl: URL.createObjectURL(file) },
+        inspection: {
+          layers: [], warnings: [], sourceUnitScale: 1, detectedUnits: project.meta.units, unitsReliable: true, summary: '',
+        },
+      })
+      setHeightImageForm(defaultHeightImageForm(image, project.stock, project.meta.units))
+      setSourceUnits(project.meta.units)
+      setDialogError(null)
+    } catch (error) {
+      if (loadId !== loadIdRef.current) return
+      setLoadedFile(null)
+      resetDialogState()
+      setDialogError(error instanceof HeightImageError
+        ? heightImageErrorMessage(error, td, languageTag)
+        : td('dialogs.importGeometry.error.inspectFailed'))
+    }
+  }
+
   function loadSelectedFile(file: File): void {
+    loadIdRef.current += 1
+    const loadId = loadIdRef.current
     const nextSourceType = detectImportSourceType(file.name)
     if (!nextSourceType) {
       setLoadedFile(null)
@@ -237,9 +281,14 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
       setDialogError(td('dialogs.importGeometry.error.unsupportedFormat'))
       return
     }
+    if (nextSourceType === 'image') {
+      void loadHeightImage(file, loadId)
+      return
+    }
 
     const reader = new FileReader()
     reader.onload = (readerEvent) => {
+      if (loadId !== loadIdRef.current) return
       try {
         if (isModelSourceType(nextSourceType)) {
           const modelBuffer = readerEvent.target?.result
@@ -419,7 +468,9 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
         }
         setLoadingProgress(100)
       } else if (isModelSourceType(loadedFile.sourceType)) {
-        const modelBuffer = loadedFile.modelBuffer
+        const heightImage = loadedFile.heightImage
+        // A picture is already decoded, so there is no file left to parse.
+        const modelBuffer = loadedFile.modelBuffer ?? (heightImage ? new ArrayBuffer(0) : undefined)
         if (!modelBuffer) throw new Error('Missing file data')
         const controller = new AbortController()
         importAbortRef.current = controller
@@ -429,11 +480,14 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
           fileName: loadedFile.fileName,
           projectUnits: project.meta.units,
           sourceUnits: sourceUnits as Units,
-          axisSwap,
+          axisSwap: heightImage ? 'none' : axisSwap,
           silhouetteZSteps,
           step: loadedFile.step ? { outputUnit: loadedFile.step.outputUnit, tolerance: stepTolerance } : undefined,
           clip3d: loadedFile.clip3d
             ? { tolerance: stepTolerance }
+            : undefined,
+          heightImage: heightImage
+            ? { image: heightImage.image, settings: parseHeightImageForm(heightImageForm) }
             : undefined,
           signal: controller.signal,
           onProgress: (stage, pct) => { setLoadingStage(stage); setLoadingProgress(pct) },
@@ -477,6 +531,8 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
         setDialogError(stepImportErrorMessage(error, td, languageTag))
       } else if (error instanceof VectricImportError) {
         setDialogError(vectricImportErrorMessage(error, td, languageTag))
+      } else if (error instanceof HeightImageError) {
+        setDialogError(heightImageErrorMessage(error, td, languageTag))
       } else {
         setDialogError(error instanceof Error ? error.message : td('dialogs.importGeometry.error.importFailed'))
       }
@@ -612,8 +668,18 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
                   </div>
                 ) : null}
 
-                {/* Source Units */}
-                <div className="import-dialog__info-row">
+                {loadedFile.heightImage ? (
+                  <HeightImageSection
+                    image={loadedFile.heightImage.image}
+                    previewUrl={loadedFile.heightImage.previewUrl}
+                    form={heightImageForm}
+                    units={project.meta.units}
+                    onChange={setHeightImageForm}
+                  />
+                ) : null}
+
+                {/* Source Units; a picture has none, its size is typed in project units */}
+                {loadedFile.heightImage ? null : <div className="import-dialog__info-row">
                   <span>{td('dialogs.importGeometry.sourceUnits')}</span>
                   {isCamj ? (
                     <strong>{sourceUnits === 'inch' ? td('dialogs.common.inch') : td('dialogs.common.millimeter')}</strong>
@@ -627,7 +693,7 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
                       <option value="inch">{td('dialogs.common.inch')}</option>
                     </select>
                   )}
-                </div>
+                </div>}
                 {loadedFile.step && loadedFile.step.declaredUnits.length > 0 ? (
                   <div
                     className={`import-dialog__field-note${loadedFile.step.convertedToMm ? ' import-dialog__field-note--warn' : ''}`}
@@ -680,7 +746,7 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
                 </div>
 
                 {/* Axis orientation for imported 3D models */}
-                {isModelSourceType(loadedFile.sourceType) ? (
+                {isModelSourceType(loadedFile.sourceType) && !loadedFile.heightImage ? (
                   <div className="import-dialog__info-row">
                     <span>{td('dialogs.importGeometry.axisOrientation')}</span>
                     <select
@@ -695,7 +761,7 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
                   </div>
                 ) : null}
 
-                {isModelSourceType(loadedFile.sourceType) && loadedFile.sourceType !== '3dclip' ? (
+                {isModelSourceType(loadedFile.sourceType) && loadedFile.sourceType !== '3dclip' && !loadedFile.heightImage ? (
                   <div className="import-dialog__info-row">
                     <span>{td('dialogs.importGeometry.silhouetteZSteps')}</span>
                     <input
