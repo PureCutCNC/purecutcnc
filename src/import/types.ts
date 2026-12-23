@@ -17,10 +17,10 @@
 import type { FeatureOperation, SketchProfile } from '../types/project'
 import type { Units } from '../utils/units'
 
-export type ImportSourceType = 'svg' | 'dxf' | 'stl' | 'obj' | 'step' | '3dclip' | 'camj'
+export type ImportSourceType = 'svg' | 'dxf' | 'stl' | 'obj' | 'step' | '3dclip' | 'camj' | 'image'
 
-/** Accepted file extensions; `stp` is the other spelling of `step`. */
-export const SUPPORTED_IMPORT_EXTENSIONS = ['svg', 'dxf', 'stl', 'obj', 'step', 'stp', '3dclip', 'camj'] as const
+/** Accepted file extensions; `stp` is the other spelling of `step`. Pictures are read as height images. */
+export const SUPPORTED_IMPORT_EXTENSIONS = ['svg', 'dxf', 'stl', 'obj', 'step', 'stp', '3dclip', 'camj', 'png', 'jpg', 'jpeg'] as const
 export const SUPPORTED_IMPORT_ACCEPT = '.' + SUPPORTED_IMPORT_EXTENSIONS.join(',.')
 
 /** Geometry import mode — how the importer assigns feature roles. */
@@ -90,7 +90,10 @@ export interface ImportContext {
 export function detectImportSourceType(fileName: string): ImportSourceType | null {
   const lowerName = fileName.toLowerCase()
   for (const ext of SUPPORTED_IMPORT_EXTENSIONS) {
-    if (lowerName.endsWith('.' + ext)) return ext === 'stp' ? 'step' : ext
+    if (!lowerName.endsWith('.' + ext)) continue
+    if (ext === 'stp') return 'step'
+    if (ext === 'png' || ext === 'jpg' || ext === 'jpeg') return 'image'
+    return ext
   }
   return null
 }

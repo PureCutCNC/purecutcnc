@@ -32,6 +32,7 @@ import {
   selectSourceUnitsMm,
   openImportDialog,
 } from './importGeometry.helpers'
+import { pngFile } from '../src/test/pngFixtures'
 import { stepFile, type StepFixtureSolid } from '../src/test/stepFixtures'
 
 function projectFeatureOperations(project: Record<string, unknown>): Array<string | undefined> {
@@ -495,4 +496,78 @@ test('SVG import dialog usable at landscape tablet viewport', async ({ app }) =>
   // Close normally
   await app.page.locator('.dialog-close').click()
   await expect(dialog).not.toBeVisible({ timeout: 3000 })
+})
+
+// ── Height images: decoded and meshed in a worker (issue #1506) ─────────
+
+test.describe('height image import', () => {
+  test('a 16-bit PNG becomes a relief of the size typed in the dialog', async ({ app }) => {
+    const dialog = await openImportDialog(app.page)
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: 'dome.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(pngFile({
+        width: 60, height: 40, bitDepth: 16, colorType: 0,
+        pixel: (x, y) => [Math.round(65535 * Math.max(0, 1 - Math.hypot(x - 30, y - 20) / 20))],
+      })),
+    })
+
+    await expect(dialog.locator('[data-testid="import-image-summary"]')).toContainText('60 × 40 px · 16-bit')
+    await expect(dialog.locator('[data-testid="import-image-colored"]')).not.toBeAttached()
+    await expect(dialog.locator('[data-testid="import-image-steps"]')).not.toBeAttached()
+    // Short enough that the message starts below the scrolled settings.
+    await app.page.setViewportSize({ width: 1024, height: 600 })
+    await dialog.locator('[data-testid="import-image-width"]').fill('0')
+    await dialog.locator('.dialog-footer .btn-primary').click()
+    await expect(dialog.locator('.cam-field-message')).toContainText('must be positive numbers')
+    await expect(dialog.locator('.cam-field-message')).toBeInViewport()
+
+    await dialog.locator('[data-testid="import-image-width"]').fill('30')
+    await dialog.locator('[data-testid="import-image-relief"]').fill('5')
+    await dialog.locator('[data-testid="import-image-base"]').fill('2')
+    await expect(dialog.locator('[data-testid="import-image-size"]')).toHaveText('30 × 20 × 7 in')
+    await dialog.locator('.dialog-footer .btn-primary').click()
+    await expect(dialog).not.toBeVisible({ timeout: 30_000 })
+
+    const project = await getProject(app.page)
+    const features = project.features as Array<{ name: string; definitionId: string }>
+    const definitions = project.featureDefinitions as Record<string, { kind: string; stl?: { format: string } }>
+    expect(features.map((feature) => feature.name)).toEqual(['dome'])
+    expect(definitions[features[0].definitionId]).toMatchObject({ kind: 'stl', stl: { format: 'stl' } })
+  })
+
+  test('a JPG is read by the browser and its height steps are pointed out', async ({ app }) => {
+    const dialog = await openImportDialog(app.page)
+    const jpeg = await app.page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 48
+      canvas.height = 48
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('no canvas')
+      const gradient = context.createLinearGradient(0, 0, 48, 0)
+      gradient.addColorStop(0, 'black')
+      gradient.addColorStop(1, 'white')
+      context.fillStyle = gradient
+      context.fillRect(0, 0, 48, 48)
+      return canvas.toDataURL('image/jpeg').split(',')[1]
+    })
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: 'ramp.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpeg, 'base64'),
+    })
+    await expect(dialog.locator('[data-testid="import-image-summary"]')).toContainText('48 × 48 px · 8-bit')
+    await expect(dialog.locator('[data-testid="import-image-steps"]')).toBeVisible()
+    await dialog.locator('.dialog-footer .btn-primary').click()
+    await expect(dialog).not.toBeVisible({ timeout: 30_000 })
+    const project = await getProject(app.page)
+    expect((project.features as Array<{ name: string }>).map((feature) => feature.name)).toEqual(['ramp'])
+  })
+
+  test('a file that is not a picture is refused', async ({ app }) => {
+    const dialog = await openImportDialog(app.page)
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not a picture'),
+    })
+    await expect(dialog.locator('.cam-field-message')).toContainText('The picture could not be read.')
+    await expect(dialog.locator('.dialog-footer .btn-primary')).toBeDisabled()
+  })
 })

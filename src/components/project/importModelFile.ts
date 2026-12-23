@@ -37,15 +37,21 @@ import { VectricImportError, tessellateClip3dFile } from '../../import'
 import type { TessellateClip3dOptions, VectricMeshBody } from '../../import/vectric/vectricImportClient'
 import { getStockBounds, type ImportedModelSourceFormat, type PersistedImportedMesh, type Stock } from '../../types/project'
 import type { Units } from '../../utils/units'
+import { assertHeightImageSettings, type HeightImage, type HeightImageSettings } from '../../import/heightImage/heightImage'
+import { meshHeightImageInWorker, type MeshHeightImageFn } from '../../import/heightImage/heightImageClient'
 
 /** Maximum number of disjoint bodies the model importer will split. */
 const MAX_IMPORT_BODIES = 64
 
-function sourceTypeLabel(sourceType: ImportedModelSourceFormat): string {
+/** Files that become a model; a picture is stored as the STL-style mesh it was turned into. */
+export type ModelImportFormat = ImportedModelSourceFormat | 'image'
+
+function sourceTypeLabel(sourceType: ModelImportFormat): string {
   if (sourceType === 'stl') return 'STL'
   if (sourceType === 'obj') return 'OBJ'
   if (sourceType === 'step') return 'STEP'
   if (sourceType === '3dclip') return 'Vectric 3D Clipart (.3dClip)'
+  if (sourceType === 'image') return 'height image'
   return 'Unknown'
 }
 
@@ -83,8 +89,15 @@ export interface Clip3dImportSettings {
   tolerance: string
 }
 
+/** Picture-only inputs, required when `modelFormat` is `'image'`. */
+export interface HeightImageImport {
+  image: HeightImage
+  /** Lengths in project units. */
+  settings: HeightImageSettings
+}
+
 export interface ImportModelFileParams {
-  modelFormat: ImportedModelSourceFormat
+  modelFormat: ModelImportFormat
   modelBuffer: ArrayBuffer
   fileName: string
   projectUnits: Units
@@ -93,6 +106,7 @@ export interface ImportModelFileParams {
   silhouetteZSteps: string
   step?: StepImportSettings
   clip3d?: Clip3dImportSettings
+  heightImage?: HeightImageImport
   /** Aborting before the import commits leaves the project untouched; STEP/Vectric tessellation stops at once. */
   signal?: AbortSignal
   onProgress: (stage: string, pct: number) => void
@@ -100,6 +114,8 @@ export interface ImportModelFileParams {
   tessellateStep?: (buffer: ArrayBuffer, options: TessellateStepFileOptions) => Promise<StepBody[]>
   /** Test seam; production tessellates in the Vectric worker. */
   tessellateClip3d?: (buffer: ArrayBuffer, options: TessellateClip3dOptions) => Promise<{ bodies: VectricMeshBody[]; sourceUnits: Units }>
+  /** Test seam; production meshes in the height-image worker. */
+  meshHeightImage?: MeshHeightImageFn
   /** Test seam; production uses `window.alert`. */
   notify?: (message: string) => void
 }
@@ -282,6 +298,17 @@ async function loadClip3dBodies(params: ImportModelFileParams, modelScale: numbe
   return { bodies, height: maxZ - minZ, truncationWarning: null }
 }
 
+/** PNG or JPG: mesh the heights in the worker. The settings are already in project units. */
+async function loadHeightImageBody(params: ImportModelFileParams): Promise<LoadedBodies> {
+  const { heightImage, projectUnits, signal, onProgress } = params
+  if (!heightImage) throw new Error('A height image import needs its picture and settings.')
+  assertHeightImageSettings(heightImage.settings)
+  onProgress(translate('dialogs.importGeometry.meshingImage'), 5)
+  const mesh = await (params.meshHeightImage ?? meshHeightImageInWorker)({ ...heightImage, units: projectUnits }, signal)
+  const placed = normalizeImportedMeshForStorage(flipImportedMeshPlanY(mesh, 'none'), 1)
+  return { bodies: [{ name: '', mesh: placed }], height: placed.bounds.maxZ - placed.bounds.minZ, truncationWarning: null }
+}
+
 /**
  * Feature names for the imported bodies. A single body takes the file name, as
  * it always has. Several bodies take the names their file gives them — a STEP
@@ -301,7 +328,7 @@ function bodyFeatureNames(baseName: string, bodyNames: readonly string[]): strin
 }
 
 /**
- * Import a 3D model file (STL, OBJ or STEP) as one or more silhouette-based
+ * Import a 3D model file (STL, OBJ, STEP, .3dClip or a height image) as one or more silhouette-based
  * features. Pure async utility — not a hook.
  *
  * Two phases, so a failure or a cancel never leaves part of an import behind.
@@ -313,7 +340,8 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
   const { modelFormat, fileName, projectUnits, sourceUnits, signal, onProgress } = params
   const modelLabel = sourceTypeLabel(modelFormat)
   const modelScale = sourceUnits === projectUnits ? 1 : (sourceUnits === 'inch' ? 25.4 : 1 / 25.4)
-  const requestedSilhouetteZSteps = modelFormat === '3dclip'
+  const storedFormat = modelFormat === 'image' ? 'stl' : modelFormat
+  const requestedSilhouetteZSteps = modelFormat === '3dclip' || modelFormat === 'image'
     ? null
     : parseSilhouetteZStepsInput(params.silhouetteZSteps)
 
@@ -321,6 +349,8 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
     ? await loadStepBodies(params, modelScale)
     : modelFormat === '3dclip'
       ? await loadClip3dBodies(params, modelScale)
+      : modelFormat === 'image'
+      ? await loadHeightImageBody(params)
       : loadMeshBodies(params, modelFormat === 'obj' ? 'obj' : 'stl', modelScale)
   const { bodies } = loaded
   placeBodiesInStock(bodies, useProjectStore.getState().project.stock)
@@ -359,14 +389,14 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
     }
     prepared.push({
       artifacts,
-      mesh: serializeImportedMesh(bodies[bodyIndex].mesh, modelFormat),
+      mesh: serializeImportedMesh(bodies[bodyIndex].mesh, storedFormat),
       bodyMesh: bodies[bodyIndex].mesh,
     })
   }
   signal?.throwIfAborted()
 
   // Commit.
-  const baseName = fileName.replace(/\.(stl|obj|step|stp|3dclip)$/i, '')
+  const baseName = fileName.replace(/\.(stl|obj|step|stp|3dclip|png|jpe?g)$/i, '')
   const names = bodyFeatureNames(baseName, bodies.map((body) => body.name))
   const { addFeature, addFeatureFolder, updateFeatureFolder } = useProjectStore.getState()
 
@@ -385,7 +415,7 @@ export async function importModelFile(params: ImportModelFileParams): Promise<st
       kind: 'stl',
       folderId: importFolderId,
       stl: {
-        format: modelFormat,
+        format: storedFormat,
         filePath: undefined,
         mesh,
         scale: 1,

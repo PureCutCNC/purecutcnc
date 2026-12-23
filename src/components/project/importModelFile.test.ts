@@ -33,6 +33,10 @@ import { computeMeshBounds, deserializeImportedMesh, type ImportedTriangleMesh }
 import { projectToMachinePoint } from '../../engine/gcode/utils'
 import { getBundledMachine } from '../../machine/registry'
 import { StepImportError } from '../../import/stepProtocol'
+import { HeightImageError } from '../../import/heightImage/errors'
+import { readHeightImage } from '../../import/heightImage/heightImage'
+import { meshHeightImage } from '../../import/heightImage/heightImageMesh'
+import { pngFile } from '../../test/pngFixtures'
 import type { StepBody, TessellateStepFileOptions } from '../../import/stepImportClient'
 import { footprintCenter, modelPlacementBounds, modelPlacementFeatures } from '../../store/helpers/modelPlacement'
 import { decodeProjectFormat } from '../../store/helpers/projectFormat'
@@ -551,6 +555,70 @@ await test('a failure on a later STL body also leaves the project untouched', as
     'the injected failure surfaces',
   )
   assert(project() === before, 'the project changed, so part of the import was committed')
+})
+
+// ── Height images (issue #1506) ─────────────────────────────────────────
+
+function near(actual: number, expected: number, label: string): void {
+  assert(Math.abs(actual - expected) < 0.02, `${label}: expected ${expected}, got ${actual}`)
+}
+
+async function heightImageParams(settings: { width: number }): Promise<ImportModelFileParams> {
+  // White only in the picture's top-left quarter.
+  const image = await readHeightImage(pngFile({
+    width: 60, height: 40, bitDepth: 16, colorType: 0, pixel: (x, y) => [x < 30 && y < 20 ? 65535 : 0],
+  }).buffer)
+  return {
+    modelFormat: 'image',
+    modelBuffer: new ArrayBuffer(0),
+    fileName: 'Lion.PNG',
+    projectUnits: project().meta.units,
+    sourceUnits: project().meta.units,
+    axisSwap: 'none',
+    silhouetteZSteps: '',
+    heightImage: { image, settings: { width: settings.width, relief: 10, base: 4, smoothing: 0, invert: false } },
+    meshHeightImage: async (request) => {
+      const { positions, index } = meshHeightImage(request.image, request.settings, request.units)
+      return { positions, index, bounds: computeMeshBounds(positions) }
+    },
+    onProgress: () => {},
+  }
+}
+
+await test('a height image becomes a model feature the right way up, saved as an STL-style mesh', async () => {
+  resetStore()
+  const [id, ...rest] = await importModelFile(await heightImageParams({ width: 60 }))
+  assert(rest.length === 0 && names([id]) === JSON.stringify(['Lion']), names([id]))
+  const saved = useProjectStore.getState().saveProject()
+  const reopened = decodeProjectFormat(JSON.parse(saved)).project
+  const asset = assetOf(id, reopened)
+  assert(asset.sourceFormat === 'stl', `asset source: ${asset.sourceFormat}`)
+  const mesh = deserializeImportedMesh(asset)
+  assert(mesh, 'the saved mesh opens')
+  const { bounds } = mesh
+  near(bounds.maxX - bounds.minX, 60, 'width')
+  near(bounds.maxY - bounds.minY, 40, 'length')
+  near(bounds.maxZ - bounds.minZ, 14, 'base plus relief')
+  // Project Y grows downward, so the picture's top is the low-Y side.
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    if (mesh.positions[i + 2] < 13) continue
+    assert(mesh.positions[i] < bounds.minX + 31 && mesh.positions[i + 1] < bounds.minY + 21, 'the high quarter is top left on screen')
+  }
+  const selection = { selectedFeatureIds: [id] } as unknown as SelectionState
+  for (const kind of ['rough_surface', 'finish_surface'] as const) {
+    const hint = getOperationAddHint(reopened, selection, kind)
+    assert(hint === null, `${kind} refused the model: ${hint}`)
+  }
+})
+
+await test('unusable height image settings leave the project untouched', async () => {
+  const before = resetStore()
+  await expectRejection(
+    importModelFile(await heightImageParams({ width: 0 })),
+    (error) => error instanceof HeightImageError && error.code === 'invalid-size',
+    'a zero width is refused',
+  )
+  assert(project() === before, 'the project changed')
 })
 
 console.log(`\n${passed} passed, ${failed} failed${failed > 0 ? ' ❌' : ' ✓'}\n`)
