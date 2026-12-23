@@ -174,6 +174,8 @@ interface PocketFixtureOptions {
 function pocketProject(options: PocketFixtureOptions): Project {
   const fixture = fixtureGeometry(options.units)
   const base = newProject(`bar-skip-air-${options.face}`, options.units)
+  // The pinned paths are from before moves at depth (#1495), which Full retract keeps.
+  base.meta.movesBetweenCuts = 'full_retract'
   base.meta.created = base.meta.modified = '2026-01-01T00:00:00.000Z'
   if (options.shape !== 'block') base.meta.projectType = 'rotary'
   base.stock = stockFor(options.shape, fixture, options.axis, options.units)

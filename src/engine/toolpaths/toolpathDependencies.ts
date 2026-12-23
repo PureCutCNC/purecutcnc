@@ -53,6 +53,7 @@ import { projectsEqual } from '../../store/helpers/normalize'
 import { isConstruction, isRegion } from '../../store/helpers/featureRoles'
 import { resolveFeatureInstances, resolveFeatureRow } from '../../store/helpers/resolveFeatures'
 import { getFeatureGeometryProfiles } from '../../text'
+import { projectRapidSpeeds } from '../gcode/rapidSpeed'
 import { modelClearanceTopZ, normalizeToolForProject } from './geometry'
 import { foldsNonTargetSubtracts } from './resolver'
 
@@ -67,14 +68,16 @@ import { foldsNonTargetSubtracts } from './resolver'
  * Any new `meta` field read by toolpath generation must be listed here.
  *
  * Deliberately excluded, verified: `machineDefinitions` and `selectedMachineId`
- * are post-processor/export inputs and are read nowhere under
- * `src/engine/toolpaths/`; `name`, `created`, `modified`, `showFeatureInfo`,
+ * are post-processor/export inputs. Generation reads only the selected machine's
+ * rapid speeds, which `machiningMetaEquivalent` compares by value; `name`, `created`, `modified`, `showFeatureInfo`,
  * `showDimensions`, and `copyMode` are metadata or display state.
  */
 export const MACHINING_META_FIELDS = [
   'units', 'maxTravelZ', 'operationClearanceZ', 'modelAboveStock', 'clampClearanceXY', 'clampClearanceZ',
   // Bounds an Edge Route's vertical overcut (issue #834).
   'maxSpoilboardCutDepth',
+  // Whether pockets and edge routes stay down between cuts (#1495).
+  'movesBetweenCuts',
 ] as const
 
 // Compare only the fields toolpath generation reads through the resolver
@@ -143,7 +146,10 @@ function machiningMetaEquivalent(a: ProjectMeta, b: ProjectMeta): boolean {
   for (const field of MACHINING_META_FIELDS) {
     if (a[field] !== b[field]) return false
   }
-  return true
+  // They decide when a lift is clearly faster than staying down (#1495).
+  const before = projectRapidSpeeds(a)
+  const after = projectRapidSpeeds(b)
+  return before.xy === after.xy && before.z === after.z
 }
 
 /**

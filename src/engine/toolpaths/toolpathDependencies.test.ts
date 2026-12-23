@@ -65,6 +65,7 @@ import {
   translateAcrossBar,
 } from '../../test/rotaryBoltFixture'
 import { projectsEqual } from '../../store/helpers/normalize'
+import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
 import { getFeatureGeometryProfiles } from '../../text'
 import {
   diffToolpathInputs,
@@ -570,6 +571,24 @@ function expectDisplayOnly(project: Project, next: Project, label: string): void
     withMeta({ clampClearanceZ: project.meta.clampClearanceZ + 1 }),
   )
   assert(clampClearanceZDiff.invalidatesEveryOperation, 'clampClearanceZ change must invalidate every operation')
+
+  const movesDiff = diffToolpathInputs(project, withMeta({ movesBetweenCuts: 'full_retract' }))
+  assert(movesDiff.invalidatesEveryOperation, 'movesBetweenCuts change must invalidate every operation')
+
+  // Only the selected machine's rapid speeds matter, not the machine itself (#1495).
+  const machine = BUNDLED_DEFINITIONS[0]
+  const withMachine = (rapidSpeedXY: number, name: string): Project => withMeta({
+    selectedMachineId: machine.id,
+    machineDefinitions: [{ ...machine, name, motion: { ...machine.motion, rapidSpeedXY, rapidSpeedZ: 800 } }],
+  })
+  assert(
+    diffToolpathInputs(withMachine(5000, 'a'), withMachine(6000, 'a')).invalidatesEveryOperation,
+    'a rapid speed change must invalidate every operation',
+  )
+  assert(
+    !diffToolpathInputs(withMachine(5000, 'a'), withMachine(5000, 'b')).invalidatesEveryOperation,
+    'another machine change must not invalidate every operation',
+  )
 }
 
 {

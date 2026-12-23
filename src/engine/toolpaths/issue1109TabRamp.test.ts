@@ -228,6 +228,8 @@ function postFixture(project: Project, result: ToolpathResult): string {
 function testReportedProjectRampsEveryLevelWithoutFallback(): void {
   console.log('Testing the reported project through tabs and the production chain...')
   const project = loadedFixture()
+  // Staying down (#1495) starts a ramp at the depth already cut; this judges whole ramps.
+  project.meta.movesBetweenCuts = 'full_retract'
   const operation = outsideOperation(project)
   const envelope = computeOperationToolpath(project, operation, { trace: true })
   assert(envelope !== null, 'the production chain returns a toolpath')

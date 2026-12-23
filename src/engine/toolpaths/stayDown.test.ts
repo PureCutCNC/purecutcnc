@@ -1,0 +1,174 @@
+/**
+ * Copyright 2026 Franja (Frank) Povazanj
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+/**
+ * Moves at depth instead of lifts (#1495).
+ *
+ * Run with: npx tsx src/engine/toolpaths/stayDown.test.ts
+ */
+
+import assert from 'node:assert/strict'
+import { restPocketProject, restProfileProject } from '../../test/linkCensusFixtures'
+import type { Operation, Project } from '../../types/project'
+import { computeOperationToolpath } from './generateOperation'
+import { buildRowLink, transitionToRow } from './rowLink'
+import { stayDownBetweenCuts, STAY_DOWN_SOURCE, SweptGround } from './stayDown'
+import type { ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
+
+const base = restPocketProject()
+const cutter = base.tools.find(({ id }) => id === base.operations[0].toolRef)
+assert(cutter)
+const project: Project = { ...base, tools: [{ ...cutter, units: 'mm', type: 'flat_endmill', diameter: 4 }] }
+const operation: Operation = { ...base.operations[0], kind: 'pocket', feed: 600, plungeFeed: 300, pocketSlotFeedPercent: 50 }
+
+const SAFE = 5
+const at = (x: number, y: number, z = -1): ToolpathPoint => ({ x, y, z })
+const cut = (...points: ToolpathPoint[]): ToolpathMove[] => points.slice(1).map((to, index) => ({ kind: 'cut', from: points[index], to }))
+const lift = (from: ToolpathPoint, to: ToolpathPoint): ToolpathMove[] => [
+  { kind: 'rapid', from, to: { ...from, z: SAFE } },
+  { kind: 'rapid', from: { ...from, z: SAFE }, to: { ...to, z: SAFE } },
+  { kind: 'plunge', from: { ...to, z: SAFE }, to },
+]
+const run = (moves: ToolpathMove[], op: Partial<Operation> = {}, meta: Partial<Project['meta']> = {}): ToolpathMove[] => {
+  const result: ToolpathResult = { operationId: operation.id, moves, warnings: [], bounds: null }
+  const output = stayDownBetweenCuts({ ...project, meta: { ...project.meta, ...meta } }, { ...operation, ...op }, result).moves
+  for (let index = 1; index < output.length; index += 1) assert.deepEqual(output[index].from, output[index - 1].to, 'the path has no gaps')
+  return output
+}
+const lifts = (moves: ToolpathMove[]): number => moves.filter(({ kind, from, to }) => kind === 'rapid' && to.z > from.z).length
+const links = (moves: ToolpathMove[]): ToolpathMove[] => moves.filter(({ source }) => source === STAY_DOWN_SOURCE)
+
+// A square loop, 40 across, then something else at the same depth.
+const loop = cut(at(0, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0))
+
+{
+  const next = at(30, 0)
+  const output = run([...loop, ...lift(at(0, 0), next), ...cut(next, at(30, 20))])
+  assert.equal(lifts(output), 0, 'the way back along a cut needs no lift')
+  assert.deepEqual(links(output).map(({ to }) => to), [next])
+  assert.equal(links(output)[0].feedScale, undefined, 'a move over cleared ground keeps the normal feed')
+}
+{
+  const corner = at(40, 10)
+  const output = run([...loop, ...lift(at(0, 0), corner), ...cut(corner, at(60, 10))])
+  assert.equal(lifts(output), 0)
+  assert.deepEqual(links(output).map(({ to }) => to), [at(40, 0), corner], 'the link goes round the middle, which is uncut')
+}
+{
+  const inside = at(20, 20)
+  const input = [...loop, ...lift(at(0, 0), inside), ...cut(inside, at(25, 20))]
+  assert.deepEqual(run(input), input, 'a lift over uncut ground stays')
+  const deeper = at(30, 0, -2)
+  const down = run([...loop, ...lift(at(0, 0), deeper), ...cut(deeper, at(30, 20, -2))])
+  assert.equal(lifts(down), 0)
+  assert.deepEqual(down.filter(({ kind }) => kind === 'plunge'), [{ kind: 'plunge', from: at(30, 0), to: deeper }], 'the plunge starts at the depth already cut')
+  // A ramp into the next level may start partway down only over cleared ground.
+  const ramp = (end: ToolpathPoint): ToolpathMove[] => {
+    const start = at(30, 0)
+    const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2, z: -1.5 }
+    return [
+      { kind: 'rapid', from: at(0, 0), to: at(0, 0, SAFE) }, { kind: 'rapid', from: at(0, 0, SAFE), to: at(end.x, end.y, SAFE) },
+      { kind: 'lead_in', from: at(end.x, end.y, SAFE), to: start }, { kind: 'lead_in', from: start, to: middle }, { kind: 'lead_in', from: middle, to: { ...end, z: -2 } },
+    ]
+  }
+  const along = run([...loop, ...ramp(at(20, 0)), ...cut(at(20, 0, -2), at(0, 0, -2))])
+  assert.equal(lifts(along), 0, 'a ramp along the last cut starts at its depth')
+  assert.equal(along.find(({ kind }) => kind === 'lead_in')?.from.z, -1)
+  assert.equal(lifts(run([...loop, ...ramp(at(30, 10)), ...cut(at(30, 10, -2), at(30, 0, -2))])), 1, 'a ramp over uncut ground starts from above it')
+  const shallow = [...loop, ...lift(at(0, 0), at(30, 0, -0.5)), ...cut(at(30, 0, -0.5), at(30, 20, -0.5))]
+  assert.equal(lifts(run(shallow)), 0, 'a cut higher up is reached by rising to it')
+}
+{
+  // The next ring starts one stepover in. Its own first cut clears the way.
+  const ring = at(1.5, 1.5)
+  const output = run([...loop, ...lift(at(0, 0), ring), ...cut(ring, at(38, 1.5), at(38, 38))])
+  assert.equal(lifts(output), 0)
+  assert.equal(links(output).at(-1)?.feedScale, 0.5, 'a link that takes stock uses the slot feed')
+}
+{
+  // A tab raises part of the loop. The link has to go the other way round.
+  const tabbed = [
+    ...cut(at(0, 0), at(15, 0)), ...cut(at(15, 0), at(15, 0, 0), at(25, 0, 0), at(25, 0)),
+    ...cut(at(25, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0)),
+  ]
+  const target = at(40, 10)
+  const input = [...tabbed, ...lift(at(0, 0), target), ...cut(target, at(60, 10))]
+  assert.equal(lifts(run(input)), 1, 'at this feed the way round takes longer than a lift')
+  const output = run(input, { feed: 3000 })
+  assert.equal(lifts(output), 0)
+  assert.deepEqual(links(output).map(({ to }) => to), [at(0, 40), at(40, 40), target], 'a link never crosses a tab')
+}
+{
+  // Settings: the operation's own choice wins over the project's.
+  const input = [...loop, ...lift(at(0, 0), at(30, 0)), ...cut(at(30, 0), at(30, 20))]
+  assert.equal(run(input, {}, { movesBetweenCuts: 'full_retract' }).length, input.length)
+  assert.equal(run(input, { movesBetweenCuts: 'full_retract' }).length, input.length)
+  assert.equal(lifts(run(input, { movesBetweenCuts: 'stay_down' }, { movesBetweenCuts: 'full_retract' })), 0)
+  // A way that takes far longer than a lift is not worth it.
+  assert.equal(lifts(run(input, { feed: 30 })), 1, 'a slow link gives way to a lift')
+  const ball = { ...project, tools: [{ ...project.tools[0], type: 'ball_endmill' as const }] }
+  const result: ToolpathResult = { operationId: operation.id, moves: input, warnings: [], bounds: null }
+  assert.equal(stayDownBetweenCuts(ball, operation, result), result, 'only a flat cutter leaves level ground')
+}
+{
+  // Clearance is judged by the cutter's edge, not its centre.
+  const ground = new SweptGround(2, 0.01)
+  ground.add(cut(at(0, 0), at(20, 0)))
+  ground.add(cut(at(0, 1), at(20, 1)))
+  assert(ground.covers(at(2, 0.5), at(18, 0.5)), 'between two rows')
+  assert(!ground.covers(at(2, -0.1), at(18, -0.1)), 'a tenth outside the row')
+  assert(!ground.covers(at(2, 0, -1.5), at(18, 0, -1.5)), 'below the cut')
+}
+
+// Parallel rows: a link follows the wall where the straight move would cut it.
+{
+  const square = (x: number, y: number, size: number) => [{ x, y }, { x: x + size, y }, { x: x + size, y: y + size }, { x, y: y + size }]
+  const region = { outer: square(0, 0, 40), islands: [square(18, 18, 4)], targetFeatureIds: [], islandFeatureIds: [] }
+  const rowLink = buildRowLink([region], 2, 'mm')
+  assert.deepEqual(rowLink({ x: 0, y: 10 }, { x: 0, y: 12 }, 10), [{ x: 0, y: 12 }], 'straight along a wall')
+  assert.deepEqual(rowLink({ x: 18, y: 19 }, { x: 19, y: 18 }, 10), [{ x: 18, y: 18 }, { x: 19, y: 18 }], 'round the corner of an island')
+  assert.equal(rowLink({ x: 18, y: 19 }, { x: 22, y: 21 }, 5), null, 'too far round')
+  const moves: ToolpathMove[] = []
+  transitionToRow(moves, at(18, 19), at(19, 18), SAFE, 10, rowLink)
+  assert.deepEqual(moves, cut(at(18, 19), at(18, 18), at(19, 18)))
+  moves.length = 0
+  transitionToRow(moves, at(18, 20), at(22, 20), SAFE, 3, rowLink)
+  assert.equal(lifts(moves), 1)
+}
+
+// The Rest projects: each area goes from level to level without a lift. The
+// Rest profile cuts U shapes whose ends face each other across ground that only
+// the rough pass cleared, so its way back is round the U.
+for (const [base, ops] of [
+  [restPocketProject(), [['rough', 0], ['rest', 6]]], [restProfileProject(), [['rest', 2]]],
+] as const) {
+  const generate = (movesBetweenCuts: Operation['movesBetweenCuts'], id: string): ToolpathMove[] => {
+    const source = { ...base, operations: base.operations.map((candidate) => ({ ...candidate, movesBetweenCuts })) }
+    const target = source.operations.find((candidate) => candidate.id === id)
+    assert(target)
+    return computeOperationToolpath(source, target)?.result.moves ?? []
+  }
+  for (const [id, least] of ops) {
+    const before = generate('full_retract', id)
+    const after = generate(undefined, id)
+    assert(lifts(before) > least + 1)
+    const between = lifts(after) - 1
+    assert(between <= least, `${id}: ${between} lifts between cuts, expected at most ${least}`)
+    const depths = (moves: ToolpathMove[]): number[] => [...new Set(moves.filter(({ kind }) => kind === 'cut').map(({ to }) => Math.round(to.z * 1e4)))].sort((a, b) => a - b)
+    assert.deepEqual(depths(after), depths(before), `${id}: the same levels are cut`)
+  }
+}
+
+console.log('stay down tests passed')

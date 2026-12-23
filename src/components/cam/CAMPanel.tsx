@@ -1717,6 +1717,25 @@ export function CAMPanel({
           <OperationParameterReference kind="machiningOrder" variant={operation.machiningOrder ?? 'level_first'} />
         </label>
       ),
+      movesBetweenCuts: () => {
+        const projectSetting = project.meta.movesBetweenCuts ?? 'stay_down'
+        const label = { stay_down: camT('cam.operation.stayDown'), full_retract: camT('cam.operation.fullRetract') }
+        return (
+          <label className="properties-field">
+            <span>{camT('cam.operation.movesBetweenCuts')}</span>
+            <Select<'project' | 'stay_down' | 'full_retract'>
+              value={operation.movesBetweenCuts ?? 'project'}
+              options={[
+                { value: 'project', label: camT('cam.operation.projectSetting', { value: label[projectSetting] }) },
+                { value: 'stay_down', label: label.stay_down },
+                { value: 'full_retract', label: label.full_retract },
+              ]}
+              onChange={(value) => updateOperation(operation.id, { movesBetweenCuts: value === 'project' ? undefined : value })}
+            />
+            <OperationParameterReference kind="movesBetweenCuts" variant={operation.movesBetweenCuts ?? projectSetting} />
+          </label>
+        )
+      },
       roundOutsideCorners: () => (
         <label className="properties-check">
           <input
@@ -2206,6 +2225,7 @@ export function CAMPanel({
       fields: operationFieldsForGroup(group.id, operation, selectedOperationTool)
         .filter((field) => !(operation.chainLink || flatBottomPass)
           || !['pass', 'xyLeadStrategy', 'cornerRelief', 'edgeStrategy', 'verticalOvercut'].includes(field.id))
+        .filter((field) => field.id !== 'movesBetweenCuts' || operationSetup?.kind !== 'around')
         .filter((field) => !flatBottomPass || !['stockToLeaveRadial', 'stockToLeaveAxial', 'machiningOrder', 'arcFittingEnabled'].includes(field.id)),
     })).filter(({ fields }) => fields.length > 0)
 

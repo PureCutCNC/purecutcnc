@@ -246,6 +246,7 @@ function testOperationComputationEquals() {
     ['maxCarveDepth', { maxCarveDepth: 2.5 }],
     ['cutDirection', { cutDirection: 'climb' }],
     ['machiningOrder', { machiningOrder: 'feature_first' }],
+    ['movesBetweenCuts', { movesBetweenCuts: 'full_retract' }],
     ['drillType', { drillType: 'peck' }],
     ['peckDepth', { peckDepth: 0.75 }],
     ['dwellTime', { dwellTime: 0.25 }],

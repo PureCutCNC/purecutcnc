@@ -105,7 +105,9 @@ assert.ok(Math.abs(time.rapidXY - Math.hypot(30, 10)) < 1e-9 && Math.abs(time.ra
 // Both built-in rest projects cut in the rest pass, in three areas over four depths.
 const settings = { rapidXY: 3000, rapidZ: 1000, maxCells: 1500 }
 for (const [name, build] of Object.entries(LINK_CENSUS_FIXTURES)) {
-  const census = measureProject(name, build(), settings)
+  const project = build()
+  const { meta } = project
+  const census = measureProject(name, { ...project, meta: { ...meta, movesBetweenCuts: 'full_retract' } }, settings)
   assert.deepEqual(census.skipped, [], `${name} measures every operation`)
   const rest = census.operations.find((operation) => operation.id === 'rest')
   assert.ok(rest, `${name} has a rest pass that cuts`)

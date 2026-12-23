@@ -819,6 +819,8 @@ export type CutDirection = 'conventional' | 'climb'
  */
 export type DrillType = 'simple' | 'peck' | 'dwell' | 'chip_breaking' | 'helical' | 'countersink'
 export type MachiningOrder = 'level_first' | 'feature_first'
+/** What pockets and edge routes do between two cuts: move at depth where the way is already cut, or always lift (#1495). */
+export type MovesBetweenCuts = 'stay_down' | 'full_retract'
 export type EntryStrategy = 'plunge' | 'helix' | 'ramp'
 /**
  * XY lead-in / lead-out strategy (issue #695).
@@ -990,6 +992,8 @@ export interface Operation {
   maxCarveDepth: number
   cutDirection?: CutDirection
   machiningOrder?: MachiningOrder
+  /** Absent = the project's setting. */
+  movesBetweenCuts?: MovesBetweenCuts
   drillType?: DrillType
   peckDepth?: number
   dwellTime?: number
@@ -1347,6 +1351,8 @@ export interface ProjectMeta {
    * file without it means exactly what it always did.
    */
   maxSpoilboardCutDepth?: number
+  /** For operations without their own setting. Absent = `stay_down`, also in files saved before the field existed (#1495). */
+  movesBetweenCuts?: MovesBetweenCuts
   /**
    * The project's embedded machine snapshot — normally one entry, and never a
    * library. The machine library lives in `src/machine/` as an application

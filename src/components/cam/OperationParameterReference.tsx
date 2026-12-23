@@ -455,6 +455,19 @@ export function OperationParameterReference({
       )
     }
 
+    case 'movesBetweenCuts':
+      return (
+        <OpParamRefFrame label={label}>
+          <path className="gear-reference__guide" d="M6 12h10v15h26V12h10" />
+          {variant === 'full_retract' ? (
+            <path className="gear-reference__accent" d="M22 25V6h14v13" />
+          ) : (
+            <path className="gear-reference__accent" d="M20 23h13" />
+          )}
+          <path className="gear-reference__accent-fill" d={variant === 'full_retract' ? 'M36 24l-2.4-4.2h4.8z' : 'M38 23l-3.5-2.2v4.4z'} />
+        </OpParamRefFrame>
+      )
+
     case 'rasterAngle':
       return (
         <OpParamRefFrame label={label}>

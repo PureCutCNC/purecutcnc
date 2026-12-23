@@ -132,6 +132,7 @@ const OPERATION_FIELD_CLASSIFICATION: Record<keyof Operation, FieldClass> = {
   maxCarveDepth: 'compare',
   cutDirection: 'compare',
   machiningOrder: 'compare',
+  movesBetweenCuts: 'compare',
   drillType: 'compare',
   peckDepth: 'compare',
   dwellTime: 'compare',

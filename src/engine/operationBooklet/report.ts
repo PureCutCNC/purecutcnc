@@ -28,7 +28,7 @@ import type { NormalizedTool, ToolpathResult } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
 import { countersinkTipDepth } from '../toolpaths/drilling'
 import { takesPocketPattern, usesTangentLinks } from '../toolpaths/pocketPatterns'
-import { clearingControlApplies } from '../toolpaths/clearingControls'
+import { canStayDown, clearingControlApplies } from '../toolpaths/clearingControls'
 import { resolvedEntryStrategy, supportsEntryStrategy } from '../toolpaths/entry'
 import { supportsXyLead } from '../toolpaths/xyLead'
 import { formatProgramNumber, projectExportsPerSetup, setupProgramNumber, setupStatesManualIndexing } from '../gcode/setupPrograms'
@@ -447,6 +447,14 @@ function settingRows(operation: Operation, project: Project, tool: NormalizedToo
 
   if (operationSupportsMachiningOrder(operation)) {
     rows.push({ label: translate('booklet.label.machiningOrder'), value: machiningOrderLabel(operation.machiningOrder ?? 'level_first') })
+  }
+
+  if (canStayDown(operation.kind, tool?.type) && setupForOperation(project, operation)?.kind !== 'around') {
+    const retracts = (operation.movesBetweenCuts ?? project.meta.movesBetweenCuts) === 'full_retract'
+    rows.push({
+      label: translate('booklet.label.movesBetweenCuts'),
+      value: translate(retracts ? 'booklet.movesBetweenCuts.fullRetract' : 'booklet.movesBetweenCuts.stayDown'),
+    })
   }
 
   // Neither field is seeded at creation: unset means "follow the tool", and the

@@ -48,7 +48,7 @@
 //     edge route), because declaring those cells here would settle questions
 //     #614 explicitly leaves out of scope.
 
-import type { OperationKind } from '../../types/project'
+import type { OperationKind, ToolType } from '../../types/project'
 
 /** A control the level-based clearing kinds can offer. */
 export type ClearingControl =
@@ -198,4 +198,13 @@ export const CLEARING_CONTROL_SUPPORT: Readonly<Record<OperationKind, ClearingKi
 export function clearingControlApplies(kind: OperationKind, control: ClearingControl): boolean {
   const support = CLEARING_CONTROL_SUPPORT[kind]
   return support.clears && support.controls[control].applies
+}
+
+/**
+ * Whether a move at depth can replace a lift between two cuts (#1495). Only a
+ * flat cutter leaves level ground beside its path.
+ */
+export function canStayDown(kind: OperationKind, toolType: ToolType | undefined): boolean {
+  return toolType === 'flat_endmill'
+    && (kind === 'pocket' || kind === 'edge_route_inside' || kind === 'edge_route_outside')
 }

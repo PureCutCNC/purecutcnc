@@ -188,6 +188,7 @@ export function operationComputationEquals(a: Operation, b: Operation): boolean 
     && a.maxCarveDepth === b.maxCarveDepth
     && a.cutDirection === b.cutDirection
     && a.machiningOrder === b.machiningOrder
+    && a.movesBetweenCuts === b.movesBetweenCuts
     && a.drillType === b.drillType
     && a.peckDepth === b.peckDepth
     && a.dwellTime === b.dwellTime

@@ -30,6 +30,7 @@ import { areaFootprint, groupAreas, movesFootprint, takeNearest, type CutArea } 
 import { computeOperationToolpath } from './generateOperation'
 import { toClipperPath } from './geometry'
 import { cutClosedContours } from './pocket'
+import { STAY_DOWN_SOURCE } from './stayDown'
 import type { ToolpathMove } from './types'
 
 const TOP = 12
@@ -173,10 +174,11 @@ for (const start of [at(19, 11), at(1, 11)]) {
   assert.equal(cuts.length, 4, 'four sides, four moves')
 }
 
-// A wall span is cut the same way round at every level.
+// A wall span is cut the same way round at every level. A move back along it
+// takes no stock, so it may go either way (#1495).
 const direction = new Map<string, boolean>()
-for (const { kind, from, to } of moves(restProfileProject(), 'rest')) {
-  if (kind !== 'cut' || (from.x === to.x && from.y === to.y)) continue
+for (const { kind, from, to, source } of moves(restProfileProject(), 'rest')) {
+  if (kind !== 'cut' || source === STAY_DOWN_SOURCE || (from.x === to.x && from.y === to.y)) continue
   const forward = from.x < to.x || (from.x === to.x && from.y < to.y)
   const [a, b] = forward ? [from, to] : [to, from]
   const key = [a.x, a.y, b.x, b.y].map((value) => value.toFixed(4)).join()

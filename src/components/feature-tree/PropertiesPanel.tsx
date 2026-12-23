@@ -488,6 +488,27 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               />
             </label>
           )}
+          {currentProjectType === 'milling' && (
+            <label className="properties-field" data-testid="moves-between-cuts">
+              <span>{t('featureTree.properties.movesBetweenCuts')}</span>
+              <Select<'stay_down' | 'full_retract'>
+                value={project.meta.movesBetweenCuts ?? 'stay_down'}
+                options={[
+                  {
+                    value: 'stay_down',
+                    label: t('featureTree.properties.stayDown'),
+                    detail: t('featureTree.properties.stayDownDetail'),
+                  },
+                  {
+                    value: 'full_retract',
+                    label: t('featureTree.properties.fullRetract'),
+                    detail: t('featureTree.properties.fullRetractDetail'),
+                  },
+                ]}
+                onChange={(movesBetweenCuts) => setProjectClearances({ movesBetweenCuts })}
+              />
+            </label>
+          )}
           <label className="properties-field">
             <span>{t("featureTree.properties.clampClearXY")}</span>
             <DraftNumberInput
