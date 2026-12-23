@@ -259,10 +259,10 @@ function testScallopHeightHidesTheOverridesItReplaces() {
 
 function testEveryFieldIsReachable() {
   const shapes = everyOperationShape()
-  const ballTool = { ...defaultTool('mm', 1), type: 'ball_endmill' as const }
+  const tools = (['ball_endmill', 'flat_endmill'] as const).map((type) => ({ ...defaultTool('mm', 1), type }))
   for (const field of OPERATION_FIELDS) {
     assert(
-      shapes.some((operation) => field.appliesTo(operation, ballTool)),
+      shapes.some((operation) => tools.some((tool) => field.appliesTo(operation, tool))),
       `field '${field.id}' applies to no operation shape — it can never render`,
     )
   }
@@ -554,6 +554,17 @@ function testClearingControlsMatchTheDeclaration() {
   }
 }
 
+function testOnlyAFlatCutterCanStayDown() {
+  const field = OPERATION_FIELDS.find((candidate) => candidate.id === 'movesBetweenCuts')
+  assert(field, "'movesBetweenCuts' must be declared")
+  const flat = { ...defaultTool('mm', 1), type: 'flat_endmill' as const }
+  for (const kind of ['pocket', 'edge_route_inside', 'edge_route_outside'] as const) {
+    assert(field.appliesTo(makeOperation({ kind }), flat), `${kind} must offer Moves between cuts`)
+    assert(!field.appliesTo(makeOperation({ kind }), { ...flat, type: 'ball_endmill' }), `${kind} must hide it for a ball cutter`)
+  }
+  assert(!field.appliesTo(makeOperation({ kind: 'rough_surface' }), flat), 'a 3D rough must not offer it')
+}
+
 function testDrillingHidesTheTwoDimensionalStrategyFields() {
   const drilling = makeOperation({ kind: 'drilling' })
   for (const id of ['stepdown', 'stepover', 'cutDirection', 'machiningOrder', 'pattern'] as const) {
@@ -619,6 +630,7 @@ testRampAngleRendersFromExactlyOnePlace()
 testStockToLeaveFollowsTheSurfacePattern()
 testStockRadialReferenceFollowsTheFace()
 testRoundLinkCornersFollowsTheGeneratorsOwnLinking()
+testOnlyAFlatCutterCanStayDown()
 testDrillingHidesTheTwoDimensionalStrategyFields()
 testRotaryPassesIsARotaryStrategyField()
 testClearingControlsMatchTheDeclaration()

@@ -151,6 +151,7 @@ import {
   TROCHOIDAL_MIN_WIDTH_RATIO,
 } from './trochoidalPath'
 import type { TrochoidalOperationBudget } from './trochoidalPath'
+import { buildRowLink, transitionToRow } from './rowLink'
 
 /** Guide offset safety allowance (1 % of D). Same contract as edge routes:
  *  the orbit is emitted as a polyline and the allowance covers the sagitta
@@ -4075,19 +4076,20 @@ function planRoughBand(
         let currentPosition = from
         const levelStartIndex = moves.length
         // These loops keep their own start points. The rows are ordered from
-        // where the last loop ends, and short links between rows are not checked
-        // against islands, so every level has to repeat the same path: a link
-        // that moved to a new place lower down would cut there at full depth.
+        // where the last loop ends, and a link between rows may cross stock, so
+        // every level has to repeat the same path: a link that moved to a new
+        // place lower down would cut there at full depth.
+        const rowLink = buildRowLink(roughRegions, toolRadius, project.meta.units)
         const boundaryContours = applyContourDirection(buildContourLoops(roughRegions), direction)
         for (const contour of boundaryContours) {
           const entryPoint = contourStartPoint(contour, z)
-          currentPosition = transitionToCutEntry(
+          currentPosition = transitionToRow(
             moves,
             currentPosition,
             entryPoint,
             safeZ,
             maxLinkDistance,
-            undefined,
+            rowLink,
             levelEntryPolicy,
           )
           const cutMoves = toClosedCutMoves(contour, z)
@@ -4102,13 +4104,13 @@ function planRoughBand(
 
         for (const segment of orderedSegments) {
           const entryPoint = contourStartPoint(segment, z)
-          currentPosition = transitionToCutEntry(
+          currentPosition = transitionToRow(
             moves,
             currentPosition,
             entryPoint,
             safeZ,
             maxLinkDistance,
-            undefined,
+            rowLink,
             levelEntryPolicy,
           )
           const cutMoves = toOpenCutMoves(segment, z)
@@ -5107,15 +5109,16 @@ function generateFinishBandMoves(
       floorSegments,
       currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
     )
+    const rowLink = buildRowLink(finishRegions, toolRadius, project.meta.units)
     for (const segment of orderedFloorSegments) {
       const entryPoint = contourStartPoint(segment, z)
-      currentPosition = transitionToCutEntry(
+      currentPosition = transitionToRow(
         moves,
         currentPosition,
         entryPoint,
         safeZ,
         maxLinkDistance,
-        undefined,
+        rowLink,
         levelEntryPolicy,
       )
       const cutMoves = toOpenCutMoves(segment, z)

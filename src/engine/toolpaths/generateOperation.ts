@@ -72,6 +72,7 @@ import { generateFollowLineToolpath } from './carving'
 import { generatePocketToolpath } from './pocket'
 import { getOperationClearance, modelClearanceTopZ, cutterProfileToolError } from './geometry'
 import { generateRoughSurfaceToolpath } from './roughSurface'
+import { stayDownBetweenCuts } from './stayDown'
 import { generateSurfaceCleanToolpath } from './surface'
 import { generateVCarveMedialToolpath } from './vcarveMedial'
 import { generateVCarveToolpath } from './vcarve'
@@ -253,6 +254,9 @@ export function computeOperationToolpath(
       raw: null,
     }
   }
+  // A move at depth across the unrolled sheet turns the bar, which neither the
+  // rapid speeds nor the time comparison covers, so Around work keeps its lifts.
+  const inFrame = (pass: Operation): Operation => around ? { ...pass, movesBetweenCuts: 'full_retract' } : pass
   const generateInFrame = (
     local: Project,
     materials?: AroundMaterialBands,
@@ -267,7 +271,7 @@ export function computeOperationToolpath(
       const requested = flatBottomChain.find((pass) => pass.id === operation.id) ?? operation
       let result = generateFlatBottomVCarve(local, requested, flatBottomChain, (pass, resolved, restDomain) => {
         const isRequested = pass.id === operation.id
-        const envelope = computeTopDownToolpath(local, pass, isRequested ? options : {}, materials, restDomain, resolved)
+        const envelope = computeTopDownToolpath(local, inFrame(pass), isRequested ? options : {}, materials, restDomain, resolved)
         if (isRequested) raw = envelope?.raw ?? null
         if (!isRequested && envelope && canUsePrefixCut && !canUsePrefixCut(envelope.result, pass)) return null
         return envelope?.result ?? null
@@ -278,11 +282,11 @@ export function computeOperationToolpath(
       }
       return { result, raw }
     }
-    if (!operation.chainLink) return computeTopDownToolpath(local, operation, options, materials)
+    if (!operation.chainLink) return computeTopDownToolpath(local, inFrame(operation), options, materials)
     let raw: ToolpathResult | null = null
     const result = generateLinkedRest(local, operation, prefix, (pass, restDomain) => {
       const requested = pass.id === operation.id
-      const envelope = computeTopDownToolpath(local, pass, requested ? options : {}, materials, restDomain)
+      const envelope = computeTopDownToolpath(local, inFrame(pass), requested ? options : {}, materials, restDomain)
       if (requested) raw = envelope?.raw ?? null
       if (!requested && envelope && canUsePrefixCut && !canUsePrefixCut(envelope.result, pass)) return null
       return envelope?.result ?? null
@@ -498,7 +502,7 @@ function computeTopDownToolpath(
   if (operation.kind === 'plasma_profile') {
     result = applyClampWarnings(project, optimizeAndCapture(generatePlasmaProfileToolpath(project, operation)), operation)
   } else if (operation.kind === 'pocket') {
-    result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain, clearance?.kind === 'pocket' ? clearance.resolved : undefined))), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, applyTabWarnings(project, operation, generatePocketToolpath(project, operation, restDomain, clearance?.kind === 'pocket' ? clearance.resolved : undefined)))), operation)
   } else if (operation.kind === 'v_carve') {
     result = applyClampWarnings(project, optimizeAndCapture(generateVCarveToolpath(project, operation)), operation)
   } else if (operation.kind === 'v_carve_medial') {
@@ -516,7 +520,7 @@ function computeTopDownToolpath(
     )
     // applyEdgeRouteTabs, not applyTabsToEdgeRoute: trochoidal roughing owns
     // its own tab motion and must not be tabbed twice. See its docstring.
-    result = applyClampWarnings(project, optimizeAndCapture(applyEdgeRouteTabs(project, operation, warned)), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, applyEdgeRouteTabs(project, operation, warned))), operation)
   } else if (operation.kind === 'surface_clean') {
     const boundary = clearance?.kind === 'surface' ? { ...clearance.boundary, restDomain } : undefined
     const toolpath = generateSurfaceCleanToolpath(project, operation, boundary)

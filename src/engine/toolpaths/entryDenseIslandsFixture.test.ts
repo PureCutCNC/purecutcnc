@@ -187,11 +187,15 @@ function withoutGeneratedStamp(gcode: string): string {
 }
 
 function loadFixture(): Project {
-  return normalizeProject(
+  const project = normalizeProject(
     JSON.parse(
       readFileSync(join('src', 'engine', 'test-fixtures', 'entry-helix-dense-islands.camj'), 'utf8'),
     ) as Project,
   )
+  // Staying down (#1495) drops the entry turns made over cleared ground. The
+  // entry search is judged on whole entries, which Full retract keeps.
+  project.meta.movesBetweenCuts = 'full_retract'
+  return project
 }
 
 // One generation shared by every assertion below — it is ~2.2 s, and nothing

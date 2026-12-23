@@ -340,6 +340,8 @@ function testGenerationParity(): void {
       const project: Project = { ...built, features: built.features.map((f) => ({ ...f, authoringFace: 'around' })),
         setups: [setup(stock.axis)], activeSetupId: 'around', operations: [op] }
       const flatBase = newProject('Parity', units)
+      // Around work always lifts between cuts (#1495).
+      flatBase.meta.movesBetweenCuts = 'full_retract'
       flatBase.stock = {
         profile: stock.axis === 'x' ? rectProfile(10, 30, 200, 40 * Math.PI) : rectProfile(3, 5, 2 * Math.PI, 8),
         thickness: radius, material: stock.material, color: stock.color, visible: stock.visible, origin: { ...stock.origin },

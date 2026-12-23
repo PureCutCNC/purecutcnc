@@ -21,6 +21,7 @@
  * feed word, and the controller decides how fast a rapid really runs.
  */
 
+import type { ProjectMeta } from '../../types/project'
 import { convertLength } from '../../utils/units'
 import type { Units } from '../../utils/units'
 import type { ToolpathPoint } from '../toolpaths/types'
@@ -48,6 +49,11 @@ export function resolveRapidSpeeds(definition: RapidSpeedSource | null | undefin
     xy: convertLength(definition?.motion.rapidSpeedXY ?? DEFAULT_RAPID_SPEED_XY, 'mm', units),
     z: convertLength(definition?.motion.rapidSpeedZ ?? DEFAULT_RAPID_SPEED_Z, 'mm', units),
   }
+}
+
+/** Rapid speeds of the project's selected machine. */
+export function projectRapidSpeeds(meta: Pick<ProjectMeta, 'units' | 'machineDefinitions' | 'selectedMachineId'>): RapidSpeeds {
+  return resolveRapidSpeeds(meta.machineDefinitions.find(({ id }) => id === meta.selectedMachineId), meta.units)
 }
 
 /** True when the machine states both speeds, so an estimate needs no default. */
