@@ -20,7 +20,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { restPocketProject } from '../../test/linkCensusFixtures'
+import { restPocketProject, restProfileProject } from '../../test/linkCensusFixtures'
 import type { Operation, Project } from '../../types/project'
 import { computeOperationToolpath } from './generateOperation'
 import { buildRowLink, transitionToRow } from './rowLink'
@@ -148,15 +148,19 @@ const loop = cut(at(0, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0))
   assert.equal(lifts(moves), 1)
 }
 
-// The Rest pocket project: each area goes from level to level without a lift.
-{
+// The Rest projects: each area goes from level to level without a lift. The
+// Rest profile cuts U shapes whose ends face each other across ground that only
+// the rough pass cleared, so its way back is round the U.
+for (const [base, ops] of [
+  [restPocketProject(), [['rough', 0], ['rest', 6]]], [restProfileProject(), [['rest', 2]]],
+] as const) {
   const generate = (movesBetweenCuts: Operation['movesBetweenCuts'], id: string): ToolpathMove[] => {
     const source = { ...base, operations: base.operations.map((candidate) => ({ ...candidate, movesBetweenCuts })) }
     const target = source.operations.find((candidate) => candidate.id === id)
     assert(target)
     return computeOperationToolpath(source, target)?.result.moves ?? []
   }
-  for (const [id, least] of [['rough', 0], ['rest', 6]] as const) {
+  for (const [id, least] of ops) {
     const before = generate('full_retract', id)
     const after = generate(undefined, id)
     assert(lifts(before) > least + 1)

@@ -43,7 +43,7 @@ const EDGE_TOLERANCE_MM = 0.01
 /** A lift has to save at least this much, and half the link's time, to be kept. */
 const LIFT_SAVES_SECONDS = 3
 /** Bounds on the search for a way along earlier cuts. */
-const ROUTE_TRIES = 12
+const ROUTE_TRIES = 100
 const ROUTE_PLACES = 4000
 
 interface Span { a: ToolpathPoint; b: ToolpathPoint }
@@ -274,10 +274,13 @@ export class SweptGround {
     const start: Step = { at: a, length: 0, before: null, done: false }
     for (const span of this.near(a, a, XY_EPS)) if (passable(span) && distanceTo(span, a.x, a.y) <= XY_EPS) walk(start, span)
 
-    let tries = 0
+    const tried = new Set<string>()
     for (let next = queue.pop(); next; next = queue.pop()) {
       const step = next.value
       if (step.done) {
+        const place = placeKey(step.at)
+        if (tried.has(place)) continue
+        tried.add(place)
         const direct = this.covers(step.at, b)
         if (direct || this.covers(step.at, b, extra)) {
           const points = [b]
@@ -286,8 +289,7 @@ export class SweptGround {
           }
           return { points, slides: !direct }
         }
-        tries += 1
-        if (tries >= ROUTE_TRIES) return null
+        if (tried.size >= ROUTE_TRIES) return null
         continue
       }
       const key = placeKey(step.at)
