@@ -24,8 +24,10 @@
  * neighbouring part stands where the operation itself did not cut. Ground that
  * an earlier operation cleared counts as uncut.
  *
- * Where a lift stays (#1501), the descent after it is fed only from just above
- * the remaining stock.
+ * Where that depth is not clear all the way (#1501), the cutter steps up to just
+ * above ground cut at a higher level, crosses it at feed and goes down again.
+ * Where a lift stays, the descent after it is fed only from just above the
+ * remaining stock.
  */
 
 import type { Operation, Project } from '../../types/project'
@@ -52,6 +54,8 @@ const ROUTE_PLACES = 4000
 const LEAST_CLEARANCE_MM = 0.5
 /** Going lower than safe Z is not worth checking for less than this, in mm. */
 const LEAST_GAIN_MM = 1
+/** How far above cleared ground the cutter crosses it, in mm, so vibration leaves no marks. */
+const STEP_GAP_MM = 0.25
 
 interface Span { a: ToolpathPoint; b: ToolpathPoint }
 
@@ -425,6 +429,7 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
   const speeds = projectRapidSpeeds(project.meta)
   const slotScale = resolveSlotFeedScale(operation)
   const ground = new SweptGround(tool.radius, convertLength(EDGE_TOLERANCE_MM, 'mm', units))
+  const stepGap = convertLength(STEP_GAP_MM, 'mm', units)
   const leastGain = convertLength(LEAST_GAIN_MM, 'mm', units)
   const clearance = Math.max(getOperationClearance(project), convertLength(LEAST_CLEARANCE_MM, 'mm', units))
 
@@ -501,6 +506,24 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
     return [...travel, ...down, ...entry]
   }
 
+  /** Step up to just above ground already cut, cross it at feed and go down again, or null. */
+  const stepOver = (from: ToolpathPoint, travel: readonly ToolpathMove[], next: readonly ToolpathMove[]): ToolpathMove[] | null => {
+    const { descent, at } = runStart(next)
+    if (descent === 0 || !(operation.feed > 0 && operation.plungeFeed > 0)) return null
+    const top = next[0].from
+    const floor = ground.lowestClear([{ a: from, b: from }, ...footprint(next.slice(0, descent), at.z)], Math.max(from.z, at.z), top.z - stepGap)
+    const entry = floor === null ? null : descentFrom(next, descent, floor + stepGap)
+    if (!entry) return null
+    const start = entry[0].from
+    const up = { ...from, z: start.z }
+    const seconds = [...travel, { from: top, to: start }].reduce((sum, move) => sum + rapidMoveSeconds(move.from, move.to, speeds), 0)
+    const limit = (Math.max(seconds + LIFT_SAVES_SECONDS, seconds * 2) / 60) * operation.feed - (up.z - from.z)
+    const route = ground.route(up, start, [], limit)
+    if (!route) return null
+    const way = [from, up, ...route.points]
+    return [...way.slice(1).map((to, index): ToolpathMove => ({ kind: 'cut', from: way[index], to, source: STAY_DOWN_SOURCE })), ...entry]
+  }
+
   const output: ToolpathMove[] = []
   let changed = false
   let index = 0
@@ -513,7 +536,7 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
     let run = result.moves.slice(runStartIndex, index)
     const last = output.at(-1)
     if (last && run.length > 0 && travel.some(({ from, to }) => to.z > from.z + Z_EPS)) {
-      run = link(last.to, travel, run) ?? shorterDescent(travel, run)
+      run = link(last.to, travel, run) ?? stepOver(last.to, travel, run) ?? shorterDescent(travel, run)
       changed = true
     } else {
       appendAll(output, travel)
