@@ -24,9 +24,8 @@
  * neighbouring part stands where the operation itself did not cut. Ground that
  * an earlier operation cleared counts as uncut.
  *
- * Where a lift stays (#1501), it rises only above the ground in between, comes
- * down over cleared ground beside the next cut when there is some, and is fed
- * only from just above the remaining stock.
+ * Where a lift stays (#1501), the descent after it is fed only from just above
+ * the remaining stock.
  */
 
 import type { Operation, Project } from '../../types/project'
@@ -53,13 +52,6 @@ const ROUTE_PLACES = 4000
 const LEAST_CLEARANCE_MM = 0.5
 /** Going lower than safe Z is not worth checking for less than this, in mm. */
 const LEAST_GAIN_MM = 1
-/** How far a way back keeps off a wall it just cut, in mm. */
-const WALL_GAP_MM = 0.1
-/** Where to look for cleared ground beside a cut's start, in cutter diameters. */
-const SIDE_DISTANCES = [0.5, 0.75, 1]
-const SIDE_ANGLES = 24
-/** Radius of an arc into the next cut, in cutter diameters. */
-const ARC_RADII = [0.5, 0.25]
 
 interface Span { a: ToolpathPoint; b: ToolpathPoint }
 
@@ -265,33 +257,6 @@ export class SweptGround {
     return levels[high]
   }
 
-  /** The way moved `gap` off the wall it follows, where ground on the other side allows. */
-  offWall(a: ToolpathPoint, points: ToolpathPoint[], gap: number): ToolpathPoint[] {
-    if (points.length < 3) return points
-    const way = [a, ...points]
-    const shifted = (side: number): ToolpathPoint[] => points.map((p, index) => {
-      if (index === points.length - 1) return p
-      const before = way[index]
-      const after = way[index + 2]
-      const l0 = xyLength(before, p)
-      const l1 = xyLength(p, after)
-      const n0 = { x: (-(p.y - before.y) / l0) * side, y: ((p.x - before.x) / l0) * side }
-      const n1 = index === points.length - 2 ? n0 : { x: (-(after.y - p.y) / l1) * side, y: ((after.x - p.x) / l1) * side }
-      const scale = gap / Math.max(0.25, 1 + n0.x * n1.x + n0.y * n1.y)
-      return { ...p, x: p.x + (n0.x + n1.x) * scale, y: p.y + (n0.y + n1.y) * scale }
-    })
-    const clear = (side: number): ToolpathPoint[] | null => {
-      const moved = shifted(side)
-      // The last stretch leaves the earlier cut, and was checked with it.
-      const spans = moved.map((b, index) => ({ a: index === 0 ? a : moved[index - 1], b })).slice(0, -1)
-      return this.coversPaths(spans) && this.covers(moved[moved.length - 2], moved[moved.length - 1]) ? moved : null
-    }
-    const left = clear(1)
-    const right = clear(-1)
-    // Clear on both sides means there is no wall.
-    return left && right ? points : left ?? right ?? points
-  }
-
   private near(a: ToolpathPoint, b: ToolpathPoint, reach: number): Span[] {
     const seen = new Set<Span>()
     const found: Span[] = []
@@ -461,7 +426,6 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
   const slotScale = resolveSlotFeedScale(operation)
   const ground = new SweptGround(tool.radius, convertLength(EDGE_TOLERANCE_MM, 'mm', units))
   const leastGain = convertLength(LEAST_GAIN_MM, 'mm', units)
-  const wallGap = convertLength(WALL_GAP_MM, 'mm', units)
   const clearance = Math.max(getOperationClearance(project), convertLength(LEAST_CLEARANCE_MM, 'mm', units))
 
   /** Where a descent goes, seen from above. */
@@ -508,9 +472,8 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
       const route = ground.route(start, to, firstPart(rest, tool.diameter), limit)
       if (!route) return null
       let at = start
-      const points = route.slides ? route.points : ground.offWall(start, route.points, wallGap)
-      for (const [index, point] of points.entries()) {
-        const slides = route.slides && index === points.length - 1
+      for (const [index, point] of route.points.entries()) {
+        const slides = route.slides && index === route.points.length - 1
         moves.push({
           kind: 'cut', from: at, to: point, source: STAY_DOWN_SOURCE,
           ...(slides && slotScale !== null ? { feedScale: slotScale } : null),
@@ -521,94 +484,21 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
     return [...moves, ...rest]
   }
 
-  /**
-   * A way into `at` from cleared ground beside it, or null. It takes only stock
-   * the next cut clears as it starts, as a link does. An arc that runs into the
-   * cut's direction comes first, then the straightest line in.
-   */
-  const sideEntry = (at: ToolpathPoint, next: readonly ToolpathMove[]): ToolpathPoint[] | null => {
-    const first = next.find(({ from, to }) => xyLength(from, to) > XY_EPS)
-    if (!first) return null
-    const extra = firstPart(next, tool.diameter)
-    const heading = Math.atan2(first.to.y - first.from.y, first.to.x - first.from.x)
-    const reaches = (way: ToolpathPoint[]): boolean => (
-      ground.covers(way[0], way[0])
-      && ground.coversPaths(way.slice(1).map((b, index) => ({ a: way[index], b })), extra)
-    )
-    for (const share of ARC_RADII) {
-      const radius = tool.diameter * share
-      const steps = Math.ceil((Math.PI / 4) / Math.acos(1 - Math.min(1, convertLength(EDGE_TOLERANCE_MM, 'mm', units) / radius)))
-      for (const side of [1, -1]) {
-        const centre = { x: at.x - Math.sin(heading) * radius * side, y: at.y + Math.cos(heading) * radius * side }
-        const way = Array.from({ length: steps + 1 }, (_, step): ToolpathPoint => {
-          if (step === steps) return at
-          const angle = heading - side * (Math.PI / 2) * (2 - step / steps)
-          return { x: centre.x + Math.cos(angle) * radius, y: centre.y + Math.sin(angle) * radius, z: at.z }
-        })
-        if (reaches(way)) return way
-      }
-    }
-    for (const share of SIDE_DISTANCES) {
-      for (let turn = 0; turn < SIDE_ANGLES; turn += 1) {
-        // Straight behind the cut first, then further round on either side.
-        const off = Math.ceil(turn / 2) * (turn % 2 === 0 ? 1 : -1) * ((Math.PI * 2) / SIDE_ANGLES)
-        const angle = heading + Math.PI + off
-        const way = [{ x: at.x + Math.cos(angle) * tool.diameter * share, y: at.y + Math.sin(angle) * tool.diameter * share, z: at.z }, at]
-        if (reaches(way)) return way
-      }
-    }
-    return null
-  }
-
-  /** The run started from cleared ground beside it, or null. */
-  const fromBeside = (next: readonly ToolpathMove[]): ToolpathMove[] | null => {
+  /** A lift that stays, with the descent after it fed only from just above the ground already cut. */
+  const shorterDescent = (travel: readonly ToolpathMove[], next: readonly ToolpathMove[]): ToolpathMove[] => {
     const { descent, at } = runStart(next)
-    if (descent === 0 || ground.covers(at, at)) return null
-    const way = sideEntry(at, next.slice(descent))
-    return way && [
-      { kind: 'plunge', from: { ...way[0], z: next[0].from.z }, to: way[0], source: STAY_DOWN_SOURCE },
-      ...way.slice(1).map((to, index): ToolpathMove => ({
-        kind: 'cut', from: way[index], to, source: STAY_DOWN_SOURCE, ...(slotScale !== null ? { feedScale: slotScale } : null),
-      })),
-      ...next.slice(descent),
-    ]
-  }
-
-  /** A lift that stays: no higher and no longer fed than the ground needs. */
-  const lowerLift = (from: ToolpathPoint, travel: readonly ToolpathMove[], next: readonly ToolpathMove[]): ToolpathMove[] => {
-    const { descent, at } = runStart(next)
-    const safeZ = travel.reduce((top, { from: a, to: b }) => Math.max(top, a.z, b.z), -Infinity)
-    if (descent === 0) return [...travel, ...next]
-
-    // Higher ground than this would not bring the lift down.
-    const most = safeZ - clearance - leastGain
-    let entry: ToolpathMove[] = [...next]
-    const under = ground.lowestClear(footprint(next.slice(0, descent), at.z), at.z, most)
-    const startZ = under === null ? safeZ : Math.min(safeZ, under + clearance)
-    if (startZ < next[0].from.z - Z_EPS) entry = descentFrom(next, descent, startZ) ?? entry
-
+    const top = next[0].from
+    const kept = [...travel, ...next]
+    if (descent === 0) return kept
+    const under = ground.lowestClear(footprint(next.slice(0, descent), at.z), at.z, top.z - clearance - leastGain)
+    const entry = under === null ? null : descentFrom(next, descent, under + clearance)
+    if (!entry) return kept
     const start = entry[0].from
-    const rapids = (places: ToolpathPoint[]): ToolpathMove[] => {
-      const moves: ToolpathMove[] = []
-      let place = from
-      for (const to of places) {
-        if (xyLength(place, to) > XY_EPS || Math.abs(to.z - place.z) > Z_EPS) moves.push({ kind: 'rapid', from: place, to })
-        place = to
-      }
-      return moves
-    }
-    const seconds = (moves: ToolpathMove[]): number => moves.reduce((sum, move) => sum + rapidMoveSeconds(move.from, move.to, speeds), 0)
-    let best = rapids([{ ...from, z: safeZ }, { ...start, z: safeZ }, start])
-    // Not every controller moves a G0 in a straight line, so below safe Z the
-    // cutter goes along X and Y in turn. That keeps it on the ground checked here.
-    for (const corner of [{ ...from, x: start.x }, { ...from, y: start.y }]) {
-      const floor = ground.lowestClear([{ a: from, b: corner }, { a: corner, b: start }], Math.max(from.z, at.z), most)
-      if (floor === null) continue
-      const z = Math.min(safeZ, Math.max(floor + clearance, start.z))
-      const low = rapids([{ ...from, z }, { ...corner, z }, { ...start, z }, start])
-      if (seconds(low) < seconds(best)) best = low
-    }
-    return [...best, ...entry]
+    const above = { ...start, z: top.z }
+    const down: ToolpathMove[] = [{ kind: 'rapid', from: above, to: start }]
+    // A ramp or helix is joined part way along, so the rapid over it ends there.
+    if (xyLength(top, above) > XY_EPS) down.unshift({ kind: 'rapid', from: top, to: above })
+    return [...travel, ...down, ...entry]
   }
 
   const output: ToolpathMove[] = []
@@ -623,9 +513,7 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
     let run = result.moves.slice(runStartIndex, index)
     const last = output.at(-1)
     if (last && run.length > 0 && travel.some(({ from, to }) => to.z > from.z + Z_EPS)) {
-      const direct = link(last.to, travel, run)
-      const beside = direct ? null : fromBeside(run)
-      run = direct ?? (beside && link(last.to, travel, beside)) ?? lowerLift(last.to, travel, beside ?? run)
+      run = link(last.to, travel, run) ?? shorterDescent(travel, run)
       changed = true
     } else {
       appendAll(output, travel)
