@@ -158,6 +158,7 @@ tail_state="waiting"
 tail_artifact=""
 tail_cursor=0
 tail_cursor_needs_recovery=false
+tail_unrecognized_logged=false
 last_event_seq=0
 
 if ! command -v zstd >/dev/null 2>&1; then
@@ -195,8 +196,25 @@ find_session_artifact() {
   fi
 
   if (( ${#new_sessions[@]} == 1 )); then
-    tail_artifact="${new_sessions[0]}/session.jsonl.zstd"
-    [[ -f "$tail_artifact" ]] || return 1
+    local session_dir="${new_sessions[0]}"
+    if [[ -f "$session_dir/session.v4.jsonl.zstd" ]]; then
+      tail_artifact="$session_dir/session.v4.jsonl.zstd"
+    elif [[ -f "$session_dir/session.jsonl.zstd" ]]; then
+      tail_artifact="$session_dir/session.jsonl.zstd"
+    else
+      local found_unrecognized=false
+      for candidate in "$session_dir"/session*.zstd; do
+        [[ -f "$candidate" ]] || continue
+        found_unrecognized=true
+        break
+      done
+      if [[ "$found_unrecognized" == true && "$tail_unrecognized_logged" != true ]]; then
+        printf '%s [tail] provider=dsh session-file=unrecognized; using heartbeats\n' \
+          "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$progress_log"
+        tail_unrecognized_logged=true
+      fi
+      return 1
+    fi
     tail_state="active"
     return 0
   fi
