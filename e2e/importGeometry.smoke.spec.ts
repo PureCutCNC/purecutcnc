@@ -515,9 +515,12 @@ test.describe('height image import', () => {
     await expect(dialog.locator('[data-testid="import-image-summary"]')).toContainText('60 × 40 px · 16-bit')
     await expect(dialog.locator('[data-testid="import-image-colored"]')).not.toBeAttached()
     await expect(dialog.locator('[data-testid="import-image-steps"]')).not.toBeAttached()
+    // Short enough that the message starts below the scrolled settings.
+    await app.page.setViewportSize({ width: 1024, height: 600 })
     await dialog.locator('[data-testid="import-image-width"]').fill('0')
     await dialog.locator('.dialog-footer .btn-primary').click()
     await expect(dialog.locator('.cam-field-message')).toContainText('must be positive numbers')
+    await expect(dialog.locator('.cam-field-message')).toBeInViewport()
 
     await dialog.locator('[data-testid="import-image-width"]').fill('30')
     await dialog.locator('[data-testid="import-image-relief"]').fill('5')

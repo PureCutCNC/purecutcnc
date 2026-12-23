@@ -85,6 +85,11 @@ function sourceTypeLabel(sourceType: ImportSourceType, td: DialogTranslate): str
   return td('dialogs.importGeometry.formatLabel.unknown')
 }
 
+/** The message sits under the settings, where a short window would hide it. */
+function revealMessage(element: HTMLElement | null): void {
+  element?.scrollIntoView({ block: 'nearest' })
+}
+
 function isModelSourceType(
   sourceType: ImportSourceType,
 ): sourceType is Extract<ImportSourceType, ModelImportFormat> {
@@ -840,7 +845,7 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
             ) : null}
 
             {/* Error */}
-            {dialogError ? <div className="cam-field-message">{dialogError}</div> : null}
+            {dialogError ? <div key={dialogError} ref={revealMessage} className="cam-field-message">{dialogError}</div> : null}
           </div>
 
           {/* ── Right column: layers / folders ── */}
