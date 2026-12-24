@@ -73,6 +73,8 @@ import {
 } from '../../taperedBallGeometry'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
+import { buildSurfaceLink, liftedLinkMoves } from './liftedLink'
+import { LIFT_SAVES_SECONDS } from './stayDown'
 import {
   checkHeightMapSegment,
   refineSurfacePathAtCliffs,
@@ -80,6 +82,8 @@ import {
 } from './surfacePathCliffs'
 
 const WATERLINE_LENGTH_EPSILON_MM = 0.01
+/** Farther than this, stock the pass has not reached yet may stand in a link's way. */
+const SURFACE_LINK_REACH_DIAMETERS = 2
 
 /**
  * The exact cutter support a zero-stock waterline ring is dropped on (#1347),
@@ -2688,6 +2692,42 @@ export function generateFinishSurfaceWaterline(
       )
     : (): boolean => false
 
+  // Follow the finished surface to a cut that starts nearby instead of lifting (#1519).
+  const staysDown = (operation.movesBetweenCuts ?? project.meta.movesBetweenCuts) !== 'full_retract'
+  const leave = operation.stockToLeaveAxial + radialLeave
+  const linkTipZ = (x: number, y: number): number => Math.max(
+    stockFloor,
+    effectiveBottom,
+    targetToolTipZAtPoint({ x, y }) + leave,
+    intersectingAdds.length > 0 ? safeToolTipZAt(x, y, safetyHeightMap, tool) + leave : -Infinity,
+    addClearance?.tipZAt(x, y) ?? -Infinity,
+    retainedCheck?.requiredTipZ(x, y) ?? -Infinity,
+  )
+  const surfaceLink = (from: ToolpathPoint, to: ToolpathPoint): ToolpathPoint[] | null => {
+    const length = Math.hypot(to.x - from.x, to.y - from.y)
+    if (length <= waterlineLengthEpsilon || length > SURFACE_LINK_REACH_DIAMETERS * 2 * tool.radius) return null
+    if (entryIsNearIntersectingAdd(from) || entryIsNearIntersectingAdd(to)) return null
+    if (linkInSlopeDomain && !linkInSlopeDomain(from, to)) return null
+    // What stands in the way only grows with depth, so the level below the link
+    // answers for all of it, and its areas are already built.
+    const low = Math.min(from.z, to.z)
+    const level = waterlineLevels.reduce((best, { z }) => (z <= low && z > best ? z : best), effectiveBottom)
+    const guarded = protectedPathsAtZ(level)
+    const region = machiningRegionAtZ(level)
+    const plungeSeconds = operation.plungeFeed > 0 ? ((safeZ - to.z) / operation.plungeFeed) * 60 : 0
+    return buildSurfaceLink(from, to, {
+      tipZ: linkTipZ,
+      allowed: (x, y) => Number.isFinite(targetToolTipZAtPoint({ x, y }))
+        && (!compositeAllowedForRegion || pointInClipperPaths(compositeAllowedForRegion, { x, y }))
+        && (!region || pointInClipperPaths(region, { x, y }))
+        && !(guarded.length > 0 && pointInClipperPaths(guarded, { x, y })),
+      cellSize: heightMapCellSize,
+      retainedCheck,
+      safeZ,
+      maxTravel: (Math.max(plungeSeconds + LIFT_SAVES_SECONDS, plungeSeconds * 2) / 60) * operation.feed,
+    })
+  }
+
   const remainingClusters: RingEntry[][] = [...clusters]
 
   while (remainingClusters.length > 0) {
@@ -3020,6 +3060,15 @@ export function generateFinishSurfaceWaterline(
           const entry = safeRun.closed
             ? projectedContourStartPoint(safeRun.contour, liftedZAtPoint)
             : { ...safeRun.contour[0], z: liftedZAtPoint(safeRun.contour[0]) }
+          const linksAlready = canLinkFromPreviousRing && currentPosition !== null
+            && Math.hypot(entry.x - currentPosition.x, entry.y - currentPosition.y) <= columnLinkDistance
+          if (staysDown && currentPosition && !linksAlready) {
+            const link = surfaceLink(currentPosition, entry)
+            if (link) {
+              appendAll(allMoves, simplifyContiguousCutMoves(liftedLinkMoves(link)))
+              currentPosition = entry
+            }
+          }
           // If the entry sits within the tool body's lateral reach of an
           // intersecting-add wall, force a retract first. Otherwise
           // transitionToCutEntry's same-XY shortcut would plunge straight

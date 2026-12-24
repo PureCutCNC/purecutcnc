@@ -1392,6 +1392,7 @@ function testWaterlineTipCapSmoothsConePeak(): void {
 
   const nonCapInsideCrown = cutMoves(result.moves).filter((move) => (
     move.source !== 'projectedCap'
+    && move.source !== 'lifted-link'
     && (
       Math.hypot(move.from.x - 10, move.from.y - 5) < maxCapRadius - 0.05
       || Math.hypot(move.to.x - 10, move.to.y - 5) < maxCapRadius - 0.05
@@ -1741,7 +1742,7 @@ function testWaterlineProjectsPathsToBallContactSurface(): void {
   const operation = makeWaterlineOperation()
   project.operations = [operation]
   const result = generateFinishSurfaceToolpath(project, operation)
-  const cuts = cutMoves(result.moves)
+  const cuts = cutMoves(result.moves).filter((move) => move.source !== 'lifted-link')
   assert(cuts.length > 0, 'expected waterline cut moves')
 
   const modelFeature = resolvedFeature(project, 'model1')
