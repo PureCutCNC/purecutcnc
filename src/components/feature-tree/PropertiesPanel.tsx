@@ -1834,7 +1834,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
               </div>
             </>
           ) : null}
-          {isCannedShape || isTextFeature ? null : (
+          {isCannedShape || isTextFeature || selectedFeature.kind === 'stl' ? null : (
             // The one edit action Shape offers a drawn feature, in the place a
             // generated shape's "Edit {shape}…" sits. A generated shape has its
             // own editor in the block above, and so does a text run — its
