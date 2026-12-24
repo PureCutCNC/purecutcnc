@@ -318,13 +318,15 @@ for (const [name, box] of [['at the model edge', EDGE_ADD], ['standing on the sl
       `beside add left ${worstClose.extra.toFixed(4)} mm more than without the add at x=${worstClose.x}, y=${worstClose.y}`,
     )
 
+    // A link may clean a spot in one run and not in the other, so only the pass's own cuts compare.
+    const own = (moves: ToolpathMove[]): ToolpathMove[] => moves.filter((move) => move.source !== 'lifted-link')
     let awayCompared = 0
     let worstAway = { extra: 0, x: 0, y: 0 }
     for (let x = 3.25; x < SPAN_X - 3; x += 0.75) {
       for (let y = 3.25; y < SPAN_Y - 3; y += 1.5) {
         if (distanceToBox(box, x, y) < 2 * profile.outerRadius + 0.1) continue
         awayCompared += 1
-        const extra = sweptTaperedBallZ(beside, profile, x, y) - sweptTaperedBallZ(alone, profile, x, y)
+        const extra = sweptTaperedBallZ(own(beside), profile, x, y) - sweptTaperedBallZ(own(alone), profile, x, y)
         if (extra > worstAway.extra) worstAway = { extra, x, y }
       }
     }

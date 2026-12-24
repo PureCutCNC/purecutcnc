@@ -356,6 +356,7 @@ export const featureTreeFr: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.multi.featuresCount': '{count} entités',
   'featureTree.properties.multi.tabsCount': '{count} languettes',
   'featureTree.properties.multi.clampsCount': '{count} brides',
+  'featureTree.properties.multi.deleteCount': 'Supprimer la sélection ({count})',
   'featureTree.properties.multi.editSketchDisabled': 'Modifier l’esquisse n’est disponible que pour une seule entité',
   'featureTree.properties.multi.openProfiles': 'Profils ouverts',
   'featureTree.properties.multi.containsModel': 'Contient des entités de modèle',

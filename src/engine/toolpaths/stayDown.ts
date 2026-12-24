@@ -47,7 +47,7 @@ const XY_EPS = 1e-7
 /** How far a link's edge may pass into uncut ground, in mm: arc sampling, not a cut. */
 const EDGE_TOLERANCE_MM = 0.01
 /** A lift has to save at least this much, and half the link's time, to be kept. */
-const LIFT_SAVES_SECONDS = 3
+export const LIFT_SAVES_SECONDS = 3
 /** Bounds on the search for a way along earlier cuts. */
 const ROUTE_TRIES = 100
 const ROUTE_PLACES = 4000
