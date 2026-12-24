@@ -228,7 +228,8 @@ for (const name of ['3d-imported-block-test3.camj', 'issue-401-cone-finish.camj'
     const project = normalizeProject(rawProject)
     const candidates = project.operations.filter(o => o.kind === 'finish_surface' || o.kind === 'finish_surface_cleanup')
     for (const original of candidates) for (const pocketPattern of ['parallel', 'waterline'] as const) {
-      const operation = { ...original, kind: 'finish_surface' as const, pocketPattern }
+      // Waterline links (#1519) are off, so these rows also pin what Full retract keeps.
+      const operation = { ...original, kind: 'finish_surface' as const, pocketPattern, movesBetweenCuts: 'full_retract' as const }
       const result = generateFinishSurfaceToolpath(project, operation)
       const expected = baseline[`${name}/${original.id}/${pocketPattern}`]
       assert.equal(result.moves.length, expected.moves)
