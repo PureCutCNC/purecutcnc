@@ -2320,254 +2320,263 @@ export function CAMPanel({
     if (!selectedTool) {
       return <div className="panel-empty">{camT('cam.panel.emptyTool')}</div>
     }
+    const plasma = selectedTool.type === 'plasma'
+    const diameterField = (
+      <label className="properties-field">
+        <span>
+          {camT(plasma
+            ? 'cam.tool.kerfWidth'
+            : selectedTool.type === 'tapered_ball_endmill'
+              ? 'cam.tool.shankDiameter'
+              : 'cam.tool.diameter')}
+        </span>
+        <DraftLengthInput
+          value={selectedTool.diameter}
+          units={selectedTool.units}
+          min={0.0001}
+          onCommit={(value) => updateTool(selectedTool.id, { diameter: value })}
+        />
+      </label>
+    )
     return (
-      <div key={selectedTool.id} className="properties-panel cam-tool-properties">
-                      <div className="properties-group">
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.name')}</span>
-                        <DraftTextInput value={selectedTool.name} onCommit={(value) => updateTool(selectedTool.id, { name: value })} />
-                      </label>
-                      {selectedTool.type !== 'plasma' && (
-                        <ToolNumberField
-                          key={selectedTool.number}
-                          tool={selectedTool}
-                          tools={project.tools}
-                          onCommit={(number) => updateTool(selectedTool.id, { number })}
-                        />
-                      )}
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.type')}</span>
-                        <Select
-                          value={selectedTool.type}
-                          options={selectableToolTypes(machine, selectedTool.type).map((type) => ({
-                            value: type,
-                            label: toolTypeLabel(type),
-                          }))}
-                          onChange={(nextType) => {
-                            const millingDefaults = selectedTool.type === 'plasma' ? defaultTool(selectedTool.units) : selectedTool
-                            updateTool(selectedTool.id, {
-                              ...(nextType === 'plasma' ? defaultPlasmaTool(selectedTool.units)
-                                : selectedTool.type === 'plasma' ? millingDefaults : {}),
-                              ...(nextType === 'bowl_tray' && selectedTool.type !== 'bowl_tray' ? {
-                                cornerRadius: millingDefaults.diameter / 4,
-                                cuttingLength: millingDefaults.diameter,
-                                defaultStepover: Math.min(millingDefaults.defaultStepover, 0.5),
-                              } : {}),
-                              ...(nextType === 'point_roundover' && selectedTool.type !== 'point_roundover'
-                                ? { cuttingLength: millingDefaults.diameter } : {}),
-                              ...(nextType === 'tapered_ball_endmill' && selectedTool.type !== 'tapered_ball_endmill' ? {
-                                tipRadius: millingDefaults.diameter / 8,
-                                taperAngle: 5,
-                                cuttingLength: millingDefaults.diameter * 4,
-                                defaultStepover: Math.min(millingDefaults.defaultStepover, 0.16),
-                              } : {}),
-                              id: selectedTool.id, name: selectedTool.name,
-                              type: nextType,
-                              vBitAngle: nextType === 'v_bit' ? (selectedTool.vBitAngle ?? 60) : null,
-                            })
-                          }}
-                        />
-                      </label>
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.units')}</span>
-                        <Select
-                          value={selectedTool.units}
-                          options={[
-                            { value: 'mm', label: camT('cam.tool.unitsMm') },
-                            { value: 'inch', label: camT('cam.tool.unitsInch') },
-                          ]}
-                          onChange={(value) => updateTool(selectedTool.id, convertToolUnits(selectedTool, value))}
-                        />
-                      </label>
-                      <label className="properties-field">
-                        <span>
-                          {camT(selectedTool.type === 'plasma'
-                            ? 'cam.tool.kerfWidth'
-                            : selectedTool.type === 'tapered_ball_endmill'
-                              ? 'cam.tool.shankDiameter'
-                              : 'cam.tool.diameter')}
-                        </span>
-                        <DraftLengthInput
-                          value={selectedTool.diameter}
-                          units={selectedTool.units}
-                          min={0.0001}
-                          onCommit={(value) => updateTool(selectedTool.id, { diameter: value })}
-                        />
-                      </label>
-                      {selectedTool.type === 'bowl_tray' && (
-                        <label className="properties-field">
-                          <span>{camT('cam.tool.cornerRadius')}</span>
-                          <DraftLengthInput
-                            value={selectedTool.cornerRadius ?? 0}
-                            units={selectedTool.units}
-                            min={0.0001}
-                            onCommit={(cornerRadius) => updateTool(selectedTool.id, { cornerRadius })}
-                          />
-                        </label>
-                      )}
-                      {(selectedTool.type === 'bowl_tray' || selectedTool.type === 'point_roundover') && (
-                        <>
-                          <label className="properties-field">
-                            <span>{camT('cam.tool.cuttingLength')}</span>
-                            <DraftLengthInput
-                              value={selectedTool.cuttingLength ?? 0}
-                              units={selectedTool.units}
-                              min={selectedTool.type === 'point_roundover' ? selectedTool.diameter / 2 : selectedTool.cornerRadius ?? 0.0001}
-                              onCommit={(cuttingLength) => updateTool(selectedTool.id, { cuttingLength })}
-                            />
-                          </label>
-                          <div className="properties-field">
-                            <span>{camT('cam.tool.bowlTraySection')}</span>
-                            <CutterSection tool={selectedTool} />
-                          </div>
-                          {selectedTool.type === 'point_roundover' && (
-                            <p className="properties-hint">{camT('cam.tool.pointRoundoverPlacement')}</p>
-                          )}
-                        </>
-                      )}
-                      {selectedTool.type === 'tapered_ball_endmill' && (
-                        <TaperedBallFields
-                          tool={selectedTool}
-                          onUpdate={(patch) => updateTool(selectedTool.id, patch)}
-                        />
-                      )}
-                      {selectedTool.type === 'plasma' ? (
-                        <>
-                          <label className="properties-field">
-                            <span>{camT('cam.tool.cutFeed')}</span>
-                            <DraftLengthInput value={selectedTool.defaultFeed} units={selectedTool.units} min={0}
-                              onCommit={(value) => updateTool(selectedTool.id, { defaultFeed: value })} />
-                          </label>
-                          <label className="properties-field">
-                            {/* The plunge feed is the plasma drop feed: G-code
-                                piercing drops from pierce height to cut height
-                                at it (#983). 0 stays allowed and means
-                                unconfigured, which blocks the export. */}
-                            <span>{camT('cam.tool.plungeFeed')}</span>
-                            <DraftLengthInput value={selectedTool.defaultPlungeFeed} units={selectedTool.units} min={0}
-                              onCommit={(value) => updateTool(selectedTool.id, { defaultPlungeFeed: value })} />
-                          </label>
-                          <label className="properties-field">
-                            <span>{camT('cam.tool.pierceHeight')}</span>
-                            <DraftLengthInput value={selectedTool.pierceHeight ?? 0} units={selectedTool.units} min={0}
-                              onCommit={(value) => updateTool(selectedTool.id, { pierceHeight: value })} />
-                          </label>
-                          <label className="properties-field">
-                            <span>{camT('cam.tool.cutHeight')}</span>
-                            <DraftLengthInput value={selectedTool.cutHeight ?? 0} units={selectedTool.units} min={0}
-                              onCommit={(value) => updateTool(selectedTool.id, { cutHeight: value })} />
-                          </label>
-                          <label className="properties-field">
-                            <span>{camT('cam.tool.pierceDelay')}</span>
-                            <DraftNumberInput value={selectedTool.pierceDelay ?? 0} min={0}
-                              onCommit={(value) => updateTool(selectedTool.id, { pierceDelay: value })} />
-                          </label>
-                          <label className="properties-field">
-                            <span>{camT('cam.tool.qtplasmacMaterialNumber')}</span>
-                            <input type="number" min={1} max={999999} step={1} value={selectedTool.qtplasmacMaterialNumber ?? ''}
-                              onChange={(event) => {
-                                const value = event.target.value === '' ? undefined : event.target.valueAsNumber
-                                if (value === undefined || isSelectableQtPlasmacMaterialNumber(value)) {
-                                  updateTool(selectedTool.id, { qtplasmacMaterialNumber: value })
-                                }
-                              }} />
-                          </label>
-                        </>
-                      ) : <>
-                      {selectedTool.type === 'v_bit' ? (
-                        <label className="properties-field">
-                          <span>{camT('cam.tool.vAngle')}</span>
-                          <DraftNumberInput
-                            value={selectedTool.vBitAngle ?? 60}
-                            min={1}
-                            max={179}
-                            onCommit={(value) => updateTool(selectedTool.id, { vBitAngle: value })}
-                          />
-                        </label>
-                      ) : null}
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.flutes')}</span>
-                        <DraftNumberInput
-                          value={selectedTool.flutes}
-                          min={1}
-                          max={12}
-                          onCommit={(value) => updateTool(selectedTool.id, { flutes: Math.round(value) })}
-                        />
-                      </label>
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.material')}</span>
-                        <Select
-                          value={selectedTool.material}
-                          options={[
-                            { value: 'carbide', label: camT('cam.tool.materialCarbide') },
-                            { value: 'hss', label: camT('cam.tool.materialHss') },
-                          ]}
-                          onChange={(value) => updateTool(selectedTool.id, { material: value })}
-                        />
-                      </label>
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.defaultRpm')}</span>
-                        <DraftNumberInput
-                          value={selectedTool.defaultRpm}
-                          min={1}
-                          onCommit={(value) => updateTool(selectedTool.id, { defaultRpm: Math.round(value) })}
-                        />
-                      </label>
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.defaultFeed')}</span>
-                        <DraftLengthInput
-                          value={selectedTool.defaultFeed}
-                          units={selectedTool.units}
-                          min={0.0001}
-                          onCommit={(value) => updateTool(selectedTool.id, { defaultFeed: value })}
-                        />
-                      </label>
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.plungeFeed')}</span>
-                        <DraftLengthInput
-                          value={selectedTool.defaultPlungeFeed}
-                          units={selectedTool.units}
-                          min={0.0001}
-                          onCommit={(value) => updateTool(selectedTool.id, { defaultPlungeFeed: value })}
-                        />
-                      </label>
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.stepdown')}</span>
-                        <DraftLengthInput
-                          value={selectedTool.defaultStepdown}
-                          units={selectedTool.units}
-                          min={0.0001}
-                          onCommit={(value) => updateTool(selectedTool.id, { defaultStepdown: value })}
-                        />
-                      </label>
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.maxCutDepth')}</span>
-                        <DraftLengthInput
-                          value={selectedTool.maxCutDepth}
-                          units={selectedTool.units}
-                          min={0}
-                          onCommit={(value) => updateTool(selectedTool.id, { maxCutDepth: value })}
-                        />
-                      </label>
-                      <label className="properties-field">
-                        <span>{camT('cam.tool.stepoverRatio')}</span>
-                        <DraftNumberInput
-                          value={selectedTool.defaultStepover}
-                          min={0.01}
-                          max={1}
-                          onCommit={(value) => updateTool(selectedTool.id, { defaultStepover: value })}
-                        />
-                      </label>
-                      </>}
-                      </div>
-        {selectedTool.type !== 'plasma' && (
+      <PropertiesLayout key={selectedTool.id} className="cam-tool-properties">
+        <PropertiesGroup key="cutter">
+          <label className="properties-field">
+            <span>{camT('cam.tool.name')}</span>
+            <DraftTextInput value={selectedTool.name} onCommit={(value) => updateTool(selectedTool.id, { name: value })} />
+          </label>
+          {!plasma && (
+            <ToolNumberField
+              key={selectedTool.number}
+              tool={selectedTool}
+              tools={project.tools}
+              onCommit={(number) => updateTool(selectedTool.id, { number })}
+            />
+          )}
+          <label className="properties-field">
+            <span>{camT('cam.tool.type')}</span>
+            <Select
+              value={selectedTool.type}
+              options={selectableToolTypes(machine, selectedTool.type).map((type) => ({
+                value: type,
+                label: toolTypeLabel(type),
+              }))}
+              onChange={(nextType) => {
+                const millingDefaults = selectedTool.type === 'plasma' ? defaultTool(selectedTool.units) : selectedTool
+                updateTool(selectedTool.id, {
+                  ...(nextType === 'plasma' ? defaultPlasmaTool(selectedTool.units)
+                    : selectedTool.type === 'plasma' ? millingDefaults : {}),
+                  ...(nextType === 'bowl_tray' && selectedTool.type !== 'bowl_tray' ? {
+                    cornerRadius: millingDefaults.diameter / 4,
+                    cuttingLength: millingDefaults.diameter,
+                    defaultStepover: Math.min(millingDefaults.defaultStepover, 0.5),
+                  } : {}),
+                  ...(nextType === 'point_roundover' && selectedTool.type !== 'point_roundover'
+                    ? { cuttingLength: millingDefaults.diameter } : {}),
+                  ...(nextType === 'tapered_ball_endmill' && selectedTool.type !== 'tapered_ball_endmill' ? {
+                    tipRadius: millingDefaults.diameter / 8,
+                    taperAngle: 5,
+                    cuttingLength: millingDefaults.diameter * 4,
+                    defaultStepover: Math.min(millingDefaults.defaultStepover, 0.16),
+                  } : {}),
+                  id: selectedTool.id, name: selectedTool.name,
+                  type: nextType,
+                  vBitAngle: nextType === 'v_bit' ? (selectedTool.vBitAngle ?? 60) : null,
+                })
+              }}
+            />
+          </label>
+          <label className="properties-field">
+            <span>{camT('cam.tool.units')}</span>
+            <Select
+              value={selectedTool.units}
+              options={[
+                { value: 'mm', label: camT('cam.tool.unitsMm') },
+                { value: 'inch', label: camT('cam.tool.unitsInch') },
+              ]}
+              onChange={(value) => updateTool(selectedTool.id, convertToolUnits(selectedTool, value))}
+            />
+          </label>
+          {!plasma && <>
+            {diameterField}
+            {selectedTool.type === 'bowl_tray' && (
+              <label className="properties-field">
+                <span>{camT('cam.tool.cornerRadius')}</span>
+                <DraftLengthInput
+                  value={selectedTool.cornerRadius ?? 0}
+                  units={selectedTool.units}
+                  min={0.0001}
+                  onCommit={(cornerRadius) => updateTool(selectedTool.id, { cornerRadius })}
+                />
+              </label>
+            )}
+            {(selectedTool.type === 'bowl_tray' || selectedTool.type === 'point_roundover') && (
+              <>
+                <label className="properties-field">
+                  <span>{camT('cam.tool.cuttingLength')}</span>
+                  <DraftLengthInput
+                    value={selectedTool.cuttingLength ?? 0}
+                    units={selectedTool.units}
+                    min={selectedTool.type === 'point_roundover' ? selectedTool.diameter / 2 : selectedTool.cornerRadius ?? 0.0001}
+                    onCommit={(cuttingLength) => updateTool(selectedTool.id, { cuttingLength })}
+                  />
+                </label>
+                <div className="properties-field">
+                  <span>{camT('cam.tool.bowlTraySection')}</span>
+                  <CutterSection tool={selectedTool} />
+                </div>
+                {selectedTool.type === 'point_roundover' && (
+                  <p className="properties-hint">{camT('cam.tool.pointRoundoverPlacement')}</p>
+                )}
+              </>
+            )}
+            {selectedTool.type === 'tapered_ball_endmill' && (
+              <TaperedBallFields
+                tool={selectedTool}
+                onUpdate={(patch) => updateTool(selectedTool.id, patch)}
+              />
+            )}
+            {selectedTool.type === 'v_bit' ? (
+              <label className="properties-field">
+                <span>{camT('cam.tool.vAngle')}</span>
+                <DraftNumberInput
+                  value={selectedTool.vBitAngle ?? 60}
+                  min={1}
+                  max={179}
+                  onCommit={(value) => updateTool(selectedTool.id, { vBitAngle: value })}
+                />
+              </label>
+            ) : null}
+            <label className="properties-field">
+              <span>{camT('cam.tool.flutes')}</span>
+              <DraftNumberInput
+                value={selectedTool.flutes}
+                min={1}
+                max={12}
+                onCommit={(value) => updateTool(selectedTool.id, { flutes: Math.round(value) })}
+              />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.material')}</span>
+              <Select
+                value={selectedTool.material}
+                options={[
+                  { value: 'carbide', label: camT('cam.tool.materialCarbide') },
+                  { value: 'hss', label: camT('cam.tool.materialHss') },
+                ]}
+                onChange={(value) => updateTool(selectedTool.id, { material: value })}
+              />
+            </label>
+          </>}
+        </PropertiesGroup>
+        {plasma ? (
+          <PropertiesGroup key="plasma" startColumn>
+            {diameterField}
+            <label className="properties-field">
+              <span>{camT('cam.tool.cutFeed')}</span>
+              <DraftLengthInput value={selectedTool.defaultFeed} units={selectedTool.units} min={0}
+                onCommit={(value) => updateTool(selectedTool.id, { defaultFeed: value })} />
+            </label>
+            <label className="properties-field">
+              {/* The plunge feed is the plasma drop feed: G-code
+                  piercing drops from pierce height to cut height
+                  at it (#983). 0 stays allowed and means
+                  unconfigured, which blocks the export. */}
+              <span>{camT('cam.tool.plungeFeed')}</span>
+              <DraftLengthInput value={selectedTool.defaultPlungeFeed} units={selectedTool.units} min={0}
+                onCommit={(value) => updateTool(selectedTool.id, { defaultPlungeFeed: value })} />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.pierceHeight')}</span>
+              <DraftLengthInput value={selectedTool.pierceHeight ?? 0} units={selectedTool.units} min={0}
+                onCommit={(value) => updateTool(selectedTool.id, { pierceHeight: value })} />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.cutHeight')}</span>
+              <DraftLengthInput value={selectedTool.cutHeight ?? 0} units={selectedTool.units} min={0}
+                onCommit={(value) => updateTool(selectedTool.id, { cutHeight: value })} />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.pierceDelay')}</span>
+              <DraftNumberInput value={selectedTool.pierceDelay ?? 0} min={0}
+                onCommit={(value) => updateTool(selectedTool.id, { pierceDelay: value })} />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.qtplasmacMaterialNumber')}</span>
+              <input type="number" min={1} max={999999} step={1} value={selectedTool.qtplasmacMaterialNumber ?? ''}
+                onChange={(event) => {
+                  const value = event.target.value === '' ? undefined : event.target.valueAsNumber
+                  if (value === undefined || isSelectableQtPlasmacMaterialNumber(value)) {
+                    updateTool(selectedTool.id, { qtplasmacMaterialNumber: value })
+                  }
+                }} />
+            </label>
+          </PropertiesGroup>
+        ) : (
+          <PropertiesGroup key="defaults" startColumn>
+            <label className="properties-field">
+              <span>{camT('cam.tool.defaultRpm')}</span>
+              <DraftNumberInput
+                value={selectedTool.defaultRpm}
+                min={1}
+                onCommit={(value) => updateTool(selectedTool.id, { defaultRpm: Math.round(value) })}
+              />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.defaultFeed')}</span>
+              <DraftLengthInput
+                value={selectedTool.defaultFeed}
+                units={selectedTool.units}
+                min={0.0001}
+                onCommit={(value) => updateTool(selectedTool.id, { defaultFeed: value })}
+              />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.plungeFeed')}</span>
+              <DraftLengthInput
+                value={selectedTool.defaultPlungeFeed}
+                units={selectedTool.units}
+                min={0.0001}
+                onCommit={(value) => updateTool(selectedTool.id, { defaultPlungeFeed: value })}
+              />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.stepdown')}</span>
+              <DraftLengthInput
+                value={selectedTool.defaultStepdown}
+                units={selectedTool.units}
+                min={0.0001}
+                onCommit={(value) => updateTool(selectedTool.id, { defaultStepdown: value })}
+              />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.maxCutDepth')}</span>
+              <DraftLengthInput
+                value={selectedTool.maxCutDepth}
+                units={selectedTool.units}
+                min={0}
+                onCommit={(value) => updateTool(selectedTool.id, { maxCutDepth: value })}
+              />
+            </label>
+            <label className="properties-field">
+              <span>{camT('cam.tool.stepoverRatio')}</span>
+              <DraftNumberInput
+                value={selectedTool.defaultStepover}
+                min={0.01}
+                max={1}
+                onCommit={(value) => updateTool(selectedTool.id, { defaultStepover: value })}
+              />
+            </label>
+          </PropertiesGroup>
+        )}
+        {!plasma && (
           <ToolPresetEditor
             key={selectedTool.units}
             tool={selectedTool}
             onChange={(presets) => updateTool(selectedTool.id, { presets })}
           />
         )}
-      </div>
+      </PropertiesLayout>
     )
   }
 
