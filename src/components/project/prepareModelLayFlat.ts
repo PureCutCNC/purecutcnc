@@ -15,15 +15,16 @@
  */
 
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three'
-import { computeMeshBounds, orientImportedMesh, serializeImportedMesh, type ImportedTriangleMesh } from '../../engine/importedMesh'
+import { computeMeshBounds, loadPersistedTriangleMesh, orientImportedMesh, serializeImportedMesh, type ImportedTriangleMesh } from '../../engine/importedMesh'
 import { normalizeModelOrientation } from '../../engine/importedModelTransform'
+import { savedHeightImage, scaledHeightImage } from '../../import/heightImage/savedHeightImage'
 import { gcOrphanedDefinitions } from '../../store/helpers/featureDefinitions'
 import {
   alignModelZMeshes, layFlatModelPlacement, modelRotationPose, type ModelAxisTarget, type ModelLayFlatDraft, type ModelPoseMeshes,
 } from '../../store/helpers/modelLayFlat'
 import { modelPlacementFeatures, modelPlacementOverhang } from '../../store/helpers/modelPlacement'
 import { pruneUnusedModelAssets } from '../../store/helpers/modelAssets'
-import { IDENTITY_MATRIX, type Project } from '../../types/project'
+import { IDENTITY_MATRIX, type PersistedImportedMesh, type Project } from '../../types/project'
 import { deriveImportedModelArtifacts, recommendedSilhouetteZSteps } from './importedModelArtifacts'
 
 export async function prepareModelLayFlat(
@@ -77,6 +78,18 @@ function storePosedMesh(mesh: ImportedTriangleMesh, direction: Vector3 | undefin
   return { asset, oriented, orientation, transform }
 }
 
+/** Whether `next` is the stored mesh, scaled as its definition says, only shifted: equal to well under any machining tolerance. */
+function isMovedMesh(previous: PersistedImportedMesh, next: ImportedTriangleMesh, scale: number): boolean {
+  const before = loadPersistedTriangleMesh(previous)
+  if (!before || before.positions.length !== next.positions.length) return false
+  const { bounds } = before
+  const tolerance = 1e-5 * scale * Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY, bounds.maxZ - bounds.minZ)
+  const shift = [
+    next.bounds.minX - bounds.minX * scale, next.bounds.minY - bounds.minY * scale, next.bounds.minZ - bounds.minZ * scale,
+  ]
+  return next.positions.every((value, i) => Math.abs(value - before.positions[i] * scale - shift[i % 3]) <= tolerance)
+}
+
 async function prepareModelPose(
   source: Project, ids: readonly string[], geometry: ModelPoseMeshes | null, signal: AbortSignal,
 ): Promise<ModelLayFlatDraft | null> {
@@ -117,7 +130,16 @@ async function prepareModelPose(
     // The current-format asset stores the exact rigidly posed mesh, even when
     // the instance or its Z range previously scaled it. Its pose becomes the
     // reference for future edits to model orientation.
-    modelAssets[assetId] = serializeImportedMesh(stored.asset, definition.stl.format)
+    const scale = definition.stl.scale ?? 1
+    const previous = definition.stl.meshAssetId ? modelAssets[definition.stl.meshAssetId] : undefined
+    const picture = savedHeightImage(previous)
+    modelAssets[assetId] = {
+      ...serializeImportedMesh(stored.asset, definition.stl.format),
+      // A relief stays editable while its own shape is only moved: the pose is
+      // then all in the orientation. Any other stored mesh is no longer the picture's.
+      ...(picture && previous && isMovedMesh(previous, stored.asset, scale)
+        ? { heightImage: scaledHeightImage(picture, scale) } : {}),
+    }
     featureDefinitions[definitionId] = {
       ...definition,
       id: definitionId,

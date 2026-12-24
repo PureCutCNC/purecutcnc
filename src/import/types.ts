@@ -17,11 +17,36 @@
 import type { FeatureOperation, SketchProfile } from '../types/project'
 import type { Units } from '../utils/units'
 
-export type ImportSourceType = 'svg' | 'dxf' | 'stl' | 'obj' | 'step' | '3dclip' | 'camj'
+export type ImportSourceType = 'svg' | 'dxf' | 'stl' | 'obj' | 'step' | '3dclip' | 'camj' | 'image'
 
-/** Accepted file extensions; `stp` is the other spelling of `step`. */
-export const SUPPORTED_IMPORT_EXTENSIONS = ['svg', 'dxf', 'stl', 'obj', 'step', 'stp', '3dclip', 'camj'] as const
-export const SUPPORTED_IMPORT_ACCEPT = '.' + SUPPORTED_IMPORT_EXTENSIONS.join(',.')
+/** Accepted file extensions; `stp` is the other spelling of `step`. Pictures are read as height images. */
+export const SUPPORTED_IMPORT_EXTENSIONS = ['svg', 'dxf', 'stl', 'obj', 'step', 'stp', '3dclip', 'camj', 'png', 'jpg', 'jpeg'] as const
+
+export type ImportExtension = typeof SUPPORTED_IMPORT_EXTENSIONS[number]
+
+/** The file types a user can narrow the picker to (issue #1513). Labels are format names, not translated. */
+export const IMPORT_FILE_TYPES: readonly { label: string; extensions: readonly ImportExtension[] }[] = [
+  { label: 'SVG', extensions: ['svg'] },
+  { label: 'DXF', extensions: ['dxf'] },
+  { label: 'STL', extensions: ['stl'] },
+  { label: 'OBJ', extensions: ['obj'] },
+  { label: 'STEP', extensions: ['step', 'stp'] },
+  { label: '.3dClip', extensions: ['3dclip'] },
+  { label: '.camj', extensions: ['camj'] },
+  { label: 'PNG', extensions: ['png'] },
+  { label: 'JPG', extensions: ['jpg', 'jpeg'] },
+]
+
+/** Extensions the picker shows for the ticked types; none ticked means every supported one. */
+export function importPickerExtensions(tickedLabels: readonly string[]): readonly ImportExtension[] {
+  if (tickedLabels.length === 0) return SUPPORTED_IMPORT_EXTENSIONS
+  return IMPORT_FILE_TYPES.filter((type) => tickedLabels.includes(type.label)).flatMap((type) => type.extensions)
+}
+
+/** A file input's `accept` for these extensions. */
+export function importAccept(extensions: readonly ImportExtension[]): string {
+  return '.' + extensions.join(',.')
+}
 
 /** Geometry import mode — how the importer assigns feature roles. */
 export type ImportGeometryMode = 'auto' | 'paths' | 'solid-regions'
@@ -90,7 +115,10 @@ export interface ImportContext {
 export function detectImportSourceType(fileName: string): ImportSourceType | null {
   const lowerName = fileName.toLowerCase()
   for (const ext of SUPPORTED_IMPORT_EXTENSIONS) {
-    if (lowerName.endsWith('.' + ext)) return ext === 'stp' ? 'step' : ext
+    if (!lowerName.endsWith('.' + ext)) continue
+    if (ext === 'stp') return 'step'
+    if (ext === 'png' || ext === 'jpg' || ext === 'jpeg') return 'image'
+    return ext
   }
   return null
 }

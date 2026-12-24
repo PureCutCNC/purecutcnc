@@ -20,7 +20,9 @@
  * Run with: npx tsx src/import/supportedExtensions.test.ts
  */
 
-import { SUPPORTED_IMPORT_EXTENSIONS, SUPPORTED_IMPORT_ACCEPT, detectImportSourceType } from './types'
+import {
+  IMPORT_FILE_TYPES, SUPPORTED_IMPORT_EXTENSIONS, detectImportSourceType, importAccept, importPickerExtensions,
+} from './types'
 import { PROJECT_IMPORT_ACCEPT, detectProjectImportAdapter } from './projectImporters'
 
 function assert(cond: boolean, msg: string): void {
@@ -30,8 +32,8 @@ function assert(cond: boolean, msg: string): void {
 // ── Constants ──
 
 assert(
-  SUPPORTED_IMPORT_EXTENSIONS.length === 8,
-  'SUPPORTED_IMPORT_EXTENSIONS has 8 entries'
+  SUPPORTED_IMPORT_EXTENSIONS.length === 11,
+  'SUPPORTED_IMPORT_EXTENSIONS has 11 entries'
 )
 assert(
   SUPPORTED_IMPORT_EXTENSIONS[0] === 'svg' &&
@@ -41,14 +43,29 @@ assert(
   SUPPORTED_IMPORT_EXTENSIONS[4] === 'step' &&
   SUPPORTED_IMPORT_EXTENSIONS[5] === 'stp' &&
   SUPPORTED_IMPORT_EXTENSIONS[6] === '3dclip' &&
-  SUPPORTED_IMPORT_EXTENSIONS[7] === 'camj',
-  'SUPPORTED_IMPORT_EXTENSIONS contains svg,dxf,stl,obj,step,stp,3dclip,camj in order'
+  SUPPORTED_IMPORT_EXTENSIONS[7] === 'camj' &&
+  SUPPORTED_IMPORT_EXTENSIONS[8] === 'png' &&
+  SUPPORTED_IMPORT_EXTENSIONS[9] === 'jpg' &&
+  SUPPORTED_IMPORT_EXTENSIONS[10] === 'jpeg',
+  'SUPPORTED_IMPORT_EXTENSIONS contains svg,dxf,stl,obj,step,stp,3dclip,camj,png,jpg,jpeg in order'
 )
 
 // The browser accept list and the desktop picker filter both derive from this.
 assert(
-  SUPPORTED_IMPORT_ACCEPT === '.svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj',
-  'SUPPORTED_IMPORT_ACCEPT equals .svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj'
+  importAccept(importPickerExtensions([])) === '.svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj,.png,.jpg,.jpeg',
+  'nothing ticked accepts .svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj,.png,.jpg,.jpeg'
+)
+
+// ── File type checkboxes (issue #1513) ──
+
+assert(
+  IMPORT_FILE_TYPES.flatMap((type) => type.extensions).join() === SUPPORTED_IMPORT_EXTENSIONS.join(),
+  'the file types cover every supported extension exactly once'
+)
+assert(importAccept(importPickerExtensions(['PNG'])) === '.png', 'PNG alone accepts only .png')
+assert(
+  importAccept(importPickerExtensions(['JPG', 'STEP'])) === '.step,.stp,.jpg,.jpeg',
+  'STEP and JPG bring both of their spellings'
 )
 
 // ── detectImportSourceType ──
@@ -67,6 +84,10 @@ assert(detectProjectImportAdapter('part.camj') === null, 'part.camj → null pro
 assert(detectImportSourceType('bracket.step') === 'step', 'bracket.step → step')
 assert(detectImportSourceType('bracket.stp') === 'step', 'bracket.stp → step (one source type, two spellings)')
 
+assert(detectImportSourceType('depth.png') === 'image', 'depth.png → image')
+assert(detectImportSourceType('depth.jpg') === 'image', 'depth.jpg → image')
+assert(detectImportSourceType('DEPTH.JPEG') === 'image', 'DEPTH.JPEG → image')
+
 // Case-insensitive
 assert(detectImportSourceType('PART.SVG') === 'svg', 'PART.SVG → svg')
 assert(detectImportSourceType('Model.StL') === 'stl', 'Model.StL → stl')
@@ -74,7 +95,7 @@ assert(detectImportSourceType('BRACKET.STP') === 'step', 'BRACKET.STP → step')
 assert(detectImportSourceType('Rosette.3dClip') === '3dclip', 'Rosette.3dClip → 3dclip')
 
 // Rejected extensions
-assert(detectImportSourceType('image.png') === null, 'image.png → null')
+assert(detectImportSourceType('image.gif') === null, 'image.gif → null')
 assert(detectImportSourceType('doc.txt') === null, 'doc.txt → null')
 assert(detectImportSourceType('nofile') === null, 'no extension → null')
 assert(detectImportSourceType('') === null, 'empty → null')
