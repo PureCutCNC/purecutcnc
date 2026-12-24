@@ -789,12 +789,11 @@ async function testCannedKindWithoutAnEditorIsRefusedForItsOwnReason(): Promise<
  * editor at all.
  */
 async function testOtherFaceSketchEditingIsUnchanged(): Promise<void> {
-  const { project } = squareRotaryProject()
-  // The fixture's plain model is cut from Around, so this is the normal menu.
-  const host = await renderMenu(project, 'model', { targetableFromFace: true })
+  const project = squareRotaryProjectWith([plainRow()])
+  const host = await renderMenu(project, 'plain', { targetableFromFace: true })
 
   const editSketch = buttonByLabel(host, enMessages['featureTree.contextMenu.editSketch'])
-  assert(editSketch, 'Edit sketch is present for the other face\'s plain model')
+  assert(editSketch, 'Edit sketch is present for the other face\'s plain feature')
   assert(editSketch.hasAttribute('disabled'), 'and still refused here')
   assert(
     textOf(editSketch).includes(SWITCH_REASON),
@@ -1036,6 +1035,30 @@ async function testTextFeatureOffersEditText(): Promise<void> {
     `and says why, got "${textOf(lockedEdit)}"`)
 }
 
+/**
+ * Issue #1512: an imported model's outline is derived from its mesh, so the menu
+ * has no edit entry for it. Add Constraint positions the whole model and stays.
+ */
+async function testImportedModelOffersNoSketchEdit(): Promise<void> {
+  const calls: string[] = []
+  const model = {
+    ...plainRow(),
+    id: 'model',
+    name: 'Model',
+    kind: 'stl',
+    operation: 'model',
+    stl: { format: 'stl', scale: 1, axisSwap: 'none' },
+  } as SketchFeature
+  const project = projectWithFeatures(newProject('model menu', 'mm'), [model])
+  const host = await renderMenu(project, 'model', { actions: callRecordingActions(calls) })
+  assert(editEntries(host).length === 0,
+    `an imported model has no edit entry, got ${JSON.stringify(editEntries(host).map((entry) => textOf(entry)))}`)
+  const constraint = buttonByLabel(host, enMessages['featureTree.contextMenu.addConstraint'])
+  assert(constraint && !constraint.hasAttribute('disabled'), 'Add Constraint is still offered')
+  constraint.click()
+  assert(calls.includes('constraint'), 'and starts the constraint')
+}
+
 async function main(): Promise<void> {
   await testCannedMenuItems()
   await testCannedEntriesAct()
@@ -1047,6 +1070,7 @@ async function main(): Promise<void> {
   await testOtherFaceSketchEditingIsUnchanged()
   await testOneEditEntryPerKind()
   await testTextFeatureOffersEditText()
+  await testImportedModelOffersNoSketchEdit()
   await testRotaryCannedMoveIsOfferedOnAround()
   await testRotaryCannedTransformsAreRefused()
   await testOtherCannedKindsKeepTheirTransforms()

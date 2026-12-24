@@ -402,6 +402,38 @@ async function testTextFeature(): Promise<void> {
   clickMount.unmount()
 }
 
+// ── an imported model: its mesh owns the outline, no Edit sketch ─
+
+async function testImportedModel(): Promise<void> {
+  store().loadProject(projectWithFeatures(emptyProject(), [{
+    id: 'model',
+    name: 'Bracket',
+    kind: 'stl',
+    operation: 'model',
+    visible: true,
+    locked: false,
+    z_top: 5,
+    z_bottom: 0,
+    folderId: null,
+    stl: { format: 'stl', scale: 1, axisSwap: 'none' },
+    sketch: {
+      origin: { x: 0, y: 0 },
+      orientationAngle: 0,
+      dimensions: [],
+      constraints: [],
+      profile: rectProfile(20, 20, 30, 10),
+    },
+  } as never]))
+  store().selectFeature('model')
+  const mounted = mount()
+  await mounted.openSection('Shape')
+  assert.ok(
+    !labels(mounted.host).includes(EDIT_SKETCH),
+    `an imported model shows no "${EDIT_SKETCH}" (#1512), got ${JSON.stringify(labels(mounted.host))}`,
+  )
+  mounted.unmount()
+}
+
 // ── a shared shape: Make unique in Instance ────────────────────
 
 async function testMakeUniqueLivesInInstance(): Promise<void> {
@@ -459,6 +491,7 @@ async function testMakeUniqueLivesInInstance(): Promise<void> {
 await testPlainFeature()
 await testCannedShape()
 await testTextFeature()
+await testImportedModel()
 await testMakeUniqueLivesInInstance()
 
 console.log('shape edit action tests passed')
