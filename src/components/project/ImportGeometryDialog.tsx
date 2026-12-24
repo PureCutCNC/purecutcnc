@@ -23,7 +23,9 @@ import {
   inspectDxfString,
   inspectSvgString,
   detectImportSourceType,
-  SUPPORTED_IMPORT_ACCEPT,
+  IMPORT_FILE_TYPES,
+  importAccept,
+  importPickerExtensions,
   VectricImportError,
   type CamjInspection,
   type Clip3dInspection,
@@ -172,6 +174,9 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
   // The newest file choice: a picture is read asynchronously and must not replace a later one.
   const loadIdRef = useRef(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  // Narrows the file picker only: any supported file still imports (issue #1513).
+  const [tickedFileTypes, setTickedFileTypes] = useState<readonly string[]>([])
+  const pickerExtensions = importPickerExtensions(tickedFileTypes)
   // The model import in flight. Closing the dialog aborts it, which terminates a
   // STEP tessellation and stops the import from landing after the dialog is gone.
   const importAbortRef = useRef<AbortController | null>(null)
@@ -599,18 +604,33 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
                 type="button"
                 onClick={async () => {
                   if (platform.isDesktop) {
-                    const f = await platform.pickImportFile()
+                    const f = await platform.pickImportFile(pickerExtensions)
                     if (f) loadSelectedFile(f)
                   } else {
                     fileInputRef.current?.click()
                   }
                 }}
               >
-                {loadedFile ? td('dialogs.importGeometry.chooseDifferentFile') : td('dialogs.importGeometry.chooseFile')}
+                {td('dialogs.importGeometry.chooseFile')}
               </button>
-              <input ref={fileInputRef} type="file" accept={SUPPORTED_IMPORT_ACCEPT} onChange={handleFileChange} style={{ display: 'none' }} />
+              <input ref={fileInputRef} type="file" accept={importAccept(pickerExtensions)} onChange={handleFileChange} style={{ display: 'none' }} />
               <div className="import-dialog__file-name">
                 {loadedFile ? loadedFile.fileName : td('dialogs.importGeometry.noFileSelected')}
+              </div>
+              <div className="import-dialog__file-types" role="group" aria-labelledby="import-file-types-label">
+                <span id="import-file-types-label">{td('dialogs.importGeometry.showOnly')}</span>
+                {IMPORT_FILE_TYPES.map(({ label }) => (
+                  <label className="import-dialog__file-type" key={label}>
+                    <input
+                      type="checkbox"
+                      checked={tickedFileTypes.includes(label)}
+                      onChange={(event) => setTickedFileTypes(event.target.checked
+                        ? [...tickedFileTypes, label]
+                        : tickedFileTypes.filter((ticked) => ticked !== label))}
+                    />
+                    {label}
+                  </label>
+                ))}
               </div>
             </div>
 

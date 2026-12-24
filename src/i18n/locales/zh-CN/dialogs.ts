@@ -86,8 +86,8 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   // ── Import Geometry dialog ──
   'dialogs.importGeometry.title': '导入图形',
   'dialogs.importGeometry.sourceFile': '源文件',
-  'dialogs.importGeometry.chooseFile': '选择 SVG、DXF、STL、OBJ、STEP、.3dClip、.camj、PNG 或 JPG',
-  'dialogs.importGeometry.chooseDifferentFile': '选择其他文件',
+  'dialogs.importGeometry.chooseFile': '选择',
+  'dialogs.importGeometry.showOnly': '仅显示：',
   'dialogs.importGeometry.noFileSelected': '未选择文件。',
   'dialogs.importGeometry.settings': '设置',
   'dialogs.importGeometry.format': '格式',

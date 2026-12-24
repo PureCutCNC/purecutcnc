@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+
+import type { ImportExtension } from '../import/types'
 export interface OpenProjectResult {
   /** Raw file content */
   content: string
@@ -86,10 +88,10 @@ export interface PlatformApi {
   pickJsonFile(): Promise<string | null>
 
   /**
-   * Prompt the user to choose an import file (svg/dxf/stl/obj/camj).
+   * Prompt the user to choose an import file, showing only these extensions.
    * Returns a File (with name + content) or null on cancel.
    */
-  pickImportFile(): Promise<File | null>
+  pickImportFile(extensions: readonly ImportExtension[]): Promise<File | null>
 
   /**
    * Open the OS file manager at the given path.

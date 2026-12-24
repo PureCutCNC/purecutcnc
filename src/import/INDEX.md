@@ -6,7 +6,7 @@ Geometry file importers: SVG, DXF, STL, OBJ, STEP, .3dClip, and .camj.
 - [vectric/](vectric/INDEX.md) — Vectric `.3dClip`, `.crv3d`, and `.crv` (VCarve / Cut2D) binary parsers, EOS-less LZMA1 decoder, relief compositor (including `cmMeshModel` 3D clipart), 2D contour/tab translator, worker mesher, and single-sheet `.camj` builder
 
 ## Files
-- `types.ts` — import types: `ImportedShape`, `ImportContext`, `ImportGeometryMode`, `ClassificationResult`, `ClassifiedShape`; the accepted extensions (`.stp` detects as `step`, `.png`/`.jpg`/`.jpeg` as `image`, `.3dclip` detects as `3dclip`)
+- `types.ts` — import types: `ImportedShape`, `ImportContext`, `ImportGeometryMode`, `ClassificationResult`, `ClassifiedShape`; the accepted extensions and the picker's file type groups (`.stp` detects as `step`, `.png`/`.jpg`/`.jpeg` as `image`, `.3dclip` detects as `3dclip`)
 - `stepUnits.ts` — STEP declared length units: only units a `GLOBAL_UNIT_ASSIGNED_CONTEXT` assigns count, mapped to the Open CASCADE output unit and the dialog's source-units default (issue #784)
 - `stepTessellation.ts` — pure STEP tessellation core: Open CASCADE read → one named body per solid, absolute chordal tolerance, triangle cap, OCCT's parse diagnostic; runs in the worker and in Node tests
 - `step.worker.ts` — module worker that loads the `occt-import-js` WASM (a `?url` asset passed as `wasmBinary`) and tessellates one file per worker

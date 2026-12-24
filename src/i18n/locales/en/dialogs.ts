@@ -84,8 +84,8 @@ export const dialogsEn = {
   // ── Import Geometry dialog ──
   'dialogs.importGeometry.title': 'Import geometry',
   'dialogs.importGeometry.sourceFile': 'Source file',
-  'dialogs.importGeometry.chooseFile': 'Choose SVG, DXF, STL, OBJ, STEP, .3dClip, .camj, PNG, or JPG',
-  'dialogs.importGeometry.chooseDifferentFile': 'Choose different file',
+  'dialogs.importGeometry.chooseFile': 'Choose',
+  'dialogs.importGeometry.showOnly': 'Show only:',
   'dialogs.importGeometry.noFileSelected': 'No file selected.',
   'dialogs.importGeometry.settings': 'Settings',
   'dialogs.importGeometry.format': 'Format',

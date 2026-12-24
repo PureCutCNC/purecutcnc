@@ -19,7 +19,7 @@ import { readFile, readTextFile, writeFile, writeTextFile } from '@tauri-apps/pl
 import { getVersion } from '@tauri-apps/api/app'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { translate } from '../i18n/store'
-import { SUPPORTED_IMPORT_EXTENSIONS } from '../import/types'
+import type { ImportExtension } from '../import/types'
 import type { PlatformApi, OpenProjectResult } from './api'
 import { fileNameOf, rememberFolderOf, rememberedFolder, saveDefaultPath } from './dialogFolder'
 
@@ -119,10 +119,10 @@ export const desktopPlatform: PlatformApi = {
     return readTextFile(path)
   },
 
-  async pickImportFile(): Promise<File | null> {
+  async pickImportFile(extensions: readonly ImportExtension[]): Promise<File | null> {
     const path = await open({
       defaultPath: rememberedFolder('file') ?? undefined,
-      filters: [{ name: 'PureCutCNC import', extensions: [...SUPPORTED_IMPORT_EXTENSIONS] }],
+      filters: [{ name: 'PureCutCNC import', extensions: [...extensions] }],
       multiple: false,
     })
     if (!path) return null
