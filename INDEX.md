@@ -20,7 +20,7 @@ Map of the repo. Start here when picking up new work. Each entry is a one-line s
 - [tools/download-manifest-gate/](tools/download-manifest-gate/INDEX.md) — version gate the desktop deploy workflows run before they replace the public download manifest, so a tester build from a feature branch leaves the downloads page and update channel alone (#1000)
 - [public/](public/) — static assets served as-is (including generated `icons.svg` and the Add operation card examples under `operation-examples/`).
 - [.github/](.github/) — workflows and PR templates
-- [.agents/skills/](.agents/skills/) — reusable agent skills: `github-issues` (issue/board/Priority wiring), `manager-delegate` (delegated slices), `frontend-design`, `resume-work`, `brainstorm`, `manual-impact` (the PR description's Manual impact section)
+- [.agents/skills/](.agents/skills/) — reusable agent skills: `github-issues` (issue/board/Priority wiring), `manager-delegate` (delegated slices), `frontend-design`, `resume-work`, `brainstorm`, `manual-impact` (the PR description's Manual impact section), `photo-to-relief` (photo to a 16-bit depth map for Import geometry, or a relief STL, with local models)
 
 ## Config / metadata
 - `package.json` — npm scripts and deps
