@@ -27,7 +27,7 @@
 
 import { test, expect } from './fixtures'
 import type { Locator, Page } from '@playwright/test'
-import { getProject, seedProject } from './helpers'
+import { getProject, getSketchEditState, openRowContextMenu, seedProject, selectFeatures } from './helpers'
 import { openImportDialog, selectSourceUnitsMm, stlBox } from './importGeometry.helpers'
 
 /** Box dimensions chosen so X, Y, and Z are all distinguishable. */
@@ -152,6 +152,46 @@ async function watchForBusyOverlay(page: Page): Promise<void> {
 function busyOverlayWasShown(page: Page): Promise<boolean> {
   return page.evaluate(() => (window as unknown as { __overlaySeen?: boolean }).__overlaySeen === true)
 }
+
+// An imported model's outline is derived from its mesh, so nothing opens it as a
+// sketch (#1512). A constraint positions the whole model and still starts.
+test('an imported model never opens sketch editing', async ({ app, ui }) => {
+  const { page } = app
+  await importBox(page)
+  const editPanel = page.locator('.canvas-workflow-panel--edit')
+  const row = page.locator('.tree-row--feature').first()
+
+  const menu = await openRowContextMenu(page, row)
+  const addConstraint = ui.contextMenu.item(menu, 'Add constraint')
+  await expect(addConstraint).toBeEnabled()
+  await expect(ui.contextMenu.item(menu, 'Edit sketch')).toHaveCount(0)
+  await addConstraint.click()
+  const constraintPanel = page.locator('.canvas-workflow-panel', { hasText: 'Constraint' })
+  await expect(constraintPanel).toBeVisible()
+  await expect(editPanel).toHaveCount(0)
+  await constraintPanel.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(constraintPanel).toHaveCount(0)
+
+  // Selecting the row again proves the double-click below landed on the model.
+  await selectFeatures(page, [])
+  await expect(row).not.toHaveClass(/tree-row--selected/)
+  await page.getByRole('button', { name: 'Zoom to model', exact: true }).click()
+  const { center } = await placementState(page)
+  const canvas = page.locator('canvas.sketch-canvas')
+  const position = await canvas.evaluate(async (node, world) => {
+    const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const { computeFitViewState, computeSketchViewTransform, worldToCanvas } = await window.__pcImport('/src/components/canvas/viewTransform.ts') as typeof import('../src/components/canvas/viewTransform')
+    const { width, height } = node as HTMLCanvasElement
+    const { project } = useProjectStore.getState()
+    const point = worldToCanvas(world, computeSketchViewTransform(project, width, height, computeFitViewState(project, width, height)))
+    const rect = node.getBoundingClientRect()
+    return { x: point.cx * rect.width / width, y: point.cy * rect.height / height }
+  }, center)
+  await canvas.dblclick({ position })
+  await expect(row).toHaveClass(/tree-row--selected/)
+  expect((await getSketchEditState(page)).mode).toBe('feature')
+  await expect(editPanel).toHaveCount(0)
+})
 
 test.describe('imported model 3D orientation', () => {
   test('rotating 90° about X is rigid and updates the sketch silhouette', async ({ app }) => {

@@ -333,6 +333,36 @@ test('a text run never enters sketch editing (#1325)', () => {
   assertEqual(state.sketchEditSession, null, 'no edit session')
 })
 
+test('an imported model never enters sketch editing, but takes a constraint (#1512)', () => {
+  const project = seed()
+  const modelDefinition: FeatureDefinition = {
+    id: 'def-model',
+    kind: 'stl',
+    profile: rectProfile(0, 0, 40, 10),
+    dimensions: [],
+    text: null,
+    stl: { format: 'stl', scale: 1, axisSwap: 'none' },
+    operation: 'model',
+  }
+  useProjectStore.setState({
+    project: {
+      ...project,
+      featureDefinitions: { ...project.featureDefinitions, [modelDefinition.id]: modelDefinition },
+      features: [...project.features, row('model', 'Model', modelDefinition, 400)],
+    },
+    sketchEditSession: null,
+    pendingConstraint: null,
+  } as unknown as Partial<ProjectStore>)
+  select(['model'])
+  useProjectStore.getState().enterSketchEdit('model')
+  // A constraint positions the whole model, so it still starts without a session.
+  useProjectStore.getState().beginConstraint('model')
+  const state = useProjectStore.getState()
+  assertEqual(state.selection.mode, 'feature', 'mode unchanged')
+  assertEqual(state.sketchEditSession, null, 'no edit session')
+  assertEqual(state.pendingConstraint?.featureId, 'model', 'the constraint starts')
+})
+
 if (failCount > 0) {
   console.error(`\n${failCount} test(s) failed, ${passCount} passed`)
   process.exit(1)

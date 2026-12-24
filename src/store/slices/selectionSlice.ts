@@ -990,6 +990,8 @@ export function createSelectionSlice(
         if (isCannedFeature(feature)) return {}
         // A text run is edited through Edit text, never as a sketch (#1325).
         if (feature.kind === 'text') return {}
+        // An imported model's outline is derived from its mesh (#1512).
+        if (feature.kind === 'stl') return {}
         return {
           pendingTransform: null,
           pendingOffset: null,

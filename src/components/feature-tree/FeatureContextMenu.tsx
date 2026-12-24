@@ -627,7 +627,8 @@ export function FeatureContextMenu({
             >
               <MenuItemText reason={editTextReason}>{t('featureTree.properties.text.edit')}</MenuItemText>
             </button>
-          ) : (
+          ) : menuFeature.kind === 'stl' ? null : (
+            // An imported model's outline comes from its mesh: no sketch to edit (#1512).
             <button
               className={menuItemClass(editSketchReason)}
               type="button"
