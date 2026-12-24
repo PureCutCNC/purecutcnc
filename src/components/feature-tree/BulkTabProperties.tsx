@@ -108,6 +108,18 @@ export function BulkTabProperties({ selectedTabs, units, stockThickness, onClose
             onCommit={(next) => updateTabs(ids, { h: next })}
           />
         </label>
+      </PropertiesGroup>
+      <PropertiesGroup key="height" startColumn>
+        <ZRangeSlider
+          selectionKey={selectionKey}
+          zTop={commonZTop}
+          zBottom={commonZBottom}
+          domainMin={0}
+          domainMax={effectiveDomainMax}
+          units={units}
+          mixedPlaceholder={mixedPlaceholder}
+          onCommit={handleZCommit}
+        />
         <label className="properties-field">
           <span>{t('featureTree.properties.tabShape')}</span>
           <select
@@ -126,18 +138,6 @@ export function BulkTabProperties({ selectedTabs, units, stockThickness, onClose
           </select>
         </label>
         <span className="properties-hint">{t('featureTree.properties.tabShape.hint')}</span>
-      </PropertiesGroup>
-      <PropertiesGroup key="height" startColumn>
-        <ZRangeSlider
-          selectionKey={selectionKey}
-          zTop={commonZTop}
-          zBottom={commonZBottom}
-          domainMin={0}
-          domainMax={effectiveDomainMax}
-          units={units}
-          mixedPlaceholder={mixedPlaceholder}
-          onCommit={handleZCommit}
-        />
         <label className="properties-check">
           <input
             type="checkbox"

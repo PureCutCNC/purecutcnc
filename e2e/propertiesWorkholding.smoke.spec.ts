@@ -16,7 +16,7 @@
 
 /**
  * Tabs, clamps, chucks and tailstocks use the shared Properties layout (#1521).
- * A bulk selection keeps size beside height, a chuck keeps its size, capacity,
+ * A bulk selection keeps size beside the Z range, a chuck keeps its size, capacity,
  * jaws and warning together, and the shorter single editors stay compact.
  * What each field writes is covered in `bulkProperties` and `roundStock`.
  */
