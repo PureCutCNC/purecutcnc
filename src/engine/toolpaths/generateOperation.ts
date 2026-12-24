@@ -535,7 +535,7 @@ function computeTopDownToolpath(
     result = applyClampWarnings(project, optimizeAndCapture(applyTabsToEdgeRoute(project, operation, warned)), operation)
   } else if (operation.kind === 'finish_surface_cleanup') {
     const warned = applyTabWarnings(project, operation, generateFinishSurfaceCleanupToolpath(project, operation))
-    result = applyClampWarnings(project, optimizeAndCapture(applyTabsToEdgeRoute(project, operation, warned)), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, applyTabsToEdgeRoute(project, operation, warned))), operation)
   } else if (operation.kind === 'follow_line') {
     result = applyClampWarnings(project, optimizeAndCapture(generateFollowLineToolpath(project, operation, materials)), operation)
   } else if (operation.kind === 'drilling') {

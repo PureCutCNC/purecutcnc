@@ -542,6 +542,7 @@ export function generateFinishSurfaceToolpath(
       horizontalFloorZs,
       retainedCheck,
       stockFloor,
+      cutCeiling,
     )
     : isConstantScallop
       ? generateFinishSurfaceConstantScallop(

@@ -76,7 +76,7 @@ export const MACHINING_META_FIELDS = [
   'units', 'maxTravelZ', 'operationClearanceZ', 'modelAboveStock', 'clampClearanceXY', 'clampClearanceZ',
   // Bounds an Edge Route's vertical overcut (issue #834).
   'maxSpoilboardCutDepth',
-  // Whether pockets, edge routes and waterline finishes stay down between cuts (#1495, #1519).
+  // Whether pockets, edge routes and 3D finishes stay down between cuts (#1495, #1519, #1528).
   'movesBetweenCuts',
 ] as const
 

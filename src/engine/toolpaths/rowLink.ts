@@ -30,7 +30,7 @@ import { offsetClipperPaths, segmentInsideClipperPaths } from './modelProtection
 import { appendAll } from './appendAll'
 import { transitionLinksAtDepth, transitionToCutEntry } from './pocket'
 import type { EntryPolicy } from './entry'
-import type { ResolvedPocketRegion, ToolpathMove, ToolpathPoint } from './types'
+import type { ClipperPath, ResolvedPocketRegion, ToolpathMove, ToolpathPoint } from './types'
 
 /** A link may pass this far outside the tool's area, in mm: rounding, not a cut. */
 const TOLERANCE_MM = 0.01
@@ -80,9 +80,18 @@ export type RowLink = (from: Point, to: Point, limit: number) => Point[] | null
  * than `limit`. `null` when neither works.
  */
 export function buildRowLink(regions: ResolvedPocketRegion[], toolRadius: number, units: Units): RowLink {
+  return buildEdgeLink(regionAreaPaths(regions), regions.flatMap((region) => [region.outer, ...region.islands]), toolRadius, units)
+}
+
+/** `buildRowLink` for an area given as paths, holes wound against outlines, and its edges. */
+export function buildEdgeLink(
+  paths: ClipperPath[],
+  loops: readonly (readonly Point[])[],
+  toolRadius: number,
+  units: Units,
+): RowLink {
   const tolerance = convertLength(TOLERANCE_MM, 'mm', units)
-  const area = offsetClipperPaths(regionAreaPaths(regions), tolerance)
-  const loops = regions.flatMap((region) => [region.outer, ...region.islands])
+  const area = offsetClipperPaths(paths, tolerance)
   return (from, to, limit) => {
     if (segmentInsideClipperPaths(area, from, to, toolRadius / 20)) return [to]
     for (const loop of loops) {

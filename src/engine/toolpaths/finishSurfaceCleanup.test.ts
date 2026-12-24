@@ -26,6 +26,7 @@ import { normalizeProject } from '../../store/projectStore'
 import { replaceProjectFeatures } from '../../test/projectFixtures'
 import { serializeImportedMesh } from '../importedMesh'
 import { generateFinishSurfaceCleanupToolpath } from './finishSurfaceCleanup'
+import { computeOperationToolpath } from './generateOperation'
 import { buildSweptCoverage } from './sweptCoverage'
 import type { Point } from '../../types/project'
 import type { ToolpathMove } from './types'
@@ -1138,6 +1139,20 @@ function testCleanupFloorParallelSplicesNothing(): void {
   )
 }
 
+function testCleanupStaysDownBetweenCuts(): void {
+  console.log('Testing cleanup stays down between cuts with a flat end mill only...')
+  const { project, operation } = loadTrackedModelInPocketCleanupProject()
+  const lifts = (tool: Tool['type'], movesBetweenCuts: Operation['movesBetweenCuts']): number => {
+    const withTool = { ...project, tools: project.tools.map((candidate) => ({ ...candidate, type: tool })) }
+    const moves = computeOperationToolpath(withTool, { ...operation, movesBetweenCuts })?.result.moves ?? []
+    return moves.filter((move) => move.kind === 'rapid' && move.to.z > move.from.z).length
+  }
+  const up = lifts('flat_endmill', 'full_retract')
+  const down = lifts('flat_endmill', 'stay_down')
+  assert(down < up, `expected fewer lifts, got ${up} -> ${down}`)
+  assert(lifts('ball_endmill', 'stay_down') === lifts('ball_endmill', 'full_retract'), 'a ball cutter keeps its lifts')
+}
+
 async function run(): Promise<void> {
   testCleanupRejectsDisabledFinishModes()
   testCleanupUsesInternalSamplingStepdown()
@@ -1161,6 +1176,7 @@ async function run(): Promise<void> {
   testCleanupFloorSplicesTangentLinksOnOffset()
   testCleanupFloorSplicesTangentLinksOnSeededOffset()
   testCleanupFloorParallelSplicesNothing()
+  testCleanupStaysDownBetweenCuts()
   console.log('finishSurfaceCleanup.test.ts: all tests passed')
 }
 

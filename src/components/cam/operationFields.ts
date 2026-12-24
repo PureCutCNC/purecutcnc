@@ -455,7 +455,7 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
     id: 'movesBetweenCuts',
     group: 'strategy',
     paramRef: 'movesBetweenCuts',
-    appliesTo: (operation, tool) => canStayDown(operation.kind, tool?.type, operation.pocketPattern),
+    appliesTo: (operation, tool) => canStayDown(operation.kind, tool?.type),
   },
   { id: 'edgeStrategy', group: 'strategy', paramRef: 'edgeStrategy', appliesTo: isRoughEdgeRoute },
   {

@@ -558,14 +558,14 @@ function testMovesBetweenCutsShowsWhereItApplies() {
   const field = OPERATION_FIELDS.find((candidate) => candidate.id === 'movesBetweenCuts')
   assert(field, "'movesBetweenCuts' must be declared")
   const flat = { ...defaultTool('mm', 1), type: 'flat_endmill' as const }
-  for (const kind of ['pocket', 'edge_route_inside', 'edge_route_outside'] as const) {
+  for (const kind of ['pocket', 'edge_route_inside', 'edge_route_outside', 'finish_surface_cleanup'] as const) {
     assert(field.appliesTo(makeOperation({ kind }), flat), `${kind} must offer Moves between cuts`)
     assert(!field.appliesTo(makeOperation({ kind }), { ...flat, type: 'ball_endmill' }), `${kind} must hide it for a ball cutter`)
   }
   assert(!field.appliesTo(makeOperation({ kind: 'rough_surface' }), flat), 'a 3D rough must not offer it')
-  const finish = (pocketPattern: 'waterline' | 'parallel') => makeOperation({ kind: 'finish_surface', pocketPattern })
-  assert(field.appliesTo(finish('waterline'), { ...flat, type: 'ball_endmill' }), 'a waterline finish must offer it')
-  assert(!field.appliesTo(finish('parallel'), flat), 'a parallel finish must not offer it')
+  for (const pocketPattern of ['waterline', 'parallel', 'constant_scallop'] as const) {
+    assert(field.appliesTo(makeOperation({ kind: 'finish_surface', pocketPattern }), { ...flat, type: 'ball_endmill' }), `a ${pocketPattern} finish must offer it`)
+  }
 }
 
 function testDrillingHidesTheTwoDimensionalStrategyFields() {
