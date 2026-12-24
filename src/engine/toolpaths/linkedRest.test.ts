@@ -15,6 +15,7 @@
  */
 
 import assert from 'node:assert/strict'
+import ClipperLib from 'clipper-lib'
 import { newProject, defaultTool, polygonProfile, rectProfile } from '../../types/project'
 import type { Operation, Project, SketchFeature } from '../../types/project'
 import { projectWithFeatures } from '../../test/projectFixtures'
@@ -23,9 +24,11 @@ import { buildSimulationSetupInput } from '../../app/simulationSetup'
 import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
 import { runPostProcessor } from '../gcode/postprocessor'
 import { computeOperationToolpath } from './generateOperation'
-import { normalizeToolForProject } from './geometry'
+import { DEFAULT_CLIPPER_SCALE, normalizeToolForProject } from './geometry'
+import { growAreas, sweepPaths } from './linkedRest'
+import { differenceClipperPaths, pointInClipperPaths } from './modelProtection'
 import { STAY_DOWN_SOURCE } from './stayDown'
-import type { ToolpathResult } from './types'
+import type { ClipperPath, ToolpathResult } from './types'
 
 function shape(id: string, operation: SketchFeature['operation'], profile: SketchFeature['sketch']['profile'], top: number): SketchFeature {
   return {
@@ -191,4 +194,71 @@ const trochoidal = {
 }
 assert(generate(trochoidal, trochoidal.operations[0]).moves.length > 0)
 assert(cutsIntoBranch(generate(trochoidal, fine)), 'trochoidal root coverage leaves the narrow branch for the smaller cutter')
+
+// Sweeps and leftover areas are offset in pieces (#1539). The pieces must add up to one offset of the whole.
+const scaled = (points: [number, number][]): ClipperPath => points.map(([x, y]) => ({
+  X: Math.round(x * DEFAULT_CLIPPER_SCALE), Y: Math.round(y * DEFAULT_CLIPPER_SCALE),
+}))
+const areaOf = (paths: ClipperPath[]): number => (
+  paths.reduce((sum, path) => sum + ClipperLib.Clipper.Area(path), 0) / DEFAULT_CLIPPER_SCALE ** 2
+)
+const wholeOffset = (paths: ClipperPath[], radius: number, end: number): ClipperPath[] => {
+  const offsetter = new ClipperLib.ClipperOffset(2, 1)
+  offsetter.AddPaths(paths, ClipperLib.JoinType.jtRound, end)
+  const result: ClipperPath[] = []
+  offsetter.Execute(result, radius * DEFAULT_CLIPPER_SCALE)
+  return result
+}
+const assertSameArea = (actual: ClipperPath[], expected: ClipperPath[], label: string) => {
+  assert(areaOf(expected) > 0, label)
+  const apart = areaOf(differenceClipperPaths(actual, expected)) + areaOf(differenceClipperPaths(expected, actual))
+  assert(apart < areaOf(expected) * 1e-5, `${label}: ${apart} apart`)
+}
+const spiral = scaled(Array.from({ length: 900 }, (_, i): [number, number] => {
+  const turn = i / 40
+  return [turn * Math.cos(turn * 2), turn * Math.sin(turn * 2)]
+}))
+const strokes = [spiral, scaled([[30, 0], [40, 0]]), scaled([[30, 5], [40, 5], [40, 9]])]
+assertSameArea(sweepPaths(strokes, 0.4), wholeOffset(strokes, 0.4, ClipperLib.EndType.etOpenRound), 'a long sweep')
+assert.deepEqual(sweepPaths([], 1), [])
+
+const square = (x: number, y: number, size: number): ClipperPath => (
+  scaled([[x, y], [x + size, y], [x + size, y + size], [x, y + size]])
+)
+// A ring with a small area inside its hole, next to an area whose growth overlaps the ring's.
+const areas = [square(0, 0, 20), square(4, 4, 12).reverse(), square(9, 9, 2), square(21, 3, 3)]
+const grown = growAreas(areas, 1)
+assertSameArea(grown, wholeOffset(areas, 1, ClipperLib.EndType.etClosedPolygon), 'separate areas')
+assert(pointInClipperPaths(grown, { x: 0.5, y: 0.5 }))
+assert(!pointInClipperPaths(grown, { x: 6, y: 6 }), 'the hole stays open')
+
+// Levels cut by the same earlier passes share one sweep and one leftover search (#1539).
+const restOffsets = (stepdown: number): { offsets: number; levels: number } => {
+  const deepRough = { ...rough, stepdown: 7 }
+  const rest = { ...middle, stepdown }
+  const straight = projectWithFeatures({ ...project, featureDefinitions: {} }, [
+    shape('pocket', 'subtract', rectProfile(5, 5, 26, 29), 8),
+  ])
+  const target = { source: 'features' as const, featureIds: ['pocket'] }
+  const scopedProject = { ...straight, operations: [{ ...deepRough, target }, { ...rest, target }] }
+  const execute = ClipperLib.ClipperOffset.prototype.Execute
+  let offsets = 0
+  ClipperLib.ClipperOffset.prototype.Execute = function (this: InstanceType<typeof ClipperLib.ClipperOffset>, ...args: Parameters<typeof execute>) {
+    // Pocket planning offsets every level too, so count only the calls linkedRest.ts makes.
+    if (new Error().stack?.includes('offsetOnce')) offsets += 1
+    return execute.apply(this, args)
+  }
+  try {
+    const path = generate(scopedProject, scopedProject.operations[1])
+    return { offsets, levels: path.generatedRestRegions?.length ?? 0 }
+  } finally {
+    ClipperLib.ClipperOffset.prototype.Execute = execute
+  }
+}
+const oneLevel = restOffsets(7)
+const manyLevels = restOffsets(1)
+assert.equal(oneLevel.levels, 1)
+assert(manyLevels.levels >= 7)
+assert(oneLevel.offsets > 0)
+assert.equal(manyLevels.offsets, oneLevel.offsets, 'more levels over the same cuts add no offsets')
 console.log('Linked Rest Machining tests passed')

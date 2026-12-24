@@ -20,6 +20,7 @@ import { findOperationTool } from '../../toolPolicy'
 import { bowlTrayReach } from '../../bowlTrayGeometry'
 import { cutterSurfaceZ } from '../simulation/tools'
 import { isRestSource, linkedRestSettings } from '../operations/operationChains'
+import { appendAll } from './appendAll'
 import { DEFAULT_CLIPPER_SCALE, fromClipperPath, normalizeToolForProject, toClipperPath } from './geometry'
 import type { ClosedGuideFragment } from './guideFragments'
 import { differenceClipperPaths, intersectClipperPaths, unionClipperPaths } from './modelProtection'
@@ -40,13 +41,86 @@ interface CutCoverage extends EarlierCuts {
   atDepth(z: number): ClipperPath[]
 }
 
-function offset(paths: ClipperPath[], radius: number, end: number): ClipperPath[] {
-  if (paths.length === 0 || radius <= GRID) return []
+/** Segments offset together in a sweep. Clipper slows sharply when more of the path overlaps itself in one call. */
+const SWEEP_PIECE_SEGMENTS = 200
+
+function offsetOnce(paths: ClipperPath[], radius: number, end: number): ClipperPath[] {
   const offsetter = new ClipperLib.ClipperOffset(2, 1)
   offsetter.AddPaths(paths, ClipperLib.JoinType.jtRound, end)
   const result: ClipperPath[] = []
   offsetter.Execute(result, radius * DEFAULT_CLIPPER_SCALE)
   return result
+}
+
+/** Merge in pairs, so most unions only see a small neighbourhood. */
+function mergePieces(pieces: ClipperPath[][]): ClipperPath[] {
+  let merged = pieces
+  while (merged.length > 1) {
+    const next: ClipperPath[][] = []
+    for (let i = 0; i < merged.length; i += 2) {
+      next.push(i + 1 < merged.length ? unionClipperPaths([...merged[i], ...merged[i + 1]]) : merged[i])
+    }
+    merged = next
+  }
+  return merged[0] ?? []
+}
+
+/** The ground a round cutter covers along open paths. */
+export function sweepPaths(paths: ClipperPath[], radius: number): ClipperPath[] {
+  if (radius <= GRID) return []
+  const pieces: ClipperPath[][] = []
+  let piece: ClipperPath[] = []
+  let room = SWEEP_PIECE_SEGMENTS
+  for (const path of paths) {
+    let start = 0
+    do {
+      const end = Math.min(path.length - 1, start + room)
+      piece.push(path.slice(start, end + 1))
+      room -= Math.max(1, end - start)
+      start = end
+      if (room <= 0) {
+        pieces.push(piece)
+        piece = []
+        room = SWEEP_PIECE_SEGMENTS
+      }
+    } while (start < path.length - 1)
+  }
+  if (piece.length > 0) pieces.push(piece)
+  return mergePieces(pieces.map((part) => offsetOnce(part, radius, ClipperLib.EndType.etOpenRound)))
+}
+
+interface AreaNode {
+  Contour(): ClipperPath
+  Childs(): AreaNode[]
+}
+
+/** Each separate area as its outline followed by its holes. */
+function separateAreas(paths: ClipperPath[]): ClipperPath[][] {
+  const clipper = new ClipperLib.Clipper()
+  clipper.AddPaths(paths, ClipperLib.PolyType.ptSubject, true)
+  const tree = new ClipperLib.PolyTree()
+  clipper.Execute(ClipperLib.ClipType.ctUnion, tree, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero)
+  const areas: ClipperPath[][] = []
+  const outlines = [...(tree as unknown as AreaNode).Childs()]
+  for (let outline = outlines.pop(); outline; outline = outlines.pop()) {
+    const holes = outline.Childs()
+    areas.push([outline.Contour(), ...holes.map((hole) => hole.Contour())])
+    for (const hole of holes) appendAll(outlines, hole.Childs())
+  }
+  return areas
+}
+
+/**
+ * Grow closed areas outwards. Each separate area is offset on its own: one call
+ * over hundreds of overlapping results is slow and can drop small areas.
+ */
+export function growAreas(paths: ClipperPath[], radius: number): ClipperPath[] {
+  if (paths.length === 0 || radius <= GRID) return []
+  return mergePieces(separateAreas(paths).map((area) => offsetOnce(area, radius, ClipperLib.EndType.etClosedPolygon)))
+}
+
+function pathsKey(paths: readonly ClipperPath[]): string {
+  return paths.map((path) => path.map(({ X, Y }) => X + ',' + Y).join(';')).join('|')
 }
 
 function profileRadius(tool: NormalizedTool, tipZ: number, z: number): number {
@@ -66,8 +140,8 @@ function profileRadius(tool: NormalizedTool, tipZ: number, z: number): number {
   return lower
 }
 
-/** Sweep a conservative cutter cross section over the part of a cut that reaches z. */
-function sweptMovesAtDepth(moves: readonly ToolpathMove[], tool: NormalizedTool, z: number): ClipperPath[] {
+/** The paths of a conservative cutter cross section over the part of a cut that reaches z, by radius. */
+function cutPathsAtDepth(moves: readonly ToolpathMove[], tool: NormalizedTool, z: number): Map<number, ClipperPath[]> {
   const pathsByRadius = new Map<number, ClipperPath[]>()
   let active: { radius: number; points: ClipperPath } | undefined
   for (const move of moves) {
@@ -101,18 +175,18 @@ function sweptMovesAtDepth(moves: readonly ToolpathMove[], tool: NormalizedTool,
       active = { radius, points }
     }
   }
-  const swept: ClipperPath[] = []
+  // Identical XY contours often repeat at every stepdown. Offset their
+  // common sweep once, even when many levels reach this depth slice.
   for (const [radius, paths] of pathsByRadius) {
-    // Identical XY contours often repeat at every stepdown. Offset their
-    // common sweep once, even when many levels reach this depth slice.
-    const unique = new Map(paths.map((path) => [path.map(({ X, Y }) => X + ',' + Y).join(';'), path]))
-    for (const path of offset([...unique.values()], radius, ClipperLib.EndType.etOpenRound)) swept.push(path)
+    pathsByRadius.set(radius, [...new Map(paths.map((path) => [pathsKey([path]), path])).values()])
   }
-  return unionClipperPaths(swept)
+  return pathsByRadius
 }
 
 function coverageFor(result: ToolpathResult, tool: NormalizedTool): CutCoverage {
   const byDepth = new Map<number, ClipperPath[]>()
+  // Neighbouring levels are often reached by exactly the same cuts.
+  const byCuts = new Map<string, ClipperPath[]>()
   return {
     moves: result.moves,
     tool,
@@ -120,7 +194,13 @@ function coverageFor(result: ToolpathResult, tool: NormalizedTool): CutCoverage 
     atDepth(z) {
       const cached = byDepth.get(z)
       if (cached) return cached
-      const covered = sweptMovesAtDepth(result.moves, tool, z)
+      const cuts = [...cutPathsAtDepth(result.moves, tool, z)]
+      const key = cuts.map(([radius, paths]) => radius + ':' + pathsKey(paths)).join('/')
+      let covered = byCuts.get(key)
+      if (!covered) {
+        covered = mergePieces(cuts.map(([radius, paths]) => sweepPaths(paths, radius)))
+        byCuts.set(key, covered)
+      }
       byDepth.set(z, covered)
       return covered
     },
@@ -134,22 +214,32 @@ export interface LinkedRestDomain {
   curves(z: number, fragments: ClosedGuideFragment[]): ClosedGuideFragment[]
 }
 
+/** The leftover of one eligible area, shared by every level with the same coverage. */
+interface RestSearch {
+  residual: ClipperPath[]
+  /** Everywhere a cutter centre can reach the leftover from. */
+  near: ClipperPath[]
+  /** Leftover reached, by allowed cutter centres. */
+  reached: Map<string, ClipperPath[]>
+}
+
 function remainingAreas(
   previous: readonly CutCoverage[],
   toolRadius: number,
   generated: Map<number, ClipperPath[]>,
 ): LinkedRestDomain {
-  const coveredByLevel = new Map<number, ClipperPath[]>()
-  const remaining = (z: number, eligible: ClipperPath[]): ClipperPath[] => {
-    let covered = coveredByLevel.get(z)
-    if (!covered) {
-      const union = unionClipperPaths(previous.flatMap((pass) => pass.atDepth(z)))
+  const coverages: { swept: ClipperPath[][]; covered: ClipperPath[]; searches: Map<string, RestSearch> }[] = []
+  const coverageAt = (z: number) => {
+    const swept = previous.map((pass) => pass.atDepth(z))
+    let coverage = coverages.find((known) => known.swept.every((paths, index) => paths === swept[index]))
+    if (!coverage) {
       // Suppress integer-grid and tessellation crumbs. The overlap below
       // still brings the cutter into the previous pass at a real handoff.
-      covered = offset(union, SWEEP_TOLERANCE, ClipperLib.EndType.etClosedPolygon)
-      coveredByLevel.set(z, covered)
+      const covered = growAreas(unionClipperPaths(swept.flat()), SWEEP_TOLERANCE)
+      coverage = { swept, covered, searches: new Map() }
+      coverages.push(coverage)
     }
-    return differenceClipperPaths(eligible, covered)
+    return coverage
   }
   const remember = (z: number, paths: ClipperPath[]) => {
     if (paths.length === 0) return
@@ -159,12 +249,24 @@ function remainingAreas(
     earlier: previous,
     area(z, eligible, centres) {
       if (centres.length === 0) return []
-      const residual = remaining(z, eligible)
-      const search = offset(residual, toolRadius + SWEEP_TOLERANCE, ClipperLib.EndType.etClosedPolygon)
-      const allowed = intersectClipperPaths(centres, search)
+      const { covered, searches } = coverageAt(z)
+      const key = pathsKey(eligible)
+      let search = searches.get(key)
+      if (!search) {
+        const residual = differenceClipperPaths(eligible, covered)
+        search = { residual, near: growAreas(residual, toolRadius + SWEEP_TOLERANCE), reached: new Map() }
+        searches.set(key, search)
+      }
+      // Always clipped from this level's own centres, which carry its curve evidence.
+      const allowed = intersectClipperPaths(centres, search.near)
       if (allowed.length > 0) {
-        const reachable = offset(allowed, toolRadius, ClipperLib.EndType.etClosedPolygon)
-        remember(z, intersectClipperPaths(residual, reachable))
+        const allowedKey = pathsKey(allowed)
+        let reached = search.reached.get(allowedKey)
+        if (!reached) {
+          reached = intersectClipperPaths(search.residual, growAreas(allowed, toolRadius))
+          search.reached.set(allowedKey, reached)
+        }
+        remember(z, reached)
       }
       return allowed
     },
@@ -174,9 +276,9 @@ function remainingAreas(
       ))
       // The edge generators already account for the wall, manual Regions,
       // and obstacles. Only the swept corridor of their legal guide is eligible.
-      const eligible = offset(guidePaths, toolRadius, ClipperLib.EndType.etOpenRound)
-      const residual = remaining(z, eligible)
-      const allowed = offset(residual, toolRadius + SWEEP_TOLERANCE, ClipperLib.EndType.etClosedPolygon)
+      const eligible = sweepPaths(guidePaths, toolRadius)
+      const residual = differenceClipperPaths(eligible, coverageAt(z).covered)
+      const allowed = growAreas(residual, toolRadius + SWEEP_TOLERANCE)
       const mask = buildMaskFromClipperPaths(allowed)
       if (!mask) return []
       const clipped = fragments.flatMap(({ points, closed }) => resolveRegionDomainCurve(points, closed, mask, 0))
