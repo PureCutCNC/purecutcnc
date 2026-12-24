@@ -599,6 +599,21 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
             {/* File */}
             <div className="dialog-section-group">
               <label className="dialog-section-title">{td('dialogs.importGeometry.sourceFile')}</label>
+              <div className="import-dialog__file-types" role="group" aria-labelledby="import-file-types-label">
+                <span id="import-file-types-label">{td('dialogs.importGeometry.showOnly')}</span>
+                {IMPORT_FILE_TYPES.map(({ label }) => (
+                  <label className="import-dialog__file-type" key={label}>
+                    <input
+                      type="checkbox"
+                      checked={tickedFileTypes.includes(label)}
+                      onChange={(event) => setTickedFileTypes(event.target.checked
+                        ? [...tickedFileTypes, label]
+                        : tickedFileTypes.filter((ticked) => ticked !== label))}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
               <button
                 className="btn-secondary import-dialog__file-button"
                 type="button"
@@ -616,21 +631,6 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
               <input ref={fileInputRef} type="file" accept={importAccept(pickerExtensions)} onChange={handleFileChange} style={{ display: 'none' }} />
               <div className="import-dialog__file-name">
                 {loadedFile ? loadedFile.fileName : td('dialogs.importGeometry.noFileSelected')}
-              </div>
-              <div className="import-dialog__file-types" role="group" aria-labelledby="import-file-types-label">
-                <span id="import-file-types-label">{td('dialogs.importGeometry.showOnly')}</span>
-                {IMPORT_FILE_TYPES.map(({ label }) => (
-                  <label className="import-dialog__file-type" key={label}>
-                    <input
-                      type="checkbox"
-                      checked={tickedFileTypes.includes(label)}
-                      onChange={(event) => setTickedFileTypes(event.target.checked
-                        ? [...tickedFileTypes, label]
-                        : tickedFileTypes.filter((ticked) => ticked !== label))}
-                    />
-                    {label}
-                  </label>
-                ))}
               </div>
             </div>
 
