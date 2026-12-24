@@ -31,8 +31,8 @@ As the project owner and architect, I oversee the design, architecture, and qual
 
 PureCutCNC has its own design. It is not a copy of, or a drop-in replacement
 for, any other CAD/CAM application. [`PROJECT.md`](PROJECT.md) defines the
-product, its boundaries and what 1.0 means. If an idea conflicts with it, the
-answer is no, or after 1.0. That holds even if the code is already written.
+product and its current boundaries. If an idea conflicts with them, raise it in
+an issue first. The answer may be no, even if the code is already written.
 
 **Usually welcome**
 
@@ -61,7 +61,6 @@ answer is no, or after 1.0. That holds even if the code is already written.
 - Production-shop features such as scheduling and job costing.
 - Automatic feeds, speeds or machine limits (see the CNC safety contract in
   `PROJECT.md`).
-- Anything on the post-1.0 list in `PROJECT.md`, until after 1.0.
 
 ## Working with AI agents
 

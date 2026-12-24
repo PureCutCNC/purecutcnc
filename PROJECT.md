@@ -82,40 +82,14 @@ PureCutCNC is not currently:
 Imported meshes may drive supported surface roughing and finishing operations,
 but mesh editing remains outside the core product model.
 
-## Road to 1.0
+## Release scope
 
-Scope that has no stated end is unbounded in principle, which makes every "no"
-expensive to argue. This section is the line. It is a product commitment, not a
-schedule.
+PureCutCNC is built incrementally. Each release builds on the last, and the
+scope of the next one is open: there is no fixed list of what it must include
+or leave out. The boundaries above describe the product today, not a permanent
+limit. A change that moves one updates this document in the same PR.
 
-**1.0 means:** a hobbyist can take a part from sketch or import to verified
-G-code for a 3-axis router without leaving the application — on desktop and
-tablet, in their own language — and trust the output enough to run it.
-
-Plasma cutting and rotary 4th-axis machining (wrapped and indexed 3+1) ship
-before 1.0 as additions; they do not change
-what 1.0 requires.
-
-**Required for 1.0:**
-
-- installers that do not warn on macOS and Windows;
-- every externally-reported defect either fixed or answered;
-- a first-run path that reaches a first toolpath without reading the source;
-- no open `P0` (see `AGENTS.md` § The Backlog Contract).
-
-**Explicitly post-1.0.** These are deferrals, not rejections, and each one is a
-legitimate future direction:
-
-- turning and lathe work;
-- parametrics, variables, and part variants;
-- joinery and fabrication generator packs;
-- cloud sync or collaboration;
-- an in-product AI or MCP agent surface.
-
-The post-1.0 list restates the boundaries above rather than adding new ones —
-its purpose is to make an existing boundary *enforceable* instead of merely
-quotable. When a request lands squarely on this list, the answer is "after 1.0",
-and that answer needs no fresh argument.
+Every externally reported defect is either fixed or answered.
 
 ## CNC safety contract
 
