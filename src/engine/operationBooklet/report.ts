@@ -449,7 +449,7 @@ function settingRows(operation: Operation, project: Project, tool: NormalizedToo
     rows.push({ label: translate('booklet.label.machiningOrder'), value: machiningOrderLabel(operation.machiningOrder ?? 'level_first') })
   }
 
-  if (canStayDown(operation.kind, tool?.type) && setupForOperation(project, operation)?.kind !== 'around') {
+  if (canStayDown(operation.kind, tool?.type, operation.pocketPattern) && setupForOperation(project, operation)?.kind !== 'around') {
     const retracts = (operation.movesBetweenCuts ?? project.meta.movesBetweenCuts) === 'full_retract'
     rows.push({
       label: translate('booklet.label.movesBetweenCuts'),
