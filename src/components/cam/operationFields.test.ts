@@ -554,7 +554,7 @@ function testClearingControlsMatchTheDeclaration() {
   }
 }
 
-function testOnlyAFlatCutterCanStayDown() {
+function testMovesBetweenCutsShowsWhereItApplies() {
   const field = OPERATION_FIELDS.find((candidate) => candidate.id === 'movesBetweenCuts')
   assert(field, "'movesBetweenCuts' must be declared")
   const flat = { ...defaultTool('mm', 1), type: 'flat_endmill' as const }
@@ -563,6 +563,9 @@ function testOnlyAFlatCutterCanStayDown() {
     assert(!field.appliesTo(makeOperation({ kind }), { ...flat, type: 'ball_endmill' }), `${kind} must hide it for a ball cutter`)
   }
   assert(!field.appliesTo(makeOperation({ kind: 'rough_surface' }), flat), 'a 3D rough must not offer it')
+  const finish = (pocketPattern: 'waterline' | 'parallel') => makeOperation({ kind: 'finish_surface', pocketPattern })
+  assert(field.appliesTo(finish('waterline'), { ...flat, type: 'ball_endmill' }), 'a waterline finish must offer it')
+  assert(!field.appliesTo(finish('parallel'), flat), 'a parallel finish must not offer it')
 }
 
 function testDrillingHidesTheTwoDimensionalStrategyFields() {
@@ -630,7 +633,7 @@ testRampAngleRendersFromExactlyOnePlace()
 testStockToLeaveFollowsTheSurfacePattern()
 testStockRadialReferenceFollowsTheFace()
 testRoundLinkCornersFollowsTheGeneratorsOwnLinking()
-testOnlyAFlatCutterCanStayDown()
+testMovesBetweenCutsShowsWhereItApplies()
 testDrillingHidesTheTwoDimensionalStrategyFields()
 testRotaryPassesIsARotaryStrategyField()
 testClearingControlsMatchTheDeclaration()
