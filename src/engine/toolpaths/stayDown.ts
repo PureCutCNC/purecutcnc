@@ -36,7 +36,7 @@ import { convertLength } from '../../utils/units'
 import { projectRapidSpeeds, rapidMoveSeconds } from '../gcode/rapidSpeed'
 import { appendAll } from './appendAll'
 import { canStayDown } from './clearingControls'
-import { getOperationClearance, normalizeToolForProject } from './geometry'
+import { getOperationClearance, normalizeToolForProject, surfaceCutCeiling } from './geometry'
 import { resolveSlotFeedScale, updateBounds } from './pocket'
 import type { NormalizedTool, ToolpathBounds, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
 
@@ -375,6 +375,11 @@ export class SweptGround {
       return [-next, next].every((dx) => [-next, next].every((dy) => clear(x + dx, y + dy, next, pathHere, spansHere)))
     }
     return path.every((move) => {
+      // One earlier sweep, being convex, often holds the whole move.
+      if (spans.some((span) => {
+        const spare = (span.radius ?? radius) - inner
+        return distanceTo(span, move.a.x, move.a.y) <= spare && distanceTo(span, move.b.x, move.b.y) <= spare
+      })) return true
       // One square per half cutter, so a long link does not start from a huge one.
       const steps = Math.max(1, Math.ceil(xyLength(move.a, move.b) / radius))
       for (let step = 0; step < steps; step += 1) {
@@ -448,6 +453,7 @@ export function stayDownBetweenCuts(
   for (const cuts of earlier) {
     if (cuts.tool.type === 'flat_endmill') ground.add(cuts.moves.filter(({ kind }) => kind !== 'rapid'), cuts.tool.radius)
   }
+  const ceiling = surfaceCutCeiling(project, [])
   const stepGap = convertLength(STEP_GAP_MM, 'mm', units)
   const leastGain = convertLength(LEAST_GAIN_MM, 'mm', units)
   const clearance = Math.max(getOperationClearance(project), convertLength(LEAST_CLEARANCE_MM, 'mm', units))
@@ -534,6 +540,8 @@ export function stayDownBetweenCuts(
     const entry = floor === null ? null : descentFrom(next, descent, floor + stepGap)
     if (!entry) return null
     const start = entry[0].from
+    // A layer of split stock allows no cutting move above its top.
+    if (start.z > ceiling) return null
     const up = { ...from, z: start.z }
     const seconds = [...travel, { from: top, to: start }].reduce((sum, move) => sum + rapidMoveSeconds(move.from, move.to, speeds), 0)
     const limit = (Math.max(seconds + LIFT_SAVES_SECONDS, seconds * 2) / 60) * operation.feed - (up.z - from.z)

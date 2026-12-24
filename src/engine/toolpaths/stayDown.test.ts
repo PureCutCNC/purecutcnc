@@ -20,7 +20,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { normalizeToolForProject } from './geometry'
+import { bandClearance, normalizeToolForProject } from './geometry'
 import { restPocketProject, restProfileProject } from '../../test/linkCensusFixtures'
 import type { Operation, Project } from '../../types/project'
 import { computeOperationToolpath } from './generateOperation'
@@ -124,6 +124,13 @@ const loop = cut(at(0, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0))
   assert.deepEqual(stepped.slice(up, up + 3).map(({ kind, to }) => ({ kind, to })), [
     { kind: 'cut', to: at(5, 0, -1 + gap) }, { kind: 'cut', to: at(30, 24, -1 + gap) }, { kind: 'plunge', to: start },
   ], 'up to just above the cleared level, across and down')
+
+  // In a layer of split stock, a step that would rise above its top keeps the lift (#1528).
+  const moves = [...level(0), ...first, ...lift(at(5, 0, -3), start), ...cut(start, at(35, 24, -3))]
+  const layer = { ...project, stock: { ...project.stock, thickness: -1 }, [bandClearance]: SAFE }
+  const layered = stayDownBetweenCuts(layer, operation, { operationId: operation.id, moves, warnings: [], bounds: null }).moves
+  assert.ok(lifts(layered) > 0)
+  assert.ok(layered.every(({ kind, from, to }) => kind !== 'cut' || Math.max(from.z, to.z) <= -1))
 
   // Uncut stock on the way keeps the lift, and the descent is fed only from just above the ground cut there.
   const far = at(130, 24, -3)

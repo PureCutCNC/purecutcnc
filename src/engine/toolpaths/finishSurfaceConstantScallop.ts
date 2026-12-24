@@ -53,7 +53,7 @@ import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
 import { refineSurfacePathAtCliffs, runsBelowStockTop } from './surfacePathCliffs'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
-import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
+import { buildLiftedLink, buildSurfaceLink, liftedLinkMoves, withinSurfaceLinkReach } from './liftedLink'
 import {
   buildGeodesicDistanceField,
   extractConstantDistanceContours,
@@ -509,6 +509,7 @@ function emitContours(
   retainedCheck: RetainedMaterialCheck | null,
   support: ExactCutterSupport | null,
   cutCeiling: number,
+  staysDown: boolean,
   onShankClearance?: () => void,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const moves: ToolpathMove[] = []
@@ -525,13 +526,14 @@ function emitContours(
     minCutZAtPoint,
   )
   const linkMaxDistance = spacing * LINK_REACH_IN_SPACINGS
+  const surfaceTipZ = (x: number, y: number): number => {
+    const mapped = smoothToolTipZAt(x, y, heightMap, tool)
+    const surfaceZ = support ? support.tipZAt(x, y, mapped) : mapped
+    if (!Number.isFinite(surfaceZ)) return surfaceZ
+    return Math.max(surfaceZ + axialLeave, minCutZAtPoint({ x, y }))
+  }
   const liftedLink = buildLiftedLink({
-    surfaceTipZ: (x, y) => {
-      const mapped = smoothToolTipZAt(x, y, heightMap, tool)
-      const surfaceZ = support ? support.tipZAt(x, y, mapped) : mapped
-      if (!Number.isFinite(surfaceZ)) return surfaceZ
-      return Math.max(surfaceZ + axialLeave, minCutZAtPoint({ x, y }))
-    },
+    surfaceTipZ,
     spacing: heightMap.cellSize / 2,
     linkInside: domainCheck.linkInside,
     retainedCheck,
@@ -539,6 +541,21 @@ function emitContours(
     cutCeiling,
     maxDistance: linkMaxDistance,
   })
+  // Follow the surface to a pass further away instead of lifting (#1528).
+  const surfaceLink = (from: ToolpathPoint, to: ToolpathPoint): ToolpathPoint[] | null => (
+    withinSurfaceLinkReach(from, to, tool.radius)
+      ? buildSurfaceLink(from, to, {
+        tipZ: surfaceTipZ,
+        allowed: (x, y) => domainCheck.containsPoint({ x, y }),
+        cellSize: heightMap.cellSize,
+        retainedCheck,
+        safeZ,
+        cutCeiling,
+        feed: operation.feed,
+        plungeFeed: operation.plungeFeed,
+      })
+      : null
+  )
   // Every pass is lifted before any is emitted, because the travel order is
   // over the lifted pieces and a contour does not know how many it will produce.
   const pieces: LiftedContour[] = []
@@ -584,8 +601,16 @@ function emitContours(
     // `transitionToCutEntry`'s same-XY shortcut bypasses its own link
     // check, so an unsafe link from a position still down in the cut has to
     // be retracted here first — the same guard the parallel strategy uses.
-    if (position && position.z < safeZ && !safeLinkCheck(position, entry)) {
-      position = retractToSafe(moves, position, safeZ)
+    if (position && position.z < safeZ) {
+      const safe = safeLinkCheck(position, entry)
+      const linked = safe && Math.hypot(entry.x - position.x, entry.y - position.y) <= linkMaxDistance
+      const link = staysDown && !linked ? surfaceLink(position, entry) : null
+      if (link) {
+        appendAll(moves, liftedLinkMoves(link))
+        position = entry
+      } else if (!safe) {
+        position = retractToSafe(moves, position, safeZ)
+      }
     }
     position = transitionToCutEntry(moves, position, entry, safeZ, linkMaxDistance, safeLinkCheck)
     appendAll(moves, toCutMoves(presented))
@@ -694,6 +719,7 @@ export function generateFinishSurfaceConstantScallop(
     contours, domain, heightMap, tool, operation, safeZ, spacing, minCutZAtPoint, hasMachinableSurface, retainedCheck,
     buildExactCutterSupport(surface.mesh, heightMap, tool),
     cutCeiling,
+    (operation.movesBetweenCuts ?? project.meta.movesBetweenCuts) !== 'full_retract',
     () => { shankClearanceHit = true },
   )
   if (shankClearanceHit) {

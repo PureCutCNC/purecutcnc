@@ -24,7 +24,7 @@ import { retractToSafe, transitionToCutEntry } from './pocket'
 import { buildRegionMask } from './regions'
 import { resolveRegionDomainCentre } from './regionDomain'
 import { significantSilhouettePaths } from './silhouette'
-import { appendClampBlockedWarnings, buildProtectedFootprintPaths, clampsBlockingArea, clipperPathsToTupleContours, differenceClipperPaths, unionClipperPaths } from './modelProtection'
+import { appendClampBlockedWarnings, buildProtectedFootprintPaths, clampsBlockingArea, clipperPathsToTupleContours, differenceClipperPaths, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
 import { appendAll } from './appendAll'
 import { finishScallopSpacing } from './scallopHeight'
 import type { RetainedMaterialCheck } from './retainedMaterial'
@@ -36,7 +36,8 @@ import {
   type SegmentCliffCheckResult,
 } from './surfacePathCliffs'
 import { buildExactCutterSupport, type ExactCutterSupport } from './exactCutterSupport'
-import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
+import { buildLiftedLink, buildSurfaceLink, liftedLinkMoves, withinSurfaceLinkReach } from './liftedLink'
+import { buildEdgeLink, type RowLink } from './rowLink'
 import { effectiveToolTipRadius } from '../../taperedBallGeometry'
 import {
   getCachedCircularRowChords,
@@ -1382,6 +1383,7 @@ export function generateFinishSurfaceParallel(
   const slopeDomain = buildSurfaceSlopeDomain(operation, heightMap,
     (x, y) => safeToolTipZAt(x, y, heightMap, tool), warnings)
   if (slopeDomain !== null && slopeDomain.length === 0) return { moves: [], stepLevels: new Set() }
+  let edgeLink: RowLink | null = null
   let linkInSlopeDomain: ((from: Point, to: Point) => boolean) | null = null
   const topSurfaceSampleDistance = Math.max(heightMapCellSize, Math.min(stepoverDistance, tipRadius * 0.5))
   // Where the map has a cliff in reach, the cutter dropped exactly on the mesh
@@ -1471,6 +1473,23 @@ export function generateFinishSurfaceParallel(
     cutCeiling,
     maxDistance: linkMaxDistance,
   })
+
+  // Follow the surface, and the edge of the covered area where it curves
+  // between two rows, instead of lifting (#1528).
+  const staysDown = (operation.movesBetweenCuts ?? project.meta.movesBetweenCuts) !== 'full_retract'
+  const surfaceLink = (from: ToolpathPoint, to: ToolpathPoint): ToolpathPoint[] | null => {
+    if (!withinSurfaceLinkReach(from, to, tool.radius)) return null
+    const way = edgeLink?.(from, to, 8 * tool.radius)
+    return way ? buildSurfaceLink(from, to, {
+      tipZ: scanPointZ,
+      cellSize: heightMapCellSize,
+      retainedCheck,
+      safeZ,
+      cutCeiling,
+      feed: operation.feed,
+      plungeFeed: operation.plungeFeed,
+    }, way.slice(0, -1)) : null
+  }
 
   const angleRad = (angleDeg * Math.PI) / 180
   const cosNeg = Math.cos(-angleRad)
@@ -1587,8 +1606,15 @@ export function generateFinishSurfaceParallel(
               }
             }
 
+            const link = staysDown && pos && pos.z < safeZ
+              && !(Math.hypot(entryPoint.x - pos.x, entryPoint.y - pos.y) <= linkMaxDistance && safeLinkCheck(pos, entryPoint))
+              ? surfaceLink(pos, entryPoint)
+              : null
             // The transition helper's same-XY shortcut bypasses its link check.
-            if (pos && pos.z < safeZ && (
+            if (link) {
+              appendAll(moves, liftedLinkMoves(link))
+              pos = entryPoint
+            } else if (pos && pos.z < safeZ && (
               (slopeDomain !== null && !safeLinkCheck(pos, entryPoint))
               || (retainedCheck !== null && !retainedCheck.segmentIsClear(pos, entryPoint))
             )) {
@@ -1651,7 +1677,14 @@ export function generateFinishSurfaceParallel(
     return { moves: allMoves, stepLevels: allStepLevels }
   }
   const clippedContours = subtractProtectedContours(slopeContours, protectedPaths)
-  if (slopeDomain !== null) linkInSlopeDomain = createSurfaceDomainLinkCheck(coverageContoursToClipperPaths(clippedContours))
+  const coveredPaths = coverageContoursToClipperPaths(clippedContours)
+  if (slopeDomain !== null) linkInSlopeDomain = createSurfaceDomainLinkCheck(coveredPaths)
+  edgeLink = buildEdgeLink(
+    unionClipperPathsEvenOdd(coveredPaths),
+    clippedContours.map((contour) => contour.map(([x, y]) => ({ x, y }))),
+    tool.radius,
+    project.meta.units,
+  )
   const clippedBounds = computeContourBounds([clippedContours])
   if (clippedBounds) {
     emitScanlines(clippedContours, clippedBounds, scanIndex, allMoves, allStepLevels, null)

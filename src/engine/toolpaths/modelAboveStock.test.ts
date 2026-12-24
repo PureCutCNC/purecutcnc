@@ -447,7 +447,7 @@ function neckMesh() {
   for (const setup of [upper, lower, back]) {
     const { base: start, height, zero } = bandFrame(project, setup)
     equal(zero, start + height)
-    for (const template of [rough, cleanup, finishes[0]]) {
+    for (const template of [rough, cleanup, ...finishes]) {
       const operation = { ...template, setupId: setup.id }
       const computed = computeOperationToolpath(project, operation)
       ok(computed)

@@ -29,6 +29,7 @@ import type { Point } from '../../types/project'
 import type { ToolpathMove, ToolpathPoint } from './types'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import { refineSurfacePathAtCliffs } from './surfacePathCliffs'
+import { LIFT_SAVES_SECONDS } from './stayDown'
 
 /** `source` of the pieces of a keep-down link raised over the surface. */
 export const LIFTED_LINK_SOURCE = 'lifted-link'
@@ -89,50 +90,87 @@ export function buildLiftedLink(options: LiftedLinkOptions): (from: ToolpathPoin
   }
 }
 
-/** `points` as tagged cut moves. */
+/** `points` as tagged cut moves, a straight descent as a plunge. */
 export function liftedLinkMoves(points: ToolpathPoint[]): ToolpathMove[] {
   const moves: ToolpathMove[] = []
-  for (let i = 1; i < points.length; i += 1) moves.push({ kind: 'cut', from: points[i - 1], to: points[i], source: LIFTED_LINK_SOURCE })
+  for (let i = 1; i < points.length; i += 1) {
+    const [from, to] = [points[i - 1], points[i]]
+    moves.push({ kind: goesStraightDown(from, to) ? 'plunge' : 'cut', from, to, source: LIFTED_LINK_SOURCE })
+  }
   return moves
 }
 
+const goesStraightDown = (from: ToolpathPoint, to: ToolpathPoint): boolean => (
+  to.z < from.z && from.x === to.x && from.y === to.y
+)
+
+/**
+ * How far away a cut may start for a surface link to be tried, in cutter
+ * diameters. Farther off, stock the pass has not reached yet may be in the way.
+ */
+const SURFACE_LINK_REACH_DIAMETERS = 2
+
+export const withinSurfaceLinkReach = (from: Point, to: Point, toolRadius: number): boolean => (
+  Math.hypot(to.x - from.x, to.y - from.y) <= SURFACE_LINK_REACH_DIAMETERS * 2 * toolRadius
+)
+
 export interface SurfaceLinkOptions {
-  /** The lowest tip Z that keeps the cutter out of everything at (x, y). */
+  /** The lowest tip Z that keeps the cutter out of everything at (x, y); not finite where there is no surface. */
   tipZ: (x: number, y: number) => number
   /** Whether the cutter may stand at (x, y); false off the model, where the stock may still be uncut. */
-  allowed: (x: number, y: number) => boolean
+  allowed?: (x: number, y: number) => boolean
   cellSize: number
   retainedCheck: RetainedMaterialCheck | null
   safeZ: number
-  /** Longest path worth following. */
-  maxTravel: number
+  /** Top of the stock, or of the layer a split leaves to this setup. */
+  cutCeiling?: number
+  /** With the plunge a lift would need, these say how long a link is worth following. */
+  feed: number
+  plungeFeed: number
 }
 
 /**
  * The way from one cut to the next over the finished surface (#1519), or
  * `null` when only a lift will do. Beside a wall it goes up before moving over,
- * and over before going down.
+ * and over before going down. `via` are the points it goes through on the way.
  */
-export function buildSurfaceLink(from: ToolpathPoint, to: ToolpathPoint, options: SurfaceLinkOptions): ToolpathPoint[] | null {
-  const { tipZ, allowed, cellSize, retainedCheck, safeZ, maxTravel } = options
-  const length = Math.hypot(to.x - from.x, to.y - from.y)
-  if (length > maxTravel) return null
-  const steps = Math.max(1, Math.ceil(length / (cellSize / 2)))
+export function buildSurfaceLink(
+  from: ToolpathPoint,
+  to: ToolpathPoint,
+  options: SurfaceLinkOptions,
+  via: readonly Point[] = [],
+): ToolpathPoint[] | null {
+  const { tipZ, allowed, cellSize, retainedCheck, safeZ, cutCeiling = Infinity, feed } = options
+  const plungeFeed = options.plungeFeed > 0 ? options.plungeFeed : feed
+  const plungeMinutes = options.plungeFeed > 0 ? (safeZ - to.z) / plungeFeed : 0
+  const limit = Math.max(plungeMinutes + LIFT_SAVES_SECONDS / 60, plungeMinutes * 2)
+  const way = [from, ...via, to]
+  const lengths = way.slice(1).map((point, i) => Math.hypot(point.x - way[i].x, point.y - way[i].y))
+  const length = lengths.reduce((sum, part) => sum + part, 0)
+  if (!(length <= limit * feed)) return null
   const chord: ToolpathPoint[] = [from]
-  for (let step = 1; step < steps; step += 1) {
-    const t = step / steps
-    const x = from.x + (to.x - from.x) * t
-    const y = from.y + (to.y - from.y) * t
-    if (!allowed(x, y)) return null
-    chord.push({ x, y, z: Math.max(from.z + (to.z - from.z) * t, tipZ(x, y)) })
+  let done = 0
+  for (const [i, part] of lengths.entries()) {
+    const [a, b] = [way[i], way[i + 1]]
+    const steps = Math.max(1, Math.ceil(part / (cellSize / 2)))
+    // The last point is `to` itself.
+    for (let step = 1; step < steps || (step === steps && b !== to); step += 1) {
+      const t = step / steps
+      const x = a.x + (b.x - a.x) * t
+      const y = a.y + (b.y - a.y) * t
+      const surfaceZ = tipZ(x, y)
+      if (!Number.isFinite(surfaceZ) || allowed?.(x, y) === false) return null
+      chord.push({ x, y, z: Math.max(from.z + (to.z - from.z) * ((done + part * t) / length), surfaceZ) })
+    }
+    done += part
   }
   chord.push(to)
 
   const path: ToolpathPoint[] = [from]
-  let travel = 0
+  let minutes = 0
   const add = (point: ToolpathPoint): void => {
     const last = path[path.length - 1]
-    travel += Math.hypot(point.x - last.x, point.y - last.y, point.z - last.z)
+    minutes += Math.hypot(point.x - last.x, point.y - last.y, point.z - last.z) / (goesStraightDown(last, point) ? plungeFeed : feed)
     path.push(point)
   }
   for (const point of refineSurfacePathAtCliffs(chord, tipZ, cellSize).slice(1)) {
@@ -141,7 +179,7 @@ export function buildSurfaceLink(from: ToolpathPoint, to: ToolpathPoint, options
       add(point.z > last.z ? { x: last.x, y: last.y, z: point.z } : { x: point.x, y: point.y, z: last.z })
     }
     add(point)
-    if (point.z >= safeZ || travel > maxTravel) return null
+    if (point.z >= safeZ || point.z > cutCeiling || minutes > limit) return null
   }
   if (retainedCheck !== null) {
     for (let i = 1; i < path.length; i += 1) {

@@ -73,8 +73,7 @@ import {
 } from '../../taperedBallGeometry'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
-import { buildSurfaceLink, liftedLinkMoves } from './liftedLink'
-import { LIFT_SAVES_SECONDS } from './stayDown'
+import { buildSurfaceLink, liftedLinkMoves, withinSurfaceLinkReach } from './liftedLink'
 import {
   checkHeightMapSegment,
   refineSurfacePathAtCliffs,
@@ -82,8 +81,6 @@ import {
 } from './surfacePathCliffs'
 
 const WATERLINE_LENGTH_EPSILON_MM = 0.01
-/** Farther than this, stock the pass has not reached yet may stand in a link's way. */
-const SURFACE_LINK_REACH_DIAMETERS = 2
 
 /**
  * The exact cutter support a zero-stock waterline ring is dropped on (#1347),
@@ -2047,6 +2044,7 @@ export function generateFinishSurfaceWaterline(
   criticalFloorZs: Set<number> = new Set(),
   retainedCheck: RetainedMaterialCheck | null = null,
   stockFloor = -Infinity,
+  cutCeiling = Infinity,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const radialLeave = Math.max(0, operation.stockToLeaveRadial)
   const tipRadius = effectiveToolTipRadius(tool)
@@ -2705,7 +2703,7 @@ export function generateFinishSurfaceWaterline(
   )
   const surfaceLink = (from: ToolpathPoint, to: ToolpathPoint): ToolpathPoint[] | null => {
     const length = Math.hypot(to.x - from.x, to.y - from.y)
-    if (length <= waterlineLengthEpsilon || length > SURFACE_LINK_REACH_DIAMETERS * 2 * tool.radius) return null
+    if (length <= waterlineLengthEpsilon || !withinSurfaceLinkReach(from, to, tool.radius)) return null
     if (entryIsNearIntersectingAdd(from) || entryIsNearIntersectingAdd(to)) return null
     if (linkInSlopeDomain && !linkInSlopeDomain(from, to)) return null
     // What stands in the way only grows with depth, so the level below the link
@@ -2714,7 +2712,6 @@ export function generateFinishSurfaceWaterline(
     const level = waterlineLevels.reduce((best, { z }) => (z <= low && z > best ? z : best), effectiveBottom)
     const guarded = protectedPathsAtZ(level)
     const region = machiningRegionAtZ(level)
-    const plungeSeconds = operation.plungeFeed > 0 ? ((safeZ - to.z) / operation.plungeFeed) * 60 : 0
     return buildSurfaceLink(from, to, {
       tipZ: linkTipZ,
       allowed: (x, y) => Number.isFinite(targetToolTipZAtPoint({ x, y }))
@@ -2724,7 +2721,9 @@ export function generateFinishSurfaceWaterline(
       cellSize: heightMapCellSize,
       retainedCheck,
       safeZ,
-      maxTravel: (Math.max(plungeSeconds + LIFT_SAVES_SECONDS, plungeSeconds * 2) / 60) * operation.feed,
+      cutCeiling,
+      feed: operation.feed,
+      plungeFeed: operation.plungeFeed,
     })
   }
 
