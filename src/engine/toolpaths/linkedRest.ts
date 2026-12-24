@@ -25,6 +25,7 @@ import type { ClosedGuideFragment } from './guideFragments'
 import { differenceClipperPaths, intersectClipperPaths, unionClipperPaths } from './modelProtection'
 import { buildMaskFromClipperPaths } from './regions'
 import { resolveRegionDomainCurve } from './regionDomain'
+import type { EarlierCuts } from './stayDown'
 import type { ClipperPath, GeneratedRestRegion, NormalizedTool, ToolpathMove, ToolpathResult } from './types'
 import type { ToolpathWarning } from './warningCodes'
 import { warningSeverity } from './warningCodes'
@@ -34,7 +35,7 @@ const SWEEP_TOLERANCE = 4 * GRID
 
 type RestPathGenerator = (operation: Operation, domain?: LinkedRestDomain) => ToolpathResult | null
 
-interface CutCoverage {
+interface CutCoverage extends EarlierCuts {
   radius: number
   atDepth(z: number): ClipperPath[]
 }
@@ -113,6 +114,8 @@ function sweptMovesAtDepth(moves: readonly ToolpathMove[], tool: NormalizedTool,
 function coverageFor(result: ToolpathResult, tool: NormalizedTool): CutCoverage {
   const byDepth = new Map<number, ClipperPath[]>()
   return {
+    moves: result.moves,
+    tool,
     radius: tool.radius,
     atDepth(z) {
       const cached = byDepth.get(z)
@@ -125,6 +128,8 @@ function coverageFor(result: ToolpathResult, tool: NormalizedTool): CutCoverage 
 }
 
 export interface LinkedRestDomain {
+  /** What the earlier passes of the chain cut. */
+  earlier: readonly EarlierCuts[]
   area(z: number, eligible: ClipperPath[], centres: ClipperPath[]): ClipperPath[]
   curves(z: number, fragments: ClosedGuideFragment[]): ClosedGuideFragment[]
 }
@@ -151,6 +156,7 @@ function remainingAreas(
     generated.set(z, unionClipperPaths([...(generated.get(z) ?? []), ...paths]))
   }
   return {
+    earlier: previous,
     area(z, eligible, centres) {
       if (centres.length === 0) return []
       const residual = remaining(z, eligible)
