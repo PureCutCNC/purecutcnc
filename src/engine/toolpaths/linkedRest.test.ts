@@ -24,6 +24,7 @@ import { BUNDLED_DEFINITIONS } from '../gcode/definitions'
 import { runPostProcessor } from '../gcode/postprocessor'
 import { computeOperationToolpath } from './generateOperation'
 import { normalizeToolForProject } from './geometry'
+import { STAY_DOWN_SOURCE } from './stayDown'
 import type { ToolpathResult } from './types'
 
 function shape(id: string, operation: SketchFeature['operation'], profile: SketchFeature['sketch']['profile'], top: number): SketchFeature {
@@ -96,6 +97,16 @@ const noCutMiddle = { ...middle, stockToLeaveRadial: 20 }
 const clearances = { ...project, operations: [rough, noCutMiddle, fine] }
 assert.equal(generate(clearances, noCutMiddle).moves.length, 0)
 assert(cutsIntoBranch(generate(clearances, fine)), 'a valid pass without reachable stock allows the next cutter to try')
+
+// Stock left on the walls on purpose is not left over (#1511), so no pass runs along it.
+const cutLength = (leave: number): number => {
+  const operations = project.operations.map((operation) => ({ ...operation, stockToLeaveRadial: leave }))
+  return generate({ ...project, operations }, operations[1]).moves
+    .filter(({ kind, source }) => kind === 'cut' && source !== STAY_DOWN_SOURCE)
+    .reduce((sum, { from, to }) => sum + Math.hypot(to.x - from.x, to.y - from.y), 0)
+}
+assert(cutLength(0) > 0)
+assert(cutLength(0.2) < cutLength(0) * 1.1, 'stock to leave adds no passes along the walls')
 
 const editedShape = fixture(37)
 assert(!cutsIntoBranch(generate(editedShape, editedShape.operations[2])), 'the latest outline limits each Rest cut')

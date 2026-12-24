@@ -21,8 +21,9 @@
  * A link may only cross ground this operation has already cut to that depth, or
  * that the next cut is about to clear as it starts. So the link never takes
  * stock the operation would leave: a wall, an island, a tab, a clamp or a
- * neighbouring part stands where the operation itself did not cut. Ground that
- * an earlier operation cleared counts as uncut.
+ * neighbouring part stands where the operation itself did not cut. A Rest pass
+ * also counts what the earlier passes of its chain cut (#1499). Ground that any
+ * other operation cleared counts as uncut.
  *
  * Where that depth is not clear all the way (#1501), the cutter steps up to just
  * above ground cut at a higher level, crosses it at feed and goes down again.
@@ -37,7 +38,7 @@ import { appendAll } from './appendAll'
 import { canStayDown } from './clearingControls'
 import { getOperationClearance, normalizeToolForProject } from './geometry'
 import { resolveSlotFeedScale, updateBounds } from './pocket'
-import type { ToolpathBounds, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
+import type { NormalizedTool, ToolpathBounds, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
 
 export const STAY_DOWN_SOURCE = 'stay-down'
 
@@ -57,7 +58,11 @@ const LEAST_GAIN_MM = 1
 /** How far above cleared ground the cutter crosses it, in mm, so vibration leaves no marks. */
 const STEP_GAP_MM = 0.25
 
-interface Span { a: ToolpathPoint; b: ToolpathPoint }
+/** A move, with the radius it swept when an earlier pass's cutter made it. */
+interface Span { a: ToolpathPoint; b: ToolpathPoint; radius?: number }
+
+/** What an earlier pass of a Rest chain cut, and with which cutter. */
+export interface EarlierCuts { moves: readonly ToolpathMove[]; tool: NormalizedTool }
 
 const xyLength = (a: ToolpathPoint, b: ToolpathPoint): number => Math.hypot(b.x - a.x, b.y - a.y)
 
@@ -66,12 +71,12 @@ const between = (a: ToolpathPoint, b: ToolpathPoint, t: number): ToolpathPoint =
 )
 
 /** The part of a move at or below `z`. */
-function partBelow({ a, b }: Span, z: number): Span | null {
+function partBelow({ a, b, radius }: Span, z: number): Span | null {
   const limit = z + Z_EPS
-  if (a.z <= limit && b.z <= limit) return { a,  b }
+  if (a.z <= limit && b.z <= limit) return { a, b, radius }
   if (a.z > limit && b.z > limit) return null
   const cross = between(a, b, (limit - a.z) / (b.z - a.z))
-  return a.z > limit ? { a: cross,  b } : { a, b: cross }
+  return a.z > limit ? { a: cross, b, radius } : { a, b: cross, radius }
 }
 
 /** Shortest distance from (x, y) to the span. */
@@ -151,9 +156,12 @@ export class SweptGround {
   private levels: number[] = []
   private readonly radius: number
   private readonly tolerance: number
+  /** The widest cutter that swept any of it. */
+  private widest: number
 
   constructor(radius: number, tolerance: number) {
     this.radius = radius
+    this.widest = radius
     this.tolerance = Math.min(tolerance, radius / 20)
   }
 
@@ -176,9 +184,11 @@ export class SweptGround {
     }
   }
 
-  add(moves: readonly ToolpathMove[]): void {
+  /** Add what a cutter swept. Its radius is never less than this cutter's. */
+  add(moves: readonly ToolpathMove[], radius = this.radius): void {
+    this.widest = Math.max(this.widest, radius)
     for (const { from: a, to: b } of moves) {
-      const span = { a, b }
+      const span = { a, b, radius }
       if (Math.abs(a.z - b.z) <= Z_EPS && !this.levels.some((z) => Math.abs(z - a.z) <= Z_EPS)) {
         this.levels = [...this.levels, a.z].sort((p, q) => p - q)
       }
@@ -203,7 +213,7 @@ export class SweptGround {
 
   /** The same for several level moves, all at one height. */
   coversPaths(path: readonly Span[], extra: readonly ToolpathMove[] = []): boolean {
-    const { radius, tolerance } = this
+    const { radius, tolerance, widest } = this
     const { z } = path[0].a
     const spans: Span[] = []
     // Every level repeats the same moves, and one copy of each is enough.
@@ -212,13 +222,13 @@ export class SweptGround {
     const add = (span: Span): void => {
       const below = partBelow(span, z)
       if (!below) return
-      const key = `${placeKey(below.a)};${placeKey(below.b)}`
+      const key = `${placeKey(below.a)};${placeKey(below.b)};${below.radius ?? radius}`
       if (known.has(key)) return
       known.add(key)
       spans.push(below)
     }
     for (const { a, b } of path) {
-      for (const span of this.near(a, b, radius * 2)) {
+      for (const span of this.near(a, b, radius + widest)) {
         if (seen.has(span)) continue
         seen.add(span)
         add(span)
@@ -238,7 +248,7 @@ export class SweptGround {
         for (const side of [0, 1, -1]) {
           const x = p.x + nx * side
           const y = p.y + ny * side
-          if (!spans.some((span) => distanceTo(span, x, y) <= radius)) return false
+          if (!spans.some((span) => distanceTo(span, x, y) <= (span.radius ?? radius))) return false
         }
       }
     }
@@ -338,7 +348,7 @@ export class SweptGround {
    * holds all four corners, because the sweep is convex. Others are split.
    */
   private pathInside(path: readonly Span[], spans: readonly Span[]): boolean {
-    const { radius, tolerance } = this
+    const { radius, tolerance, widest } = this
     const inner = radius - tolerance
     const clear = (x: number, y: number, half: number, nearPath: readonly Span[], nearSpans: readonly Span[]): boolean => {
       const reach = half * Math.SQRT2
@@ -353,13 +363,14 @@ export class SweptGround {
       const spansHere: Span[] = []
       for (const span of nearSpans) {
         const distance = distanceTo(span, x, y)
-        if (distance + reach <= radius) return true
-        if (distance <= radius) swept = true
-        if (distance <= radius + reach) spansHere.push(span)
+        const own = span.radius ?? radius
+        if (distance + reach <= own) return true
+        if (distance <= own) swept = true
+        if (distance <= own + reach) spansHere.push(span)
       }
       if (inPath && !swept) return false
       if (half <= tolerance / 4) return true
-      if (swept && spansHere.some((span) => [-half, half].every((dx) => [-half, half].every((dy) => distanceTo(span, x + dx, y + dy) <= radius)))) return true
+      if (swept && spansHere.some((span) => [-half, half].every((dx) => [-half, half].every((dy) => distanceTo(span, x + dx, y + dy) <= (span.radius ?? radius))))) return true
       const next = half / 2
       return [-next, next].every((dx) => [-next, next].every((dy) => clear(x + dx, y + dy, next, pathHere, spansHere)))
     }
@@ -369,7 +380,7 @@ export class SweptGround {
       for (let step = 0; step < steps; step += 1) {
         const a = between(move.a, move.b, step / steps)
         const b = between(move.a, move.b, (step + 1) / steps)
-        const nearSpans = spans.filter((span) => mayReach(span, a, b, radius * 2))
+        const nearSpans = spans.filter((span) => mayReach(span, a, b, radius + widest))
         if (!clear((a.x + b.x) / 2, (a.y + b.y) / 2, xyLength(a, b) / 2 + radius, [{ a, b }], nearSpans)) return false
       }
       return true
@@ -418,7 +429,12 @@ function firstPart(run: readonly ToolpathMove[], distance: number): ToolpathMove
   return part
 }
 
-export function stayDownBetweenCuts(project: Project, operation: Operation, result: ToolpathResult): ToolpathResult {
+export function stayDownBetweenCuts(
+  project: Project,
+  operation: Operation,
+  result: ToolpathResult,
+  earlier: readonly EarlierCuts[] = [],
+): ToolpathResult {
   if ((operation.movesBetweenCuts ?? project.meta.movesBetweenCuts) === 'full_retract') return result
   const toolRecord = project.tools.find((candidate) => candidate.id === operation.toolRef)
   if (!toolRecord || !canStayDown(operation.kind, toolRecord.type)) return result
@@ -429,6 +445,9 @@ export function stayDownBetweenCuts(project: Project, operation: Operation, resu
   const speeds = projectRapidSpeeds(project.meta)
   const slotScale = resolveSlotFeedScale(operation)
   const ground = new SweptGround(tool.radius, convertLength(EDGE_TOLERANCE_MM, 'mm', units))
+  for (const cuts of earlier) {
+    if (cuts.tool.type === 'flat_endmill') ground.add(cuts.moves.filter(({ kind }) => kind !== 'rapid'), cuts.tool.radius)
+  }
   const stepGap = convertLength(STEP_GAP_MM, 'mm', units)
   const leastGain = convertLength(LEAST_GAIN_MM, 'mm', units)
   const clearance = Math.max(getOperationClearance(project), convertLength(LEAST_CLEARANCE_MM, 'mm', units))
