@@ -77,6 +77,7 @@ import { activeFace, faceAngles, linkedCopiesOffFace, projectUsesBothFaces } fro
 import { AuthoringFaceRow } from './FaceChip'
 import { FaceZRange } from './FaceZRange'
 import { FindCavitiesSection } from '../modelRecognition/FindCavitiesSection'
+import { EditReliefButton } from '../project/EditReliefDialog'
 import { rotaryProjectNeedsMm } from '../export/rotaryUnitsNotice'
 
 // Resolved profiles keep their identity across selection and hover updates.
@@ -1964,6 +1965,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             onOpen={onEditModelPlacement}
           />
         )}
+        <EditReliefButton key={selectedFeature.id} featureId={selectedFeature.id} />
         <FindCavitiesSection featureId={selectedFeature.id} />
       </PropertiesGroup>
       <PropertiesGroup key="instance" startColumn>
