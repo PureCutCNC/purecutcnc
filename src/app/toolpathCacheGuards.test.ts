@@ -82,6 +82,7 @@ const OPERATION_FIELD_CLASSIFICATION: Record<keyof Operation, FieldClass> = {
   rotaryTailSupport: 'compare',
   rotaryPassDirection: 'compare',
   rotaryContinuousHelix: 'compare',
+  followModelSurface: 'compare',
   plasmaSide: 'compare',
   plasmaReverseDirection: 'compare',
   plasmaLeadIn: 'compare',

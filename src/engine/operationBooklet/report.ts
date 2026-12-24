@@ -30,6 +30,7 @@ import { countersinkTipDepth } from '../toolpaths/drilling'
 import { takesPocketPattern, usesTangentLinks } from '../toolpaths/pocketPatterns'
 import { canStayDown, clearingControlApplies } from '../toolpaths/clearingControls'
 import { resolvedEntryStrategy, supportsEntryStrategy } from '../toolpaths/entry'
+import { isFollowSurfaceRough } from '../toolpaths/roughSurfaceFollow'
 import { supportsXyLead } from '../toolpaths/xyLead'
 import { formatProgramNumber, projectExportsPerSetup, setupProgramNumber, setupStatesManualIndexing } from '../gcode/setupPrograms'
 import { manualIndexingApplies } from '../../store/helpers/projectType'
@@ -498,8 +499,10 @@ function settingRows(operation: Operation, project: Project, tool: NormalizedToo
   // predicate the generator uses, so the printout can never claim a lead an
   // unsupported pattern would never emit — including a trochoidal edge route,
   // which has no descent onto the wall for a lead to move and so emits none.
+  const followSurfaceRough = isFollowSurfaceRough(operation)
   if (supportsXyLead(operation)
     && !isTrochoidalEdgeRoughing(operation)
+    && !followSurfaceRough
     && operation.xyLeadStrategy === 'arc') {
     rows.push({
       label: translate('booklet.label.xyLeadStrategy'),
@@ -507,11 +510,15 @@ function settingRows(operation: Operation, project: Project, tool: NormalizedToo
     })
   }
 
-  if ((operation.roundOutsideCorners ?? false) && operationUsesRoundOutsideCorners(operation)) {
+  if ((operation.roundOutsideCorners ?? false)
+    && operationUsesRoundOutsideCorners(operation)
+    && !(followSurfaceRough && operation.pocketPattern === 'parallel')) {
     rows.push({ label: translate('booklet.label.roundOutsideCorners'), value: translate('booklet.value.enabled') })
   }
 
-  if ((operation.roundLinkCorners ?? false) && usesTangentLinks(operation.kind, operation.pocketPattern)) {
+  if ((operation.roundLinkCorners ?? false)
+    && usesTangentLinks(operation.kind, operation.pocketPattern)
+    && !followSurfaceRough) {
     rows.push({ label: translate('booklet.label.roundLinkCorners'), value: translate('booklet.value.enabled') })
   }
 
@@ -521,6 +528,7 @@ function settingRows(operation: Operation, project: Project, tool: NormalizedToo
   // prints the row too.
   if ((operation.cleanWallCorners ?? false)
     && (operation.roundOutsideCorners ?? false)
+    && !followSurfaceRough
     && clearingControlApplies(operation.kind, 'cleanWallCorners')) {
     rows.push({ label: translate('booklet.label.cleanWallCorners'), value: translate('booklet.value.enabled') })
   }
@@ -540,6 +548,10 @@ function settingRows(operation: Operation, project: Project, tool: NormalizedToo
       { label: translate('booklet.label.pattern'), value: operation.pocketPattern },
       { label: translate('booklet.label.pocketAngle'), value: `${formatNumber(operation.pocketAngle, 2)} deg` },
     )
+  }
+
+  if (followSurfaceRough) {
+    rows.push({ label: translate('cam.operation.followModelSurface'), value: translate('booklet.value.enabled') })
   }
 
   // Both rows read the declaration (#616). surface_clean getting the control

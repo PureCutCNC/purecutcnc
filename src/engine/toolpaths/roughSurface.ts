@@ -69,6 +69,7 @@ import { resolvedFeatureMap } from '../../store/helpers/resolveFeatures'
 import { clearingControlApplies } from './clearingControls'
 import { appendAll } from './appendAll'
 import { barEntryStartZ } from './barSection'
+import { generateRoughSurfaceFollowToolpath, isFollowSurfaceRough } from './roughSurfaceFollow'
 
 /** Every closed loop of a region set, for the bar section's own tests. */
 function roughRegionLoops(regions: readonly ResolvedPocketRegion[]): Point[][] {
@@ -145,6 +146,9 @@ function generateRoughSurfaceToolpathSingle(
   sharedTelemetry?: EngagementTelemetryAccumulator | null,
   trochoidalBudget: TrochoidalOperationBudget | null = null,
 ): PocketToolpathResult {
+  if (isFollowSurfaceRough(operation)) {
+    return generateRoughSurfaceFollowToolpath(project, operation, { sharedTelemetry })
+  }
   const resolvedResult = resolve3DSurfaceStepdown(project, operation, {
     operationLabel: 'Rough surface',
   })

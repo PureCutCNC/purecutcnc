@@ -1600,6 +1600,16 @@ export function CAMPanel({
           ) : null}
         </>
       ),
+      followModelSurface: () => (
+        <label className="properties-check">
+          <input
+            type="checkbox"
+            checked={operation.followModelSurface ?? false}
+            onChange={(event) => updateOperation(operation.id, { followModelSurface: event.target.checked })}
+          />
+          <span>{camT('cam.operation.followModelSurface')}</span>
+        </label>
+      ),
       entryStrategy: () => (
         <label className="properties-field">
           <span>{camT('cam.operation.entryStrategy')}</span>

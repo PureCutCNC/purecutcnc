@@ -1005,6 +1005,10 @@ export interface Operation {
    *  false cuts rings only, which is what a saved operation gets; the exact
    *  helix read is slower to generate. Ignored for passes along the bar. */
   rotaryContinuousHelix?: boolean
+  /** Whether a 3D surface rough continues each stepdown layer over the model
+   *  surface instead of stopping flat at the layer floor (#1486). Missing or
+   *  false keeps flat layers so existing projects cut unchanged. */
+  followModelSurface?: boolean
   stockToLeaveRadial: number
   stockToLeaveAxial: number
   finishWalls: boolean

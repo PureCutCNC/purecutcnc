@@ -68,7 +68,7 @@ const ALL_CODES = [
   'edgeNoContourForFeature', 'edgeRouteBlockedByParts', 'edgeNoInsideContour', 'edgeClosedProfilesOnly',
   'surface3dNeedsModel', 'surface3dNotMesh', 'surface3dLoadFailed', 'surface3dStockToLeaveTooLarge',
   'surface3dDegenerateBoundary', 'surface3dModelBelowStock', 'surface3dNoDepthInPocket', 'surface3dNoStepLevels', 'surface3dOpenMesh',
-  'surface3dFloorCollapsed', 'surface3dNoLevels', 'surface3dMeshTooDense',
+  'surface3dFloorCollapsed', 'surface3dNoLevels', 'surface3dMeshTooDense', 'surface3dFollowCleanupIncomplete',
   'tabOnlyEdgeRoute', 'tabsOverlapAmbiguous', 'tabNoIntersect', 'tabAboveStockTop', 'tabBelowStockBottom',
   'tabInvalidZRange', 'tabOutsideCutZ', 'tabsOutsideCutZ', 'tabsOutsideCutZList', 'tabsOutsideCutZListMore',
   'tabsBlockFinalDepth',

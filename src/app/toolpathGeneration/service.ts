@@ -246,6 +246,7 @@ export function createToolpathGenerationService(options: ServiceOptions): Toolpa
     // not wait behind a queue of preview work the user is not looking at, but
     // ordering within a class stays submission order so results are predictable.
     let bestIndex = -1
+    let droppedObsolete = false
     for (let index = 0; index < queue.length; index += 1) {
       const candidate = queue[index]
       // Dropped here rather than at edit time: demand changes constantly, and
@@ -254,6 +255,7 @@ export function createToolpathGenerationService(options: ServiceOptions): Toolpa
       if (!jobStillWanted(candidate)) {
         queue.splice(index, 1)
         index -= 1
+        droppedObsolete = true
         settleJob(candidate, { status: 'superseded' })
         continue
       }
@@ -263,7 +265,9 @@ export function createToolpathGenerationService(options: ServiceOptions): Toolpa
       else if (candidate.priority === best.priority && candidate.seq < best.seq) bestIndex = index
     }
     if (bestIndex < 0) {
+      const hadStage = activeStage !== null
       activeStage = null
+      if (droppedObsolete || hadStage) emit()
       return
     }
 
@@ -308,7 +312,9 @@ export function createToolpathGenerationService(options: ServiceOptions): Toolpa
         // The answer is correct for the question that was asked, but the
         // question has changed. It is never attached to the project that
         // happens to be current now.
-        setStatus(job.operationId, 'stale')
+        const cached = operation !== null ? cache.get(job.operationId) : undefined
+        const cachedValid = operation !== null && cached !== undefined && cacheInputsValid(cached, operation, current.project)
+        setStatus(job.operationId, cachedValid ? 'ready' : 'stale')
         settleJob(job, { status: 'superseded' })
       } else if (job.consumers.size === 0) {
         // Nobody is waiting any more, but the work is done and provably valid,

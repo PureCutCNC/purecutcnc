@@ -1099,4 +1099,52 @@ await testGermanLabelLayout()
 await testPdfSmoke()
 await testGermanPdfSmoke()
 await testPdfUnicodeFontRetriesAndUsesBold()
+
+// followModelSurface prints only on Offset/Parallel rough_surface when enabled.
+{
+  const { project, operation, toolpath } = fixture()
+  const tool = normalizeToolForProject(project.tools[0], project)
+  const label = translate('cam.operation.followModelSurface')
+  const makeReport = (patch: Partial<Operation>) => buildOperationBookletReport({
+    project,
+    operation: { ...operation, kind: 'rough_surface', pass: 'rough', ...patch },
+    tool,
+    toolpath,
+    generatedAt: new Date('2026-12-22T12:00:00Z'),
+  })
+  assert(!makeReport({ followModelSurface: false }).settingRows.some((r) => r.label === label), 'followModelSurface hidden when false')
+  assert(makeReport({ followModelSurface: true, pocketPattern: 'offset' }).settingRows.some((r) => r.label === label), 'followModelSurface printed for offset')
+  assert(makeReport({ followModelSurface: true, pocketPattern: 'parallel' }).settingRows.some((r) => r.label === label), 'followModelSurface printed for parallel')
+  assert(!makeReport({ followModelSurface: true, pocketPattern: 'seeded_offset' }).settingRows.some((r) => r.label === label), 'followModelSurface hidden for seeded_offset')
+  assert(!makeReport({ followModelSurface: true, pocketPattern: 'trochoidal' }).settingRows.some((r) => r.label === label), 'followModelSurface hidden for trochoidal')
+  const seededStoredReport = makeReport({
+    followModelSurface: true,
+    pocketPattern: 'seeded_offset',
+    roundOutsideCorners: true,
+    roundLinkCorners: true,
+    cleanWallCorners: true,
+  })
+  assert(seededStoredReport.settingRows.some((r) => r.label === translate('booklet.label.roundLinkCorners')), 'seeded_offset keeps roundLinkCorners even when followModelSurface is saved true')
+  assert(seededStoredReport.settingRows.some((r) => r.label === translate('booklet.label.cleanWallCorners')), 'seeded_offset keeps cleanWallCorners even when followModelSurface is saved true')
+  const suppressedReport = makeReport({
+    followModelSurface: true,
+    pocketPattern: 'offset',
+    xyLeadStrategy: 'arc',
+    roundOutsideCorners: true,
+    roundLinkCorners: true,
+    cleanWallCorners: true,
+    stockToLeaveRadial: 0,
+  })
+  assert(!suppressedReport.settingRows.some((r) => r.label === translate('booklet.label.xyLeadStrategy')), 'xyLeadStrategy omitted when followModelSurface is enabled')
+  assert(!suppressedReport.settingRows.some((r) => r.label === translate('booklet.label.roundLinkCorners')), 'roundLinkCorners omitted when followModelSurface is enabled')
+  assert(!suppressedReport.settingRows.some((r) => r.label === translate('booklet.label.cleanWallCorners')), 'cleanWallCorners omitted when followModelSurface is enabled')
+  assert(suppressedReport.settingRows.some((r) => r.label === translate('booklet.label.roundOutsideCorners')), 'roundOutsideCorners kept for offset followModelSurface')
+  const parallelReport = makeReport({
+    followModelSurface: true,
+    pocketPattern: 'parallel',
+    roundOutsideCorners: true,
+  })
+  assert(!parallelReport.settingRows.some((r) => r.label === translate('booklet.label.roundOutsideCorners')), 'roundOutsideCorners omitted for parallel followModelSurface')
+}
+
 console.log('operation booklet tests passed')

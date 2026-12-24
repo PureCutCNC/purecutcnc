@@ -210,6 +210,11 @@ export type ToolpathWarningCode =
    *  refuses instead of emitting what it managed before the level that blew the
    *  budget. */
   | 'surface3dMeshTooDense'
+  /** Surface-following 3D roughing cleanup passes stopped (pass budget reached
+   *  or residual progress stalled) while stepdown-capped stock still remained
+   *  above the target allowance surface (#1486). Advisory warning, not an
+   *  export block. */
+  | 'surface3dFollowCleanupIncomplete'
   // finish surface
   | 'finishScallopHeightOutOfRange'
   | 'finishSlopeInvalid'
