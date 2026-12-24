@@ -4012,7 +4012,11 @@ function planRoughBand(
   })
   const filterCentres = (z: number, eligible: ResolvedPocketRegion[], centres: ResolvedPocketRegion[]) => {
     if (!restDomain) return centres
-    const paths = restDomain.area(z, regionAreaPaths(eligible), regionAreaPaths(centres))
+    // Stock left on the walls on purpose is not left over (#1511).
+    const wanted = radialLeave > 0
+      ? eligible.flatMap((region) => buildInsetRegions(region, radialLeave, project.meta.units))
+      : eligible
+    const paths = restDomain.area(z, regionAreaPaths(wanted), regionAreaPaths(centres))
     return polyTreeToRegions(executeDifference(paths, []), band.targetFeatureIds, band.islandFeatureIds)
   }
 
