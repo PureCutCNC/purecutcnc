@@ -340,7 +340,7 @@ function buildSurfaceCoverageRegionsAtLevel(
 }
 
 /** An add or subtract with its Z span and its place in project feature order. */
-interface SurfaceSolidFeature {
+export interface SurfaceSolidFeature {
   feature: SketchFeature
   top: number
   span: { min: number; max: number }
@@ -348,13 +348,13 @@ interface SurfaceSolidFeature {
   order: number
 }
 
-interface SolidFootprint {
+export interface SolidFootprint {
   solid: SurfaceSolidFeature
   path: ClipperPath
   bounds: { minX: number; minY: number; maxX: number; maxY: number }
 }
 
-function solidFootprint(solid: SurfaceSolidFeature): SolidFootprint {
+export function solidFootprint(solid: SurfaceSolidFeature): SolidFootprint {
   const path = flattenProfileToClipperPath(solid.feature.sketch.profile)
   let minX = Infinity
   let minY = Infinity
@@ -418,8 +418,8 @@ function foldSlabSection(ordered: readonly SolidFootprint[], topZ: number, botto
 }
 
 /**
- * The footprint of the material the model still has above a band floor (issue
- * #759).
+ * The sections of the material the model still has above a band floor, one per
+ * slab (issue #759). `protectedMaterialPaths` is their union.
  *
  * Every add standing above the floor used to be protected by its whole
  * footprint with subtracts never consulted, so a full-thickness body blanked the
@@ -433,32 +433,44 @@ function foldSlabSection(ordered: readonly SolidFootprint[], topZ: number, botto
  * the floor. With none the fold could only reproduce the add footprints, so
  * they are returned exactly as before and such projects stay byte-identical.
  */
-function protectedMaterialPaths(
+export function protectedMaterialSections(
   protectedAdds: readonly SurfaceSolidFeature[],
   subtracts: readonly SolidFootprint[],
   floorZ: number,
-): ClipperPath[] {
+): { carved: boolean; sections: ClipperPath[][] } {
   const standingSubtracts = subtracts.filter(({ solid }) => solid.span.max > floorZ)
   if (protectedAdds.length === 0 || standingSubtracts.length === 0) {
-    return protectedAdds.map(({ feature }) => flattenProfileToClipperPath(feature.sketch.profile))
+    return { carved: false, sections: [protectedAdds.map(({ feature }) => flattenProfileToClipperPath(feature.sketch.profile))] }
   }
 
   const adds = protectedAdds.map((solid) => solidFootprint(solid))
   const carvingSubtracts = standingSubtracts
     .filter((subtract) => subtractCarvesProtectedMaterial(subtract, adds, floorZ))
   if (carvingSubtracts.length === 0) {
-    return adds.map(({ path }) => path)
+    return { carved: false, sections: [adds.map(({ path }) => path)] }
   }
 
   const ordered = [...adds, ...carvingSubtracts].sort((left, right) => left.solid.order - right.solid.order)
   const breakpoints = [...new Set([floorZ, ...ordered.flatMap(({ solid }) => [solid.span.min, solid.span.max])])]
     .filter((z) => z >= floorZ)
     .sort((a, b) => b - a)
-  const sections: ClipperPath[] = []
-  for (let index = 0; index < breakpoints.length - 1; index += 1) {
-    appendAll(sections, foldSlabSection(ordered, breakpoints[index], breakpoints[index + 1]))
+  return {
+    carved: true,
+    sections: breakpoints.slice(1).map((bottomZ, index) => foldSlabSection(ordered, breakpoints[index], bottomZ)),
   }
-  return unionClipperPaths(sections)
+}
+
+/**
+ * The footprint of everything standing above a band floor. Uncarved add
+ * footprints are returned as they are, not merged.
+ */
+export function protectedMaterialPaths(
+  protectedAdds: readonly SurfaceSolidFeature[],
+  subtracts: readonly SolidFootprint[],
+  floorZ: number,
+): ClipperPath[] {
+  const { carved, sections } = protectedMaterialSections(protectedAdds, subtracts, floorZ)
+  return carved ? unionClipperPaths(sections.flat()) : sections.flat()
 }
 
 function resolveSurfaceCleanRegions(

@@ -18,12 +18,13 @@ import type { Operation, OperationTarget, Point, Project, SketchFeature } from '
 import { getEffectiveStockProfile } from '../../types/project'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { expandFeatureGeometry } from '../../text'
-import { DEFAULT_CLIPPER_SCALE, flattenProfile, normalizeWinding, resolveFeatureZSpan, toClipperPath } from './geometry'
+import { DEFAULT_CLIPPER_SCALE, flattenProfile, fromClipperPath, normalizeWinding, resolveFeatureZSpan, toClipperPath } from './geometry'
 import { wrappedConeScale, type FlatBottomAround } from './flatBottomVCarveAround'
 import { flatBottomFloor, scaleAcross, scaleAroundPaths, type FlatBottomWall } from './flatBottomVCarveGeometry'
 import { differenceClipperPaths, featureFootprintPaths, intersectClipperPaths, unionClipperPaths } from './modelProtection'
 import { executeDifference, polyTreeToRegions } from './pocket'
 import { resolvePocketRegions } from './resolver'
+import { protectedMaterialPaths, protectedMaterialSections, solidFootprint, type SolidFootprint, type SurfaceSolidFeature } from './surface'
 import type { ClipperPath, ResolvedPocketRegion, ResolvedPocketResult } from './types'
 import type { ToolpathWarning } from './warningCodes'
 
@@ -83,17 +84,51 @@ function contourId(path: ClipperPath): string {
   return `contour:${ids.join(';')}`
 }
 
+/** Prisms in project order, as Surface Clean folds them into standing material. */
+function solidsForOutlines(project: Project, outlines: readonly Outline[]): {
+  adds: SurfaceSolidFeature[]
+  subtracts: SolidFootprint[]
+} {
+  const solids = outlines.map(({ feature }, order) => {
+    const span = resolveFeatureZSpan(project, feature)
+    return { feature, top: span.max, span, order }
+  })
+  return {
+    adds: solids.filter(({ feature }) => feature.operation === 'add'),
+    subtracts: solids.filter(({ feature }) => feature.operation === 'subtract' && feature.kind !== 'stl').map(solidFootprint),
+  }
+}
+
+/**
+ * The edges of the selected raised material at every height above the floor.
+ * Imported letters keep their holes as separate subtracts that cannot be
+ * selected with the raised outline, so the hole edges come from the material
+ * and not from the selection (issue #1537).
+ */
+function raisedContours(
+  project: Project,
+  outlines: readonly Outline[],
+  selectedIds: ReadonlySet<string>,
+  floorZ: number,
+): ClipperPath[] {
+  const { adds, subtracts } = solidsForOutlines(project, outlines)
+  const raised = adds.filter(({ feature, top }) => selectedIds.has(feature.id) && top > floorZ + GRID)
+  return protectedMaterialSections(raised, subtracts, floorZ).sections.flat()
+    .map((path) => toClipperPath(normalizeWinding(fromClipperPath(path), false)))
+}
+
 function resolvedWall(
   points: Point[],
   outlines: Outline[],
   selectedIds: ReadonlySet<string>,
+  raisedEdges: readonly ClipperPath[],
   explicitDefault: boolean,
   excludedIds: ReadonlySet<string>,
 ): FlatBottomTargetWall {
   const path = toClipperPath(normalizeWinding(points, false))
   const outline = outlines.find((candidate) => sameContour(candidate.paths, path))
   const id = outline?.feature.id ?? contourId(path)
-  const selectable = explicitDefault || selectedIds.has(id)
+  const selectable = explicitDefault || selectedIds.has(id) || raisedEdges.some((edge) => sameContour([edge], path))
   return {
     id,
     name: outline?.feature.name ?? '',
@@ -176,19 +211,17 @@ function openSurfaceOpening(
   const surface = smallest ? intersectClipperPaths(stockPaths, smallest.paths) : stockPaths
   if (differenceClipperPaths(raised, surface).length > 0) return null
 
-  let protectedPaths: ClipperPath[] = []
-  for (const { feature, paths } of outlines) {
-    const span = resolveFeatureZSpan(project, feature)
-    if (supports.some((candidate) => candidate.feature.id === feature.id)) continue
-    if ((feature.operation === 'add' || feature.operation === 'model')
-      && span.max > floorZ + GRID) {
-      protectedPaths = unionClipperPaths([...protectedPaths, ...paths])
-    } else if (feature.operation === 'subtract' && selectedIds.has(feature.id)
-      && span.max >= topZ - GRID && span.min <= floorZ + GRID) {
-      // A raised letter's counters are real openings in its protected material.
-      protectedPaths = differenceClipperPaths(protectedPaths, paths)
-    }
-  }
+  // Use the material Surface Clean protects, so the plan opens exactly the
+  // letter holes that the clearance cuts (issue #1537).
+  const supportIds = new Set(supports.map(({ feature }) => feature.id))
+  const { adds, subtracts } = solidsForOutlines(project, outlines)
+  const protectedPaths = [
+    ...protectedMaterialPaths(
+      adds.filter(({ feature, top }) => top > floorZ + GRID && !supportIds.has(feature.id)), subtracts, floorZ,
+    ),
+    ...outlines.filter(({ feature }) => feature.operation === 'model'
+      && resolveFeatureZSpan(project, feature).max > floorZ + GRID).flatMap(({ paths }) => paths),
+  ]
   return {
     opening: differenceClipperPaths(surface, protectedPaths),
     floorZ,
@@ -259,7 +292,8 @@ export function flatBottomTarget(
   let clearance: FlatBottomTarget['clearance']
   let wallSections: FlatBottomWallSection[]
   const excluded = new Set(settings.excludedWallIds ?? [])
-  const makeWall = (loop: Point[]) => resolvedWall(loop, outlines, selectedParts, !raised, excluded)
+  let raisedEdges: ClipperPath[] = []
+  const makeWall = (loop: Point[]) => resolvedWall(loop, outlines, selectedParts, raisedEdges, !raised, excluded)
   if (raised && !enclosingOwner) {
     if (around && !around.surface) return invalid()
     const stockTop = around?.surface?.topZ ?? project.stock.thickness
@@ -267,6 +301,7 @@ export function flatBottomTarget(
     if (!surface) return invalid()
     opening = surface.opening
     floorZ = surface.floorZ
+    raisedEdges = raisedContours(project, outlines, selectedParts, floorZ)
     clearance = { kind: 'surface', paths: surface.paths, supportFeatureIds: surface.supportFeatureIds }
     const regions = regionsForPaths(opening)
     const walls = regions.flatMap(({ outer, islands }) => [makeWall(outer), ...islands.map(makeWall)])
@@ -293,6 +328,7 @@ export function flatBottomTarget(
       code !== 'bandEmptySubject' || typeof params?.topZ !== 'number' || params.topZ > floorZ + GRID
     ))
     clearance = { kind: 'pocket', resolved: { ...resolved, bands, warnings } }
+    if (raised) raisedEdges = raisedContours(project, outlines, selectedParts, floorZ)
     const pocket = pocketWallSections(clearance.resolved, topZ, floorZ, makeWall)
     opening = pocket.opening
     wallSections = pocket.wallSections
@@ -302,7 +338,7 @@ export function flatBottomTarget(
 
   const regions = regionsForPaths(opening)
   const walls = wallSections.flatMap((section) => section.walls)
-  if (raised && !walls.some((wall) => selectedParts.has(wall.id))) return invalid()
+  if (raised && !walls.some((wall) => wall.selectable)) return invalid()
   return { target: { topZ, floorZ, opening, regions, walls, wallSections, regionFeatures, clearance } }
 }
 
