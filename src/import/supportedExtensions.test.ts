@@ -20,7 +20,9 @@
  * Run with: npx tsx src/import/supportedExtensions.test.ts
  */
 
-import { SUPPORTED_IMPORT_EXTENSIONS, SUPPORTED_IMPORT_ACCEPT, detectImportSourceType } from './types'
+import {
+  IMPORT_FILE_TYPES, SUPPORTED_IMPORT_EXTENSIONS, detectImportSourceType, importAccept, importPickerExtensions,
+} from './types'
 import { PROJECT_IMPORT_ACCEPT, detectProjectImportAdapter } from './projectImporters'
 
 function assert(cond: boolean, msg: string): void {
@@ -50,8 +52,20 @@ assert(
 
 // The browser accept list and the desktop picker filter both derive from this.
 assert(
-  SUPPORTED_IMPORT_ACCEPT === '.svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj,.png,.jpg,.jpeg',
-  'SUPPORTED_IMPORT_ACCEPT equals .svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj,.png,.jpg,.jpeg'
+  importAccept(importPickerExtensions([])) === '.svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj,.png,.jpg,.jpeg',
+  'nothing ticked accepts .svg,.dxf,.stl,.obj,.step,.stp,.3dclip,.camj,.png,.jpg,.jpeg'
+)
+
+// ── File type checkboxes (issue #1513) ──
+
+assert(
+  IMPORT_FILE_TYPES.flatMap((type) => type.extensions).join() === SUPPORTED_IMPORT_EXTENSIONS.join(),
+  'the file types cover every supported extension exactly once'
+)
+assert(importAccept(importPickerExtensions(['PNG'])) === '.png', 'PNG alone accepts only .png')
+assert(
+  importAccept(importPickerExtensions(['JPG', 'STEP'])) === '.step,.stp,.jpg,.jpeg',
+  'STEP and JPG bring both of their spellings'
 )
 
 // ── detectImportSourceType ──

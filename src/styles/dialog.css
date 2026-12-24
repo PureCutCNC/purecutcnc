@@ -1340,6 +1340,26 @@
   justify-self: start;
 }
 
+.import-dialog__file-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.import-dialog__file-types > * {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+
+.import-dialog__file-type {
+  color: var(--text);
+  cursor: pointer;
+}
+
 .import-dialog__file-name {
   color: var(--text-dim);
   font-size: 12px;

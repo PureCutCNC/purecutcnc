@@ -498,6 +498,31 @@ test('SVG import dialog usable at landscape tablet viewport', async ({ app }) =>
   await expect(dialog).not.toBeVisible({ timeout: 3000 })
 })
 
+test('file type checkboxes narrow the picker, not what can be imported (#1513)', async ({ app }) => {
+  const dialog = await openImportDialog(app.page)
+  const input = dialog.locator('input[type="file"]')
+  const everything = await input.getAttribute('accept')
+  const button = dialog.getByRole('button', { name: 'Choose', exact: true })
+  expect(await button.evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true)
+
+  await dialog.getByRole('checkbox', { name: 'PNG' }).check()
+  await expect(input).toHaveAttribute('accept', '.png')
+  await dialog.getByRole('checkbox', { name: 'STEP' }).check()
+  await expect(input).toHaveAttribute('accept', '.step,.stp,.png')
+  await dialog.getByRole('checkbox', { name: 'STEP' }).uncheck()
+
+  await input.setInputFiles({
+    name: 'square.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'),
+  })
+  await expect(dialog.locator('.import-dialog__file-name')).toHaveText('square.svg')
+  await expect(button).toBeVisible()
+
+  await dialog.getByRole('checkbox', { name: 'PNG' }).uncheck()
+  await expect(input).toHaveAttribute('accept', everything ?? '')
+})
+
 // ── Height images: decoded and meshed in a worker (issue #1506) ─────────
 
 test.describe('height image import', () => {
