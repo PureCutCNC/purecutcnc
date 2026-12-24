@@ -19,6 +19,7 @@ import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
 import { seedGcodeExportProject } from './gcodeExport.helpers'
 import { getProject, seedProject, rowByName } from './helpers'
+import { readPropertyGroups } from './propertiesGroups.helpers'
 import { defaultTool, rectProfile, roundStock, type Project, type Tool } from '../src/types/project'
 
 const modKey = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -568,6 +569,40 @@ test('Move lists removed targets and setup deletion lists its operations', async
   await expect(ui.operations.rowByName(page,'Top pass')).toHaveCount(0)
 })
 
+// Name and face, the flip with its registration, and the notes stay whole (#1523).
+for (const { face, groups } of [
+  { face: 'Top', groups: [['Name', 'Face up'], ['Operator notes']] },
+  { face: 'Bottom', groups: [['Name', 'Face up'], ['Flip about', 'Registration', 'Add reference'], ['Operator notes']] },
+  { face: 'Around', groups: [['Name'], ['Operator notes']] },
+] as const) {
+  test(`${face} setup properties keep related fields grouped (#1523)`, async ({ app, ui }) => {
+    const { page } = app
+    if (face === 'Around') await seedAroundBar(page)
+    else await seed(page)
+    await ui.face.switchTo(page, face)
+    // A single setup is not grouped into cards: the toolbar opens it.
+    await page.getByRole('button', { name: face === 'Top' ? 'Setup properties' : `Setup properties: ${face}`, exact: true }).click()
+    const dialog = ui.setupCam.dialog(page)
+    const panel = dialog.getByTestId('setup-properties')
+    const shown = panel.locator('.properties-layout-group')
+    await expect(shown).toHaveCount(groups.length)
+    for (const [i, labels] of groups.entries()) {
+      for (const label of labels) await expect(shown.nth(i).getByText(label, { exact: true })).toBeVisible()
+    }
+    // One column at every width; a draft and Save's state survive the resize.
+    await dialog.getByLabel('Operator notes').fill('Seat on pins')
+    for (const width of [1440, 620, 390]) {
+      await page.setViewportSize({ width, height: 820 })
+      expect((await readPropertyGroups(panel)).every(group => group.column === 'left' && group.whole)).toBe(true)
+    }
+    await expect(dialog.getByLabel('Operator notes')).toHaveValue('Seat on pins')
+    await expect(dialog.getByRole('button', { name: 'Save setup' })).toBeEnabled()
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    const project = await getProject(page) as unknown as Project
+    expect(project.setups.every(setup => setup.notes !== 'Seat on pins')).toBe(true)
+  })
+}
+
 test('Bottom Add targets an imported model as a normal selectable row', async ({ app, ui }) => {
   const { page } = app
   const imported = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj',import.meta.url),'utf8')) as Project
@@ -849,6 +884,11 @@ test('layer cards activate, expand, reorder and move work independently', async 
   await expect(tabs).toHaveText('Tabs · Upper')
   expect((await project()).tabs).toEqual(tabbed.tabs)
   await upper.getByRole('button', { name: 'Setup properties: Upper · Top' }).click()
+  // A layer keeps its order and frame together, then registration, then notes (#1523).
+  const groups = ui.setupCam.dialog(page).locator('.properties-layout-group')
+  await expect(groups).toHaveCount(3)
+  await expect(groups.nth(0).getByText('Face up', { exact: true })).toBeVisible()
+  await expect(groups.nth(1).getByText('Registration', { exact: true })).toBeVisible()
   await ui.setupCam.dialog(page).getByRole('button', { name: 'Move later' }).click()
   await expect(cards.first()).toContainText('Lower · Top')
   await expect(upper).toContainText('P02')
