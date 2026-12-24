@@ -1029,8 +1029,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
 
   if (selection.selectedNode?.type === 'features_root') {
     return (
-      <div className="properties-panel">
-        <div className="properties-group">
+      <PropertiesLayout className="properties-layout-compact" data-testid="features-root-properties">
+        <PropertiesGroup key="features">
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
             <DraftTextInput value={t('featureTree.properties.name.features')} disabled />
@@ -1043,20 +1043,20 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             <span>{t("featureTree.properties.features")}</span>
             <DraftTextInput value={`${features.length}`} disabled />
           </label>
-        </div>
-        <div className="properties-actions">
-          <button className="feat-btn" type="button" onClick={() => { addFeatureFolder(); closeExpanded() }}>
-            {t('featureTree.properties.actions.addFolder')}
-          </button>
-        </div>
-      </div>
+          <div className="properties-actions">
+            <button className="feat-btn" type="button" onClick={() => { addFeatureFolder(); closeExpanded() }}>
+              {t('featureTree.properties.actions.addFolder')}
+            </button>
+          </div>
+        </PropertiesGroup>
+      </PropertiesLayout>
     )
   }
 
   if (selection.selectedNode?.type === 'clamps_root') {
     return (
-      <div className="properties-panel">
-        <div className="properties-group">
+      <PropertiesLayout className="properties-layout-compact" data-testid="clamps-root-properties">
+        <PropertiesGroup key="clamps">
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
             <DraftTextInput value={t('featureTree.properties.name.clamps')} disabled />
@@ -1065,20 +1065,20 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             <span>{t("featureTree.properties.clamps")}</span>
             <DraftTextInput value={`${project.clamps.length}`} disabled />
           </label>
-        </div>
-        <div className="properties-actions">
-          <button className="feat-btn" type="button" onClick={() => { startAddClampPlacement(); closeExpanded() }}>
-            {t('featureTree.properties.actions.addClamp')}
-          </button>
-        </div>
-      </div>
+          <div className="properties-actions">
+            <button className="feat-btn" type="button" onClick={() => { startAddClampPlacement(); closeExpanded() }}>
+              {t('featureTree.properties.actions.addClamp')}
+            </button>
+          </div>
+        </PropertiesGroup>
+      </PropertiesLayout>
     )
   }
 
   if (selection.selectedNode?.type === 'tabs_root') {
     return (
-      <div className="properties-panel">
-        <div className="properties-group">
+      <PropertiesLayout className="properties-layout-compact" data-testid="tabs-root-properties">
+        <PropertiesGroup key="tabs">
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
             <DraftTextInput value={t('featureTree.properties.name.tabs')} disabled />
@@ -1087,19 +1087,19 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             <span>{t("featureTree.properties.tabs")}</span>
             <DraftTextInput value={`${project.tabs.length}`} disabled />
           </label>
-        </div>
-        <div className="properties-actions">
-          <button
-            className="feat-btn"
-            type="button"
-            disabled={workspaceFace === 'around'}
-            title={workspaceFace === 'around' ? t('featureTree.treeRow.addEntry.tabAround') : undefined}
-            onClick={() => { startAddTabPlacement(); closeExpanded() }}
-          >
-            {t('featureTree.properties.actions.addTab')}
-          </button>
-        </div>
-      </div>
+          <div className="properties-actions">
+            <button
+              className="feat-btn"
+              type="button"
+              disabled={workspaceFace === 'around'}
+              title={workspaceFace === 'around' ? t('featureTree.treeRow.addEntry.tabAround') : undefined}
+              onClick={() => { startAddTabPlacement(); closeExpanded() }}
+            >
+              {t('featureTree.properties.actions.addTab')}
+            </button>
+          </div>
+        </PropertiesGroup>
+      </PropertiesLayout>
     )
   }
 
@@ -1107,15 +1107,18 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
     const featureCount = features.filter((feature) => feature.folderId === selectedFolder.id).length
 
     return (
-      <div className="properties-panel">
-        {onEditModelPlacement && (
-          <ModelPlacementButton
-            project={project}
-            ids={project.features.filter((feature) => feature.folderId === selectedFolder.id).map((feature) => feature.id)}
-            onOpen={onEditModelPlacement}
-          />
+      <PropertiesLayout
+        className="properties-layout-compact"
+        data-testid="folder-properties"
+        footer={(
+          <div className="properties-actions properties-layout-actions">
+            <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteFeatureFolder(selectedFolder.id); closeExpanded() }}>
+              {t('featureTree.properties.actions.deleteFolder')}
+            </button>
+          </div>
         )}
-        <div className="properties-group">
+      >
+        <PropertiesGroup key="folder">
           <label className="properties-field">
             <span>{t('featureTree.properties.name')}</span>
             <DraftTextInput
@@ -1138,13 +1141,15 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
             />
             <span>{t("featureTree.properties.expanded")}</span>
           </label>
-        </div>
-        <div className="properties-actions">
-          <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteFeatureFolder(selectedFolder.id); closeExpanded() }}>
-            {t('featureTree.properties.actions.deleteFolder')}
-          </button>
-        </div>
-      </div>
+          {onEditModelPlacement && (
+            <ModelPlacementButton
+              project={project}
+              ids={project.features.filter((feature) => feature.folderId === selectedFolder.id).map((feature) => feature.id)}
+              onOpen={onEditModelPlacement}
+            />
+          )}
+        </PropertiesGroup>
+      </PropertiesLayout>
     )
   }
 
@@ -1328,14 +1333,35 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
   if (!selectedFeature) {
     if (selectedFeatureIds.length > 1) {
       return (
-        <div className="properties-panel">
-          {onEditModelPlacement && <ModelPlacementButton project={project} ids={selectedFeatureIds} onOpen={onEditModelPlacement} />}
+        <PropertiesLayout
+          data-testid="multi-feature-properties"
+          footer={(
+            <div className="properties-actions properties-layout-actions">
+              <button className="feat-btn" type="button" disabled title={t('featureTree.properties.multi.editSketchDisabled')}>
+                {t('featureTree.properties.stock.editSketch')}
+              </button>
+              <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteFeatures(selectedFeatureIds); closeExpanded() }}>
+                {t('featureTree.properties.deleteSelected')}
+              </button>
+            </div>
+          )}
+        >
+          <PropertiesGroup key="selection">
+            <label className="properties-field">
+              <span>{t("featureTree.properties.selection")}</span>
+              <DraftTextInput value={t('featureTree.properties.multi.featuresCount', { count: selectedFeatureIds.length })} disabled />
+            </label>
+            <label className="properties-field">
+              <span>{t("featureTree.properties.editSketch")}</span>
+              <DraftTextInput value={t('featureTree.properties.editSketchDisabledMulti')} disabled />
+            </label>
+            {onEditModelPlacement && <ModelPlacementButton project={project} ids={selectedFeatureIds} onOpen={onEditModelPlacement} />}
+          </PropertiesGroup>
           {selection.groupFolderId ? (() => {
             const groupFolder = project.featureFolders.find(f => f.id === selection.groupFolderId)
             if (!groupFolder) return null
             return (
-              <div className="properties-group">
-                <span className="properties-section-title">{t('featureTree.properties.multi.group')}</span>
+              <PropertiesGroup key="group" title={t('featureTree.properties.multi.group')}>
                 <label className="properties-field">
                   <span>{t('featureTree.properties.name')}</span>
                   <DraftTextInput
@@ -1352,18 +1378,10 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                     {t('featureTree.properties.multi.deleteGroup')}
                   </button>
                 </div>
-              </div>
+              </PropertiesGroup>
             )
           })() : null}
-          <div className="properties-group">
-            <label className="properties-field">
-              <span>{t("featureTree.properties.selection")}</span>
-              <DraftTextInput value={t('featureTree.properties.multi.featuresCount', { count: selectedFeatureIds.length })} disabled />
-            </label>
-            <label className="properties-field">
-              <span>{t("featureTree.properties.editSketch")}</span>
-              <DraftTextInput value={t('featureTree.properties.editSketchDisabledMulti')} disabled />
-            </label>
+          <PropertiesGroup key="shared" startColumn>
             <label className="properties-field">
               <span>{t("featureTree.properties.folder")}</span>
               {renderFolderSelect(commonSelectedFolderId, (folderId) => {
@@ -1494,16 +1512,8 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                 </div>
               </label>
             )}
-          </div>
-          <div className="properties-actions">
-            <button className="feat-btn" type="button" disabled title={t('featureTree.properties.multi.editSketchDisabled')}>
-              {t('featureTree.properties.stock.editSketch')}
-            </button>
-            <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteFeatures(selectedFeatureIds); closeExpanded() }}>
-              {t('featureTree.properties.deleteSelected')}
-            </button>
-          </div>
-        </div>
+          </PropertiesGroup>
+        </PropertiesLayout>
       )
     }
 

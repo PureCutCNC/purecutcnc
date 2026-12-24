@@ -97,6 +97,7 @@ Current smoke targets:
 - `propertiesOperations.smoke.spec.ts` — every operation kind docked, expanded and narrow: target and tool beside the cutting groups, collapsed-group summaries, plasma draft continuity and German tablet labels.
 - `propertiesPocket.smoke.spec.ts` — Pocket tool and cutting groups, warnings, presets, drafts, scroll buttons and tablet entry settings.
 - `propertiesProject.smoke.spec.ts` — Project column order, machine warnings, keyboard navigation and tablet clearance drafts across expansion.
+- `propertiesSelection.smoke.spec.ts` — several selected features docked, expanded and narrow: mixed, open, mask, model, grouped and Bottom selections keep shared settings in the second column; compact folders and tree roots; group name and Z draft continuity and German tablet labels.
 - `propertiesSettings.smoke.spec.ts` — Grid spacing validation and draft continuity, Origin placement and layer Z0, Backdrop image replacement, filtering and transforms.
 - `shapedStock.smoke.spec.ts` — stock source editing, alignment, layer availability, filtered guidance and legacy paired stock with saved layers in both Properties views, CAM and export warnings (#1404).
 - `setupCam.smoke.spec.ts` — CAM setup grouping, provisional Bottom Add, explicit cross-face targets, reach, Move/delete confirmation, setup properties and separate G-code/SBP downloads (#946).
