@@ -20,6 +20,7 @@ import { tabShape } from '../../types/project'
 import { useProjectStore } from '../../store/projectStore'
 import { convertLength } from '../../utils/units'
 import { useI18n } from '../../i18n/i18nContext'
+import { PropertiesGroup, PropertiesLayout } from '../common/PropertiesLayout'
 import { DraftNumberInput } from './DraftNumberInput'
 import { ZRangeSlider } from './ZRangeSlider'
 import { commonNumber, commonBoolean, commonValue, zDomainMax, validateZEdits } from './mixedValue'
@@ -70,8 +71,17 @@ export function BulkTabProperties({ selectedTabs, units, stockThickness, onClose
   )
 
   return (
-    <div className="properties-panel">
-      <div className="properties-group">
+    <PropertiesLayout
+      data-testid="bulk-tabs-properties"
+      footer={(
+        <div className="properties-actions properties-layout-actions">
+          <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteTabs(ids); onClose() }}>
+            {t('featureTree.properties.multi.deleteCount', { count: ids.length })}
+          </button>
+        </div>
+      )}
+    >
+      <PropertiesGroup key="size">
         <label className="properties-field">
           <span>{t('featureTree.properties.selection')}</span>
           <span className="properties-readonly-field">{t('featureTree.properties.multi.tabsCount', { count: ids.length })}</span>
@@ -98,16 +108,6 @@ export function BulkTabProperties({ selectedTabs, units, stockThickness, onClose
             onCommit={(next) => updateTabs(ids, { h: next })}
           />
         </label>
-        <ZRangeSlider
-          selectionKey={selectionKey}
-          zTop={commonZTop}
-          zBottom={commonZBottom}
-          domainMin={0}
-          domainMax={effectiveDomainMax}
-          units={units}
-          mixedPlaceholder={mixedPlaceholder}
-          onCommit={handleZCommit}
-        />
         <label className="properties-field">
           <span>{t('featureTree.properties.tabShape')}</span>
           <select
@@ -126,6 +126,18 @@ export function BulkTabProperties({ selectedTabs, units, stockThickness, onClose
           </select>
         </label>
         <span className="properties-hint">{t('featureTree.properties.tabShape.hint')}</span>
+      </PropertiesGroup>
+      <PropertiesGroup key="height" startColumn>
+        <ZRangeSlider
+          selectionKey={selectionKey}
+          zTop={commonZTop}
+          zBottom={commonZBottom}
+          domainMin={0}
+          domainMax={effectiveDomainMax}
+          units={units}
+          mixedPlaceholder={mixedPlaceholder}
+          onCommit={handleZCommit}
+        />
         <label className="properties-check">
           <input
             type="checkbox"
@@ -138,12 +150,7 @@ export function BulkTabProperties({ selectedTabs, units, stockThickness, onClose
           />
           <span>{t('featureTree.properties.visible')}</span>
         </label>
-      </div>
-      <div className="properties-actions">
-        <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteTabs(ids); onClose() }}>
-          {t('featureTree.properties.deleteSelected')}
-        </button>
-      </div>
-    </div>
+      </PropertiesGroup>
+    </PropertiesLayout>
   )
 }

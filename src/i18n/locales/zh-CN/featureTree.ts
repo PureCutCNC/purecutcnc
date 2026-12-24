@@ -413,6 +413,7 @@ export const featureTreeZhCN: Record<keyof typeof featureTreeEn, string> = {
   'featureTree.properties.multi.featuresCount': '{count} 个特征',
   'featureTree.properties.multi.tabsCount': '{count} 个连接桥',
   'featureTree.properties.multi.clampsCount': '{count} 个夹具',
+  'featureTree.properties.multi.deleteCount': '删除所选（{count}）',
   'featureTree.properties.multi.editSketchDisabled': '编辑草图仅适用于单个特征',
   'featureTree.properties.multi.openProfiles': '开放轮廓',
   'featureTree.properties.multi.containsModel': '包含模型特征',

@@ -424,6 +424,7 @@ export const featureTreeEn = {
   'featureTree.properties.multi.featuresCount': '{count} Features',
   'featureTree.properties.multi.tabsCount': '{count} Tabs',
   'featureTree.properties.multi.clampsCount': '{count} Clamps',
+  'featureTree.properties.multi.deleteCount': 'Delete selected ({count})',
   'featureTree.properties.multi.editSketchDisabled': 'Edit sketch is only available for a single feature',
   'featureTree.properties.multi.openProfiles': 'Open profiles',
   'featureTree.properties.multi.containsModel': 'Contains model features',
