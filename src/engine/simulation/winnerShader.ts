@@ -359,4 +359,16 @@ export const WINNER_SURFACE_GLSL = /* glsl */ `
     if (best >= 0) slope = winnerEntrySlope(best, p, bottom);
     return true;
   }
+
+  // True when a cell's winning cut came from a continuous sloped cutter
+  // (ball, V-bit, or tapered ball) rather than a vertical-walled flat, drill,
+  // or plasma cutter (or an in-progress playback move).
+  bool winnerCellIsSloped(ivec2 cell) {
+    uint winner = texelFetch(uWinners, cell, 0).r;
+    if (winner >= 0xfffffffeu) return false;
+    int entry = int(winner);
+    if (entry < 0 || entry >= uMoveCount || entry >= uMoveCurrent) return false;
+    float toolType = uMoveTools[int(moveTableTexel(2 * entry).w)].x;
+    return toolType > 0.5 && (toolType < 2.5 || toolType > 4.5);
+  }
 `

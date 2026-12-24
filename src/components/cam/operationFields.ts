@@ -45,7 +45,7 @@ import { convertToolPresetUnits } from '../../utils/units'
 import type { camEn } from '../../i18n/locales/en/cam'
 import type { Operation, OperationKind, SetupFace, Tool } from '../../types/project'
 import { isRotaryOperationKind, isTrochoidalCarve, isTrochoidalEdgeRoughing, isTrochoidalPocket } from '../../types/project'
-import { clearingControlApplies, type ClearingControl } from '../../engine/toolpaths/clearingControls'
+import { canStayDown, clearingControlApplies, type ClearingControl } from '../../engine/toolpaths/clearingControls'
 import { takesPocketPattern, usesTangentLinks } from '../../engine/toolpaths/pocketPatterns'
 import { roughingRingIsTheFinishedWall } from '../../engine/toolpaths/xyLead'
 import { hasConfiguredFinishScallopHeight } from '../../engine/toolpaths/scallopHeight'
@@ -263,6 +263,7 @@ export const OPERATION_FIELD_IDS = [
   'rasterAngle',
   'cutDirection',
   'machiningOrder',
+  'movesBetweenCuts',
   'edgeStrategy',
   'carveStrategy',
   'trochoidalCutWidth',
@@ -449,6 +450,12 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
     paramRef: 'machiningOrder',
     appliesTo: (operation) => clearingControlApplies(operation.kind, 'machiningOrder')
       || isEdgeRouteKind(operation.kind),
+  },
+  {
+    id: 'movesBetweenCuts',
+    group: 'strategy',
+    paramRef: 'movesBetweenCuts',
+    appliesTo: (operation, tool) => canStayDown(operation.kind, tool?.type, operation.pocketPattern),
   },
   { id: 'edgeStrategy', group: 'strategy', paramRef: 'edgeStrategy', appliesTo: isRoughEdgeRoute },
   {

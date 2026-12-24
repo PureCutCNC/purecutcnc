@@ -28,11 +28,16 @@ tolerance marks it out of date.
   setup frame) and replays the internal paths into the model check's grid
   (`modelVerificationGridOptions`) for the markers to sit on. For flat setups
   covering a bowl/tray or point-cutting roundover cut it also includes the paired stock comparison.
-  Yields between operations and passes `signal` / `yieldNow` through to `verifyAgainstModelChunked` so model comparisons yield across rasterization, replay and classification and return `null` on cancellation (#1355). Every covered operation is reported; a missing
+  Yields between operations and passes `signal` / `yieldNow` through to `verifyAgainstModelChunked` and `analyzeVerifyCutterContactChunked` so model comparisons and contact checks yield and return `null` on cancellation (#1355, #1481). Every covered operation is reported; a missing
   path, a missing tool, a refused or unreadable program, or a run-level reason
   (no model, Around setup, no machine…) reads `unverified` with structured
   reason codes. The overlay's cell codes are the model classes plus
-  `VERIFY_CELL_UNVERIFIED` for cells last cut by an unverified operation.
+  `VERIFY_CELL_UNVERIFIED` for cells last cut by an unverified operation,
+  and `VERIFY_CELL_TIP_RUBBING` (drawn via `activeVerifyCellCodes` only while
+  a `tipRubbing` advice finding is selected; #1481).
+  `VerifyFindingTier` (`'deviation' | 'advice'`) and `isDeviationFindingKind`
+  keep advice items from flipping a clean run to `deviation` (#1479, #1481),
+  and `tipRubbing` advice is appended after gouges and leftovers.
   The model comparisons group part findings on the selected (last covered)
   operation — the stock after it is what they describe — each naming the
   operation that last cut there; `modelFindings` drops regions under

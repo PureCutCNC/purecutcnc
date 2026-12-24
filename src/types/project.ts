@@ -469,6 +469,27 @@ export interface PersistedImportedMesh {
   positions: string // base64 Float32Array bytes
   indices: string // base64 Uint32Array bytes
   bounds: PersistedImportedMeshBounds
+  /** Present on a relief made from a picture; the mesh stays authoritative. */
+  heightImage?: PersistedHeightImage
+}
+
+/**
+ * The picture a relief was made from and how, so it can be edited again (issue
+ * #1508). Optional and additive: a build that does not know it keeps the mesh.
+ */
+export interface PersistedHeightImage {
+  fileName: string
+  data: string // base64 bytes of the original PNG or JPG
+  /** Lengths are in the mesh's own units, so `STLFeatureData.scale` applies to them too. */
+  settings: {
+    width: number
+    relief: number
+    base: number
+    smoothing: number
+    invert: boolean
+    /** Grey level to height points, both 0 to 1. Absent is a straight line. */
+    curve?: [number, number][]
+  }
 }
 
 /**
@@ -819,6 +840,8 @@ export type CutDirection = 'conventional' | 'climb'
  */
 export type DrillType = 'simple' | 'peck' | 'dwell' | 'chip_breaking' | 'helical' | 'countersink'
 export type MachiningOrder = 'level_first' | 'feature_first'
+/** What pockets and edge routes do between two cuts: move at depth where the way is already cut, or always lift (#1495). */
+export type MovesBetweenCuts = 'stay_down' | 'full_retract'
 export type EntryStrategy = 'plunge' | 'helix' | 'ramp'
 /**
  * XY lead-in / lead-out strategy (issue #695).
@@ -994,6 +1017,8 @@ export interface Operation {
   maxCarveDepth: number
   cutDirection?: CutDirection
   machiningOrder?: MachiningOrder
+  /** Absent = the project's setting. */
+  movesBetweenCuts?: MovesBetweenCuts
   drillType?: DrillType
   peckDepth?: number
   dwellTime?: number
@@ -1351,6 +1376,8 @@ export interface ProjectMeta {
    * file without it means exactly what it always did.
    */
   maxSpoilboardCutDepth?: number
+  /** For operations without their own setting. Absent = `stay_down`, also in files saved before the field existed (#1495). */
+  movesBetweenCuts?: MovesBetweenCuts
   /**
    * The project's embedded machine snapshot — normally one entry, and never a
    * library. The machine library lives in `src/machine/` as an application

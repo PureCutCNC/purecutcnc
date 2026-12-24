@@ -44,24 +44,42 @@ if [[ "${FAKE_DSH_STREAM_EVENTS:-}" == true ]]; then
   session_slug="--${session_path//\//-}--"
   session_root="$HOME/.dsh/sessions/$session_slug"
   stream_id="${RANDOM}${RANDOM}"
-  mkdir -p "$session_root/session-stream-$stream_id"
-  cat > "$session_root/session-stream-$stream_id/session.jsonl.zstd" <<'JSON'
+  session_dir="$session_root/session-stream-$stream_id"
+  session_file="session.jsonl.zstd"
+  tool_result_record='{"type":"tool/result","seq":12,"data":{"message":{"content":[{"type":"tool-result","content":[{"type":"text","text":"# INDEX\nScripts overview"}]}]}}}'
+  if [[ "${FAKE_DSH_NEW_FORMAT:-}" == true || "${FAKE_DSH_BOTH_FILES:-}" == true ]]; then
+    session_file="session.v4.jsonl.zstd"
+    tool_result_record='{"type":"tool/result","seq":12,"data":{"message":{"role":"tool","toolCallId":"call_1","content":[{"type":"text","text":"# INDEX\nScripts overview"}],"isError":false}}}'
+  fi
+  mkdir -p "$session_dir"
+  if [[ "${FAKE_DSH_BOTH_FILES:-}" == true ]]; then
+    printf '%s\n' '{"type":"tool/call","seq":9,"data":{"name":"old-file-sentinel","arguments":"{}"}}' \
+      > "$session_dir/session.jsonl.zstd"
+  fi
+  cat > "$session_dir/$session_file" <<'JSON'
 {"type":"assistant/message","seq":10,"data":{"message":{"content":[{"type":"reasoning","text":"internal reasoning must stay hidden"},{"type":"text","text":"Reading project context\nnow"}]}}}
 JSON
   sleep 1
-  cat >> "$session_root/session-stream-$stream_id/session.jsonl.zstd" <<'JSON'
+  cat >> "$session_dir/$session_file" <<'JSON'
 {"type":"tool/call","seq":11,"data":{"name":"read_file","arguments":"{\"path\":\"INDEX.md\"}"}}
 JSON
   sleep 1
-  cat >> "$session_root/session-stream-$stream_id/session.jsonl.zstd" <<'JSON'
-{"type":"tool/result","seq":12,"data":{"message":{"content":[{"type":"tool-result","content":[{"type":"text","text":"# INDEX\nScripts overview"}]}]}}}
-JSON
+  printf '%s\n' "$tool_result_record" >> "$session_dir/$session_file"
   sleep 1
   if [[ "${FAKE_DSH_FINAL_EVENT:-}" == true ]]; then
-    cat >> "$session_root/session-stream-$stream_id/session.jsonl.zstd" <<'JSON'
+    cat >> "$session_dir/$session_file" <<'JSON'
 {"type":"assistant/message","seq":13,"data":{"message":{"content":[{"type":"text","text":"Final worker response"}]}}}
 JSON
   fi
+fi
+if [[ "${FAKE_DSH_UNRECOGNIZED:-}" == true ]]; then
+  session_path="${PWD#/}"
+  session_slug="--${session_path//\//-}--"
+  session_root="$HOME/.dsh/sessions/$session_slug"
+  unrecognized_id="${RANDOM}${RANDOM}"
+  mkdir -p "$session_root/session-unrecognized-$unrecognized_id"
+  printf '%s\n' '{"type":"tool/call","seq":9,"data":{"name":"unrecognized-sentinel","arguments":"{}"}}' \
+    > "$session_root/session-unrecognized-$unrecognized_id/session.next.jsonl.zstd"
 fi
 if [[ "${FAKE_DSH_AMBIGUOUS:-}" == true ]]; then
   session_path="${PWD#/}"
@@ -171,6 +189,40 @@ printf 'task\n' | DSH_HEARTBEAT_SECONDS=1 FAKE_DSH_STREAM_EVENTS=true \
 retry_progress_content="$(cat "$retry_progress_log")"
 [[ -f "$retry_state_file" ]] || fail 'the injected decode failure did not run'
 assert_contains "$retry_progress_content" '[assistant] provider=dsh Reading project context now'
+
+# ---- new session file name and tool-result shape stream observed events ----
+new_format_progress_log="$TEMP_DIR/new-format.progress.log"
+printf 'task\n' | DSH_HEARTBEAT_SECONDS=1 FAKE_DSH_STREAM_EVENTS=true \
+  FAKE_DSH_NEW_FORMAT=true \
+  run_launcher --mode review --worktree "$TEMP_DIR/wt" \
+  --progress-log "$new_format_progress_log" >/dev/null
+new_format_content="$(cat "$new_format_progress_log")"
+assert_contains "$new_format_content" '[assistant] provider=dsh Reading project context now'
+assert_contains "$new_format_content" '[tool] provider=dsh read_file {"path":"INDEX.md"}'
+assert_contains "$new_format_content" '[tool-result] provider=dsh # INDEX Scripts overview'
+
+# ---- both session file names present prefers the new one ----
+both_files_progress_log="$TEMP_DIR/both-files.progress.log"
+printf 'task\n' | DSH_HEARTBEAT_SECONDS=1 FAKE_DSH_STREAM_EVENTS=true \
+  FAKE_DSH_BOTH_FILES=true \
+  run_launcher --mode review --worktree "$TEMP_DIR/wt" \
+  --progress-log "$both_files_progress_log" >/dev/null
+both_files_content="$(cat "$both_files_progress_log")"
+assert_contains "$both_files_content" '[tool] provider=dsh read_file {"path":"INDEX.md"}'
+assert_contains "$both_files_content" '[tool-result] provider=dsh # INDEX Scripts overview'
+assert_not_contains "$both_files_content" 'old-file-sentinel'
+
+# ---- unrecognized session file logs once and keeps heartbeating ----
+unrecognized_progress_log="$TEMP_DIR/unrecognized.progress.log"
+printf 'task\n' | DSH_HEARTBEAT_SECONDS=1 FAKE_DSH_UNRECOGNIZED=true FAKE_DSH_SLEEP_SECONDS=3 \
+  run_launcher --mode review --worktree "$TEMP_DIR/wt" \
+  --progress-log "$unrecognized_progress_log" >/dev/null
+unrecognized_content="$(cat "$unrecognized_progress_log")"
+assert_contains "$unrecognized_content" '[tail] provider=dsh session-file=unrecognized; using heartbeats'
+assert_contains "$unrecognized_content" '[heartbeat] provider=dsh process-alive (not tool activity)'
+assert_not_contains "$unrecognized_content" 'unrecognized-sentinel'
+[[ "$(grep -F -c '[tail] provider=dsh session-file=unrecognized; using heartbeats' "$unrecognized_progress_log")" -eq 1 ]] \
+  || fail 'unrecognized session-file line was repeated'
 
 # ---- the post-exit drain captures an event written immediately before exit ----
 final_progress_log="$TEMP_DIR/final.progress.log"

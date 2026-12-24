@@ -112,7 +112,7 @@ export function ToolPresetEditor({ tool, onChange }: {
   }
 
   return (
-    <section className="properties-group cam-preset-editor" aria-label={camT('cam.preset.group')}>
+    <section className="properties-group properties-layout-group cam-preset-editor" aria-label={camT('cam.preset.group')}>
       <h4>{camT('cam.preset.group')}</h4>
       {draft ? (
         <form onSubmit={save}>

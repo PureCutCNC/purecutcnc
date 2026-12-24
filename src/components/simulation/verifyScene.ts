@@ -25,7 +25,7 @@
 
 import { useEffect } from 'react'
 import * as THREE from 'three'
-import { VERIFY_CELL_UNVERIFIED, type VerifyFinding } from '../../app/verify/verifyRun'
+import { VERIFY_CELL_TIP_RUBBING, VERIFY_CELL_UNVERIFIED, type VerifyFinding } from '../../app/verify/verifyRun'
 import { VERIFY_CELL_EXPORTED_LEFTOVER, VERIFY_CELL_EXTRA_REMOVAL } from '../../app/verify/verifyStock'
 import type { CellTintColour } from '../../engine/simulation/cellTint'
 import {
@@ -49,6 +49,7 @@ export function verifyTintColours(three: ThreeThemePalette): Array<CellTintColou
   colours[VERIFY_CELL_UNVERIFIED] = { rgb: three.verifyUnverified, alpha: TINT_ALPHA }
   colours[VERIFY_CELL_EXTRA_REMOVAL] = colours[MODEL_DEVIATION_GOUGE]
   colours[VERIFY_CELL_EXPORTED_LEFTOVER] = colours[MODEL_DEVIATION_UNINTENDED_LEFTOVER]
+  colours[VERIFY_CELL_TIP_RUBBING] = { rgb: three.verifyTipRubbing, alpha: TINT_ALPHA }
   return Array.from({ length: colours.length }, (_, code) => colours[code] ?? null)
 }
 
@@ -68,6 +69,7 @@ export function verifyKindColours(three: ThreeThemePalette): VerifyKindColours {
     extraRemoval: css(three.verifyGouge),
     exportedLeftover: css(three.verifyUnintendedLeftover),
     feed: css(three.verifyMarker),
+    tipRubbing: css(three.verifyTipRubbing),
   }
 }
 

@@ -6,12 +6,13 @@ Geometry file importers: SVG, DXF, STL, OBJ, STEP, .3dClip, and .camj.
 - [vectric/](vectric/INDEX.md) — Vectric `.3dClip`, `.crv3d`, and `.crv` (VCarve / Cut2D) binary parsers, EOS-less LZMA1 decoder, relief compositor (including `cmMeshModel` 3D clipart), 2D contour/tab translator, worker mesher, and single-sheet `.camj` builder
 
 ## Files
-- `types.ts` — import types: `ImportedShape`, `ImportContext`, `ImportGeometryMode`, `ClassificationResult`, `ClassifiedShape`; the accepted extensions (`.stp` detects as `step`, `.3dclip` detects as `3dclip`)
+- `types.ts` — import types: `ImportedShape`, `ImportContext`, `ImportGeometryMode`, `ClassificationResult`, `ClassifiedShape`; the accepted extensions and the picker's file type groups (`.stp` detects as `step`, `.png`/`.jpg`/`.jpeg` as `image`, `.3dclip` detects as `3dclip`)
 - `stepUnits.ts` — STEP declared length units: only units a `GLOBAL_UNIT_ASSIGNED_CONTEXT` assigns count, mapped to the Open CASCADE output unit and the dialog's source-units default (issue #784)
 - `stepTessellation.ts` — pure STEP tessellation core: Open CASCADE read → one named body per solid, absolute chordal tolerance, triangle cap, OCCT's parse diagnostic; runs in the worker and in Node tests
 - `step.worker.ts` — module worker that loads the `occt-import-js` WASM (a `?url` asset passed as `wasmBinary`) and tessellates one file per worker
 - `stepImportClient.ts` — main-thread client: byte and triangle caps (with the measurements they came from), a one-shot worker per import, cancellation by `terminate()`, typed failures
 - `stepProtocol.ts` — STEP failure codes and worker message validation
+- `heightImage/` — PNG/JPG depth maps as reliefs (issue #1506): `png.ts` (every PNG colour type and bit depth, because a canvas gives only 8 bits), `heightImage.ts` (picture → averaged samples → `DecodedReliefGrid`: invert, smoothing, transparent = bare base), `heightImageMesh.ts` (meshed by `vectric/heightfieldMesh.ts`, relaxing to at most 0.1 mm of surface error), `heightImage.worker.ts` / `heightImageClient.ts` (one worker per import), `errors.ts`. `heightCurve.ts` (grey level → height, a monotone cubic that never overshoots its points, #1508), `heightImagePreview.ts` (shaded preview and histogram for the dialogs), `savedHeightImage.ts` (the picture and settings kept on the mesh asset as `modelAssets[id].heightImage`, up to 10 MB). The result is stored as an STL-style mesh, which stays authoritative
 - `classifier.ts` — pure nesting classifier: determines import roles and exposes the shared smallest-strict-container operation inference used by manual closed-feature defaults
 - `normalize.ts` — profile normalization, affine transforms, degenerate-profile detection, and `createImportedFeature` builder
 - `svg.ts` — SVG parser: path/shape/text extraction, unit handling, paint-intent tracking (fill/stroke)

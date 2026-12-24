@@ -48,6 +48,22 @@ try {
 
 const hasZstdCli = spawnSync('zstd', ['--version'], { stdio: 'ignore' }).status === 0
 
+function writeZstdFixture(sourcePath: string, destinationPath: string): boolean {
+  const data = readFileSync(sourcePath)
+  if (zstdCompressSync !== null) {
+    writeFileSync(destinationPath, zstdCompressSync(data))
+    return true
+  }
+  const compressed = hasZstdCli ? spawnSync('zstd', ['-q', '-c'], { input: data }) : null
+  if (compressed === null || compressed.status !== 0) {
+    // Without zstd the file still has to exist so it can be located.
+    writeFileSync(destinationPath, data)
+    return false
+  }
+  writeFileSync(destinationPath, compressed.stdout)
+  return true
+}
+
 const here = dirname(fileURLToPath(import.meta.url))
 const fixtures = join(here, 'fixtures')
 const projectRoot = resolve(here, '../..')
@@ -100,6 +116,23 @@ try {
   ].join('\n'))
   const filteredDsh = ADAPTERS.dsh.read(candidate('dsh', dshWithInjectedContext), config)
   assert.deepEqual(formatCommonEvents(filteredDsh.events), ['1\tuser\tKeep the actual user intent.'])
+
+  const dshV4 = ADAPTERS.dsh.read(candidate('dsh', join(fixtures, 'dsh-v4.jsonl')), config)
+  assert.deepEqual(formatCommonEvents(dshV4.events), [
+    '1\tuser\tKeep the DSH progress tail working.',
+    '2\tassistant\tI will read the new tool result.',
+    '3\ttool\tread_file {"path":"INDEX.md"}',
+    '4\ttool-result\t# INDEX Scripts overview',
+  ])
+
+  const dshLegacyToolResult = join(root, 'dsh-legacy-tool-result.jsonl')
+  writeFileSync(dshLegacyToolResult, JSON.stringify({
+    type: 'tool/result',
+    seq: 4,
+    data: { message: { content: [{ type: 'tool-result', content: [{ type: 'text', text: 'wrapped legacy tool result' }] }] } },
+  }) + '\n')
+  const legacyDsh = ADAPTERS.dsh.read(candidate('dsh', dshLegacyToolResult), config)
+  assert.deepEqual(formatCommonEvents(legacyDsh.events), ['4\ttool-result\twrapped legacy tool result'])
 
   if (zstdCompressSync !== null && hasZstdCli) {
     const concatenated = join(root, 'dsh-concatenated.jsonl.zstd')
@@ -204,6 +237,36 @@ try {
   mkdirSync(dottedDshArtifact, { recursive: true })
   cpSync(join(fixtures, 'dsh.jsonl'), join(dottedDshArtifact, 'session.jsonl.zstd'))
   assert.deepEqual(ADAPTERS.dsh.locate(dottedCwd, config).map((session) => session.id), ['dotted-dsh-fixture'])
+
+  const v4Cwd = join(root, 'v4-worktree')
+  mkdirSync(v4Cwd, { recursive: true })
+  const v4DshDirectory = join(config.stores.dsh, `--${sessionDirSlug(v4Cwd)}--`)
+  const v4Session = join(v4DshDirectory, 'session-v4-fixture')
+  mkdirSync(v4Session, { recursive: true })
+  const v4Compressed = writeZstdFixture(join(fixtures, 'dsh-v4.jsonl'), join(v4Session, 'session.v4.jsonl.zstd'))
+  const v4Located = ADAPTERS.dsh.locate(v4Cwd, config)
+  assert.deepEqual(v4Located.map((session) => session.id), ['session-v4-fixture'])
+  if (v4Compressed) {
+    assert.deepEqual(formatCommonEvents(ADAPTERS.dsh.read(v4Located[0], config).events), [
+      '1\tuser\tKeep the DSH progress tail working.',
+      '2\tassistant\tI will read the new tool result.',
+      '3\ttool\tread_file {"path":"INDEX.md"}',
+      '4\ttool-result\t# INDEX Scripts overview',
+    ])
+  }
+
+  const bothSession = join(v4DshDirectory, 'session-both-fixture')
+  mkdirSync(bothSession, { recursive: true })
+  const bothCompressed = writeZstdFixture(join(fixtures, 'dsh-v4.jsonl'), join(bothSession, 'session.v4.jsonl.zstd'))
+  cpSync(join(fixtures, 'dsh.jsonl'), join(bothSession, 'session.jsonl.zstd'))
+  const bothLocated = ADAPTERS.dsh.locate(v4Cwd, config)
+  assert.deepEqual(bothLocated.map((session) => session.id).sort(), ['session-both-fixture', 'session-v4-fixture'])
+  const bothCandidate = bothLocated.filter((session) => session.id === 'session-both-fixture')
+  assert.equal(bothCandidate.length, 1)
+  assert.match(bothCandidate[0].path, /session\.v4\.jsonl\.zstd$/)
+  if (bothCompressed) {
+    assert.match(formatCommonEvents(ADAPTERS.dsh.read(bothCandidate[0], config).events).join('\n'), /Keep the DSH progress tail working\./)
+  }
 
   // Miss path: a store directory spelled some other way — here the dots-preserved
   // spelling this tool used before #804 — still resolves through the loose scan,

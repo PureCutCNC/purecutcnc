@@ -61,6 +61,7 @@ import {
   resolveFeatureZSpan,
   toClipperPath,
   xyDistanceSquared,
+  samePointXY,
 } from './geometry'
 import {
   collectReliefCorners,
@@ -68,6 +69,7 @@ import {
   resolveReliefStepdown,
   type ReliefLoop,
 } from './cornerRelief'
+import { areaFootprint, cutAreaByArea, type AreaLevel, type CutArea } from './areaOrder'
 import { isFeatureFirst, mergePocketToolpathResults, perFeatureOperations } from './multiFeature'
 import {
   cornerSmoothingRadius,
@@ -149,6 +151,7 @@ import {
   TROCHOIDAL_MIN_WIDTH_RATIO,
 } from './trochoidalPath'
 import type { TrochoidalOperationBudget } from './trochoidalPath'
+import { buildRowLink, transitionToRow } from './rowLink'
 
 /** Guide offset safety allowance (1 % of D). Same contract as edge routes:
  *  the orbit is emitted as a polyline and the allowance covers the sagitta
@@ -1966,6 +1969,17 @@ export function rotateContourToNearestEntry(points: Point[], anchor: Point | nul
   return rotateClosedContour(points, index)
 }
 
+/**
+ * Start a lone loop at the point closest to the tool (#1491). A loop may repeat
+ * its first point at the end. Left in, the repeat would land mid-loop as a move
+ * of no length.
+ */
+export function startLoopNearest(points: Point[], anchor: Point | null): Point[] {
+  if (points.length === 0 || anchor === null) return points
+  const closes = points.length > 1 && samePointXY(points[0], points[points.length - 1])
+  return rotateContourToNearestEntry(closes ? points.slice(0, -1) : points, anchor)
+}
+
 function rotateContourToBestEntry(
   points: Point[],
   fromAnchor: Point | null,
@@ -2306,9 +2320,21 @@ export function cutClosedContours(
     ? contours
     : applyContourDirection(contours, direction)
   const start = currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null
-  const orderedContours = preserveContourRotation
-    ? orderClosedContoursGreedyPreservingRotation(directedContours, start)
-    : orderClosedContoursGreedy(directedContours, start)
+  // The greedy order leaves a lone loop alone, but it too starts at the point
+  // closest to the tool (#1491). That must not turn a lift into an unchecked
+  // link at depth, so it links only where its own start point would have. A
+  // helix or ramp needs room beside the start, so those loops stay as they are.
+  const loneLoop = directedContours.length === 1 && !preserveContourRotation && !entryPolicy
+    ? directedContours[0]
+    : null
+  const orderedContours = loneLoop
+    ? [startLoopNearest(loneLoop, start)]
+    : preserveContourRotation
+      ? orderClosedContoursGreedyPreservingRotation(directedContours, start)
+      : orderClosedContoursGreedy(directedContours, start)
+  const linkCheck: SafeLinkCheck | undefined = loneLoop && !transitionLinksAtDepth(
+    currentPosition, contourStartPoint(loneLoop, z), safeZ, maxLinkDistance, safeLinkCheck,
+  ) ? () => false : safeLinkCheck
 
   let nextPosition = currentPosition
   for (const contour of orderedContours) {
@@ -2323,7 +2349,7 @@ export function cutClosedContours(
       contourStartPoint(contour, z),
       safeZ,
       maxLinkDistance,
-      safeLinkCheck,
+      linkCheck,
     )
     const leadPlan = planWallLeadIn(xyLead, contour, isFullEntry, nextPosition)
     const ring = rotateRingForLead(contour, leadPlan)
@@ -2337,7 +2363,7 @@ export function cutClosedContours(
       entryPoint,
       safeZ,
       maxLinkDistance,
-      safeLinkCheck,
+      linkCheck,
       entryPolicy,
     )
     if (leadPlan && xyLead) {
@@ -3903,7 +3929,18 @@ export function cutSeedLeftoverExcursions(
   return position
 }
 
-function generateRoughBandMoves(
+/** One rough band, ready to be cut level by level or area by area (#1491). */
+interface RoughBandPlan {
+  stepLevels: number[]
+  /** Grows while the band is planned and cut. */
+  warnings: ToolpathWarning[]
+  /** The separate areas of one level. */
+  areas(levelIndex: number): CutArea[]
+  /** Cut one level, or only the `selected` areas of it. */
+  cutLevel(moves: ToolpathMove[], levelIndex: number, from: ToolpathPoint | null, selected?: ReadonlySet<number>): ToolpathPoint | null
+}
+
+function planRoughBand(
   project: Project,
   band: ResolvedPocketBand,
   operation: Operation,
@@ -3920,16 +3957,14 @@ function generateRoughBandMoves(
   modelSections: readonly ImportedModelSection[] = [],
   restDomain?: LinkedRestDomain,
   flatRadius?: number,
-): { moves: ToolpathMove[]; stepLevels: number[]; warnings: ToolpathWarning[] } {
-  const moves: ToolpathMove[] = []
+): RoughBandPlan {
+  const nothing = (found: ToolpathWarning[]): RoughBandPlan => ({
+    stepLevels: [], warnings: found, areas: () => [], cutLevel: (_moves, _levelIndex, from) => from,
+  })
   const warnings: ToolpathWarning[] = []
   const effectiveBottom = resolveBandBottomZ(band, operation)
   if (effectiveBottom === null) {
-    return {
-      moves,
-      stepLevels: [],
-      warnings: [{ code: 'surfaceBandNoRoughDepth', params: { topZ: band.topZ, bottomZ: band.bottomZ } }],
-    }
+    return nothing([{ code: 'surfaceBandNoRoughDepth', params: { topZ: band.topZ, bottomZ: band.bottomZ } }])
   }
 
   const radialLeave = Math.max(0, operation.stockToLeaveRadial)
@@ -3962,7 +3997,7 @@ function generateRoughBandMoves(
       warnings,
     })
     : null
-  if (isTrochoidal && !trochoidalPlan) return { moves, stepLevels: [], warnings }
+  if (isTrochoidal && !trochoidalPlan) return nothing(warnings)
   const initialInset = trochoidalPlan?.inset ?? toolRadius + radialLeave
   const effectiveStepover = trochoidalPlan?.stepover ?? Math.max(stepoverDistance, minStepover)
   const slotScale = resolveSlotFeedScale(operation)
@@ -3970,10 +4005,18 @@ function generateRoughBandMoves(
     toolRadius * 2 * SLOT_FEED_ENGAGEMENT_FACTOR,
     effectiveStepover * SLOT_FEED_ADJACENCY_FACTOR,
   )
-  let currentPosition: ToolpathPoint | null = null
+  /** The inset is the cutter radius or half the orbit channel, so growing by it covers every cut. */
+  const areaOf = (region: ResolvedPocketRegion): CutArea => ({
+    footprint: areaFootprint(regionAreaPaths([region]), initialInset),
+    starts: region.outer,
+  })
   const filterCentres = (z: number, eligible: ResolvedPocketRegion[], centres: ResolvedPocketRegion[]) => {
     if (!restDomain) return centres
-    const paths = restDomain.area(z, regionAreaPaths(eligible), regionAreaPaths(centres))
+    // Stock left on the walls on purpose is not left over (#1511).
+    const wanted = radialLeave > 0
+      ? eligible.flatMap((region) => buildInsetRegions(region, radialLeave, project.meta.units))
+      : eligible
+    const paths = restDomain.area(z, regionAreaPaths(wanted), regionAreaPaths(centres))
     return polyTreeToRegions(executeDifference(paths, []), band.targetFeatureIds, band.islandFeatureIds)
   }
 
@@ -3982,15 +4025,14 @@ function generateRoughBandMoves(
     // answered rather than dropped (issue #695).
     warnXyLeadDeclined(operation, false, regionMasked, (warning) => appendUniqueWarning(warnings, warning))
 
-    for (let levelIndex = 0; levelIndex < stepLevels.length; levelIndex += 1) {
+    const buildRasterPlan = (levelIndex: number) => {
       const z = stepLevels[levelIndex]
       const levelRegions = pocketRegionsAtLevelClipped(project, band, z, modelKeepOutsByLevel.get(z) ?? [])
       const roughRegions = filterCentres(z, levelRegions,
         levelRegions.flatMap((region) => buildInsetRegions(region, initialInset, project.meta.units)))
       if (roughRegions.length === 0) {
         appendUniqueWarning(warnings, { code: 'pocketNoFloorRegion', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
-        currentPosition = retractToSafe(moves, currentPosition, safeZ)
-        continue
+        return null
       }
 
       const entryPolicy = withEntryHandoffFeedScale(
@@ -4002,12 +4044,9 @@ function generateRoughBandMoves(
         ),
         slotScale,
       )
-      const boundaryContours = applyContourDirection(buildContourLoops(roughRegions), direction)
-      const segments = buildPocketParallelSegments(roughRegions, effectiveStepover, operation.pocketAngle)
-      if (segments.length === 0) {
+      if (buildPocketParallelSegments(roughRegions, effectiveStepover, operation.pocketAngle).length === 0) {
         appendUniqueWarning(warnings, { code: 'pocketNoFloorSegments', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
-        currentPosition = retractToSafe(moves, currentPosition, safeZ)
-        continue
+        return null
       }
       const levelEntryPolicy = withEntryStartZ(
         entryPolicy,
@@ -4019,60 +4058,85 @@ function generateRoughBandMoves(
           ? barEntryStartZ(project, z, regionLoops(roughRegions), entryClearance, safeZ, toolRadius)
           : Math.min(safeZ, stepLevels[levelIndex - 1] + entryClearance),
       )
-      const levelStartIndex = moves.length
-      for (const contour of boundaryContours) {
-        const entryPoint = contourStartPoint(contour, z)
-        currentPosition = transitionToCutEntry(
-          moves,
-          currentPosition,
-          entryPoint,
-          safeZ,
-          maxLinkDistance,
-          undefined,
-          levelEntryPolicy,
-        )
-        const cutMoves = toClosedCutMoves(contour, z)
-        appendAll(moves, cutMoves)
-        currentPosition = cutMoves.at(-1)?.to ?? currentPosition
-      }
-
-      const orderedSegments = orderOpenSegmentsGreedy(
-        segments,
-        currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
-      )
-
-      for (const segment of orderedSegments) {
-        const entryPoint = contourStartPoint(segment, z)
-        currentPosition = transitionToCutEntry(
-          moves,
-          currentPosition,
-          entryPoint,
-          safeZ,
-          maxLinkDistance,
-          undefined,
-          levelEntryPolicy,
-        )
-        const cutMoves = toOpenCutMoves(segment, z)
-        appendAll(moves, cutMoves)
-        currentPosition = cutMoves.at(-1)?.to ?? currentPosition
-      }
-
-      applyLevelFeed(
-        moves,
-        levelStartIndex,
-        operation,
-        slotScale,
-        slotDistance,
-        effectiveStepover * SLOT_FEED_OWN_TRAIL_FACTOR,
-        toolRadius * 2,
-        effectiveStepover,
-        telemetry,
-      )
-
-      currentPosition = retractToSafe(moves, currentPosition, safeZ)
+      return { roughRegions, levelEntryPolicy }
+    }
+    const rasterPlans = new Map<number, ReturnType<typeof buildRasterPlan>>()
+    const rasterPlanAt = (levelIndex: number): ReturnType<typeof buildRasterPlan> => {
+      if (!rasterPlans.has(levelIndex)) rasterPlans.set(levelIndex, buildRasterPlan(levelIndex))
+      return rasterPlans.get(levelIndex) ?? null
     }
 
-    return { moves, stepLevels, warnings }
+    return {
+      stepLevels,
+      warnings,
+      areas: (levelIndex) => (rasterPlanAt(levelIndex)?.roughRegions ?? []).map(areaOf),
+      cutLevel(moves, levelIndex, from, selected) {
+        const z = stepLevels[levelIndex]
+        const plan = rasterPlanAt(levelIndex)
+        if (!selected) rasterPlans.delete(levelIndex)
+        if (!plan) return retractToSafe(moves, from, safeZ)
+        const { levelEntryPolicy } = plan
+        const roughRegions = plan.roughRegions.filter((_, index) => !selected || selected.has(index))
+        let currentPosition = from
+        const levelStartIndex = moves.length
+        // These loops keep their own start points. The rows are ordered from
+        // where the last loop ends, and a link between rows may cross stock, so
+        // every level has to repeat the same path: a link that moved to a new
+        // place lower down would cut there at full depth.
+        const rowLink = buildRowLink(roughRegions, toolRadius, project.meta.units)
+        const boundaryContours = applyContourDirection(buildContourLoops(roughRegions), direction)
+        for (const contour of boundaryContours) {
+          const entryPoint = contourStartPoint(contour, z)
+          currentPosition = transitionToRow(
+            moves,
+            currentPosition,
+            entryPoint,
+            safeZ,
+            maxLinkDistance,
+            rowLink,
+            levelEntryPolicy,
+          )
+          const cutMoves = toClosedCutMoves(contour, z)
+          appendAll(moves, cutMoves)
+          currentPosition = cutMoves.at(-1)?.to ?? currentPosition
+        }
+
+        const orderedSegments = orderOpenSegmentsGreedy(
+          buildPocketParallelSegments(roughRegions, effectiveStepover, operation.pocketAngle),
+          currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
+        )
+
+        for (const segment of orderedSegments) {
+          const entryPoint = contourStartPoint(segment, z)
+          currentPosition = transitionToRow(
+            moves,
+            currentPosition,
+            entryPoint,
+            safeZ,
+            maxLinkDistance,
+            rowLink,
+            levelEntryPolicy,
+          )
+          const cutMoves = toOpenCutMoves(segment, z)
+          appendAll(moves, cutMoves)
+          currentPosition = cutMoves.at(-1)?.to ?? currentPosition
+        }
+
+        applyLevelFeed(
+          moves,
+          levelStartIndex,
+          operation,
+          slotScale,
+          slotDistance,
+          effectiveStepover * SLOT_FEED_OWN_TRAIL_FACTOR,
+          toolRadius * 2,
+          effectiveStepover,
+          telemetry,
+        )
+
+        return retractToSafe(moves, currentPosition, safeZ)
+      },
+    }
   }
 
   // A model section can change the usable domain at each level, so all
@@ -4125,7 +4189,7 @@ function generateRoughBandMoves(
       seedPlans.set(tree, plans)
       return tree
     })
-    const seedLeftovers = regionTrees.flatMap((tree) => planRegionSeedLeftovers(
+    const seedLeftovers = regionTrees.map((tree) => planRegionSeedLeftovers(
       tree,
       seedPlans.get(tree) ?? [],
       effectiveStepover,
@@ -4182,6 +4246,26 @@ function generateRoughBandMoves(
     ? buildOffsetPlan(stepLevels[0])
     : null
 
+  const offsetPlans = new Map<number, ReturnType<typeof buildOffsetPlan>>()
+  const offsetPlanAt = (levelIndex: number): ReturnType<typeof buildOffsetPlan> => {
+    if (staticOffsetPlan) return staticOffsetPlan
+    const known = offsetPlans.get(levelIndex)
+    if (known) return known
+    const plan = buildOffsetPlan(stepLevels[levelIndex])
+    offsetPlans.set(levelIndex, plan)
+    return plan
+  }
+  let staticAreas: CutArea[] | null = null
+  const areas = (levelIndex: number): CutArea[] => {
+    if (staticAreas) return staticAreas
+    const found = offsetPlanAt(levelIndex).regionTrees.map((tree) => areaOf(tree.region))
+    if (staticOffsetPlan) staticAreas = found
+    if (found.length === 0) {
+      appendUniqueWarning(warnings, { code: 'surfaceNoOffsetContours', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
+    }
+    return found
+  }
+
   // Keep XY travel at the global safe Z, but start the entry just above the
   // previous level's floor instead of at safe Z — otherwise a deep pocket
   // spends most of its helix cutting air. Safe because the ring tree above is
@@ -4190,9 +4274,14 @@ function generateRoughBandMoves(
   // first level of each band has no cleared floor yet and starts at the bar's
   // surface over its region (#1054 slice 3) — the box top for anything that is
   // not a round bar.
-  for (let levelIndex = 0; levelIndex < stepLevels.length; levelIndex += 1) {
+  const cutLevel: RoughBandPlan['cutLevel'] = (moves, levelIndex, from, selected) => {
     const z = stepLevels[levelIndex]
-    const plan = staticOffsetPlan ?? buildOffsetPlan(z)
+    const plan = offsetPlanAt(levelIndex)
+    if (!selected) offsetPlans.delete(levelIndex)
+    const isSelected = (_: unknown, index: number): boolean => !selected || selected.has(index)
+    const regionTrees = plan.regionTrees.filter(isSelected)
+    const seedLeftovers = plan.seedLeftovers.filter(isSelected).flat()
+    let currentPosition = from
     const levelEntryStartZ = restDomain ? safeZ : levelIndex === 0
       ? barEntryStartZ(
         project,
@@ -4218,12 +4307,11 @@ function generateRoughBandMoves(
     )
     if (plan.regionTrees.length === 0) {
       warnings.push({ code: 'surfaceNoOffsetContours', params: { topZ: band.topZ, bottomZ: band.bottomZ } })
-      currentPosition = retractToSafe(moves, currentPosition, safeZ)
-      continue
+      return retractToSafe(moves, currentPosition, safeZ)
     }
 
     const levelStartIndex = moves.length
-    const remainingSeedPlans = plan.regionTrees.flatMap((tree) => plan.seedPlans.get(tree) ?? [])
+    const remainingSeedPlans = regionTrees.flatMap((tree) => plan.seedPlans.get(tree) ?? [])
     // A seed stack is an independent section. Its links are safe only inside
     // the stack, so every cross-section transition retracts before the
     // nearest-entry choice moves in XY.
@@ -4273,7 +4361,7 @@ function generateRoughBandMoves(
       // Legacy schedule: each whole offset tree is one section competing on
       // its innermost entry. This is the plain `offset` path, and the
       // byte-identical fallback seeded_offset must keep when no seed fits.
-      const remainingOffsetSections = plan.regionTrees.map((node) => ({ node, parent: null, depth: 0 }))
+      const remainingOffsetSections = regionTrees.map((node) => ({ node, parent: null, depth: 0 }))
       while (remainingOffsetSections.length > 0) {
         const choice = nextRoughSection(
           remainingSeedPlans,
@@ -4325,7 +4413,7 @@ function generateRoughBandMoves(
       // another tree travel at safe Z first, the same rule the legacy
       // section-to-section transitions used.
       const { frontier, pendingChildren, unitByNode } = buildOffsetUnitFrontier(
-        plan.regionTrees,
+        regionTrees,
         direction,
         smoothRadius,
         wallCleanup,
@@ -4391,10 +4479,10 @@ function generateRoughBandMoves(
       }
     }
 
-    if (plan.seedLeftovers.length > 0) {
+    if (seedLeftovers.length > 0) {
       currentPosition = cutSeedLeftoverExcursions(
         moves,
-        plan.seedLeftovers,
+        seedLeftovers,
         z,
         safeZ,
         currentPosition,
@@ -4432,10 +4520,10 @@ function generateRoughBandMoves(
       engagementCache,
     )
 
-    currentPosition = retractToSafe(moves, currentPosition, safeZ)
+    return retractToSafe(moves, currentPosition, safeZ)
   }
 
-  return { moves, stepLevels, warnings }
+  return { stepLevels, warnings, areas, cutLevel }
 }
 
 /**
@@ -5025,15 +5113,16 @@ function generateFinishBandMoves(
       floorSegments,
       currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
     )
+    const rowLink = buildRowLink(finishRegions, toolRadius, project.meta.units)
     for (const segment of orderedFloorSegments) {
       const entryPoint = contourStartPoint(segment, z)
-      currentPosition = transitionToCutEntry(
+      currentPosition = transitionToRow(
         moves,
         currentPosition,
         entryPoint,
         safeZ,
         maxLinkDistance,
-        undefined,
+        rowLink,
         levelEntryPolicy,
       )
       const cutMoves = toOpenCutMoves(segment, z)
@@ -5485,6 +5574,49 @@ function generatePocketToolpathSingle(
     }
   }
 
+  // Rest passes always finish one area before the next; other pockets do it when
+  // Machining order is Feature first (#1491).
+  const areaFirst = operation.pass !== 'finish'
+    && (restDomain !== undefined || operation.machiningOrder === 'feature_first')
+  const areaBands: Array<{ band: ResolvedPocketBand; plan: RoughBandPlan }> = []
+  const lastPosition = (): ToolpathPoint | null => allMoves.at(-1)?.to ?? null
+  /** Record a band that has been cut. False means the operation has to stop. */
+  const finishBand = (
+    { band, stepLevels, warnings: bandWarnings }: { band: ResolvedPocketBand; stepLevels: number[]; warnings: ToolpathWarning[] },
+    hasMoves: boolean,
+  ): boolean => {
+    stepLevels.forEach((level) => allStepLevels.add(level))
+    appendUniqueWarnings(warnings, bandWarnings)
+    if (trochoidalBudget && operation.debugToolpath) {
+      // The remaining ceiling after each band, so the operation-wide budget is
+      // observable: a band that started over at the full ceiling would report
+      // the same number twice.
+      warnings.push({ code: 'debug', params: { text: `Debug: band ${formatZ(band.topZ)} -> ${formatZ(band.bottomZ)} trochoidal budget left = ${trochoidalBudget.remainingMoves}` } })
+    }
+    // A trochoidal ring that could not be emitted leaves its channel uncleared,
+    // and every band below would descend into stock no orbit has cleared. Stop
+    // at the first one and refuse below rather than banking the bands that fit.
+    if (trochoidalBudget && hasFatalPocketTrochoidalWarning(bandWarnings)) return false
+    if (reliefStepdown !== null && hasMoves) {
+      const reliefBottom = resolveBandBottomZ(band, operation)
+      if (reliefBottom !== null) {
+        reliefBands.push({ band, effectiveBottom: reliefBottom })
+      }
+    }
+    if (operation.debugToolpath) {
+      warnings.push({ code: 'debug', params: { text: `Debug: band ${formatZ(band.topZ)} -> ${formatZ(band.bottomZ)} cut levels = ${
+          stepLevels.length > 0 ? stepLevels.map((level) => formatZ(level)).join(', ') : 'none'
+        }` } })
+      warnings.push({ code: 'debug', params: { text: `Debug: band ${formatZ(band.topZ)} -> ${formatZ(band.bottomZ)} targets = ${
+          band.targetFeatureIds.length > 0 ? band.targetFeatureIds.map((id) => formatFeatureSpan(id)).join('; ') : 'none'
+        }` } })
+      warnings.push({ code: 'debug', params: { text: `Debug: band ${formatZ(band.topZ)} -> ${formatZ(band.bottomZ)} islands = ${
+          band.islandFeatureIds.length > 0 ? band.islandFeatureIds.map((id) => formatIslandSpan(id)).join('; ') : 'none'
+        }` } })
+    }
+    return true
+  }
+
   for (const band of resolved.bands) {
     const clampKeepOut = clampKeepOutPaths(project, { z: band.bottomZ, expansion: 0 })
     if (regionMask || clampKeepOut.length > 0) {
@@ -5536,8 +5668,8 @@ function generatePocketToolpathSingle(
     const floorVoidBelow = operation.pass === 'finish' && operation.finishFloor && nextBandRegions !== null
       ? differenceClipperPaths(regionAreaPaths(nextBandRegions), clampKeepOutPaths(project, { expansion: 0 }))
       : null
-    const result = operation.pass === 'finish'
-      ? generateFinishBandMoves(
+    if (operation.pass === 'finish') {
+      const { moves, stepLevels, warnings: bandWarnings } = generateFinishBandMoves(
         project,
         band,
         operation,
@@ -5554,54 +5686,58 @@ function generatePocketToolpathSingle(
         floorVoidBelow,
         modelSections,
       )
-      : generateRoughBandMoves(
-        project,
-        band,
-        operation,
-        safeZ,
-        entryClearance,
-        operation.stepdown,
-        tool.radius,
-        stepoverDistance,
-        maxLinkDistance,
-        direction,
-        telemetry,
-        regionMask !== null,
-        trochoidalBudget,
-        modelSections,
-        restDomain,
-        tool.bowlTray?.flatRadius,
-      )
-    const { moves, stepLevels, warnings: bandWarnings } = result
-    moves.forEach((move) => allMoves.push(move))
-    stepLevels.forEach((level) => allStepLevels.add(level))
-    appendUniqueWarnings(warnings, bandWarnings)
-    if (trochoidalBudget && operation.debugToolpath) {
-      // The remaining ceiling after each band, so the operation-wide budget is
-      // observable: a band that started over at the full ceiling would report
-      // the same number twice.
-      warnings.push({ code: 'debug', params: { text: `Debug: band ${formatZ(band.topZ)} -> ${formatZ(band.bottomZ)} trochoidal budget left = ${trochoidalBudget.remainingMoves}` } })
+      appendAll(allMoves, moves)
+      if (!finishBand({ band, stepLevels, warnings: bandWarnings }, moves.length > 0)) break
+      continue
     }
-    // A trochoidal ring that could not be emitted leaves its channel uncleared,
-    // and every band below would descend into stock no orbit has cleared. Stop
-    // at the first one and refuse below rather than banking the bands that fit.
-    if (trochoidalBudget && hasFatalPocketTrochoidalWarning(bandWarnings)) break
-    if (reliefStepdown !== null && moves.length > 0) {
-      const reliefBottom = resolveBandBottomZ(band, operation)
-      if (reliefBottom !== null) {
-        reliefBands.push({ band, effectiveBottom: reliefBottom })
-      }
+
+    const plan = planRoughBand(
+      project,
+      band,
+      operation,
+      safeZ,
+      entryClearance,
+      operation.stepdown,
+      tool.radius,
+      stepoverDistance,
+      maxLinkDistance,
+      direction,
+      telemetry,
+      regionMask !== null,
+      trochoidalBudget,
+      modelSections,
+      restDomain,
+      tool.bowlTray?.flatRadius,
+    )
+    if (areaFirst) {
+      areaBands.push({ band, plan })
+      continue
     }
-    if (operation.debugToolpath) {
-      warnings.push({ code: 'debug', params: { text: `Debug: band ${formatZ(band.topZ)} -> ${formatZ(band.bottomZ)} cut levels = ${
-          stepLevels.length > 0 ? stepLevels.map((level) => formatZ(level)).join(', ') : 'none'
-        }` } })
-      warnings.push({ code: 'debug', params: { text: `Debug: band ${formatZ(band.topZ)} -> ${formatZ(band.bottomZ)} targets = ${
-          band.targetFeatureIds.length > 0 ? band.targetFeatureIds.map((id) => formatFeatureSpan(id)).join('; ') : 'none'
-        }` } })
-      warnings.push({ code: 'debug', params: { text: `Debug: band ${formatZ(band.topZ)} -> ${formatZ(band.bottomZ)} islands = ${
-          band.islandFeatureIds.length > 0 ? band.islandFeatureIds.map((id) => formatIslandSpan(id)).join('; ') : 'none'
-        }` } })
+    const moves: ToolpathMove[] = []
+    let position = lastPosition()
+    for (let levelIndex = 0; levelIndex < plan.stepLevels.length; levelIndex += 1) {
+      position = plan.cutLevel(moves, levelIndex, position)
+    }
+    appendAll(allMoves, moves)
+    if (!finishBand({ band, ...plan }, moves.length > 0)) break
+  }
+
+  if (areaBands.length > 0) {
+    // All bands together: an area can carry on from one band into the next.
+    const cutBands = new Set<ResolvedPocketBand>()
+    const levels = areaBands.flatMap(({ band, plan }) => plan.stepLevels.map((_, levelIndex): AreaLevel => ({
+      areas: plan.areas(levelIndex),
+      cut(selected, from) {
+        const before = allMoves.length
+        const end = plan.cutLevel(allMoves, levelIndex, from, selected)
+        if (allMoves.length > before) cutBands.add(band)
+        return end
+      },
+    })))
+    cutAreaByArea(levels, null, () => trochoidalBudget !== null
+      && areaBands.some(({ plan }) => hasFatalPocketTrochoidalWarning(plan.warnings)))
+    for (const { band, plan } of areaBands) {
+      if (!finishBand({ band, ...plan }, cutBands.has(band))) break
     }
   }
 

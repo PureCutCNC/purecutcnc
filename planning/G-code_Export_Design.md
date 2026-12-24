@@ -72,6 +72,8 @@ A definition may describe:
   that breaks the rule, naming the field and the word;
 - units, precision, comments, and line formatting;
 - motion and drilling-cycle capabilities;
+- optional rapid speeds in mm/min (`motion.rapidSpeedXY`, `motion.rapidSpeedZ`,
+  #642), used for time estimates only and never written to a program;
 - tool-change, spindle, and coolant behavior;
 - axis mapping and other controller conventions.
 

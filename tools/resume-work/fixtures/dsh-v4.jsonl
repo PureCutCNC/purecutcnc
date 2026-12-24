@@ -1,0 +1,4 @@
+{"seq":1,"type":"user/message","data":{"source":{"kind":"user"},"message":{"content":[{"type":"text","text":"Keep the DSH progress tail working."}]}}}
+{"seq":2,"type":"assistant/message","data":{"message":{"content":[{"type":"text","text":"I will read the new tool result."}]}}}
+{"seq":3,"type":"tool/call","data":{"name":"read_file","arguments":"{\"path\":\"INDEX.md\"}"}}
+{"seq":4,"type":"tool/result","data":{"message":{"role":"tool","toolCallId":"call_1","content":[{"type":"text","text":"# INDEX\nScripts overview"}],"isError":false}}}

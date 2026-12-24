@@ -70,7 +70,10 @@ async function addPocketRoughAndSelect(page: Page, ui: Ui): Promise<void> {
   await expect(ui.operations.rowByName(page, 'Pocket Rough')).toBeVisible()
 }
 
-/** The simulation viewport's mounted-scene evidence (issue #1049). */
+/**
+ * The simulation viewport's mounted-scene evidence (issue #1049), read in one
+ * evaluation so every field describes the same moment.
+ */
 async function viewportEvidence(page: Page, ui: Ui): Promise<{
   view: string | null
   surface: string | null
@@ -78,21 +81,27 @@ async function viewportEvidence(page: Page, ui: Ui): Promise<{
   playbackSurface: string | null
   playbackLowerHalf: string | null
 }> {
-  const viewport = ui.simSetup.viewport(page)
-  return {
-    view: await viewport.getAttribute('data-simulation-view'),
-    surface: await viewport.getAttribute('data-simulation-surface'),
-    lowerHalf: await viewport.getAttribute('data-simulation-lower-half'),
-    playbackSurface: await viewport.getAttribute('data-simulation-playback-surface'),
-    playbackLowerHalf: await viewport.getAttribute('data-simulation-playback-lower-half'),
-  }
+  return ui.simSetup.viewport(page).evaluate((element) => ({
+    view: element.getAttribute('data-simulation-view'),
+    surface: element.getAttribute('data-simulation-surface'),
+    lowerHalf: element.getAttribute('data-simulation-lower-half'),
+    playbackSurface: element.getAttribute('data-simulation-playback-surface'),
+    playbackLowerHalf: element.getAttribute('data-simulation-playback-lower-half'),
+  }))
 }
 
-/** Switch to Simulation and wait for the static heightfield scene to mount. */
+/**
+ * Switch to Simulation and wait for the static scene of the *cut* stock.
+ *
+ * The uncut stock mounts first and is torn down for a rebuild when the
+ * operation's toolpath arrives, so a mounted surface alone does not mean the
+ * scene has settled. Removed cells mean the toolpath is in the result.
+ */
 async function openSimulation(page: Page, ui: Ui): Promise<void> {
   await ui.viewMenu.tabSimulation(page).click()
   const viewport = ui.simSetup.viewport(page)
   await expect(viewport).toHaveAttribute('data-simulation-view', 'flat')
+  await expect(viewport).toHaveAttribute('data-simulation-removed-cells', /^[1-9]\d*$/, { timeout: 60_000 })
   await expect(viewport).toHaveAttribute('data-simulation-surface', 'heightfield', { timeout: 60_000 })
 }
 
@@ -133,6 +142,7 @@ test('a Rotary round bar mounts the lower half in the static and playback views'
   await openSimulation(page, ui)
   const viewport = ui.simSetup.viewport(page)
   const staticScene = await viewportEvidence(page, ui)
+  expect(staticScene.surface, 'the static scene is mounted when it is read').toBe('heightfield')
   expect(staticScene.lowerHalf, 'the static Top view mounts the flat round-bar lower half').toBe('round-bar')
   expect(staticScene.playbackLowerHalf, 'no playback scene is mounted yet').toBeNull()
 
@@ -144,6 +154,7 @@ test('a Rotary round bar mounts the lower half in the static and playback views'
   await expect(ui.simSetup.progress(page)).toBeVisible()
   await expect(viewport).toHaveAttribute('data-simulation-playback-surface', 'heightfield', { timeout: 60_000 })
   const playbackScene = await viewportEvidence(page, ui)
+  expect(playbackScene.playbackSurface, 'the playback scene is mounted when it is read').toBe('heightfield')
   expect(playbackScene.playbackLowerHalf, 'the playback view mounts the flat round-bar lower half').toBe('round-bar')
   expect(playbackScene.lowerHalf, 'the static scene is disposed while playback is mounted').toBeNull()
 })
@@ -166,6 +177,7 @@ test('a milling block never mounts a round-bar lower half', async ({ app, ui }) 
   await openSimulation(page, ui)
   const viewport = ui.simSetup.viewport(page)
   const staticScene = await viewportEvidence(page, ui)
+  expect(staticScene.surface, 'the static scene is mounted when it is read').toBe('heightfield')
   expect(staticScene.lowerHalf, 'a block static view mounts no round-bar lower half').toBeNull()
 
   await expect(ui.simSetup.modeSelected(page)).toHaveClass(/simulation-mode-toggle__btn--active/)
@@ -174,5 +186,6 @@ test('a milling block never mounts a round-bar lower half', async ({ app, ui }) 
   await expect(ui.simSetup.progress(page)).toBeVisible()
   await expect(viewport).toHaveAttribute('data-simulation-playback-surface', 'heightfield', { timeout: 60_000 })
   const playbackScene = await viewportEvidence(page, ui)
+  expect(playbackScene.playbackSurface, 'the playback scene is mounted when it is read').toBe('heightfield')
   expect(playbackScene.playbackLowerHalf, 'a block playback view mounts no round-bar lower half').toBeNull()
 })

@@ -138,6 +138,7 @@ const OPERATION_FIELDS: Record<keyof Required<Operation>, FieldProbe> = {
   maxCarveDepth: { role: 'computation', change: { maxCarveDepth: 3 } },
   cutDirection: { role: 'computation', change: { cutDirection: 'climb' } },
   machiningOrder: { role: 'computation', change: { machiningOrder: 'feature_first' } },
+  movesBetweenCuts: { role: 'computation', change: { movesBetweenCuts: 'full_retract' } },
   drillType: { role: 'computation', change: { drillType: 'peck' } },
   peckDepth: { role: 'computation', change: { peckDepth: 1 } },
   dwellTime: { role: 'computation', change: { dwellTime: 1 } },

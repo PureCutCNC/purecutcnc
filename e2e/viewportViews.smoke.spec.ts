@@ -1020,3 +1020,433 @@ test('simulation shades the exact cut inside a cell from its winner moves', asyn
   expect(result.skin).toBeGreaterThan(0.5 * result.top)
   expect(result.cut).toBeLessThan(10)
 })
+
+test('simulation shades curved ball-carved rim without flat blotches and orbits smoothly under grazing light', async ({ app }) => {
+  // Issue #1492: under shallow/grazing angles with #1331's camera-relative light
+  // rig, partial-winner rim fragments bordering uncut stock must not stamp flat
+  // (0, 1, 0) stock-top normals when vHeight is cut below stockTopZ, and smooth
+  // camera orbits/dollies across the cellsPerPixel transition must blend
+  // continuously without an abrupt LOD lighting pop.
+  await app.page.addScriptTag({ type: 'module', content: `
+    const THREE = await window.__pcImport('three');
+    const { buildSimulationStockScene } = await window.__pcImport('/src/engine/simulation/simulationScene.ts');
+    const { replayItemsIntoGrid } = await window.__pcImport('/src/engine/simulation/replay.ts');
+    const { createMoveTable } = await window.__pcImport('/src/engine/simulation/moveTable.ts');
+
+    const WIDTH = 480;
+    const HEIGHT = 360;
+    const cols = 96;
+    const rows = 96;
+    const cellSize = 0.5;
+    const stockTopZ = 12;
+    const stockBottomZ = 0;
+
+    const grid = {
+      originX: 0,
+      originY: 0,
+      cellSize,
+      cols,
+      rows,
+      stockBottomZ,
+      stockTopZ,
+      topZ: new Float32Array(cols * rows).fill(stockTopZ),
+      edgeCrossings: new Uint8Array(cols * rows * 4),
+      winners: new Uint32Array(cols * rows).fill(0xffffffff),
+      moveTable: createMoveTable(),
+    };
+
+    // Carve a smooth concave spherical bowl (R = 12, depth = 3.2) centered at
+    // (24, 24) with a 4 mm ball endmill so curved rim cells border uncut stock.
+    const cx = 24;
+    const cz = 24;
+    const bowlRadius = 12;
+    const bowlDepth = 3.2;
+    const ballRadius = 2;
+    const sphereRadius = (bowlRadius * bowlRadius + bowlDepth * bowlDepth) / (2 * bowlDepth);
+    const sphereCenterZ = stockTopZ - bowlDepth + sphereRadius;
+    const effectiveRadius = sphereRadius - ballRadius;
+    const maxCenterDist = bowlRadius * (effectiveRadius / sphereRadius);
+    const bowlTipZ = (x, y) => {
+      const dx = x - cx;
+      const dy = y - cz;
+      const d2 = dx * dx + dy * dy;
+      const dz = Math.sqrt(Math.max(0, effectiveRadius * effectiveRadius - d2));
+      return sphereCenterZ - dz - ballRadius;
+    };
+    const bowlSurfaceZ = (x, y) => {
+      const dx = x - cx;
+      const dy = y - cz;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= bowlRadius * bowlRadius) return stockTopZ;
+      return sphereCenterZ - Math.sqrt(Math.max(0, sphereRadius * sphereRadius - d2));
+    };
+
+    const moves = [];
+    const stepover = 0.35;
+    const segLen = 1.0;
+    let direction = 1;
+    for (let y = cz - maxCenterDist; y <= cz + maxCenterDist + 1e-6; y += stepover) {
+      const dy = y - cz;
+      const halfSpanSq = maxCenterDist * maxCenterDist - dy * dy;
+      if (halfSpanSq <= 0.04) continue;
+      const halfSpan = Math.sqrt(halfSpanSq);
+      const xStart = direction > 0 ? cx - halfSpan : cx + halfSpan;
+      const xEnd = direction > 0 ? cx + halfSpan : cx - halfSpan;
+      const steps = Math.max(2, Math.ceil((2 * halfSpan) / segLen));
+      let prev = { x: xStart, y, z: Math.min(stockTopZ, bowlTipZ(xStart, y)) };
+      for (let i = 1; i <= steps; i += 1) {
+        const t = i / steps;
+        const x = xStart + (xEnd - xStart) * t;
+        const next = { x, y, z: Math.min(stockTopZ, bowlTipZ(x, y)) };
+        moves.push({ kind: 'cut', from: prev, to: next });
+        prev = next;
+      }
+      direction = -direction;
+    }
+
+    replayItemsIntoGrid(grid, [{
+      operationId: 'op-grazing-bowl-1492',
+      operationName: 'Grazing bowl',
+      toolRef: 'ball-4mm',
+      toolType: 'ball_endmill',
+      toolRadius: ballRadius,
+      vBitAngle: null,
+      toolpath: {
+        operationId: 'op-grazing-bowl-1492',
+        moves,
+        bounds: {
+          minX: cx - bowlRadius,
+          minY: cz - bowlRadius,
+          minZ: stockTopZ - bowlDepth,
+          maxX: cx + bowlRadius,
+          maxY: cz + bowlRadius,
+          maxZ: stockTopZ,
+        },
+        warnings: [],
+      },
+    }]);
+
+    const color = new THREE.Color('#d8d8d8');
+    const built = buildSimulationStockScene(grid, color);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+    scene.add(built.group);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setPixelRatio(1);
+    renderer.setSize(WIDTH, HEIGHT, false);
+    const target = new THREE.WebGLRenderTarget(WIDTH, HEIGHT);
+    const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
+
+    const lumAtPx = (px, py) => {
+      const ix = Math.max(0, Math.min(WIDTH - 1, Math.round(px)));
+      const iy = Math.max(0, Math.min(HEIGHT - 1, Math.round(py)));
+      const o = (iy * WIDTH + ix) * 4;
+      return 0.2126 * pixels[o] + 0.7152 * pixels[o + 1] + 0.0722 * pixels[o + 2];
+    };
+    const projectToPx = (cam, x, y, z) => {
+      const p = new THREE.Vector3(x, y, z).project(cam);
+      return {
+        x: (p.x + 1) * 0.5 * WIDTH,
+        y: (p.y + 1) * 0.5 * HEIGHT,
+        inView: p.x > -0.95 && p.x < 0.95 && p.y > -0.95 && p.y < 0.95 && p.z > -1 && p.z < 1,
+      };
+    };
+    const renderView = (cam) => {
+      cam.updateProjectionMatrix();
+      cam.updateMatrixWorld();
+      renderer.setRenderTarget(target);
+      renderer.render(scene, cam);
+      renderer.readRenderTargetPixels(target, 0, 0, WIDTH, HEIGHT, pixels);
+    };
+
+    let result;
+    try {
+      if (!renderer.capabilities.isWebGL2) {
+        throw new Error('Expected WebGL2 context for winner grazing shading test');
+      }
+      built.outline?.update(renderer);
+      built.winners?.update(renderer);
+
+      const fovDeg = 40;
+      const camera = new THREE.PerspectiveCamera(fovDeg, WIDTH / HEIGHT, 0.1, 1000);
+      // Shallow 15° grazing view from +Z looking toward the sunlit (+X, -Z) bowl
+      // rim/flank, whose inward normal tilts toward #1331's camera-left key light.
+      const rimTarget = new THREE.Vector3(28.5, 11.2, 17.5);
+      const closeDist = 22;
+      const closeEl = (15 * Math.PI) / 180;
+      camera.position.set(
+        rimTarget.x,
+        rimTarget.y + closeDist * Math.sin(closeEl),
+        rimTarget.z + closeDist * Math.cos(closeEl),
+      );
+      camera.lookAt(rimTarget);
+      renderView(camera);
+
+      // Reference luminance on flat uncut stock top right outside the sunlit rim.
+      const flatSamples = [];
+      for (const [fx, fz] of [[35.5, 14.5], [36.5, 16.0], [34.5, 12.5], [37.0, 18.0], [32.5, 10.5]]) {
+        const sp = projectToPx(camera, fx, stockTopZ, fz);
+        if (sp.inView) flatSamples.push(lumAtPx(sp.x, sp.y));
+      }
+      const flatStockLum = flatSamples.reduce((a, b) => a + b, 0) / Math.max(1, flatSamples.length);
+
+      // Sample sunlit bowl flank and partial-winner rim cells bordering uncut stock.
+      const sunlitSamples = [];
+      const partialRimLums = [];
+      let blotchCount = 0;
+      const blotchCeiling = flatStockLum + 6;
+
+      for (let row = 1; row < rows - 1; row += 1) {
+        for (let col = 1; col < cols - 1; col += 1) {
+          const idx = row * cols + col;
+          const cellH = grid.topZ[idx];
+          if (cellH >= stockTopZ - 0.01) continue;
+          const xCenter = (col + 0.5) * cellSize;
+          const zCenter = (row + 0.5) * cellSize;
+          // Sunlit (+X, -Z) quadrant where bowl normal faces camera-left key light.
+          if (xCenter < 25.5 || zCenter > 22.0) continue;
+          const r = Math.hypot(xCenter - cx, zCenter - cz);
+          if (r < 6.5 || r > 11.95) continue;
+
+          const spCenter = projectToPx(camera, xCenter, bowlSurfaceZ(xCenter, zCenter), zCenter);
+          if (spCenter.inView) {
+            const lum = lumAtPx(spCenter.x, spCenter.y);
+            sunlitSamples.push(lum);
+            if (lum <= blotchCeiling) blotchCount += 1;
+          }
+
+          // Specifically probe outer sub-cell points on cut rim cells that border
+          // an uncut (WINNER_NONE) neighbor cell, where best < 0 && anyWinner triggers.
+          const bordersUncut =
+            grid.winners[idx + 1] === 0xffffffff ||
+            grid.winners[idx - 1] === 0xffffffff ||
+            grid.winners[idx + cols] === 0xffffffff ||
+            grid.winners[idx - cols] === 0xffffffff;
+          if (bordersUncut && cellH < stockTopZ - 0.03) {
+            const ux = (xCenter - cx) / r;
+            const uz = (zCenter - cz) / r;
+            const px = xCenter + ux * 0.2 * cellSize;
+            const pz = zCenter + uz * 0.2 * cellSize;
+            const spRim = projectToPx(camera, px, cellH, pz);
+            if (spRim.inView) {
+              const rimLum = lumAtPx(spRim.x, spRim.y);
+              partialRimLums.push(rimLum);
+              if (rimLum <= blotchCeiling) blotchCount += 1;
+            }
+          }
+        }
+      }
+
+      const sunlitMeanLum = sunlitSamples.reduce((a, b) => a + b, 0) / Math.max(1, sunlitSamples.length);
+      const minPartialRimLum = partialRimLums.length > 0 ? Math.min(...partialRimLums) : 0;
+
+      // Smooth orbit + dolly sequence across the [0.30, 0.50] winnerBlend
+      // transition band from full winner precision (< 0.25 cells/px) to zoomed
+      // out (> 2.5 cells/px).
+      const radPerPx = (2 * Math.tan((fovDeg * Math.PI) / 360)) / HEIGHT;
+      const orbitFrames = [];
+      const stepsCount = 14;
+      for (let i = 0; i < stepsCount; i += 1) {
+        const u = i / (stepsCount - 1);
+        const dist = 14 + u * 176; // 14 mm -> 190 mm
+        const az = ((12 - u * 24) * Math.PI) / 180;
+        const el = ((16 - u * 2) * Math.PI) / 180;
+        camera.position.set(
+          rimTarget.x + dist * Math.cos(el) * Math.sin(az),
+          rimTarget.y + dist * Math.sin(el),
+          rimTarget.z + dist * Math.cos(el) * Math.cos(az),
+        );
+        camera.lookAt(rimTarget);
+        renderView(camera);
+
+        let sumLum = 0;
+        let count = 0;
+        for (let x = 27.0; x <= 30.0; x += 0.75) {
+          for (let z = 16.0; z <= 19.0; z += 0.75) {
+            const sp = projectToPx(camera, x, bowlSurfaceZ(x, z), z);
+            if (!sp.inView) continue;
+            sumLum += lumAtPx(sp.x, sp.y);
+            count += 1;
+          }
+        }
+        const minCellsPerPx = (radPerPx * dist) / cellSize;
+        const maxCellsPerPx = minCellsPerPx / Math.sin(el);
+        orbitFrames.push({
+          meanLum: count > 0 ? sumLum / count : 0,
+          sampleCount: count,
+          minCellsPerPx,
+          maxCellsPerPx,
+        });
+      }
+
+      let maxOrbitJump = 0;
+      for (let i = 1; i < orbitFrames.length; i += 1) {
+        const jump = Math.abs(orbitFrames[i].meanLum - orbitFrames[i - 1].meanLum);
+        if (jump > maxOrbitJump) maxOrbitJump = jump;
+      }
+
+      // Shallow flat-cutter circular pocket (depth 0.18 < 0.5*cellSize so
+      // edgeIsStep is false): uncut border cells must stay flat stock top
+      // without jagged grid-normal smear from the sloped-rim fallback.
+      const flatGrid = {
+        originX: 0,
+        originY: 0,
+        cellSize,
+        cols: 48,
+        rows: 48,
+        stockBottomZ,
+        stockTopZ,
+        topZ: new Float32Array(48 * 48).fill(stockTopZ),
+        edgeCrossings: new Uint8Array(48 * 48 * 4),
+        winners: new Uint32Array(48 * 48).fill(0xffffffff),
+        moveTable: createMoveTable(),
+      };
+      const flatMoves = [];
+      const fcx = 12, fcy = 12;
+      for (let r = 0; r <= 4; r += 1.0) {
+        if (r === 0) {
+          flatMoves.push({ kind: 'cut', from: { x: fcx, y: fcy, z: stockTopZ - 0.18 }, to: { x: fcx, y: fcy, z: stockTopZ - 0.18 } });
+        } else {
+          for (let s = 0; s < 48; s += 1) {
+            const a0 = (s / 48) * Math.PI * 2;
+            const a1 = ((s + 1) / 48) * Math.PI * 2;
+            flatMoves.push({
+              kind: 'cut',
+              from: { x: fcx + r * Math.cos(a0), y: fcy + r * Math.sin(a0), z: stockTopZ - 0.18 },
+              to: { x: fcx + r * Math.cos(a1), y: fcy + r * Math.sin(a1), z: stockTopZ - 0.18 },
+            });
+          }
+        }
+      }
+      replayItemsIntoGrid(flatGrid, [{
+        operationId: 'op-flat-shallow-1492',
+        operationName: 'Flat shallow pocket',
+        toolRef: 'flat-4mm',
+        toolType: 'flat_endmill',
+        toolRadius: 2,
+        vBitAngle: null,
+        toolpath: {
+          operationId: 'op-flat-shallow-1492',
+          moves: flatMoves,
+          bounds: { minX: 6, minY: 6, minZ: stockTopZ - 0.18, maxX: 18, maxY: 18, maxZ: stockTopZ },
+          warnings: [],
+        },
+      }]);
+      const builtFlat = buildSimulationStockScene(flatGrid, color);
+      const flatScene = new THREE.Scene();
+      flatScene.background = new THREE.Color(0x000000);
+      flatScene.add(builtFlat.group);
+      builtFlat.outline?.update(renderer);
+      builtFlat.winners?.update(renderer);
+      const flatCam = new THREE.PerspectiveCamera(fovDeg, WIDTH / HEIGHT, 0.1, 1000);
+      const flatTarget = new THREE.Vector3(16, stockTopZ, 12);
+      flatCam.position.set(16, stockTopZ + 12 * Math.sin((35 * Math.PI) / 180), 12 + 12 * Math.cos((35 * Math.PI) / 180));
+      flatCam.lookAt(flatTarget);
+      flatCam.updateProjectionMatrix();
+      flatCam.updateMatrixWorld();
+      renderer.setRenderTarget(target);
+      renderer.render(flatScene, flatCam);
+      renderer.readRenderTargetPixels(target, 0, 0, WIDTH, HEIGHT, pixels);
+      const flatRefSp = projectToPx(flatCam, 20.5, stockTopZ, 12.0);
+      const flatBorderRefLum = lumAtPx(flatRefSp.x, flatRefSp.y);
+      let flatBorderMaxDev = 0;
+      let flatBorderChecked = 0;
+      for (let row = 1; row < 47; row += 1) {
+        for (let col = 1; col < 47; col += 1) {
+          const idx = row * 48 + col;
+          if (flatGrid.winners[idx] !== 0xffffffff) continue;
+          const touchesCut =
+            flatGrid.winners[idx + 1] !== 0xffffffff ||
+            flatGrid.winners[idx - 1] !== 0xffffffff ||
+            flatGrid.winners[idx + 48] !== 0xffffffff ||
+            flatGrid.winners[idx - 48] !== 0xffffffff;
+          if (!touchesCut) continue;
+          const sp = projectToPx(flatCam, (col + 0.5) * cellSize, stockTopZ, (row + 0.5) * cellSize);
+          if (!sp.inView) continue;
+          flatBorderChecked += 1;
+          flatBorderMaxDev = Math.max(flatBorderMaxDev, Math.abs(lumAtPx(sp.x, sp.y) - flatBorderRefLum));
+        }
+      }
+      builtFlat.group.traverse((object) => {
+        if (object.isMesh) {
+          object.geometry.dispose();
+          object.material.dispose();
+        }
+      });
+      builtFlat.outline?.dispose();
+      builtFlat.winners?.dispose();
+      builtFlat.heightfieldTexture.dispose();
+
+      result = {
+        hasWinners: built.winners !== null,
+        flatSampleCount: flatSamples.length,
+        flatStockLum,
+        sunlitSampleCount: sunlitSamples.length,
+        sunlitMeanLum,
+        partialRimCount: partialRimLums.length,
+        minPartialRimLum,
+        blotchCount,
+        orbitFrames,
+        maxOrbitJump,
+        flatBorderChecked,
+        flatBorderMaxDev,
+      };
+    } finally {
+      built.group.traverse((object) => {
+        if (object.isMesh) {
+          object.geometry.dispose();
+          object.material.dispose();
+        }
+      });
+      built.outline?.dispose();
+      built.winners?.dispose();
+      built.heightfieldTexture.dispose();
+      target.dispose();
+      renderer.dispose();
+    }
+    document.body.dataset.winnerGrazing1492 = JSON.stringify(result);
+  ` })
+
+  await expect(app.page.locator('body')).toHaveAttribute('data-winner-grazing1492', /orbitFrames/)
+  const result = JSON.parse(await app.page.locator('body').getAttribute('data-winner-grazing1492') ?? '{}') as {
+    hasWinners: boolean
+    flatSampleCount: number
+    flatStockLum: number
+    sunlitSampleCount: number
+    sunlitMeanLum: number
+    partialRimCount: number
+    minPartialRimLum: number
+    blotchCount: number
+    orbitFrames: Array<{ meanLum: number; sampleCount: number; minCellsPerPx: number; maxCellsPerPx: number }>
+    maxOrbitJump: number
+    flatBorderChecked: number
+    flatBorderMaxDev: number
+  }
+
+  expect(result.hasWinners).toBe(true)
+  expect(result.flatSampleCount).toBe(5)
+  expect(result.sunlitSampleCount).toBeGreaterThan(80)
+  expect(result.partialRimCount).toBeGreaterThan(10)
+  // Key-lit curved bowl flank and partial-winner rim cells stay clearly brighter
+  // than flat stock top with zero flat (0, 1, 0) normal fallback blotches.
+  expect(result.sunlitMeanLum).toBeGreaterThan(result.flatStockLum + 20)
+  expect(result.minPartialRimLum).toBeGreaterThan(result.flatStockLum + 6)
+  expect(result.blotchCount).toBe(0)
+
+  // Uncut stock bordering a shallow flat-cutter pocket stays uniform flat top
+  // (no jagged grid-normal smear).
+  expect(result.flatBorderChecked).toBeGreaterThan(10)
+  expect(result.flatBorderMaxDev).toBeLessThan(2)
+
+  // Trajectory spans from close-up winner shading (< 0.25 cells/px, below the
+  // 0.30..0.50 blend band) through full zoomed-out grid shading (> 2.5 cells/px)
+  // with smooth, pop-free luminance transitions.
+  expect(result.orbitFrames).toHaveLength(14)
+  expect(result.orbitFrames[0].maxCellsPerPx).toBeLessThan(0.25)
+  expect(result.orbitFrames[result.orbitFrames.length - 1].maxCellsPerPx).toBeGreaterThan(2.5)
+  for (const frame of result.orbitFrames) {
+    expect(frame.sampleCount).toBeGreaterThanOrEqual(16)
+  }
+  expect(result.maxOrbitJump).toBeLessThan(10)
+})

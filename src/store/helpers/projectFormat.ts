@@ -54,6 +54,7 @@ import type { MachineDefinition } from '../../engine/gcode/types'
 import type { MachineLoadDiagnostic } from '../../machine/diagnostics'
 import { syncIdCounter } from './ids'
 import { normalizeImportedModelStorage, pruneUnusedModelAssets } from './modelAssets'
+import { alignRotatedModelOutlines } from './modelOutlineMigration'
 import { rebuildCannedShapeModels } from '../../cannedShapes/model'
 import {
   dedupeProjectIds,
@@ -136,6 +137,8 @@ export interface DecodedProjectFormat {
   /** True when the backdrop was dropped because its image is not valid image
    *  data (#1467). */
   backdropRemoved: boolean
+  /** Rotated models whose outline was moved back onto the mesh (#1503). */
+  modelOutlinesCorrected: number
   machineMigration: DecodedMachineMigration
 }
 
@@ -146,6 +149,8 @@ export interface ProjectMigrationInfo {
   edgeEntryStrategiesReset: number
   /** Set when the backdrop was dropped because its image is not valid (#1467). */
   backdropRemoved?: boolean
+  /** Rotated models whose outline was moved back onto the mesh (#1503). */
+  modelOutlinesCorrected?: number
   /**
    * What machine reading rescued or retained (#1119). A caller that has an
    * application-library seam (`loadProject`, save, template extraction) merges
@@ -710,6 +715,7 @@ export function decodeProjectFormat(
     retractHeightsReexpressed: migrationInfo.retractHeightsReexpressed,
     edgeEntryStrategiesReset: migrationInfo.edgeEntryStrategiesReset,
     backdropRemoved: migrationInfo.backdropRemoved === true,
+    modelOutlinesCorrected: migrationInfo.modelOutlinesCorrected ?? 0,
     machineMigration: {
       customDefinitions: machines.customDefinitions,
       compacted: machines.compacted,
@@ -851,7 +857,7 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
   const rawSetups: { setups?: unknown; activeSetupId?: unknown } = input
   const setups = decodeSetups(rawSetups.setups) ?? [defaultTopSetup()]
 
-  const authoritativeProject: Project = {
+  const outlines = alignRotatedModelOutlines({
     ...input,
     version: projectFormatVersion(input),
     // A placeholder only: the type the project actually gets is resolved just
@@ -872,7 +878,9 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
     featureTree: input.featureTree ?? [],
     tabs: input.tabs ?? [],
     clamps: input.clamps ?? [],
-  }
+  })
+  const authoritativeProject = outlines.project
+  if (migrationInfo) migrationInfo.modelOutlinesCorrected = outlines.corrected
   const nests = normalizeNests(input.nests, features)
   if (nests.length > 0) authoritativeProject.nests = nests
   else delete authoritativeProject.nests

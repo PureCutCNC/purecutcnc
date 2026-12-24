@@ -19,6 +19,7 @@ import type { Clamp } from '../../types/project'
 import { useProjectStore } from '../../store/projectStore'
 import { convertLength } from '../../utils/units'
 import { useI18n } from '../../i18n/i18nContext'
+import { PropertiesGroup, PropertiesLayout } from '../common/PropertiesLayout'
 import { DraftNumberInput } from './DraftNumberInput'
 import { ZRangeSlider } from './ZRangeSlider'
 import { commonNumber, commonBoolean, clampDomainMax, validateZEdits } from './mixedValue'
@@ -65,8 +66,17 @@ export function BulkClampProperties({ selectedClamps, units, onClose }: BulkClam
   )
 
   return (
-    <div className="properties-panel">
-      <div className="properties-group">
+    <PropertiesLayout
+      data-testid="bulk-clamps-properties"
+      footer={(
+        <div className="properties-actions properties-layout-actions">
+          <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteClamps(ids); onClose() }}>
+            {t('featureTree.properties.multi.deleteCount', { count: ids.length })}
+          </button>
+        </div>
+      )}
+    >
+      <PropertiesGroup key="size">
         <label className="properties-field">
           <span>{t('featureTree.properties.selection')}</span>
           <span className="properties-readonly-field">{t('featureTree.properties.multi.clampsCount', { count: ids.length })}</span>
@@ -93,6 +103,8 @@ export function BulkClampProperties({ selectedClamps, units, onClose }: BulkClam
             onCommit={(next) => updateClamps(ids, { h: next })}
           />
         </label>
+      </PropertiesGroup>
+      <PropertiesGroup key="height" startColumn>
         <ZRangeSlider
           selectionKey={selectionKey}
           zTop={commonHeight}
@@ -116,12 +128,7 @@ export function BulkClampProperties({ selectedClamps, units, onClose }: BulkClam
           />
           <span>{t('featureTree.properties.visible')}</span>
         </label>
-      </div>
-      <div className="properties-actions">
-        <button className="feat-btn feat-btn--delete" type="button" onClick={() => { deleteClamps(ids); onClose() }}>
-          {t('featureTree.properties.deleteSelected')}
-        </button>
-      </div>
-    </div>
+      </PropertiesGroup>
+    </PropertiesLayout>
   )
 }

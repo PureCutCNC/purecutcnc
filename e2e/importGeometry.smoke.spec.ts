@@ -23,7 +23,7 @@
  * integration through the real import path.
  */
 
-import { chromium } from '@playwright/test'
+import { chromium, type Locator } from '@playwright/test'
 import { test, expect } from './fixtures'
 import { getProject } from './helpers'
 import {
@@ -32,6 +32,7 @@ import {
   selectSourceUnitsMm,
   openImportDialog,
 } from './importGeometry.helpers'
+import { pngFile } from '../src/test/pngFixtures'
 import { stepFile, type StepFixtureSolid } from '../src/test/stepFixtures'
 
 function projectFeatureOperations(project: Record<string, unknown>): Array<string | undefined> {
@@ -495,4 +496,158 @@ test('SVG import dialog usable at landscape tablet viewport', async ({ app }) =>
   // Close normally
   await app.page.locator('.dialog-close').click()
   await expect(dialog).not.toBeVisible({ timeout: 3000 })
+})
+
+test('file type checkboxes narrow the picker, not what can be imported (#1513)', async ({ app }) => {
+  const dialog = await openImportDialog(app.page)
+  const input = dialog.locator('input[type="file"]')
+  const everything = await input.getAttribute('accept')
+  const button = dialog.getByRole('button', { name: 'Choose', exact: true })
+  expect(await button.evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true)
+
+  await dialog.getByRole('checkbox', { name: 'PNG' }).check()
+  await expect(input).toHaveAttribute('accept', '.png')
+  await dialog.getByRole('checkbox', { name: 'STEP' }).check()
+  await expect(input).toHaveAttribute('accept', '.step,.stp,.png')
+  await dialog.getByRole('checkbox', { name: 'STEP' }).uncheck()
+
+  await input.setInputFiles({
+    name: 'square.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'),
+  })
+  await expect(dialog.locator('.import-dialog__file-name')).toHaveText('square.svg')
+  await expect(button).toBeVisible()
+
+  await dialog.getByRole('checkbox', { name: 'PNG' }).uncheck()
+  await expect(input).toHaveAttribute('accept', everything ?? '')
+})
+
+// ── Height images: decoded and meshed in a worker (issue #1506) ─────────
+
+test.describe('height image import', () => {
+  test('a 16-bit PNG becomes a relief of the size typed in the dialog', async ({ app }) => {
+    const dialog = await openImportDialog(app.page)
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: 'dome.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(pngFile({
+        width: 60, height: 40, bitDepth: 16, colorType: 0,
+        pixel: (x, y) => [Math.round(65535 * Math.max(0, 1 - Math.hypot(x - 30, y - 20) / 20))],
+      })),
+    })
+
+    await expect(dialog.locator('[data-testid="import-image-summary"]')).toContainText('60 × 40 px · 16-bit')
+    await expect(dialog.locator('[data-testid="import-image-colored"]')).not.toBeAttached()
+    await expect(dialog.locator('[data-testid="import-image-steps"]')).not.toBeAttached()
+    // Short enough that the message starts below the scrolled settings.
+    await app.page.setViewportSize({ width: 1024, height: 600 })
+    await dialog.locator('[data-testid="import-image-width"]').fill('0')
+    await dialog.locator('.dialog-footer .btn-primary').click()
+    await expect(dialog.locator('.cam-field-message')).toContainText('must be positive numbers')
+    await expect(dialog.locator('.cam-field-message')).toBeInViewport()
+
+    await dialog.locator('[data-testid="import-image-width"]').fill('30')
+    await dialog.locator('[data-testid="import-image-relief"]').fill('5')
+    await dialog.locator('[data-testid="import-image-base"]').fill('2')
+    await expect(dialog.locator('[data-testid="import-image-size"]')).toHaveText('30 × 20 × 7 in')
+    await dialog.locator('.dialog-footer .btn-primary').click()
+    await expect(dialog).not.toBeVisible({ timeout: 30_000 })
+
+    const project = await getProject(app.page)
+    const features = project.features as Array<{ name: string; definitionId: string }>
+    const definitions = project.featureDefinitions as Record<string, { kind: string; stl?: { format: string } }>
+    expect(features.map((feature) => feature.name)).toEqual(['dome'])
+    expect(definitions[features[0].definitionId]).toMatchObject({ kind: 'stl', stl: { format: 'stl' } })
+  })
+
+  test('the height curve shapes a relief, is saved with it and can be edited again', async ({ app }) => {
+    const { page } = app
+    const dome = Buffer.from(pngFile({
+      width: 60, height: 40, bitDepth: 16, colorType: 0,
+      pixel: (x, y) => [Math.round(65535 * Math.max(0, 1 - Math.hypot(x - 30, y - 20) / 20))],
+    }))
+    const savedCurve = async () => {
+      const project = await getProject(page)
+      const assets = Object.values(project.modelAssets as Record<string, { heightImage?: { fileName: string; settings: { relief: number; curve?: number[][] } } }>)
+      expect(assets).toHaveLength(1)
+      return assets[0].heightImage
+    }
+    const picture = (scope: Locator) => scope.locator('[data-testid="relief-preview"]').evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())
+    const pressGraph = async (scope: Locator, level: number, height: number) => {
+      const graph = scope.locator('[data-testid="height-curve"]')
+      await graph.scrollIntoViewIfNeeded()
+      const box = await graph.boundingBox()
+      if (!box) throw new Error('no graph')
+      await page.mouse.move(box.x + box.width * (0.05 + 0.9 * level), box.y + box.height * (0.95 - 0.9 * height))
+      await page.mouse.down()
+    }
+
+    const dialog = await openImportDialog(page)
+    await dialog.locator('input[type="file"]').setInputFiles({ name: 'dome.png', mimeType: 'image/png', buffer: dome })
+    const straight = await picture(dialog)
+    await pressGraph(dialog, 0.5, 0.8)
+    await page.mouse.up()
+    await expect(dialog.locator('[data-testid="height-curve"] circle')).toHaveCount(3)
+    expect(await picture(dialog)).not.toBe(straight)
+    // The added point is selected and focused, so keys and fields act on it.
+    await dialog.locator('[data-testid="height-curve-level"]').fill('40')
+    await dialog.locator('[data-testid="height-curve-height"]').fill('70')
+    await dialog.locator('.dialog-footer .btn-primary').click()
+    await expect(dialog).not.toBeVisible({ timeout: 30_000 })
+    expect((await savedCurve())?.settings.curve).toEqual([[0, 0], [0.4, 0.7], [1, 1]])
+    const before = await getProject(page)
+
+    await page.locator('[data-testid="edit-relief-open"]').click()
+    const edit = page.locator('[data-testid="edit-relief-dialog"]')
+    await expect(edit.locator('[data-testid="height-curve"] circle')).toHaveCount(3)
+    await pressGraph(edit, 0.4, 0.7)
+    await page.mouse.up()
+    await page.keyboard.press('Delete')
+    await expect(edit.locator('[data-testid="height-curve"] circle')).toHaveCount(2)
+    expect((await getProject(page)).features).toHaveLength(1)
+    await edit.locator('[data-testid="import-image-relief"]').fill('0.1')
+    await edit.locator('.dialog-footer .btn-primary').click()
+    await expect(edit).not.toBeVisible({ timeout: 30_000 })
+    expect((await savedCurve())?.settings).toMatchObject({ relief: 0.1 })
+    expect((await savedCurve())?.settings.curve).toBeUndefined()
+
+    await page.locator('button[aria-label="Undo"]').click()
+    expect(await getProject(page)).toMatchObject({ modelAssets: before.modelAssets as object, features: before.features as object })
+  })
+
+  test('a JPG is read by the browser and its height steps are pointed out', async ({ app }) => {
+    const dialog = await openImportDialog(app.page)
+    const jpeg = await app.page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 48
+      canvas.height = 48
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('no canvas')
+      const gradient = context.createLinearGradient(0, 0, 48, 0)
+      gradient.addColorStop(0, 'black')
+      gradient.addColorStop(1, 'white')
+      context.fillStyle = gradient
+      context.fillRect(0, 0, 48, 48)
+      return canvas.toDataURL('image/jpeg').split(',')[1]
+    })
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: 'ramp.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpeg, 'base64'),
+    })
+    await expect(dialog.locator('[data-testid="import-image-summary"]')).toContainText('48 × 48 px · 8-bit')
+    await expect(dialog.locator('[data-testid="import-image-steps"]')).toBeVisible()
+    await dialog.locator('.dialog-footer .btn-primary').click()
+    await expect(dialog).not.toBeVisible({ timeout: 30_000 })
+    const project = await getProject(app.page)
+    expect((project.features as Array<{ name: string }>).map((feature) => feature.name)).toEqual(['ramp'])
+  })
+
+  test('a file that is not a picture is refused', async ({ app }) => {
+    const dialog = await openImportDialog(app.page)
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not a picture'),
+    })
+    await expect(dialog.locator('.cam-field-message')).toContainText('The picture could not be read.')
+    await expect(dialog.locator('.dialog-footer .btn-primary')).toBeDisabled()
+  })
 })

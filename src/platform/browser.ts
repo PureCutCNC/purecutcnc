@@ -17,7 +17,7 @@
 import type { PlatformApi, OpenProjectResult } from './api'
 import { translate } from '../i18n/store'
 import { loadVersion } from '../utils/version'
-import { SUPPORTED_IMPORT_ACCEPT } from '../import/types'
+import { importAccept, type ImportExtension } from '../import/types'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -172,8 +172,8 @@ export const browserPlatform: PlatformApi = {
     return readFileAsText(file)
   },
 
-  async pickImportFile(): Promise<File | null> {
-    return pickFile(SUPPORTED_IMPORT_ACCEPT)
+  async pickImportFile(extensions: readonly ImportExtension[]): Promise<File | null> {
+    return pickFile(importAccept(extensions))
   },
 
   async revealInFileManager(): Promise<void> {

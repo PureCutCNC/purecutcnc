@@ -23,6 +23,7 @@ import { setupFace } from '../../engine/setupOrientation'
 import { useProjectStore } from '../../store/projectStore'
 import { activeSetup } from '../../store/helpers/activeFace'
 import { formHasChanges } from '../common/formDraft'
+import { PropertiesGroup, PropertiesLayout } from '../common/PropertiesLayout'
 import { operationsDeletedWithSetup } from './setupSections'
 import { setupDialogSections } from './setupDialogSections'
 import { setupFormValues } from './setupFormValues'
@@ -72,36 +73,41 @@ export function SetupPropertiesDialog({ setup: initialSetup, onClose }: { setup:
       : <button className="btn-primary" type="button" disabled={!canSave} onClick={save}>{t('cam.setup.save')}</button>}
   </>}>
     {!storeUnchanged ? <p role="alert">{t('cam.setup.changed')}</p> : null}
-    {deleting ? <><p>{t('cam.setup.deleteWarning', { name: setup.name })}</p><ul>{removed.map((operation) => <li key={operation.id}>{operation.name}</li>)}</ul><p>{t('cam.setup.deleteCount', { count: removed.length })}</p></> : <>
-      {project.bands ? <div className="layer-actions">
-        {([-1, 1] as const).map(direction => {
-          const rows = project.setups.filter(s => s.operationIds.length)
-          const pos = rows.findIndex(s => s.id === setup.id)
-          return <button key={direction} type="button" className="feat-btn" disabled={changed || !storeUnchanged || pos < 0 || !rows[pos + direction]}
-            onClick={() => { useProjectStore.getState().editBands({ action: 'order', id: setup.id, direction }); close() }}>
-            {t(direction === -1 ? 'cam.bands.up' : 'cam.bands.down')}
-          </button>
-        })}
-      </div> : <label className="properties-field"><span>{t('cam.operation.name')}</span><input value={name} onChange={(event) => setName(event.target.value)} /></label>}
-      {sections.faceUp ? <div className="properties-field"><span>{t('cam.setup.faceUp')}</span><span className={`face-chip face-chip--${face}`}>{t(face === 'bottom' ? 'cam.setup.bottom' : 'cam.setup.top')}</span></div> : null}
-      {sections.flip ? <>
-        <label className="properties-field"><span>{t('cam.setup.flipAxis')}</span><select value={axis} onChange={(event) => setAxis(event.target.value as 'x' | 'y')}><option value="x">{t('cam.setup.axisX')}</option><option value="y">{t('cam.setup.axisY')}</option></select></label>
-        <FlipSketch axis={axis} />
-      </> : null}
-      {sections.faceUp ? <>
-        {/* No coordinates (Frank, #1102): measured from a corner they mean nothing on a round or freeform stock. */}
-        <p className="properties-hint">{layer
-          ? t('cam.bands.frame', { height: formatLength(layer.height, project.meta.units),
-            zero: formatLength(layer.datum, project.meta.units), assembly: formatLength(layer.canonicalZero, project.meta.units),
-            units: project.meta.units })
-          : t('cam.setup.touchOff')}</p>
-      </> : null}
-      {sections.registration || project.bands ? <>
+    {deleting ? <><p>{t('cam.setup.deleteWarning', { name: setup.name })}</p><ul>{removed.map((operation) => <li key={operation.id}>{operation.name}</li>)}</ul><p>{t('cam.setup.deleteCount', { count: removed.length })}</p></> : <PropertiesLayout data-testid="setup-properties">
+      <PropertiesGroup key="setup">
+        {project.bands ? <div className="layer-actions">
+          {([-1, 1] as const).map(direction => {
+            const rows = project.setups.filter(s => s.operationIds.length)
+            const pos = rows.findIndex(s => s.id === setup.id)
+            return <button key={direction} type="button" className="feat-btn" disabled={changed || !storeUnchanged || pos < 0 || !rows[pos + direction]}
+              onClick={() => { useProjectStore.getState().editBands({ action: 'order', id: setup.id, direction }); close() }}>
+              {t(direction === -1 ? 'cam.bands.up' : 'cam.bands.down')}
+            </button>
+          })}
+        </div> : <label className="properties-field"><span>{t('cam.operation.name')}</span><input value={name} onChange={(event) => setName(event.target.value)} /></label>}
+        {sections.faceUp ? <>
+          <div className="properties-field"><span>{t('cam.setup.faceUp')}</span><span className={`face-chip face-chip--${face}`}>{t(face === 'bottom' ? 'cam.setup.bottom' : 'cam.setup.top')}</span></div>
+          {/* No coordinates (Frank, #1102): measured from a corner they mean nothing on a round or freeform stock. */}
+          <p className="properties-hint">{layer
+            ? t('cam.bands.frame', { height: formatLength(layer.height, project.meta.units),
+              zero: formatLength(layer.datum, project.meta.units), assembly: formatLength(layer.canonicalZero, project.meta.units),
+              units: project.meta.units })
+            : t('cam.setup.touchOff')}</p>
+        </> : null}
+      </PropertiesGroup>
+      {/* How the part is turned over and what it is located against. */}
+      {sections.registration || project.bands ? <PropertiesGroup key="flip">
+        {sections.flip ? <>
+          <label className="properties-field"><span>{t('cam.setup.flipAxis')}</span><select value={axis} onChange={(event) => setAxis(event.target.value as 'x' | 'y')}><option value="x">{t('cam.setup.axisX')}</option><option value="y">{t('cam.setup.axisY')}</option></select></label>
+          <FlipSketch axis={axis} />
+        </> : null}
         <SetupRegistrationEditor project={project} references={registration} onChange={setRegistration} />
         {(project.bands ? setupLacksRegistration(project, { ...setup, registration }) : project.setups.indexOf(setup) > 0 || !project.setups.includes(setup)) && registration.length === 0 ? <p className="cam-field-message" role="note">{t('cam.setup.noRegistration')}</p> : null}
-      </> : null}
-      <label className="properties-field properties-field--textarea"><span>{t('cam.setup.notes')}</span><textarea value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
-    </>}
+      </PropertiesGroup> : null}
+      <PropertiesGroup key="notes">
+        <label className="properties-field properties-field--textarea"><span>{t('cam.setup.notes')}</span><textarea value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
+      </PropertiesGroup>
+    </PropertiesLayout>}
   </SetupDialogShell>
 }
 

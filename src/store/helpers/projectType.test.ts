@@ -490,6 +490,8 @@ async function main(): Promise<void> {
     for (const name of ['pocket-feed-reduction.camj', 'v-carve-noise-test.camj', 'another-pocket-test.camj'] as const) {
       const raw = JSON.parse(readFileSync(new URL(`../../engine/test-fixtures/${name}`, import.meta.url), 'utf8'))
       const project = decodeProjectFormat(raw).project
+      // The programs from before moves at depth (#1495), which Full retract keeps.
+      project.meta.movesBetweenCuts = 'full_retract'
       const embedded = project.meta.machineDefinitions.find((d) => d.id === project.meta.selectedMachineId) ?? null
       const definition = embedded ? validateMachineDefinition(structuredClone(embedded)) : bundled('generic')
       const gcode = normalizeGeneratedDate(

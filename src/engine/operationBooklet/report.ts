@@ -28,12 +28,15 @@ import type { NormalizedTool, ToolpathResult } from '../toolpaths/types'
 import { effectiveFeed } from '../toolpaths/feed'
 import { countersinkTipDepth } from '../toolpaths/drilling'
 import { takesPocketPattern, usesTangentLinks } from '../toolpaths/pocketPatterns'
-import { clearingControlApplies } from '../toolpaths/clearingControls'
+import { canStayDown, clearingControlApplies } from '../toolpaths/clearingControls'
 import { resolvedEntryStrategy, supportsEntryStrategy } from '../toolpaths/entry'
 import { isFollowSurfaceRough } from '../toolpaths/roughSurfaceFollow'
 import { supportsXyLead } from '../toolpaths/xyLead'
 import { formatProgramNumber, projectExportsPerSetup, setupProgramNumber, setupStatesManualIndexing } from '../gcode/setupPrograms'
 import { manualIndexingApplies } from '../../store/helpers/projectType'
+import { getActiveMachineDefinition } from '../gcode/definitions'
+import { rapidMoveSeconds, resolveRapidSpeeds, statesRapidSpeeds } from '../gcode/rapidSpeed'
+import type { RapidSpeeds } from '../gcode/rapidSpeed'
 import { toolpathInSetupFrame } from '../setupFrameProject'
 import { setupFace, setupForOperation, setupFrameForOperation } from '../setupOrientation'
 import { crossFaceTargetIds } from '../setupTargets'
@@ -319,6 +322,42 @@ function feedControlledTimeSeconds(
   }
 }
 
+/**
+ * The machine's own rapid speeds, or null when a rapid time would be a guess:
+ * the machine does not state both, or a rapid turns the bar, which has no
+ * stated speed (#642).
+ */
+function statedRapidSpeeds(project: Project, toolpath: ToolpathResult | null): RapidSpeeds | null {
+  const machine = getActiveMachineDefinition(project)
+  if (!statesRapidSpeeds(machine)) return null
+  const turnsBar = toolpath?.moves.some((move) => move.kind === 'rapid' && (move.from.a ?? 0) !== (move.to.a ?? 0))
+  return turnsBar ? null : resolveRapidSpeeds(machine, project.meta.units)
+}
+
+/** The time row: feed and rapids when the machine states its speeds, else feed only. */
+function timeRow(toolpath: ToolpathResult, feedSeconds: number | null, rapidSpeeds: RapidSpeeds | null): OperationBookletRow {
+  if (feedSeconds === null || !rapidSpeeds) {
+    return {
+      label: translate('booklet.label.estimatedFeedTime'),
+      value: feedSeconds === null
+        ? translate('booklet.value.unavailableInvalidFeed')
+        : translate('booklet.value.estimatedFeedTime', { duration: durationLabel(feedSeconds) }),
+    }
+  }
+  const rapidSeconds = toolpath.moves.reduce(
+    (sum, move) => move.kind === 'rapid' ? sum + rapidMoveSeconds(move.from, move.to, rapidSpeeds) : sum,
+    0,
+  )
+  return {
+    label: translate('booklet.label.estimatedTime'),
+    value: translate('booklet.value.estimatedTime', {
+      duration: durationLabel(feedSeconds + rapidSeconds),
+      feed: durationLabel(feedSeconds),
+      rapid: durationLabel(rapidSeconds),
+    }),
+  }
+}
+
 function toolRows(tool: NormalizedTool | null, units: Units, projectTool: Tool | null = null): OperationBookletRow[] {
   if (!tool) {
     return [{ label: translate('booklet.label.tool'), value: translate('booklet.value.noToolSelected') }]
@@ -409,6 +448,14 @@ function settingRows(operation: Operation, project: Project, tool: NormalizedToo
 
   if (operationSupportsMachiningOrder(operation)) {
     rows.push({ label: translate('booklet.label.machiningOrder'), value: machiningOrderLabel(operation.machiningOrder ?? 'level_first') })
+  }
+
+  if (canStayDown(operation.kind, tool?.type, operation.pocketPattern) && setupForOperation(project, operation)?.kind !== 'around') {
+    const retracts = (operation.movesBetweenCuts ?? project.meta.movesBetweenCuts) === 'full_retract'
+    rows.push({
+      label: translate('booklet.label.movesBetweenCuts'),
+      value: translate(retracts ? 'booklet.movesBetweenCuts.fullRetract' : 'booklet.movesBetweenCuts.stayDown'),
+    })
   }
 
   // Neither field is seeded at creation: unset means "follow the tool", and the
@@ -573,7 +620,7 @@ function settingRows(operation: Operation, project: Project, tool: NormalizedToo
   return rows
 }
 
-function statsRows(toolpath: ToolpathResult | null, operation: Operation, units: Units, tool: NormalizedTool | null): OperationBookletRow[] {
+function statsRows(toolpath: ToolpathResult | null, operation: Operation, units: Units, tool: NormalizedTool | null, rapidSpeeds: RapidSpeeds | null): OperationBookletRow[] {
   if (!toolpath) {
     return [{ label: translate('booklet.label.toolpath'), value: translate('booklet.value.notGenerated') }]
   }
@@ -587,19 +634,17 @@ function statsRows(toolpath: ToolpathResult | null, operation: Operation, units:
     { label: translate('booklet.label.cutMoves'), value: String(cutMoves) },
     { label: translate('booklet.label.rapidMoves'), value: String(rapidMoves) },
     { label: translate('booklet.label.plungeMoves'), value: String(plungeMoves) },
-    {
-      label: translate('booklet.label.estimatedFeedTime'),
-      value: timeEstimate.seconds === null
-        ? translate('booklet.value.unavailableInvalidFeed')
-        : translate('booklet.value.estimatedFeedTime', { duration: durationLabel(timeEstimate.seconds) }),
-    },
+    timeRow(toolpath, timeEstimate.seconds, rapidSpeeds),
     {
       label: translate('booklet.label.feedTravel'),
       value: translate('booklet.value.feedTravel', { distance: travelDistanceWithUnits(timeEstimate.feedDistance, units) }),
     },
     {
       label: translate('booklet.label.rapidTravel'),
-      value: translate('booklet.value.rapidTravel', { distance: travelDistanceWithUnits(timeEstimate.rapidDistance, units) }),
+      // The note says the speed is unknown here, which stated speeds make untrue.
+      value: rapidSpeeds
+        ? travelDistanceWithUnits(timeEstimate.rapidDistance, units)
+        : translate('booklet.value.rapidTravel', { distance: travelDistanceWithUnits(timeEstimate.rapidDistance, units) }),
     },
   ]
 
@@ -650,6 +695,6 @@ export function buildOperationBookletReport(input: OperationBookletInput): Opera
     toolRows: toolRows(tool, input.project.meta.units, projectTool),
     settingRows: settingRows(input.operation, input.project, tool),
     warnings: reportWarnings(tool, toolpath),
-    toolpathStats: statsRows(toolpath, input.operation, input.project.meta.units, tool),
+    toolpathStats: statsRows(toolpath, input.operation, input.project.meta.units, tool, statedRapidSpeeds(input.project, toolpath)),
   }
 }

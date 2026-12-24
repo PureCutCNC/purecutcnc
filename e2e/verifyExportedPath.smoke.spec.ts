@@ -123,6 +123,203 @@ test.describe('Verify exported path smoke', () => {
     await expect(ui.verify.panel(page)).toHaveCount(0)
     await expect(ui.simSetup.viewport(page)).not.toHaveAttribute('data-verify-overlay', 'cells')
   })
+
+  test('ball finish reports select-only tip rubbing advice and renders Cutter contact bars in Verify (#1481)', async ({ app, ui }) => {
+    test.setTimeout(120_000)
+    const { page } = app
+    const finishOpId = 'op-flat-ball-finish'
+    const project = await page.evaluate(async (opId: string) => {
+      const { serializeImportedMesh } = await window.__pcImport('/src/engine/importedMesh.ts') as typeof import('../src/engine/importedMesh')
+      const { defaultTool, newProject, rectProfile } = await window.__pcImport('/src/types/project.ts') as typeof import('../src/types/project')
+      const width = 20
+      const height = 20
+      const cell = 2
+      const topZ = 8
+      const nx = Math.ceil(width / cell)
+      const ny = Math.ceil(height / cell)
+      const positions: number[] = []
+      const index: number[] = []
+      for (let row = 0; row <= ny; row += 1) {
+        for (let col = 0; col <= nx; col += 1) {
+          positions.push((col * width) / nx, (row * height) / ny, topZ)
+        }
+      }
+      const at = (x: number, y: number) => y * (nx + 1) + x
+      for (let row = 0; row < ny; row += 1) {
+        for (let col = 0; col < nx; col += 1) {
+          const a = at(col, row)
+          const b = a + 1
+          const d = at(col, row + 1)
+          const c = d + 1
+          index.push(a, b, c, a, c, d)
+        }
+      }
+      const boundary: number[] = []
+      for (let x = 0; x < nx; x += 1) boundary.push(at(x, 0))
+      for (let y = 0; y < ny; y += 1) boundary.push(at(nx, y))
+      for (let x = nx; x > 0; x -= 1) boundary.push(at(x, ny))
+      for (let y = ny; y > 0; y -= 1) boundary.push(at(0, y))
+      const base = positions.length / 3
+      for (const i of boundary) positions.push(positions[i * 3], positions[i * 3 + 1], -4)
+      for (let i = 0; i < boundary.length; i += 1) {
+        const j = (i + 1) % boundary.length
+        index.push(boundary[i], base + i, base + j, boundary[i], base + j, boundary[j])
+        if (i > 0 && i + 1 < boundary.length) index.push(base, base + i + 1, base + i)
+      }
+      const meshAssetId = 'flat-ball-mesh'
+      const profile = rectProfile(0, 0, width, height)
+      const baseProject = newProject('Flat Ball Verify', 'mm')
+      const tool = {
+        ...defaultTool('mm', 1),
+        id: 'ball-flat-6',
+        name: '6 mm Ball',
+        type: 'ball_endmill' as const,
+        diameter: 6,
+        defaultStepdown: 2,
+        defaultStepover: 0.08,
+        maxCutDepth: 12,
+      }
+      return {
+        ...baseProject,
+        meta: { ...baseProject.meta, maxTravelZ: 40 },
+        stock: { ...baseProject.stock, profile, thickness: topZ },
+        modelAssets: {
+          [meshAssetId]: serializeImportedMesh({
+            positions: new Float32Array(positions),
+            index: new Uint32Array(index),
+            bounds: { minX: 0, maxX: width, minY: 0, maxY: height, minZ: -4, maxZ: topZ },
+          }, 'stl'),
+        },
+        featureDefinitions: {
+          'def-flat-model': {
+            id: 'def-flat-model',
+            kind: 'stl' as const,
+            profile,
+            dimensions: [],
+            text: null,
+            stl: {
+              format: 'stl' as const,
+              scale: 1,
+              axisSwap: 'none' as const,
+              meshAssetId,
+              silhouettePaths: [[{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }]],
+            },
+            operation: 'model' as const,
+          },
+        },
+        features: [{
+          id: 'feat-flat-model',
+          name: 'Flat Model',
+          definitionId: 'def-flat-model',
+          transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+          constraints: [],
+          folderId: null,
+          z_top: topZ,
+          z_bottom: -4,
+          visible: true,
+          locked: false,
+        }],
+        tools: [tool],
+        operations: [{
+          id: opId,
+          name: 'Flat Ball Finish',
+          kind: 'finish_surface' as const,
+          pass: 'finish' as const,
+          enabled: true,
+          showToolpath: true,
+          debugToolpath: false,
+          target: { source: 'features' as const, featureIds: ['feat-flat-model'] },
+          toolRef: tool.id,
+          stepdown: 2,
+          stepover: 0.08,
+          feed: 1200,
+          plungeFeed: 400,
+          rpm: 16000,
+          pocketPattern: 'parallel' as const,
+          pocketAngle: 0,
+          stockToLeaveRadial: 0,
+          stockToLeaveAxial: 0,
+          finishWalls: true,
+          finishFloor: true,
+          carveDepth: 1,
+          maxCarveDepth: 1,
+          cutDirection: 'conventional' as const,
+          machiningOrder: 'feature_first' as const,
+        }],
+      }
+    }, finishOpId)
+
+    await seedProject(page, JSON.stringify(project))
+    await ui.operations.rowByName(page, 'Flat Ball Finish').click()
+    await expect(ui.generation.pendingOperationBadges(page)).toHaveCount(0, { timeout: 30_000 })
+    await ui.viewMenu.tabSimulation(page).click()
+    await ui.verify.modeButton(page).click()
+    await ui.verify.run(page).click()
+    await expect(ui.verify.panel(page)).toHaveAttribute('data-verify-status', 'done', { timeout: 60_000 })
+
+    // Tip rubbing is non-blocking advice: verdict stays verified.
+    await expect(ui.verify.operation(page, finishOpId)).toHaveAttribute('data-verify-verdict', 'verified')
+    const tipRow = ui.verify.panel(page).locator('[data-verify-finding="tipRubbing"]')
+    await expect(tipRow).toBeVisible()
+    await expect(tipRow).toHaveAttribute('data-verify-tier', 'advice')
+    await expect(tipRow).toContainText('flat end mill')
+    await expect(tipRow).not.toContainText(/larger ball/i)
+
+    // Highlight is off by default and toggles only while selected.
+    await expect(tipRow).toHaveAttribute('aria-pressed', 'false')
+    await expect(ui.simSetup.viewport(page)).not.toHaveAttribute('data-verify-selected-finding', 'tipRubbing')
+    await tipRow.click()
+    await expect(tipRow).toHaveAttribute('aria-pressed', 'true')
+    await expect(ui.simSetup.viewport(page)).toHaveAttribute('data-verify-selected-finding', 'tipRubbing')
+    await tipRow.click()
+    await expect(tipRow).toHaveAttribute('aria-pressed', 'false')
+    await expect(ui.simSetup.viewport(page)).not.toHaveAttribute('data-verify-selected-finding', 'tipRubbing')
+
+    // Cutter contact histogram starts collapsed and renders 9 visible bar tracks/fills when opened.
+    const header = ui.verify.cutterContactHeader(page)
+    await expect(header).toBeVisible()
+    await expect(header).toHaveAttribute('aria-expanded', 'false')
+    await expect(header).toContainText(/\(\d+\/100\)/)
+    await expect(ui.verify.cutterContactBinRows(page)).toHaveCount(0)
+
+    await header.click()
+    await expect(header).toHaveAttribute('aria-expanded', 'true')
+    await expect(ui.verify.cutterContactBinRows(page)).toHaveCount(9)
+    const audit = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.verify-panel .verify-contact__bin-row')]
+      return rows.map((row) => {
+        const track = row.querySelector('.verify-contact__bin-track') as HTMLElement | null
+        const fill = row.querySelector('.verify-contact__bin-fill') as HTMLElement | null
+        const pct = Number.parseInt(row.querySelector('.verify-contact__bin-pct')?.textContent?.trim() ?? '0', 10)
+        const trackBox = track?.getBoundingClientRect()
+        const fillBox = fill?.getBoundingClientRect()
+        return {
+          pct: Number.isFinite(pct) ? pct : 0,
+          trackDisplay: track ? getComputedStyle(track).display : null,
+          trackWidth: trackBox?.width ?? 0,
+          trackHeight: trackBox?.height ?? 0,
+          fillDisplay: fill ? getComputedStyle(fill).display : null,
+          fillBg: fill ? getComputedStyle(fill).backgroundColor : null,
+          fillWidth: fillBox?.width ?? 0,
+          fillHeight: fillBox?.height ?? 0,
+        }
+      })
+    })
+    let nonZero = 0
+    for (const bin of audit) {
+      expect(bin.trackDisplay).toBe('block')
+      expect(bin.trackWidth).toBeGreaterThanOrEqual(40)
+      expect(bin.trackHeight).toBeGreaterThanOrEqual(4)
+      if (bin.pct > 0) {
+        nonZero += 1
+        expect(bin.fillDisplay).toBe('block')
+        expect(bin.fillBg).not.toBe('rgba(0, 0, 0, 0)')
+        expect(bin.fillWidth).toBeGreaterThanOrEqual(2)
+        expect(bin.fillHeight).toBeGreaterThanOrEqual(4)
+      }
+    }
+    expect(nonZero).toBeGreaterThan(0)
+  })
 })
 
 test('Flat-bottom V-carve model verification lists untouched outside stock separately', async ({ app, ui }) => {
