@@ -186,6 +186,11 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.textTool.style.outline': '轮廓',
   'dialogs.textTool.operation.subtract': '减去',
   'dialogs.textTool.operation.add': '添加',
+  'dialogs.textTool.stencil': '镂空连接桥',
+  'dialogs.textTool.stencilHelp': '文字完全切穿时，使字母封闭的中间部分保持连接。',
+  'dialogs.textTool.bridgeWidth': '连接桥宽度',
+  'dialogs.textTool.bridgeWidthInvalid': '请输入大于零且小于字母高度四分之一的宽度。',
+  'dialogs.textTool.bridgesPerOpening': '每个开口的连接桥数',
   'dialogs.textTool.helpText': '目前仅支持单行文字。轮廓文字生成闭合特征；骨架文字生成开放雕刻路径。',
   'dialogs.textTool.placeText': '放置文字',
 

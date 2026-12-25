@@ -233,7 +233,14 @@ function convertGlobalConstraint(constraint: GlobalConstraint, from: Units, to: 
 }
 
 function convertTextFeatureData(text: TextFeatureData | null | undefined, from: Units, to: Units): TextFeatureData | null | undefined {
-  return text ? { ...text, size: convertLength(text.size, from, to) } : text
+  if (!text) return text
+  return {
+    ...text,
+    size: convertLength(text.size, from, to),
+    ...(text.stencil
+      ? { stencil: { ...text.stencil, bridgeWidth: convertLength(text.stencil.bridgeWidth, from, to) } }
+      : {}),
+  }
 }
 
 /**

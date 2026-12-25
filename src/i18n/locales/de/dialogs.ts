@@ -180,6 +180,11 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.textTool.style.outline': 'Umriss',
   'dialogs.textTool.operation.subtract': 'Abziehen',
   'dialogs.textTool.operation.add': 'Hinzufügen',
+  'dialogs.textTool.stencil': 'Schablonenstege',
+  'dialogs.textTool.stencilHelp': 'Hält das umschlossene Innere von Buchstaben fest, wenn der Text ganz durchgeschnitten wird.',
+  'dialogs.textTool.bridgeWidth': 'Stegbreite',
+  'dialogs.textTool.bridgeWidthInvalid': 'Geben Sie eine Breite über null und unter einem Viertel der Buchstabenhöhe ein.',
+  'dialogs.textTool.bridgesPerOpening': 'Stege pro Öffnung',
   'dialogs.textTool.helpText': 'Vorerst einzeiliger Text. Umriss-Text erzeugt geschlossene Features; Skelett-Text erzeugt offene Gravurpfade.',
   'dialogs.textTool.placeText': 'Text platzieren',
 

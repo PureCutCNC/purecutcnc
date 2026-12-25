@@ -17,7 +17,10 @@
 import { useEffect, useState } from 'react'
 import type { FeatureOperation, TextFontStyle } from '../../types/project'
 import { useRestoreCanvasFocus } from '../../utils/useRestoreCanvasFocus'
-import { defaultFontIdForStyle, defaultTextToolConfig, getTextFontOptions, type TextToolConfig } from '../../text'
+import {
+  defaultFontIdForStyle, defaultStencilBridgeWidth, defaultTextToolConfig, getTextFontOptions, stencilApplies,
+  type TextToolConfig,
+} from '../../text'
 import { useProjectStore } from '../../store/projectStore'
 import { Select } from '../Select'
 import { formHasChanges } from '../common/formDraft'
@@ -34,6 +37,8 @@ interface TextToolDialogProps {
    */
   initial?: TextToolConfig
   mode?: 'create' | 'edit'
+  /** Height an existing run's letters are drawn at, which its frame can scale away from `initial.size`. */
+  letterHeight?: number
 }
 
 /** The text a save stores: one line, with no surrounding whitespace. */
@@ -41,7 +46,7 @@ function normalisedText(raw: string): string {
   return raw.replace(/\s*\n+\s*/g, ' ').trim()
 }
 
-export function TextToolDialog({ onClose, onConfirm, initial, mode = 'create' }: TextToolDialogProps) {
+export function TextToolDialog({ onClose, onConfirm, initial, mode = 'create', letterHeight }: TextToolDialogProps) {
   useRestoreCanvasFocus()
   const units = useProjectStore((state) => state.project.meta.units)
   const defaults = initial ?? defaultTextToolConfig(units)
@@ -50,6 +55,10 @@ export function TextToolDialog({ onClose, onConfirm, initial, mode = 'create' }:
   const [fontId, setFontId] = useState(defaults.fontId)
   const [size, setSize] = useState(String(defaults.size))
   const [operation, setOperation] = useState<FeatureOperation>(defaults.operation)
+  const [stencilOn, setStencilOn] = useState(!!defaults.stencil)
+  // Null until typed, so the suggested width follows the height being entered.
+  const [bridgeWidth, setBridgeWidth] = useState(defaults.stencil ? String(defaults.stencil.bridgeWidth) : null)
+  const [bridgesPerCounter, setBridgesPerCounter] = useState<1 | 2>(defaults.stencil?.bridgesPerCounter ?? 2)
   const fontOptions = getTextFontOptions(style)
   const { t } = useI18n()
   const isEdit = mode === 'edit'
@@ -61,14 +70,30 @@ export function TextToolDialog({ onClose, onConfirm, initial, mode = 'create' }:
   // typed as "12.0" or a line break between the same words is not an edit.
   // Only the fields this dialog edits are compared; a run's layout is not one.
   const parsedSize = Number(size)
+  const drawnHeight = letterHeight ?? parsedSize
+  const suggestedWidth = defaultStencilBridgeWidth(drawnHeight > 0 ? drawnHeight : defaults.size)
+  const bridgeWidthText = bridgeWidth ?? String(suggestedWidth)
+  const parsedBridgeWidth = Number(bridgeWidthText)
+  const bridgeWidthValid = parsedBridgeWidth > 0 && parsedBridgeWidth < drawnHeight / 4
+  const showStencil = stencilApplies({ style, operation })
+  // Hidden settings are kept for when the run is switched back, so only a width
+  // the user can see may block the form.
+  const stencil = stencilOn
+    ? {
+      bridgeWidth: bridgeWidthValid || showStencil ? parsedBridgeWidth : suggestedWidth,
+      bridgesPerCounter,
+    }
+    : null
   const valid = text.trim() !== '' && Number.isFinite(parsedSize) && parsedSize > 0
-  const draft = { text: normalisedText(text), style, fontId, size: parsedSize, operation }
+    && (!stencilOn || !showStencil || bridgeWidthValid)
+  const draft = { text: normalisedText(text), style, fontId, size: parsedSize, operation, stencil }
   const saved = {
     text: defaults.text,
     style: defaults.style,
     fontId: defaults.fontId,
     size: defaults.size,
     operation: defaults.operation,
+    stencil: defaults.stencil ?? null,
   }
   const canApply = valid && (!isEdit || formHasChanges(saved, draft))
 
@@ -106,12 +131,14 @@ export function TextToolDialog({ onClose, onConfirm, initial, mode = 'create' }:
       fontId,
       size: parsedSize,
       operation,
+      stencil,
     })
   }
 
   return (
     <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog dialog--import dialog--no-clip" onClick={(event) => event.stopPropagation()}>
+      {/* With the bridge settings the form can outgrow the window, so it scrolls. */}
+      <div className={`dialog dialog--import ${showStencil ? '' : 'dialog--no-clip'}`} onClick={(event) => event.stopPropagation()}>
         <div className="dialog-header">
           <h2 className="dialog-title">{td(isEdit ? 'dialogs.textTool.editTitle' : 'dialogs.textTool.title')}</h2>
           <button className="dialog-close" onClick={onClose} aria-label={td('dialogs.common.close')} type="button">
@@ -190,6 +217,51 @@ export function TextToolDialog({ onClose, onConfirm, initial, mode = 'create' }:
                 />
               </div>
             </div>
+            {showStencil ? (
+              <div className="dialog-section-group">
+                <label className="import-dialog__toggle-row">
+                  <span className="import-dialog__toggle-label">{td('dialogs.textTool.stencil')}</span>
+                  <input
+                    className="import-dialog__toggle-input"
+                    type="checkbox"
+                    checked={stencilOn}
+                    onChange={(event) => setStencilOn(event.target.checked)}
+                  />
+                </label>
+                <div className="cam-field-message">{td('dialogs.textTool.stencilHelp')}</div>
+              </div>
+            ) : null}
+            {showStencil && stencilOn ? (
+              <>
+                <div className="dialog-section-group">
+                  <label className="dialog-section-title" htmlFor="text-tool-bridge-width">{td('dialogs.textTool.bridgeWidth')}</label>
+                  <div className="properties-field">
+                    <input
+                      id="text-tool-bridge-width"
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={bridgeWidthText}
+                      aria-invalid={!bridgeWidthValid}
+                      onChange={(event) => setBridgeWidth(event.target.value)}
+                    />
+                  </div>
+                  {bridgeWidthValid ? null : (
+                    <div className="cam-field-message">{td('dialogs.textTool.bridgeWidthInvalid')}</div>
+                  )}
+                </div>
+                <div className="dialog-section-group">
+                  <label className="dialog-section-title">{td('dialogs.textTool.bridgesPerOpening')}</label>
+                  <div className="properties-field">
+                    <Select
+                      value={String(bridgesPerCounter)}
+                      options={[{ value: '1', label: '1' }, { value: '2', label: '2' }]}
+                      onChange={(v) => setBridgesPerCounter(v === '1' ? 1 : 2)}
+                    />
+                  </div>
+                </div>
+              </>
+            ) : null}
             <div className="cam-field-message">
               {td('dialogs.textTool.helpText')}
             </div>

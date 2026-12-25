@@ -49,6 +49,7 @@ export function textLayoutConfigFor(project: Project, pending: PendingTextLayout
     fontId: target.text.fontId,
     size: target.text.size,
     operation: target.operation,
+    stencil: target.text.stencil ?? null,
     layout: pending.layout,
   }
 }
@@ -118,5 +119,6 @@ function configOf(target: ResolvedSketchFeature) {
     fontId: target.text!.fontId,
     size: target.text!.size,
     operation: target.operation,
+    stencil: target.text!.stencil ?? null,
   }
 }

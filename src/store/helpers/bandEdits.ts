@@ -186,7 +186,8 @@ export function previewBandEdit(project: Project, edit: Extract<BandEdit, { acti
   const datum = edit.action === 'apply' ? edit.datum : old?.datum ?? 'surface'
   const bands = { splits: [...splits], layers, layerTabs, datum }
   const next: Project = { ...project, setups, operations, activeSetupId: active, bands,
-    version: projectFormatVersion({ tools: project.tools, bands, stock: project.stock }) }
+    version: projectFormatVersion({ tools: project.tools, bands, stock: project.stock,
+      featureDefinitions: project.featureDefinitions }) }
   return validBandProject(next) ? next : null
 }
 

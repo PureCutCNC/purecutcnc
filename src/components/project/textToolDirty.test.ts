@@ -275,4 +275,51 @@ const savedInInches: TextToolConfig = { ...saved, size: 12 / 25.4 }
   dialog.unmount()
 }
 
+// ── Stencil bridges (issue #1242) ───────────────────────────────────
+
+const checkbox = () => document.body.querySelector('input[type="checkbox"]') as unknown as HTMLInputElement | null
+const bridgeField = () => document.body.querySelector('#text-tool-bridge-width') as unknown as HTMLInputElement | null
+const outline: TextToolConfig = { ...saved, style: 'outline', fontId: 'helvetiker_bold', size: 50 }
+
+{
+  const dialog = await mountEdit(saved)
+  assert(!checkbox(), 'skeleton text offers no stencil bridges')
+  dialog.unmount()
+}
+
+{
+  const dialog = await mountEdit({ ...outline, operation: 'add' })
+  assert(!checkbox(), 'Add text offers no stencil bridges')
+  dialog.unmount()
+}
+
+{
+  // Ticking the box is covered in the browser (e2e/textStencil.smoke.spec.ts).
+  const dialog = await mountEdit(outline)
+  assert(checkbox() && !bridgeField(), 'cut-out outline text offers the option, off')
+  dialog.unmount()
+}
+
+{
+  const dialog = await mountEdit({ ...outline, stencil: { bridgeWidth: 4, bridgesPerCounter: 2 } })
+  typeInto(bridgeField()!, '0')
+  await flush()
+  assert(applyButton().disabled, 'a zero width cannot be applied')
+  typeInto(bridgeField()!, '3')
+  await flush()
+  applyButton().click()
+  await flush()
+  assert(
+    JSON.stringify(dialog.confirmations[0]?.stencil) === JSON.stringify({ bridgeWidth: 3, bridgesPerCounter: 2 }),
+    'Apply hands over the width and count',
+  )
+  dialog.unmount()
+}
+
+{
+  const dialog = await mountEdit({ ...outline, stencil: { bridgeWidth: 3, bridgesPerCounter: 1 } })
+  assert(bridgeField()?.value === '3' && applyButton().disabled, 'reopening shows the stored settings unchanged')
+  dialog.unmount()
+}
+
 console.log('text tool Apply gate tests passed')
