@@ -94,9 +94,13 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
 
   const moveWorkflowPanel = useCanvasWorkflowPanel({
     open: !!pendingMove,
-    phaseKey: pendingMove?.fromPoint
-      ? (moveDistanceEditActive ? 'distance' : pendingMove.toPoint ? 'count' : 'to')
-      : 'from',
+    // Position model stays in one phase: typing X/Y sets toPoint for the live
+    // preview, and a phase change would move focus from the field to the canvas.
+    phaseKey: pendingMove?.modelPlacementBounds
+      ? 'position'
+      : pendingMove?.fromPoint
+        ? (moveDistanceEditActive ? 'distance' : pendingMove.toPoint ? 'count' : 'to')
+        : 'from',
     containerRef,
     canvasRef,
     clearTransientCanvasState,

@@ -585,6 +585,47 @@ test.describe('imported model placement', () => {
     expect(rotated.z).toEqual(centered.z)
   })
 
+  test('typing a position keeps focus in the field and updates the preview', async ({ app }) => {
+    const { page } = app
+    await importBox(page)
+    await page.getByRole('tab', { name: 'Sketch', exact: true }).click()
+    const editor = await openPlacementEditor(page)
+    const { stock } = await placementState(page)
+    const previewTarget = () => page.evaluate(async () => {
+      const { useProjectStore } = await window.__pcImport('/src/store/projectStore.ts')
+      return useProjectStore.getState().pendingMove?.toPoint ?? null
+    })
+    const launch = editor.getByRole('button', { name: 'Position model', exact: true })
+    const position = page.getByRole('dialog', { name: 'Position model' })
+
+    // Either field can be the one that starts the preview, so each gets a fresh session.
+    for (const axis of ['X', 'Y'] as const) {
+      await launch.click()
+      const field = position.getByRole('textbox', { name: new RegExp(`^${axis}`) })
+      await field.click()
+      await field.press('ControlOrMeta+a')
+      await page.keyboard.type('2.125', { delay: 60 })
+      await expect(field).toHaveValue('2.125')
+      await expect(field).toBeFocused()
+      const target = await previewTarget()
+      if (axis === 'X') expect(target?.x).toBeCloseTo(stock.left + 2.125)
+      else expect(target?.y).toBeCloseTo(stock.bottom - 2.125)
+      await page.keyboard.press('Escape')
+      await expect(position).not.toBeVisible()
+    }
+
+    // A point picked in the sketch still wins over a typed value.
+    const before = await placementState(page)
+    await launch.click()
+    await position.getByRole('textbox', { name: /^X/ }).click()
+    await page.keyboard.type('2.125', { delay: 60 })
+    await page.locator('canvas.sketch-canvas').click()
+    await expect(position).not.toBeVisible()
+    const placed = await placementState(page)
+    expect(placed.center.x).not.toBeCloseTo(before.center.x)
+    expect(placed.center.x).not.toBeCloseTo(stock.left + 2.125)
+  })
+
   test('centers the height separately and aligns model Z in the 3D view', async ({ app }) => {
     const { page } = app
     await importBox(page)
