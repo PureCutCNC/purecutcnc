@@ -2232,6 +2232,11 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
       return
     }
 
+    // Typing X/Y in Position model updates the target; keep focus in the field.
+    if (pendingMove?.modelPlacementBounds && pendingMove.toPoint) {
+      return
+    }
+
     if (selection.mode !== 'sketch_edit' && !pendingMove && !pendingTransform && !pendingOffset && !pendingShapeAction) {
       return
     }
