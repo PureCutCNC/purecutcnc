@@ -44,7 +44,6 @@ const EPSILON = 1e-9
 export interface TabEnvelope {
   points: Point[]
   zTop: number
-  zBottom: number
   shape: TabShape
 }
 
@@ -226,8 +225,7 @@ export function planSmoothTabMotion(
     const memberIndices = memberIndicesByChain[chainIndex]
 
     envelopes.forEach((envelope, envelopeIndex) => {
-      const active = chain.baseZ < envelope.zTop && chain.baseZ >= envelope.zBottom
-      if (!active) {
+      if (chain.baseZ >= envelope.zTop) {
         return
       }
 

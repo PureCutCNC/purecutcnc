@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { isEdgeRouteKind, resolveVerticalOvercut } from './verticalOvercut'
 import ClipperLib from 'clipper-lib'
 import type { Operation, Point, Project, Tab, TabShape } from '../../types/project'
 import { isTrochoidalEdgeRoughing, rectProfile, sampleProfilePoints, tabShape } from '../../types/project'
@@ -27,7 +26,7 @@ import {
   offsetKeepOutPaths,
   toClipperPath,
 } from './geometry'
-import { unionClipperPaths } from './modelProtection'
+import { tabStandsInStock, unionClipperPaths } from './modelProtection'
 import { planSmoothTabMotion, splitCutMoveWithSmoothTabs } from './tabSmoothing'
 import { convertLength, type Units } from '../../utils/units'
 import { appendAll } from './appendAll'
@@ -151,25 +150,8 @@ function expandObstacles(obstacles: PreservedObstacle[], delta: number, units: U
   })
 }
 
-// A tab can sit above the local table on a shaped blank. Even below its
-// base the cutter body would sever it on the way through. Extend only the
-// motion keep-out to the setup floor, leaving the physical tab for replay.
-function tabMotionFloor(tab: PreservedObstacle, project: Project, operation: Operation): number {
-  if (project.stock.shaped && isEdgeRouteKind(operation.kind) && tab.zTop > tab.zBottom) {
-    return Math.min(0, tab.zBottom)
-  }
-  return tab.zBottom
-}
-
-function reachCutLevels(obstacles: PreservedObstacle[], project: Project, operation: Operation): PreservedObstacle[] {
-  const overcut = resolveVerticalOvercut(project, operation)
-  const extra = overcut.kind === 'ok' ? overcut.amount : 0
-  if (!extra && !project.stock.shaped) return obstacles
-  return obstacles.map((tab) => ({ ...tab, zBottom: tabMotionFloor(tab, project, operation) - extra }))
-}
-
-function buildTabObstacles(project: Project): PreservedObstacle[] {
-  return project.tabs.map((tab) => {
+function buildTabObstacles(project: Project, tabs: Tab[] = project.tabs): PreservedObstacle[] {
+  return tabs.map((tab) => {
     // The footprint stays rectangular whatever the shape. Smooth tabs change how
     // Z moves across the footprint, never which XY the footprint occupies — so
     // hit-testing, cutter-envelope expansion, layout coverage, overlap warnings,
@@ -287,13 +269,13 @@ function rangesOverlap(minA: number, maxA: number, minB: number, maxB: number): 
 }
 
 /**
- * Whether a tab occupies a cut level in [minZ, maxZ]. Half-open like the motion
- * test in `splitCutMoveAcrossTabsFrom`: a level at the tab's bottom is lifted,
- * one at its top is not. A plain interval overlap misses the first case, and a
- * finish edge route cuts only its final depth, where auto tabs start (#828).
+ * Whether a tab affects cuts in [minZ, maxZ]. Like the motion test, any cut
+ * below the tab's top meets it, even one under its bottom (#828, #1557).
+ * A pocket keeps its tabs as islands over their own Z span only.
  */
 function tabSpansCutZ(tab: PreservedObstacle, minZ: number, maxZ: number, project: Project, operation: Operation): boolean {
-  return minZ < tab.zTop && maxZ >= tabMotionFloor(tab, project, operation)
+  if (!tabStandsInStock(project, { z_top: tab.zTop, z_bottom: tab.zBottom })) return false
+  return minZ < tab.zTop && (operation.kind !== 'pocket' || maxZ >= tab.zBottom)
 }
 
 export function pointsBounds(points: Point[]): Bounds2D {
@@ -415,7 +397,7 @@ function splitCutMoveAcrossTabsFrom(
   const baseZ = move.from.z
   const activeObstacles = obstacles
     .map((obstacle) => {
-      if (!(baseZ < obstacle.zTop && baseZ >= obstacle.zBottom)) {
+      if (baseZ >= obstacle.zTop) {
         return null
       }
       const interval = clipSegmentObstacle2D(move.from.x, move.from.y, move.to.x, move.to.y, obstacle)
@@ -481,6 +463,54 @@ function splitCutMoveAcrossTabsFrom(
   return result.length > 0 ? result : [move]
 }
 
+/**
+ * Keep a cut that changes both XY and Z above every tab it crosses. Waterline
+ * finishing emits these on curved walls (issue #1557). The cut is split at the
+ * footprint edges and where it passes a tab top; only what lies below is raised.
+ */
+function splitSlopedCutAcrossTabs(
+  move: ToolpathMove,
+  obstacles: PreservedObstacle[],
+  actualFrom: ToolpathPoint,
+): ToolpathMove[] {
+  const { from, to } = move
+  const zAt = (t: number) => from.z + (to.z - from.z) * t
+  const active: Array<{ zTop: number; interval: [number, number] }> = []
+  for (const obstacle of obstacles) {
+    if (Math.min(from.z, to.z) >= obstacle.zTop) continue
+    const interval = clipSegmentObstacle2D(from.x, from.y, to.x, to.y, obstacle)
+    if (interval) active.push({ zTop: obstacle.zTop, interval })
+  }
+  if (active.length === 0 && Math.abs(actualFrom.z - from.z) <= 1e-9) {
+    return [{ ...move, from: { ...actualFrom } }]
+  }
+
+  // No split within a hair of an end, so the last piece always reaches `to`.
+  const breakpoints = [1, ...active.flatMap(({ zTop, interval }) => (
+    [...interval, (zTop - from.z) / (to.z - from.z)].filter((t) => t > 1e-9 && t < 1 - 1e-9)
+  ))].sort((left, right) => left - right)
+
+  const result: ToolpathMove[] = []
+  let current = { ...actualFrom }
+  let startT = 0
+  for (const endT of breakpoints) {
+    if (endT - startT <= 1e-9) continue
+    const midT = (startT + endT) / 2
+    const top = active.reduce((max, { zTop, interval }) => (
+      midT >= interval[0] && midT <= interval[1] ? Math.max(max, zTop) : max
+    ), Number.NEGATIVE_INFINITY)
+    const start = pointAt(move, startT, Math.max(zAt(startT), top))
+    const end = pointAt(move, endT, Math.max(zAt(endT), top))
+    if (!pointsEqualXY(current, start) || Math.abs(current.z - start.z) > 1e-9) {
+      result.push({ kind: start.z > current.z ? 'lead_out' : 'lead_in', from: current, to: { ...start } })
+    }
+    result.push({ ...move, from: start, to: end })
+    current = { ...end }
+    startT = endT
+  }
+  return result
+}
+
 function adjustVerticalMoveForTabs(
   move: ToolpathMove,
   obstacles: PreservedObstacle[],
@@ -498,7 +528,8 @@ function adjustVerticalMoveForTabs(
     .filter((obstacle) => !segmentMissesBounds(actualFrom.x, actualFrom.y, actualFrom.x, actualFrom.y, obstacle.bounds)
       && pointInPolygon(actualFrom.x, actualFrom.y, obstacle.points))
     .reduce<number | null>((max, tab) => {
-      if (actualFrom.z > tab.zTop && move.to.z < tab.zTop) {
+      // From the tab top itself too: a cut lifted onto the tab may step down there.
+      if (actualFrom.z >= tab.zTop - 1e-9 && move.to.z < tab.zTop) {
         return max === null ? tab.zTop : Math.max(max, tab.zTop)
       }
       return max
@@ -548,7 +579,8 @@ export function applyTabsToEdgeRoute(project: Project, operation: Operation, res
     ? normalizeToolForProject(toolRecord, project).radius + Math.max(0, operation.stockToLeaveRadial)
     : Math.max(0, operation.stockToLeaveRadial)
 
-  const obstacles = reachCutLevels(expandObstacles(buildTabObstacles(project), effectiveRadius, project.meta.units), project, operation)
+  const standing = project.tabs.filter((tab) => tabStandsInStock(project, tab))
+  const obstacles = expandObstacles(buildTabObstacles(project, standing), effectiveRadius, project.meta.units)
   if (obstacles.length === 0) {
     return result
   }
@@ -596,10 +628,14 @@ export function applyTabsToEdgeRoute(project: Project, operation: Operation, res
         }
       : move.from
 
-    if (move.kind === 'cut' && Math.abs(move.from.z - move.to.z) <= 1e-9) {
-      const splitMoves = smoothPlan
-        ? splitCutMoveWithSmoothTabs(smoothPlan, moveIndex, move, actualFrom)
-        : splitCutMoveAcrossTabsFrom(move, obstacles, actualFrom)
+    const flat = Math.abs(move.from.z - move.to.z) <= 1e-9
+    if (move.kind === 'cut' && (flat || !pointsEqualXY(move.from, move.to))) {
+      // A sloped cut steps over a smooth tab too: only flat chains can ramp.
+      const splitMoves = !flat
+        ? splitSlopedCutAcrossTabs(move, obstacles, actualFrom)
+        : smoothPlan
+          ? splitCutMoveWithSmoothTabs(smoothPlan, moveIndex, move, actualFrom)
+          : splitCutMoveAcrossTabsFrom(move, obstacles, actualFrom)
       if (
         splitMoves.length !== 1
         || splitMoves[0].kind !== move.kind

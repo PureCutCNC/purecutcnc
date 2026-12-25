@@ -16,7 +16,7 @@
 
 import ClipperLib from 'clipper-lib'
 import { createCurveClipper, offsetPathsWithCurves } from './curveChordEvidence'
-import { rectProfile, type Point, type Project, type SketchFeature } from '../../types/project'
+import { rectProfile, type Point, type Project, type SketchFeature, type Tab } from '../../types/project'
 import type { ClipperPath } from './types'
 import type { ToolpathWarning } from './warningCodes'
 import {
@@ -589,6 +589,15 @@ export function clampKeepOuts(project: Project, options: ClampKeepOutOptions): C
   return keepOuts
 }
 
+/**
+ * Whether a tab is a real piece of this blank: a valid Z range that starts below
+ * the stock top. The cutter removes the whole column above its tip, so such a
+ * tab blocks every cut below its top, whatever its Z bottom is (issue #1557).
+ */
+export function tabStandsInStock(project: Project, tab: Pick<Tab, 'z_top' | 'z_bottom'>): boolean {
+  return tab.z_top > tab.z_bottom && tab.z_bottom < project.stock.thickness
+}
+
 export function buildProtectedFootprintPaths(
   project: Project,
   options: ProtectedFootprintOptions,
@@ -625,9 +634,7 @@ export function buildProtectedFootprintPaths(
     for (const tab of project.tabs) {
       if (!tab.visible) continue
       if (options.z !== undefined) {
-        const minZ = Math.min(tab.z_bottom, tab.z_top)
-        const maxZ = Math.max(tab.z_bottom, tab.z_top)
-        if (options.z < minZ - 1e-9 || options.z > maxZ + 1e-9) continue
+        if (!tabStandsInStock(project, tab) || options.z > tab.z_top + 1e-9) continue
       }
       const profile = rectProfile(tab.x, tab.y, tab.w, tab.h)
       appendExpanded(
