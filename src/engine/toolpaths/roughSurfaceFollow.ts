@@ -28,6 +28,7 @@
 
 import ClipperLib from 'clipper-lib'
 import { effectiveToolTipRadius, taperedBallGeometry } from '../../taperedBallGeometry'
+import { shapedCellTops } from '../shapedStock'
 import { isBarStock } from '../../types/barStock'
 import type { Operation, Point, Project } from '../../types/project'
 import { formatLength } from '../../utils/units'
@@ -444,6 +445,11 @@ export function generateRoughSurfaceFollowToolpath(
   const stockMap = buildSurfaceInProcessStockMap({
     heightMap,
     initialStockZ: Math.min(cutCeiling, stockTop),
+    // A cut planned above a lower part of the blank is dropped as air, so the
+    // map would never come down there (#1551).
+    initialStockTops: project.stock.shaped
+      ? shapedCellTops(project.stock, heightMap, Number.isFinite(stockFloor) ? stockFloor : 0)
+      : undefined,
     passes: options.priorPasses ?? [],
     stockFloorZ: Number.isFinite(stockFloor) ? stockFloor : Number.NEGATIVE_INFINITY,
   })

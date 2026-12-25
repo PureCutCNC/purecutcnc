@@ -29,6 +29,7 @@
  * - Undercut overhang models clear open stock without cutting under the lip.
  * - Raised features on a flat block leave no deep uncut collar.
  * - Cone Offset and Parallel lift counts and < 1 mm cuts stay bounded.
+ * - Shaped stock with several top heights is roughed along its whole length.
  *
  * Run with: npx tsx src/engine/toolpaths/roughSurfaceFollow.test.ts
  */
@@ -40,6 +41,7 @@ import { test } from 'node:test'
 import {
   defaultTool,
   newProject,
+  polygonProfile,
   rectProfile,
   type Operation,
   type Project,
@@ -56,6 +58,7 @@ import { translate } from '../../i18n/store'
 import { toolpathWarningText } from '../../i18n/warningText'
 import { findOperationTool } from '../../toolPolicy'
 import { buildOperationBookletReport } from '../operationBooklet/report'
+import { columnAt, shapeFromProfiles } from '../shapedStock'
 import { verifyAgainstModel } from '../simulation/modelDeviation'
 import type { SimulationReplayItem } from '../simulation/types'
 import { effectiveFeed } from './feed'
@@ -1278,4 +1281,87 @@ test('followModelSurface keeps Offset and Parallel lift counts bounded without m
     applyToolpathToSurfaceStockMap(stock, norm, [move], 0)
   }
   assert.ok(maxBite <= stepdown + 0.35, `procedural cone offset: max bite ${maxBite.toFixed(3)} mm exceeds ${(stepdown + 0.35).toFixed(2)} mm`)
+})
+
+// Three top heights and an angled end with a sloping underside, like a guitar
+// neck blank. Only the angled tip was cut before #1551, without a warning.
+test('followModelSurface roughs the whole length of shaped stock (#1551)', async () => {
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6 }
+  const length = 85
+  const width = 24
+  const xs = Array.from({ length: 35 }, (_, i) => i * 2.5)
+  const ys = Array.from({ length: 13 }, (_, i) => i * 2)
+  const stl = encodeGridHeightfieldStl('neck', xs, ys, (ix, iy) =>
+    4 + Math.max(0, (xs[ix] - 55) / 3) + (Math.abs(ys[iy] - 12) < 5 ? 1.5 : 0))
+  const { project: flat, modelId } = buildProject(stl, length, width, 15.5, [tool])
+  const side = [[0, 6], [25, 6], [25, 12], [55, 12], [85, 0], [85, 8], [60, 20], [0, 20]].map(([x, y]) => ({ x, y }))
+  const shape = shapeFromProfiles(rectProfile(0, 0, length, width), polygonProfile(side), { ...flat.features[0], id: 'side' },
+    { axis: 'x', reverse: false, offset: 0 })
+  assert.ok(typeof shape !== 'string')
+  const project = { ...flat, stock: { ...flat.stock, ...shape } }
+  const stepdown = 2
+  const norm = normalizeToolForProject(tool, project)
+  // The generator's stock map has 0.5 mm cells, so a thinner sliver left beside
+  // the 6 mm step can go in one cut. Anything wider must respect the stepdown.
+  const probe = { ...norm, radius: norm.radius - 0.5, diameter: norm.diameter - 1 }
+
+  for (const pocketPattern of ['offset', 'parallel'] as const) {
+    const run = (followModelSurface: boolean) => {
+      const op = makeRoughOp(project, modelId, tool.id, { pocketPattern, stepdown, followModelSurface })
+      const res = computeOperationToolpath({ ...project, operations: [op] }, op)
+      assert.ok(res)
+      assert.ok(res.result.moves.length > 0, `${pocketPattern}: no toolpath: ${JSON.stringify(res.result.warnings)}`)
+      // The real blank, sampled independently of the generator's own map.
+      const stock = createSurfaceStockMap({
+        width: length * 2, height: width * 2, minX: 0, minY: 0, cellSize: 0.5, initialStockZ: 0,
+      })
+      for (let i = 0; i < stock.stockZ.length; i += 1) {
+        const x = (i % stock.width + 0.5) * 0.5
+        const y = (Math.floor(i / stock.width) + 0.5) * 0.5
+        stock.stockZ[i] = columnAt(project.stock, { x, y })?.high ?? 0
+      }
+      const initial = stock.stockZ.slice()
+      let maxBite = 0
+      for (const move of res.result.moves) {
+        if (move.kind === 'cut') {
+          const grid = { data: stock.stockZ, width: stock.width, height: stock.height, originX: 0, originY: 0, cellSize: 0.5 }
+          for (const t of [0, 0.5, 1]) {
+            const x = move.from.x + (move.to.x - move.from.x) * t
+            const y = move.from.y + (move.to.y - move.from.y) * t
+            const z = move.from.z + (move.to.z - move.from.z) * t
+            const top = safeToolTipZAt(x, y, grid, probe)
+            if (Number.isFinite(top)) maxBite = Math.max(maxBite, top - z)
+          }
+        }
+        applyToolpathToSurfaceStockMap(stock, norm, [move], 0)
+      }
+      // Mean height removed along the middle of the blank, per 5 mm of length.
+      const removed = Array.from({ length: length / 5 }, (_, slice) => {
+        let sum = 0
+        for (let row = 16; row < 32; row += 1) {
+          for (let col = slice * 10; col < slice * 10 + 10; col += 1) {
+            const i = row * stock.width + col
+            sum += initial[i] - stock.stockZ[i]
+          }
+        }
+        return sum / 160
+      })
+      return { op, res, maxBite, removed }
+    }
+    const off = run(false)
+    const on = run(true)
+    console.log(`${pocketPattern} shaped: bite ${on.maxBite.toFixed(3)}, removed on ${on.removed.map((v) => v.toFixed(1))}, off ${off.removed.map((v) => v.toFixed(1))}`)
+    on.removed.forEach((height, slice) => assert.ok(height >= off.removed[slice] - 0.25,
+      `${pocketPattern}: x ${slice * 5} removed ${height.toFixed(2)} mm, flat layers removed ${off.removed[slice].toFixed(2)} mm`))
+    assert.ok(on.maxBite <= stepdown + 0.35, `${pocketPattern}: bite ${on.maxBite.toFixed(3)} is deeper than the stepdown`)
+    const fullProject = { ...project, operations: [on.op] }
+    const report = await verifyAgainstModel({
+      project: fullProject,
+      setup: fullProject.setups[0],
+      items: [toReplayItem(fullProject, on.op, on.res.result)],
+      detailCells: 180,
+    })
+    assert.equal(report.status, 'verified')
+    assert.equal(report.summary.gougeCells, 0, `${pocketPattern}: gouged the model`)
+  }
 })

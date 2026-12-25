@@ -89,5 +89,5 @@ Pure-logic CAM core. No React, no DOM. Everything here is testable in isolation.
 
 - `operations/layerTabs.ts` — editable tabs from each selected model outline or contact contour at its lowest elevation in the blank, using the 2.5D layout.
 
-- `shapedStock.ts` — aligns and validates paired stock profiles and supplies material columns and horizontal section strips.
+- `shapedStock.ts` — aligns and validates paired stock profiles and supplies material columns, horizontal section strips and per-cell blank tops.
 - `shapedStock.test.ts` — sloping neck, both planes, layer restrictions and legacy files, editing, cancellation of segment changes, compatibility and rendering.
