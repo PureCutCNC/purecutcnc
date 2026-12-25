@@ -132,7 +132,7 @@ function segmentIntersectsRect2D(
   )
 }
 
-function moveIntersectsClamp(move: ToolpathMove, rect: ExpandedClampBounds): boolean {
+export function moveIntersectsClamp(move: ToolpathMove, rect: ExpandedClampBounds): boolean {
   return segmentIntersectsRect2D(
     move.from.x,
     move.from.y,

@@ -529,7 +529,7 @@ function computeTopDownToolpath(
   } else if (operation.kind === 'rough_surface') {
     const warned = applyTabWarnings(project, operation, generateRoughSurfaceToolpath(project, operation))
     const tabbed = isFollowSurfaceRough(operation) ? applyTabsToEdgeRoute(project, operation, warned) : warned
-    result = applyClampWarnings(project, optimizeAndCapture(tabbed), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, tabbed)), operation)
   } else if (operation.kind === 'finish_surface') {
     const warned = applyTabWarnings(project, operation, generateFinishSurfaceToolpath(project, operation))
     result = applyClampWarnings(project, optimizeAndCapture(applyTabsToEdgeRoute(project, operation, warned)), operation)

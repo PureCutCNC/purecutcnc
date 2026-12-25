@@ -45,6 +45,7 @@ import {
   type Project,
   type SketchFeature,
   type Tool,
+  type Point,
 } from '../../types/project'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
 import { normalizeProject } from '../../store/helpers/projectFormat'
@@ -61,9 +62,10 @@ import { effectiveFeed } from './feed'
 import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { computeOperationToolpath } from './generateOperation'
 import { normalizeToolForProject } from './geometry'
+import { buildOffsetRegionTree, cutOffsetRegionRecursive } from './pocket'
 import { buildHeightMap, computeXYBounds, safeToolTipZAt } from './finishSurfaceParallel'
 import { modelMayHaveUndercut } from './modelSection'
-import { generateRoughSurfaceFollowToolpath, inflateToolForRadialLeave } from './roughSurfaceFollow'
+import { collectOffsetTreeContours, generateRoughSurfaceFollowToolpath, inflateToolForRadialLeave } from './roughSurfaceFollow'
 import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap, createSurfaceStockMap } from './surfaceStockMap'
 import { warningSeverity } from './warningCodes'
 import { loadSTLTransformedGeometry } from '../csg'
@@ -257,6 +259,85 @@ test('followModelSurface off/unset matches legacy rough_surface byte-for-byte', 
     assert.ok(rUnset && rFalse)
     assert.deepEqual(rFalse.result.moves, rUnset.result.moves, `${pocketPattern}: false must match unset`)
   }
+})
+
+/**
+ * Cut length with the remaining stock mostly on one side of the cutter. With a
+ * clockwise spindle, stock on the left is conventional and on the right climb.
+ */
+function cutLengthByStockSide(project: Project, moves: readonly ToolpathMove[], tool: Tool, size: number): Record<'conventional' | 'climb', number> {
+  const cellSize = 1
+  const cells = size / cellSize
+  const stock = createSurfaceStockMap({
+    width: cells, height: cells, minX: 0, minY: 0, cellSize, initialStockZ: project.stock.thickness,
+  })
+  const norm = normalizeToolForProject(tool, project)
+  const length = { conventional: 0, climb: 0 }
+  for (const move of moves) {
+    const { from, to } = move
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    if (move.kind === 'cut' && Math.hypot(dx, dy) > 1e-6) {
+      let left = 0
+      let right = 0
+      const z = Math.max(from.z, to.z)
+      for (let i = 0; i < stock.stockZ.length; i += 1) {
+        const height = stock.stockZ[i] - z
+        const x = ((i % cells) + 0.5) * cellSize - to.x
+        const y = (Math.floor(i / cells) + 0.5) * cellSize - to.y
+        if (height <= 1e-6 || Math.hypot(x, y) > norm.radius) continue
+        // Sketch Y points down on the machine, which mirrors left and right.
+        if (dx * y - dy * x < 0) left += height
+        else right += height
+      }
+      if (left > 1.5 * right) length.conventional += Math.hypot(dx, dy)
+      else if (right > 1.5 * left) length.climb += Math.hypot(dx, dy)
+    }
+    applyToolpathToSurfaceStockMap(stock, norm, [move], 0)
+  }
+  return length
+}
+
+test('rough_surface rings keep the stock on the side Cut direction asks for (#1544)', () => {
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6 }
+  const { project, modelId } = buildProject(domeReliefStl(), 48, 48, 16, [tool])
+  for (const [pocketPattern, followModelSurface] of [['offset', false], ['offset', true], ['seeded_offset', false]] as const) {
+    for (const cutDirection of ['conventional', 'climb'] as const) {
+      const op = makeRoughOp(project, modelId, tool.id, {
+        pocketPattern, followModelSurface, cutDirection, movesBetweenCuts: 'full_retract',
+      })
+      const res = computeOperationToolpath({ ...project, operations: [op] }, op)
+      assert.ok(res)
+      const length = cutLengthByStockSide(project, res.result.moves, tool, 48)
+      const other = cutDirection === 'climb' ? 'conventional' : 'climb'
+      console.log(`${pocketPattern} follow=${followModelSurface} ${cutDirection}: ${length[cutDirection].toFixed(0)} mm as asked, ${length[other].toFixed(0)} mm the other way`)
+      assert.ok(length[cutDirection] > 3 * length[other], `${pocketPattern} follow=${followModelSurface}: ${cutDirection} cut the other way`)
+    }
+  }
+})
+
+test('rough_surface cuts the outer rings inwards, then the island rings towards the island (#1545)', () => {
+  const square = (min: number, max: number): Point[] => [{ x: min, y: min }, { x: max, y: min }, { x: max, y: max }, { x: min, y: max }]
+  const region = { outer: square(0, 40), islands: [square(18, 22)], targetFeatureIds: [], islandFeatureIds: [] }
+  const widthOf = (points: readonly Point[]): number => {
+    const xs = points.map(({ x }) => x)
+    return Math.round(Math.max(...xs) - Math.min(...xs))
+  }
+  const flat: ToolpathMove[] = []
+  cutOffsetRegionRecursive(flat, region, 0, 10, 4, 'mm', 0, null)
+  const flatWidths: number[] = []
+  let ring: Point[] = []
+  for (const move of [...flat, null]) {
+    if (move?.kind === 'cut') ring.push(move.to)
+    else if (ring.length > 0) {
+      flatWidths.push(widthOf(ring))
+      ring = []
+    }
+  }
+  const following: Array<{ points: Point[]; anchor: Point }> = []
+  collectOffsetTreeContours(buildOffsetRegionTree(region, 4, 'mm'), 'conventional', undefined, 0, following)
+  assert.deepEqual(flatWidths, [40, 32, 24, 20, 12, 4])
+  assert.deepEqual(following.map(({ points }) => widthOf(points)), flatWidths)
 })
 
 test('followModelSurface reduces leftover stock across Parallel and Offset, and is inert on Seeded offset', () => {

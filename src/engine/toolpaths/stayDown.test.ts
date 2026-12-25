@@ -20,6 +20,8 @@
  */
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { decodeProjectFormat } from '../../store/helpers/projectFormat'
 import { bandClearance, normalizeToolForProject } from './geometry'
 import { restPocketProject, restProfileProject } from '../../test/linkCensusFixtures'
 import type { Operation, Project } from '../../types/project'
@@ -179,6 +181,25 @@ const loop = cut(at(0, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0))
   assert(!ground.covers(at(2, 0, -1.5), at(18, 0, -1.5)), 'below the cut')
 }
 
+// Cuts past both sides of a clamp's corner: their round sweeps join inside the square the clamp check keeps clear (#1543).
+{
+  const side = 2.01
+  const start = at(1, side)
+  const moves = [
+    ...cut(at(10, side), at(-8, side)),
+    ...lift(at(-8, side), at(side, -8)), ...cut(at(side, -8), at(side, 10), at(side, 1)),
+    ...lift(at(side, 1), start), ...cut(start, at(-8, side)),
+  ]
+  const linked = (clamps: Project['clamps']): ToolpathMove[] => {
+    const held = { ...project, clamps, meta: { ...project.meta, clampClearanceXY: 0 } }
+    return stayDownBetweenCuts(held, operation, { operationId: operation.id, moves, warnings: [], bounds: null }).moves
+  }
+  const crossesCorner = ({ from, to }: ToolpathMove): boolean => from.x === side && from.y === 1 && to.x === start.x && to.y === start.y
+  assert(links(linked([])).some(crossesCorner), 'without the clamp the link goes straight across the corner')
+  const clamp = { id: 'clamp', name: 'Clamp', type: 'step_clamp' as const, x: -10, y: -10, w: 10, h: 10, height: 5, visible: true }
+  assert(!links(linked([clamp])).some(crossesCorner), 'the clamp keeps the lift')
+}
+
 // Parallel rows: a link follows the wall where the straight move would cut it.
 {
   const square = (x: number, y: number, size: number) => [{ x, y }, { x: x + size, y }, { x: x + size, y: y + size }, { x, y: y + size }]
@@ -215,6 +236,25 @@ for (const [base, ops] of [
     assert(between <= least, `${id}: ${between} lifts between cuts, expected at most ${least}`)
     const depths = (moves: ToolpathMove[]): number[] => [...new Set(moves.filter(({ kind }) => kind === 'cut').map(({ to }) => Math.round(to.z * 1e4)))].sort((a, b) => a - b)
     assert.deepEqual(depths(after), depths(before), `${id}: the same levels are cut`)
+  }
+}
+
+// A 3D rough stays down too, with its own cuts unchanged (#1543).
+{
+  const raw = readFileSync(new URL('../test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8')
+  const block = decodeProjectFormat(JSON.parse(raw)).project
+  const rough = block.operations.find(({ kind }) => kind === 'rough_surface')
+  assert(rough)
+  for (const followModelSurface of [false, true]) {
+    const generate = (movesBetweenCuts: Operation['movesBetweenCuts']): ToolpathMove[] => (
+      computeOperationToolpath(block, { ...rough, followModelSurface, movesBetweenCuts })?.result.moves ?? []
+    )
+    const before = generate('full_retract')
+    const after = generate('stay_down')
+    assert.equal(links(before).length, 0)
+    assert(lifts(after) < lifts(before) * 0.7, `lifts ${lifts(before)} -> ${lifts(after)}`)
+    const own = (moves: ToolpathMove[]): ToolpathMove[] => moves.filter(({ kind, source }) => kind === 'cut' && source !== STAY_DOWN_SOURCE)
+    assert.deepEqual(own(after), own(before), 'the same cuts are made')
   }
 }
 
