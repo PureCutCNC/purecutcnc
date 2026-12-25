@@ -3657,6 +3657,11 @@ export function cutOffsetRegionNode(
   warnings?: ToolpathWarning[],
 ): ToolpathPoint | null {
   const { depth = 0 } = options
+  // Outer-first cuts the outer rings from the wall inwards, then the island rings
+  // from the farthest in to the island wall (#1545). An outer ring inside the
+  // root one has open floor where a pocket's has stock, so it runs the other way
+  // (#1544). A trochoid keeps its rings together: its orbit sets the direction.
+  const islandsLast = traversalMode === 'outer-first' && !options.trochoidal && options.loops !== 'outer'
   let nextPosition = currentPosition
   if (traversalMode === 'outer-first') {
     const childAnchors = node.children
@@ -3671,17 +3676,13 @@ export function cutOffsetRegionNode(
       maxLinkDistance,
       nextPosition,
       childAnchors,
-      options,
+      islandsLast
+        ? { ...options, loops: 'outer', direction: depth > 0 ? oppositeDirection(options.direction) : options.direction }
+        : options,
       warnings,
     )
   }
 
-  // Outer-first, the root ring keeps the wall's direction, but every ring inside
-  // it has open floor where a pocket's has stock, so it runs the other way
-  // (#1544). A trochoid's direction comes from its orbit, not the ring order.
-  const childDirection = traversalMode === 'outer-first' && depth === 0 && !options.trochoidal
-    ? oppositeDirection(options.direction)
-    : options.direction
   const remainingChildren = [...node.children]
   while (remainingChildren.length > 0) {
     const [childNode] = orderNodesGreedy(
@@ -3696,16 +3697,16 @@ export function cutOffsetRegionNode(
       maxLinkDistance,
       nextPosition,
       traversalMode,
-      { ...options, direction: childDirection, depth: depth + 1, parent: node, root: options.root ?? node },
+      { ...options, depth: depth + 1, parent: node, root: options.root ?? node },
       warnings,
     )
     remainingChildren.splice(remainingChildren.indexOf(childNode), 1)
   }
 
-  if (traversalMode === 'inner-first') {
+  if (traversalMode === 'inner-first' || (islandsLast && node.region.islands.length > 0)) {
     nextPosition = cutOffsetNodeRings(
       moves,
-      node,
+      islandsLast ? { ...node, region: { ...node.region, outer: [] } } : node,
       z,
       safeZ,
       maxLinkDistance,

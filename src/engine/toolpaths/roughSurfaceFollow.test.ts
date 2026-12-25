@@ -45,6 +45,7 @@ import {
   type Project,
   type SketchFeature,
   type Tool,
+  type Point,
 } from '../../types/project'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
 import { normalizeProject } from '../../store/helpers/projectFormat'
@@ -61,9 +62,10 @@ import { effectiveFeed } from './feed'
 import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { computeOperationToolpath } from './generateOperation'
 import { normalizeToolForProject } from './geometry'
+import { buildOffsetRegionTree, cutOffsetRegionRecursive } from './pocket'
 import { buildHeightMap, computeXYBounds, safeToolTipZAt } from './finishSurfaceParallel'
 import { modelMayHaveUndercut } from './modelSection'
-import { generateRoughSurfaceFollowToolpath, inflateToolForRadialLeave } from './roughSurfaceFollow'
+import { collectOffsetTreeContours, generateRoughSurfaceFollowToolpath, inflateToolForRadialLeave } from './roughSurfaceFollow'
 import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap, createSurfaceStockMap } from './surfaceStockMap'
 import { warningSeverity } from './warningCodes'
 import { loadSTLTransformedGeometry } from '../csg'
@@ -312,6 +314,30 @@ test('rough_surface rings keep the stock on the side Cut direction asks for (#15
       assert.ok(length[cutDirection] > 3 * length[other], `${pocketPattern} follow=${followModelSurface}: ${cutDirection} cut the other way`)
     }
   }
+})
+
+test('rough_surface cuts the outer rings inwards, then the island rings towards the island (#1545)', () => {
+  const square = (min: number, max: number): Point[] => [{ x: min, y: min }, { x: max, y: min }, { x: max, y: max }, { x: min, y: max }]
+  const region = { outer: square(0, 40), islands: [square(18, 22)], targetFeatureIds: [], islandFeatureIds: [] }
+  const widthOf = (points: readonly Point[]): number => {
+    const xs = points.map(({ x }) => x)
+    return Math.round(Math.max(...xs) - Math.min(...xs))
+  }
+  const flat: ToolpathMove[] = []
+  cutOffsetRegionRecursive(flat, region, 0, 10, 4, 'mm', 0, null)
+  const flatWidths: number[] = []
+  let ring: Point[] = []
+  for (const move of [...flat, null]) {
+    if (move?.kind === 'cut') ring.push(move.to)
+    else if (ring.length > 0) {
+      flatWidths.push(widthOf(ring))
+      ring = []
+    }
+  }
+  const following: Array<{ points: Point[]; anchor: Point }> = []
+  collectOffsetTreeContours(buildOffsetRegionTree(region, 4, 'mm'), 'conventional', undefined, 0, following)
+  assert.deepEqual(flatWidths, [40, 32, 24, 20, 12, 4])
+  assert.deepEqual(following.map(({ points }) => widthOf(points)), flatWidths)
 })
 
 test('followModelSurface reduces leftover stock across Parallel and Offset, and is inert on Seeded offset', () => {

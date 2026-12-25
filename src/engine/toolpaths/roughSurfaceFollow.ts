@@ -304,7 +304,8 @@ export function extractSuperlevelClipperPaths(
   return loops.length > 0 ? unionClipperPathsEvenOdd(loops) : []
 }
 
-function collectOffsetTreeContours(
+/** Outer rings from the wall inwards, then island rings from the farthest in to the island wall (#1545). */
+export function collectOffsetTreeContours(
   node: OffsetRegionNode,
   direction: Operation['cutDirection'],
   smoothRadius: number | undefined,
@@ -313,19 +314,18 @@ function collectOffsetTreeContours(
 ): void {
   const dir = direction ?? 'conventional'
   if (node.region.outer.length >= 3) {
-    const directed = applyContourDirection([node.region.outer], dir)[0]
+    // Outer rings inside the root one have their stock on the other side (#1544).
+    const directed = applyContourDirection([node.region.outer], depth > 0 ? oppositeDirection(dir) : dir)[0]
     const contour = smoothRadius && depth > 0
       ? planContourSmoothing(directed, smoothRadius, { broadCorners: true }).points
       : directed
     if (contour.length >= 3) out.push({ points: contour, anchor: contour[0] })
   }
+  for (const child of node.children) {
+    collectOffsetTreeContours(child, dir, smoothRadius, depth + 1, out)
+  }
   for (const island of applyContourDirection(node.region.islands.filter((i) => i.length >= 3), dir)) {
     out.push({ points: island, anchor: island[0] })
-  }
-  // Rings inside the root one have their stock on the other side (#1544).
-  const childDirection = depth === 0 ? oppositeDirection(dir) : dir
-  for (const child of node.children) {
-    collectOffsetTreeContours(child, childDirection, smoothRadius, depth + 1, out)
   }
 }
 
