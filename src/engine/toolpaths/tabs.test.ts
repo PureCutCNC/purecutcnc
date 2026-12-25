@@ -274,15 +274,17 @@ test('the finish pass still lifts over the tabs and reaches final depth elsewher
   assert(Math.abs(deepestCutZ(envelope.result)) < 1e-9, 'the rest of the pass reaches z=0')
 })
 
-test('a tab raised clear of the finish level is still reported', () => {
-  // The finish pass cuts only at z=0; a tab from z=1 never meets it, and the
-  // motion pass leaves the finish cut at z=0 through it.
+test('a tab raised clear of the finish level is lifted over, not reported', () => {
+  // The finish pass cuts only at z=0, under a tab that starts at z=1. The
+  // cutter body would still take the tab off, so the cut rides its top (#1557).
   const { project, finish } = rectangleEdgeOutBoth()
   const raised = { ...project, tabs: project.tabs.map((entry) => ({ ...entry, z_bottom: 1 })) }
   const envelope = computeOperationToolpath(raised, finish)
   assert(envelope, 'finish pass generated')
-  const codes = outsideCutZCodes(envelope.result)
-  assert(codes.length > 0, 'outside-cut-Z warning still fires for an ineffective tab')
+  assert(outsideCutZCodes(envelope.result).length === 0, 'an effective tab is not reported')
+  const lifted = computeOperationToolpath(project, finish)
+  assert(JSON.stringify(envelope.result.moves) === JSON.stringify(lifted?.result.moves),
+    'the raised tab lifts the cut exactly like the same tab standing on the table')
 })
 
 // ── Step 3: total coverage is reported ──
