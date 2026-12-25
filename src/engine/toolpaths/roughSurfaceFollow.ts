@@ -40,7 +40,7 @@ import { EngagementTelemetryAccumulator, nominalEngagement } from './engagement'
 import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { safeToolTipZAt, smoothToolTipZAt, type HeightMap } from './finishSurfaceParallel'
 import { createSurfaceDomainLinkCheck } from './finishSurfaceSlope'
-import { applyContourDirection, DEFAULT_CLIPPER_SCALE, getOperationClearance, toClipperPath } from './geometry'
+import { applyContourDirection, DEFAULT_CLIPPER_SCALE, getOperationClearance, oppositeDirection, toClipperPath } from './geometry'
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 import { differenceClipperPaths, intersectClipperPaths, offsetClipperPaths, safeSubtractBottomZAtPoint, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
 import { sliceDecimationTolerance } from './modelSection'
@@ -322,8 +322,10 @@ function collectOffsetTreeContours(
   for (const island of applyContourDirection(node.region.islands.filter((i) => i.length >= 3), dir)) {
     out.push({ points: island, anchor: island[0] })
   }
+  // Rings inside the root one have their stock on the other side (#1544).
+  const childDirection = depth === 0 ? oppositeDirection(dir) : dir
   for (const child of node.children) {
-    collectOffsetTreeContours(child, dir, smoothRadius, depth + 1, out)
+    collectOffsetTreeContours(child, childDirection, smoothRadius, depth + 1, out)
   }
 }
 
