@@ -181,6 +181,16 @@ const loop = cut(at(0, 0), at(40, 0), at(40, 40), at(0, 40), at(0, 0))
   assert(!ground.covers(at(2, 0, -1.5), at(18, 0, -1.5)), 'below the cut')
 }
 
+// Ground cut long ago still counts after many later cuts in the same place (#1549).
+{
+  const ground = new SweptGround(3, 0.01)
+  const deep = (x: number, y: number) => ({ x, y, z: -5 })
+  ground.add(cut(deep(0, 0), deep(20, 0)))
+  for (let i = 0; i < 200; i += 1) ground.add(cut(deep(5, 4), deep(6, 4)))
+  assert(ground.covers(deep(0, 0), deep(20, 0)))
+  assert(!ground.covers(deep(0, 1), deep(20, 1)))
+}
+
 // Cuts past both sides of a clamp's corner: their round sweeps join inside the square the clamp check keeps clear (#1543).
 {
   const side = 2.01
