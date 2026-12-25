@@ -32,7 +32,8 @@ import type { ClipperPath, ToolpathPoint } from './types'
 export function layerPieces(local: Project, ops: Operation[], contactZ?: number): Point[][] {
   const targets = new Set(ops.flatMap(op => op.target.source === 'features' ? op.target.featureIds : []))
   const paths = resolvedProjectFeatures(local).flatMap(f => {
-    if (!targets.has(f.id) || f.operation === 'subtract') return []
+    // A region only limits where an operation cuts. It is not a part (#1557).
+    if (!targets.has(f.id) || f.operation === 'subtract' || f.operation === 'region') return []
     if (contactZ !== undefined && f.kind === 'stl') {
       const mesh = loadSTLTransformedGeometry(f, local)
       if (!mesh) return []
