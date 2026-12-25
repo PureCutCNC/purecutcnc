@@ -110,10 +110,15 @@ const contoursOf = (shapes: GeneratedTextShape[]) => shapes.map((shape) => profi
     check(nested(contoursOf(generateTextShapes({ ...base, text, stencil: STENCIL }, origin))) === 0, `"${text}" has no nested contour`)
   }
 
-  for (const fontId of ['helvetiker_bold', 'helvetiker_regular', 'droid_serif_bold'] as const) {
-    for (const text of 'A4') {
-      const count = generateTextShapes({ ...base, text, fontId, stencil: { bridgeWidth: 2.4, bridgesPerCounter: 2 } }, origin).length
-      check(count === 1, `${fontId}: the point of "${text}" is not split, got ${count} pieces`)
+  // One opening cut from two sides leaves two pieces; one bridge leaves one.
+  for (const font of getTextFontOptions('outline')) {
+    for (const text of 'ADOPR0469abdegopq') {
+      const config: TextToolConfig = { ...base, text, fontId: font.id }
+      if (generateTextShapes(config, origin).length !== 2) continue
+      for (const bridgesPerCounter of [1, 2] as const) {
+        const count = generateTextShapes({ ...config, stencil: { bridgeWidth: 2.4, bridgesPerCounter } }, origin).length
+        check(count === bridgesPerCounter, `${font.id} "${text}": ${bridgesPerCounter} asked for, ${count} pieces`)
+      }
     }
   }
 

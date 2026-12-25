@@ -49,11 +49,11 @@ const WIDTH_ATTEMPTS = 6
 /** Counts a strip reaches past the wall it cuts, so rounding cannot leave a film behind. */
 const OVERLAP = 4
 
-/** A second bridge is skipped when its wall is this many times longer than the first one's. */
-const LONG_WALL_RATIO = 1.75
-
 /** Where along the hole to try a strip, as a fraction of its width from the middle. */
 const STRIP_OFFSETS = [0, -0.1, 0.1, -0.2, 0.2, -0.3, 0.3]
+
+/** How finely to look for where a pointed hole reaches the strip's width. */
+const POINT_STEPS = 64
 
 /** How much moving off the middle costs, relative to a longer wall. */
 const OFF_CENTRE_COST = 0.5
@@ -70,6 +70,8 @@ interface Bridge {
   paths: Path[]
   length: number
   cost: number
+  /** Goes through a point, so a single bridge goes elsewhere if it can. */
+  pointed: boolean
 }
 
 function toPath(points: Point[], cos: number, sin: number): Path {
@@ -128,25 +130,38 @@ function crossings(path: Path, x: number): number[] {
 }
 
 /**
- * Whether a hole comes to a point on one side, like the top of an `A` or `4`.
- * A bridge there would split the tip and leave slivers beside it.
+ * Where to put a strip on a side where the hole comes to a point, like the top
+ * of an `A` or `4`: where the hole has just opened to the strip's width, so the
+ * strip lines up with the point and bites into neither edge. Null when the side
+ * is not pointed.
  */
-function isPointed(hole: Path, side: 'up' | 'down', width: number): boolean {
+function pointedStrip(hole: Path, side: 'up' | 'down', width: number): { x: number; inside: number } | null {
   const box = boxOf(hole)
-  const depth = Math.min(width, (box.maxY - box.minY) / 2)
-  const level = side === 'up' ? box.minY + depth : box.maxY - depth
-  const xs = crossings(hole.map(({ X, Y }) => ({ X: Y, Y: X })), level)
-  return xs.length >= 2 && xs[xs.length - 1] - xs[0] < width
+  const height = box.maxY - box.minY
+  const turned = hole.map(({ X, Y }) => ({ X: Y, Y: X }))
+  const chordAt = (depth: number) => {
+    const level = side === 'up' ? box.minY + depth : box.maxY - depth
+    const xs = crossings(turned, level)
+    return xs.length < 2 ? null : { level, x: (xs[0] + xs[xs.length - 1]) / 2, span: xs[xs.length - 1] - xs[0] }
+  }
+  const start = Math.min(width, height / 2)
+  let chord = chordAt(start)
+  if (!chord || chord.span >= width) return null
+  for (let step = 1; step < POINT_STEPS && chord.span < width; step += 1) {
+    const next = chordAt(start + ((height - start) * step) / POINT_STEPS)
+    if (next && next.span > chord.span) chord = next
+  }
+  return { x: chord.x, inside: chord.level }
 }
 
 /** The strip that joins `hole` to whatever lies past the wall on one side of it. */
-function bridgeAt(region: Path[], hole: Path, x: number, side: 'up' | 'down', width: number, extent: Box): Bridge | null {
+function bridgeAt(region: Path[], hole: Path, x: number, side: 'up' | 'down', width: number, extent: Box, start?: number): Bridge | null {
   const ys = crossings(hole, x)
   if (ys.length < 2) return null
   const up = side === 'up'
   const wall = up ? ys[0] : ys[ys.length - 1]
   // Start inside the hole so a strip wider than a curved edge still reaches it.
-  const inside = up ? (ys[0] + ys[1]) / 2 : (ys[ys.length - 1] + ys[ys.length - 2]) / 2
+  const inside = start ?? (up ? (ys[0] + ys[1]) / 2 : (ys[ys.length - 1] + ys[ys.length - 2]) / 2)
   const minX = Math.round(x - width / 2)
   const maxX = minX + Math.max(1, Math.round(width))
   const column = up
@@ -162,21 +177,36 @@ function bridgeAt(region: Path[], hole: Path, x: number, side: 'up' | 'down', wi
   const length = up ? wall - box.minY : box.maxY - wall
   // Shift copies along the strip only, so the overlap never widens the bridge.
   const shifted = (dy: number): Path => piece.map(({ X, Y }) => ({ X, Y: Y + dy }))
-  return { paths: [piece, shifted(-OVERLAP), shifted(OVERLAP)], length, cost: length }
+  return { paths: [piece, shifted(-OVERLAP), shifted(OVERLAP)], length, cost: length, pointed: start !== undefined }
 }
 
 function bestBridge(region: Path[], hole: Path, side: 'up' | 'down', width: number, extent: Box): Bridge | null {
+  const point = pointedStrip(hole, side, width)
+  if (point) {
+    const bridge = bridgeAt(region, hole, point.x, side, width, extent, point.inside)
+    if (bridge) return bridge
+  }
   const box = boxOf(hole)
+  // Room to keep the strip inside the hole's own width, clear of the strokes beside it.
+  const room = Math.max(0, (box.maxX - box.minX - width) / 2)
   const middle = (box.minX + box.maxX) / 2
   let best: Bridge | null = null
   for (const offset of STRIP_OFFSETS) {
-    const shift = offset * (box.maxX - box.minX)
+    const shift = Math.max(-room, Math.min(room, offset * (box.maxX - box.minX)))
     const bridge = bridgeAt(region, hole, middle + shift, side, width, extent)
     if (!bridge) continue
     bridge.cost = bridge.length + Math.abs(shift) * OFF_CENTRE_COST
     if (!best || bridge.cost < best.cost - 1) best = bridge
   }
   return best
+}
+
+/** The bridges a hole could have, the one to use on its own first. */
+function bridgesFor(region: Path[], hole: Path, width: number, extent: Box): Bridge[] {
+  return (['up', 'down'] as const)
+    .map((side) => bestBridge(region, hole, side, width, extent))
+    .filter((bridge): bridge is Bridge => bridge !== null)
+    .sort((a, b) => Number(a.pointed) - Number(b.pointed) || a.cost - b.cost)
 }
 
 function overlaps(a: Bridge, b: Bridge): boolean {
@@ -220,14 +250,7 @@ function bridgeAtWidth(parts: StencilPart[], options: StencilBridgeOptions): Poi
   const width = options.width * SCALE
   const chosen: Bridge[] = []
   for (const hole of holesOf(region)) {
-    const sides = (['up', 'down'] as const).filter((side) => !isPointed(hole, side, width))
-    const candidates = (sides.length > 0 ? sides : ['up', 'down'] as const)
-      .map((side) => bestBridge(region, hole, side, width, extent))
-      .filter((bridge): bridge is Bridge => bridge !== null)
-      .sort((a, b) => a.cost - b.cost)
-    const wanted = candidates
-      .slice(0, options.bridgesPerCounter)
-      .filter((bridge) => bridge.length <= candidates[0].length * LONG_WALL_RATIO)
+    const wanted = bridgesFor(region, hole, width, extent).slice(0, options.bridgesPerCounter)
     for (const bridge of wanted) {
       // Two stacked holes share one wall; a second strip there would only widen the first.
       if (!chosen.some((other) => overlaps(other, bridge))) chosen.push(bridge)
@@ -241,9 +264,7 @@ function bridgeAtWidth(parts: StencilPart[], options: StencilBridgeOptions): Poi
   // A bridge between two holes joins them to each other, not to the sheet. Each
   // pass joins the first remaining hole to something, so the count only falls.
   for (let holes = holesOf(region); holes.length > 0;) {
-    const next = [bestBridge(region, holes[0], 'up', width, extent), bestBridge(region, holes[0], 'down', width, extent)]
-      .filter((bridge): bridge is Bridge => bridge !== null)
-      .sort((a, b) => a.cost - b.cost)[0]
+    const next = bridgesFor(region, holes[0], width, extent)[0]
     if (!next) break
     remove([next])
     const left = holesOf(region)
