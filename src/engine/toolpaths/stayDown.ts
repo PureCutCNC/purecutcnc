@@ -52,6 +52,8 @@ export const LIFT_SAVES_SECONDS = 3
 /** Bounds on the search for a way along earlier cuts. */
 const ROUTE_TRIES = 100
 const ROUTE_PLACES = 4000
+/** How many of the latest moves in each cell to try before all of them. */
+const LATEST_CUTS = 30
 /** A rapid below safe Z keeps at least this far above the ground, in mm. */
 const LEAST_CLEARANCE_MM = 0.5
 /** Going lower than safe Z is not worth checking for less than this, in mm. */
@@ -167,7 +169,7 @@ export class SweptGround {
   }
 
   private *cellsNear(a: ToolpathPoint, b: ToolpathPoint, margin: number): Generator<string> {
-    const size = this.radius * 4
+    const size = this.radius
     const steps = Math.max(1, Math.ceil(xyLength(a, b) / size))
     // Long moves are walked, so a diagonal does not claim its whole box.
     const seen = new Set<string>()
@@ -217,19 +219,10 @@ export class SweptGround {
     const { radius, tolerance, widest } = this
     const { z } = path[0].a
     const spans: Span[] = []
-    const seen = new Set<Span>()
-    const add = (span: Span): void => {
-      const below = partBelow(span, z)
+    for (const { from, to } of extra) {
+      const below = partBelow({ a: from, b: to }, z)
       if (below) spans.push(below)
     }
-    for (const { a, b } of path) {
-      for (const span of this.near(a, b, radius + widest)) {
-        if (seen.has(span)) continue
-        seen.add(span)
-        add(span)
-      }
-    }
-    for (const { from, to } of extra) add({ a: from, b: to })
 
     // Cheap points first: the middle and both edges of the path.
     const inner = radius - tolerance
@@ -243,13 +236,34 @@ export class SweptGround {
         for (const side of [0, 1, -1]) {
           const x = p.x + nx * side
           const y = p.y + ny * side
-          if (!spans.some((span) => distanceTo(span, x, y) <= (span.radius ?? radius))) return false
+          if (!spans.some((span) => distanceTo(span, x, y) <= radius) && !this.sweptAt(x, y, z)) return false
         }
       }
     }
-    // Every level repeats the same moves, and one copy of each is enough.
-    const known = new Map(spans.map((span) => [`${placeKey(span.a)};${placeKey(span.b)};${span.radius ?? radius}`, span]))
-    return this.pathInside(path, [...known.values()])
+    // The latest cuts nearby are mostly enough to show that the path is clear.
+    return [LATEST_CUTS, Infinity].some((latest) => {
+      const nearby = new Set(path.flatMap(({ a, b }) => this.near(a, b, radius + widest, latest)))
+      // Every level repeats the same moves, and one copy of each is enough.
+      const known = new Map<string, Span>()
+      for (const span of [...spans, ...nearby]) {
+        const below = partBelow(span, z)
+        if (below) known.set(`${placeKey(below.a)};${placeKey(below.b)};${below.radius ?? radius}`, below)
+      }
+      return this.pathInside(path, [...known.values()])
+    })
+  }
+
+  /** True when a cutter swept the point at or below `z`. Looks at the latest moves first. */
+  private sweptAt(x: number, y: number, z: number): boolean {
+    const p = { x, y, z }
+    for (const key of this.cellsNear(p, p, this.widest)) {
+      const cell = this.cells.get(key) ?? []
+      for (let i = cell.length - 1; i >= 0; i -= 1) {
+        const below = partBelow(cell[i], z)
+        if (below && distanceTo(below, x, y) <= (below.radius ?? this.radius)) return true
+      }
+    }
+    return false
   }
 
   /** The lowest level from `least` to `most` at which the whole path is on swept ground, or null. */
@@ -268,12 +282,15 @@ export class SweptGround {
     return levels[high]
   }
 
-  private near(a: ToolpathPoint, b: ToolpathPoint, reach: number): Span[] {
+  /** Moves that may come within `reach` of the path, at most the `latest` in each cell. */
+  private near(a: ToolpathPoint, b: ToolpathPoint, reach: number, latest = Infinity): Span[] {
     const seen = new Set<Span>()
     const found: Span[] = []
     const top = Math.max(a.z, b.z) + Z_EPS
     for (const key of this.cellsNear(a, b, reach)) {
-      for (const span of this.cells.get(key) ?? []) {
+      const cell = this.cells.get(key) ?? []
+      for (let i = Math.max(0, cell.length - latest); i < cell.length; i += 1) {
+        const span = cell[i]
         // Most of what a deep cut finds nearby was swept higher up.
         if ((span.a.z > top && span.b.z > top) || seen.has(span)) continue
         seen.add(span)
