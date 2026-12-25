@@ -21,6 +21,7 @@ import ClipperLib from 'clipper-lib'
 import { copyCurveChords, markCurveChord, offsetPathsWithCurves } from './curveChordEvidence'
 import type { ToolpathWarning } from './warningCodes'
 import type {
+  CutDirection,
   DimensionRef,
   Operation,
   Point,
@@ -304,6 +305,10 @@ export function applyContourDirection(contours: Point[][], direction: 'conventio
     return contours
   }
   return contours.map((c) => normalizeWinding(c, !isClockwise(c)))
+}
+
+export function oppositeDirection(direction: CutDirection | undefined): CutDirection {
+  return direction === 'climb' ? 'conventional' : 'climb'
 }
 
 /**

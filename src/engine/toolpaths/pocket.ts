@@ -58,6 +58,7 @@ import {
   isClockwise,
   normalizeWinding,
   normalizeToolForProject,
+  oppositeDirection,
   resolveFeatureZSpan,
   toClipperPath,
   xyDistanceSquared,
@@ -3675,6 +3676,12 @@ export function cutOffsetRegionNode(
     )
   }
 
+  // Outer-first, the root ring keeps the wall's direction, but every ring inside
+  // it has open floor where a pocket's has stock, so it runs the other way
+  // (#1544). A trochoid's direction comes from its orbit, not the ring order.
+  const childDirection = traversalMode === 'outer-first' && depth === 0 && !options.trochoidal
+    ? oppositeDirection(options.direction)
+    : options.direction
   const remainingChildren = [...node.children]
   while (remainingChildren.length > 0) {
     const [childNode] = orderNodesGreedy(
@@ -3689,7 +3696,7 @@ export function cutOffsetRegionNode(
       maxLinkDistance,
       nextPosition,
       traversalMode,
-      { ...options, depth: depth + 1, parent: node, root: options.root ?? node },
+      { ...options, direction: childDirection, depth: depth + 1, parent: node, root: options.root ?? node },
       warnings,
     )
     remainingChildren.splice(remainingChildren.indexOf(childNode), 1)
