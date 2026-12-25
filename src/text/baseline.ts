@@ -69,6 +69,8 @@ export interface TextTemplateBounds {
 export interface BendableShape {
   profile: SketchProfile
   glyphIndex?: number
+  /** Rotation the bend gave this glyph, in radians. Absent on a straight run. */
+  glyphAngle?: number
 }
 
 export function degreesToRadians(value: number): number {
@@ -249,6 +251,7 @@ export function bendShapesToBaseline<T extends BendableShape>(
     for (const shape of group) {
       bent.push({
         ...shape,
+        glyphAngle: angle,
         profile: transformProfile(shape.profile, (point) => {
           const localX = (point.x - glyphCenterX) * scale
           const localY = (point.y - baselineY) * scale

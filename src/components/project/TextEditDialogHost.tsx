@@ -25,6 +25,7 @@
 import { useProjectStore } from '../../store/projectStore'
 import { useTextEditRequestStore } from '../../store/textEditRequestStore'
 import { resolveFeatureInstance } from '../../store/helpers/resolveFeatures'
+import { textLetterHeight } from '../../text'
 import { TextToolDialog } from './TextToolDialog'
 
 export function TextEditDialogHost() {
@@ -48,7 +49,9 @@ export function TextEditDialogHost() {
         fontId: text.fontId,
         size: text.size,
         operation: feature.operation,
+        stencil: text.stencil ?? null,
       }}
+      letterHeight={textLetterHeight(feature)}
       onClose={clearTextEdit}
       onConfirm={(config) => {
         updateFeature(featureId, {
@@ -57,6 +60,7 @@ export function TextEditDialogHost() {
             style: config.style,
             fontId: config.fontId,
             size: config.size,
+            ...(config.stencil ? { stencil: config.stencil } : {}),
           },
           operation: config.operation,
         })

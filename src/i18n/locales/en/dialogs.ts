@@ -184,6 +184,11 @@ export const dialogsEn = {
   'dialogs.textTool.style.outline': 'Outline',
   'dialogs.textTool.operation.subtract': 'Subtract',
   'dialogs.textTool.operation.add': 'Add',
+  'dialogs.textTool.stencil': 'Stencil bridges',
+  'dialogs.textTool.stencilHelp': 'Keeps the enclosed middles of letters attached when the text is cut right through.',
+  'dialogs.textTool.bridgeWidth': 'Bridge width',
+  'dialogs.textTool.bridgeWidthInvalid': 'Enter a width above zero and less than a quarter of the letter height.',
+  'dialogs.textTool.bridgesPerOpening': 'Bridges per opening',
   'dialogs.textTool.helpText': 'Single-line text for now. Outline text generates closed features; skeleton text generates open engraving paths.',
   'dialogs.textTool.placeText': 'Place text',
 

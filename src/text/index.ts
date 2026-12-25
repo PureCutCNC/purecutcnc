@@ -16,6 +16,7 @@
 
 import { parseFontJson } from './fontData'
 import { cleanOutlineContour } from './outlineContours'
+import { stencilBridgedContours, type StencilPart } from './stencilBridges'
 import { arcBaseline, bendShapesToBaseline, pathBaseline, type BendResult, type TextTemplateBounds } from './baseline'
 import helvetikerRegular from 'three/examples/fonts/helvetiker_regular.typeface.json'
 import helvetikerBold from 'three/examples/fonts/helvetiker_bold.typeface.json'
@@ -39,6 +40,7 @@ import {
   type TextFontId,
   type TextFontStyle,
   type TextLayout,
+  type TextStencilSettings,
 } from '../types/project'
 import { clonePoint, cloneProfile, transformProfile, translateProfile } from '../geometry/profile'
 import { isCannedFeature, resolveCannedShapeProfiles, resolveCannedShapeShapes } from '../cannedShapes'
@@ -51,6 +53,8 @@ export interface TextToolConfig {
   operation: FeatureOperation
   /** Curved baseline. Absent/null is the straight horizontal run. */
   layout?: TextLayout | null
+  /** Bridges for cut-through lettering. Absent/null is off. */
+  stencil?: TextStencilSettings | null
 }
 
 /**
@@ -72,6 +76,8 @@ export interface GeneratedTextShape {
   glyphIndex?: number
   /** The character for this glyph (e.g. "A", "B") */
   glyphChar?: string
+  /** Rotation a curved baseline gave the glyph, in radians. */
+  glyphAngle?: number
 }
 
 interface GlyphDefinition {
@@ -95,6 +101,9 @@ interface TextTemplate {
 }
 
 const DEFAULT_TEXT = 'TEXT'
+
+/** Default bridge width as a fraction of the letter height. */
+const STENCIL_BRIDGE_RATIO = 0.08
 
 const LETTER_SPACING_RATIO = 0.18
 const LINE_HEIGHT_RATIO = 1.45
@@ -581,8 +590,8 @@ function bendToLayout(
   return { ...bent, span: baseline.span }
 }
 
-function getTextTemplate(config: TextToolConfig): TextTemplate {
-  const cacheKey = [
+function templateCacheKey(config: TextToolConfig): string {
+  return [
     config.style,
     config.fontId,
     config.operation,
@@ -590,6 +599,11 @@ function getTextTemplate(config: TextToolConfig): TextTemplate {
     layoutCacheKey(config.layout),
     normalizeText(config.text),
   ].join('|')
+}
+
+/** The run without stencil bridges, which {@link stencilTemplateShapes} adds afterwards. */
+function getTextTemplate(config: TextToolConfig): TextTemplate {
+  const cacheKey = templateCacheKey(config)
   const cached = textShapeCache.get(cacheKey)
   if (cached) {
     return {
@@ -737,9 +751,117 @@ export function refitTextFrameProfile(
   })
 }
 
+/** Whether the stencil settings apply: only letters that are cut out lose their middles. */
+export function stencilApplies(config: Pick<TextToolConfig, 'style' | 'operation'>): boolean {
+  return config.style === 'outline' && config.operation === 'subtract'
+}
+
+export function defaultStencilBridgeWidth(letterHeight: number): number {
+  return Number((letterHeight * STENCIL_BRIDGE_RATIO).toPrecision(2))
+}
+
+/** Height the letters are actually drawn at: a resized frame scales them away from the stored size. */
+export function textLetterHeight(feature: SketchFeature): number {
+  const vertices = profileVertices(feature.sketch.profile)
+  if (!feature.text || vertices.length < 4) return feature.text?.size ?? 0
+  const { height } = getTextTemplate({
+    ...feature.text,
+    operation: feature.operation,
+    layout: feature.textLayout ?? null,
+  }).bounds
+  return (feature.text.size * Math.hypot(vertices[3].x - vertices[0].x, vertices[3].y - vertices[0].y)) / height
+}
+
+/** Stored stencil settings, or undefined when they are missing or unusable. */
+export function normalizeTextStencil(value: unknown): TextStencilSettings | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { bridgeWidth, bridgesPerCounter } = value as Partial<Record<keyof TextStencilSettings, unknown>>
+  if (typeof bridgeWidth !== 'number' || !Number.isFinite(bridgeWidth) || bridgeWidth <= 0) return undefined
+  return { bridgeWidth, bridgesPerCounter: bridgesPerCounter === 1 ? 1 : 2 }
+}
+
+/** The linear part of the map from template space to where the shapes are drawn. */
+interface TemplateAxes { x: Point; y: Point }
+
+const UNIT_AXES: TemplateAxes = { x: { x: 1, y: 0 }, y: { x: 0, y: 1 } }
+const STENCIL_CACHE_LIMIT = 64
+const stencilShapeCache = new Map<string, GeneratedTextShape[]>()
+
+/**
+ * The template's shapes with stencil bridges applied, or as they are when the
+ * option is off.
+ *
+ * Runs after the bend and outside the template, so bounds, and with them the
+ * text's frame, never depend on the bridges. `axes` is how the template will be
+ * mapped afterwards: a stretched or scaled run needs a different template-space
+ * width for the bridge to measure what was asked for.
+ */
+function stencilTemplateShapes(template: TextTemplate, config: TextToolConfig, axes: TemplateAxes): GeneratedTextShape[] {
+  const stencil = config.stencil
+  if (!stencil || !stencilApplies(config)) return template.shapes
+  const determinant = Math.abs(axes.x.x * axes.y.y - axes.x.y * axes.y.x)
+  if (!(determinant > 1e-12)) return template.shapes
+
+  // Only the lengths and angle of the axes matter, so moving or rotating a run reuses its entry.
+  const cacheKey = [
+    templateCacheKey(config),
+    stencil.bridgeWidth,
+    stencil.bridgesPerCounter,
+    ...[
+      axes.x.x ** 2 + axes.x.y ** 2,
+      axes.x.x * axes.y.x + axes.x.y * axes.y.y,
+      axes.y.x ** 2 + axes.y.y ** 2,
+    ].map((value) => (Math.abs(value) < 1e-12 ? '0' : value.toPrecision(9))),
+  ].join('|')
+  const cached = stencilShapeCache.get(cacheKey)
+  if (cached) return cached
+
+  const glyphs = new Map<number, GeneratedTextShape[]>()
+  for (const shape of template.shapes) {
+    const key = shape.glyphIndex ?? 0
+    const group = glyphs.get(key)
+    if (group) group.push(shape)
+    else glyphs.set(key, [shape])
+  }
+
+  const shapes = [...glyphs.values()].flatMap((group) => {
+    // Outline glyphs list each outer contour followed by its own holes.
+    const parts: StencilPart[] = []
+    for (const shape of group) {
+      const points = profileVertices(shape.profile)
+      if (shape.operation === config.operation) parts.push({ outer: points, holes: [] })
+      else parts[parts.length - 1]?.holes.push(points)
+    }
+    const angle = group[0].glyphAngle ?? 0
+    // Two lines along `upright` a distance w apart end up w * det / |mapped upright| apart.
+    const upright = {
+      x: -Math.sin(angle) * axes.x.x + Math.cos(angle) * axes.y.x,
+      y: -Math.sin(angle) * axes.x.y + Math.cos(angle) * axes.y.y,
+    }
+    const contours = stencilBridgedContours(parts, {
+      width: (stencil.bridgeWidth * Math.hypot(upright.x, upright.y)) / determinant,
+      bridgesPerCounter: stencil.bridgesPerCounter,
+      angle,
+    })
+    if (!contours) return group
+    return contours.flatMap((points, index): GeneratedTextShape[] => {
+      const profile = closedProfile(points)
+      if (!profile) return []
+      const suffix = index > 0 ? String.fromCharCode(97 + (index - 1) % 26) : ''
+      return [{ ...group[0], name: `${group[0].name}${suffix}`, profile }]
+    })
+  })
+
+  if (stencilShapeCache.size >= STENCIL_CACHE_LIMIT) {
+    stencilShapeCache.delete(stencilShapeCache.keys().next().value!)
+  }
+  stencilShapeCache.set(cacheKey, shapes)
+  return shapes
+}
+
 export function generateTextShapes(config: TextToolConfig, anchor: Point): GeneratedTextShape[] {
   const template = getTextTemplate(config)
-  return template.shapes.map((shape) => ({
+  return stencilTemplateShapes(template, config, UNIT_AXES).map((shape) => ({
     ...shape,
     profile: translateProfile(shape.profile, anchor.x, anchor.y),
   }))
@@ -766,6 +888,7 @@ export function resolveTextFeatureShapes(feature: SketchFeature): GeneratedTextS
     size: feature.text.size,
     operation: feature.operation,
     layout: feature.textLayout ?? null,
+    stencil: feature.text.stencil ?? null,
   }
   const template = getTextTemplate(config)
   const origin = frameVertices[0]
@@ -787,7 +910,11 @@ export function resolveTextFeatureShapes(feature: SketchFeature): GeneratedTextS
     }
   }
 
-  return template.shapes.map((shape) => ({
+  const shapes = stencilTemplateShapes(template, config, {
+    x: { x: xAxis.x / template.bounds.width, y: xAxis.y / template.bounds.width },
+    y: { x: yAxis.x / template.bounds.height, y: yAxis.y / template.bounds.height },
+  })
+  return shapes.map((shape) => ({
     ...shape,
     operation: shape.operation,
     profile: transformProfile(shape.profile, mapPoint),

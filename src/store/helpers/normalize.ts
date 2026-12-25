@@ -33,13 +33,14 @@ import type {
   Project,
   RegionMaskMode,
   SketchFeature,
+  TextFeatureData,
   Tab,
   Tool,
 } from '../../types/project'
 import { normalizePlasmaTool, withCompatibleOperationTool } from '../../toolPolicy'
 import { isToolNumber } from '../../toolNumbers'
 import { invalidToolPresetField } from '../../toolPresets'
-import { normalizeTextFontId } from '../../text'
+import { normalizeTextFontId, normalizeTextStencil } from '../../text'
 import { idNumericSuffix } from './ids'
 import { isSolid } from './featureRoles'
 import { barSeedsModel } from './projectType'
@@ -96,6 +97,11 @@ export function normalizeRegionMaskMode(
   return mode === 'exclude' ? 'exclude' : 'include'
 }
 
+/** What to spread over text data: nothing when it has no stencil key, so old rows stay as they were. */
+function normalizedStencil(text: TextFeatureData): Pick<TextFeatureData, 'stencil'> {
+  return text.stencil === undefined ? {} : { stencil: normalizeTextStencil(text.stencil) }
+}
+
 export function normalizeFeatureZRange(feature: SketchFeature): SketchFeature {
   const safeFeature = {
     ...feature,
@@ -104,6 +110,7 @@ export function normalizeFeatureZRange(feature: SketchFeature): SketchFeature {
         ...feature.text,
         text: feature.text.text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\s*\n+\s*/g, ' ').trim() || 'TEXT',
         fontId: normalizeTextFontId(feature.text.fontId, feature.text.style),
+        ...normalizedStencil(feature.text),
       }
       : null,
     sketch: {
@@ -140,6 +147,9 @@ export function normalizeFeatureDefinition(definition: FeatureDefinition): Featu
     // with the file input or another definition (issue #1112).
     ...(definition.canned !== undefined
       ? { canned: cloneCannedShapeData(definition.canned) }
+      : {}),
+    ...(definition.text?.stencil !== undefined
+      ? { text: { ...definition.text, ...normalizedStencil(definition.text) } }
       : {}),
     regionMaskMode: normalizeRegionMaskMode(definition.operation, definition.regionMaskMode),
   }

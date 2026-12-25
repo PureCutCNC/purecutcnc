@@ -28,7 +28,7 @@ import {
   defaultTopSetup,
   getStockBounds,
   IDENTITY_MATRIX,
-  BASE_PROJECT_VERSION, BOWL_TRAY_PROJECT_VERSION, POINT_ROUNDOVER_PROJECT_VERSION, TAPERED_BALL_PROJECT_VERSION, TOOL_TYPES, cloneTextLayout,
+  BASE_PROJECT_VERSION, BOWL_TRAY_PROJECT_VERSION, POINT_ROUNDOVER_PROJECT_VERSION, STENCIL_TEXT_PROJECT_VERSION, TAPERED_BALL_PROJECT_VERSION, TOOL_TYPES, cloneTextLayout,
   normalizeRoundStock,
 } from '../../types/project'
 import type {
@@ -90,9 +90,11 @@ export type LegacyFeatureRow = SketchFeature & {
  */
 export type ProjectMetaFormatInput = Omit<ProjectMeta, 'projectType'> & { projectType?: ProjectType }
 
-/** The oldest project schema that represents every tool and layer in this file. */
-export function projectFormatVersion({ tools, bands, stock }: Pick<Project, 'tools' | 'bands'> & { stock?: { shaped?: unknown } }): Project['version'] {
+/** The oldest project schema that represents every tool, layer and text run in this file. */
+export function projectFormatVersion({ tools, bands, stock, featureDefinitions }: Pick<Project, 'tools' | 'bands' | 'featureDefinitions'> & { stock?: { shaped?: unknown } }): Project['version'] {
   if (tools.some(tool => tool.type === 'tapered_ball_endmill')) return TAPERED_BALL_PROJECT_VERSION
+  // An older build would drop the bridges and cut the letters' middles loose.
+  if (Object.values(featureDefinitions).some(definition => definition.text?.stencil)) return STENCIL_TEXT_PROJECT_VERSION
   if (stock?.shaped) return '3.7'
   if (bands) return '3.6'
   if (tools.some(tool => tool.type === 'point_roundover')) return POINT_ROUNDOVER_PROJECT_VERSION
@@ -859,7 +861,7 @@ export function normalizeProject(input: ProjectFormatInput, migrationInfo?: Proj
 
   const outlines = alignRotatedModelOutlines({
     ...input,
-    version: projectFormatVersion(input),
+    version: projectFormatVersion({ tools: input.tools, bands: input.bands, stock: input.stock, featureDefinitions }),
     // A placeholder only: the type the project actually gets is resolved just
     // below from the normalized machine snapshot, and nothing between the two
     // points reads `meta.projectType` (issue #1028).

@@ -333,11 +333,24 @@ export type TextLayout =
       sourceFeatureId?: string
     }
 
+/**
+ * Bridges that keep the enclosed middles of cut-through letters attached to the
+ * sheet (issue #1242). Used by outline text with the Subtract operation; kept
+ * but inert otherwise, so switching style or operation back restores it.
+ */
+export interface TextStencilSettings {
+  /** Material left standing, measured on the finished part in project units. */
+  bridgeWidth: number
+  bridgesPerCounter: 1 | 2
+}
+
 export interface TextFeatureData {
   text: string
   style: TextFontStyle
   fontId: TextFontId
   size: number
+  /** Absent means no stencil bridges. */
+  stencil?: TextStencilSettings
 }
 
 /**
@@ -370,7 +383,7 @@ export function cloneTextLayout(layout: TextLayout | null | undefined): TextLayo
 
 /** Deep-copy text feature data. */
 export function cloneTextFeatureData(text: TextFeatureData | null | undefined): TextFeatureData | null {
-  return text ? { ...text } : null
+  return text ? { ...text, ...(text.stencil ? { stencil: { ...text.stencil } } : {}) } : null
 }
 
 /**
@@ -2254,6 +2267,8 @@ export function profileExceedsStock(profile: SketchProfile, stock: Stock): boole
 export const BOWL_TRAY_PROJECT_VERSION = '3.4'
 export const POINT_ROUNDOVER_PROJECT_VERSION = '3.5'
 export const TAPERED_BALL_PROJECT_VERSION = '3.8'
+/** Shares 3.8 with the tapered ball cutter: neither had been released when it was added (#1242). */
+export const STENCIL_TEXT_PROJECT_VERSION = '3.8'
 export const LATEST_PROJECT_VERSION = TAPERED_BALL_PROJECT_VERSION
 export const BASE_PROJECT_VERSION = '3.3'
 

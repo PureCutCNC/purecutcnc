@@ -60,6 +60,7 @@ export const E2E_SEAM_MODULES: Record<string, () => Promise<unknown>> = {
   '/src/store/helpers/rotaryPatterns.ts': () => import('./store/helpers/rotaryPatterns'),
   '/src/store/helpers/stockShape.ts': () => import('./store/helpers/stockShape'),
   '/src/store/projectStore.ts': () => import('./store/projectStore'),
+  '/src/store/textEditRequestStore.ts': () => import('./store/textEditRequestStore'),
   '/src/store/workspaceFace.ts': () => import('./store/workspaceFace'),
   '/src/test/bowlTrayVerificationFixture.ts': () => import('./test/bowlTrayVerificationFixture'),
   '/src/test/flatBottomVerificationFixture.ts': () => import('./test/flatBottomVerificationFixture'),

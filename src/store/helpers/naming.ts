@@ -84,6 +84,7 @@ export function createTextFeatureAt(project: Project, config: TextToolConfig, an
     style: config.style,
     fontId: config.fontId,
     size: config.size,
+    ...(config.stencil ? { stencil: { ...config.stencil } } : {}),
   }
 
   const op: FeatureOperation = isFirstMachiningFeature ? 'add' : config.operation
