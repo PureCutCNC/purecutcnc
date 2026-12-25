@@ -110,6 +110,13 @@ const contoursOf = (shapes: GeneratedTextShape[]) => shapes.map((shape) => profi
     check(nested(contoursOf(generateTextShapes({ ...base, text, stencil: STENCIL }, origin))) === 0, `"${text}" has no nested contour`)
   }
 
+  for (const fontId of ['helvetiker_bold', 'helvetiker_regular', 'droid_serif_bold'] as const) {
+    for (const text of 'A4') {
+      const count = generateTextShapes({ ...base, text, fontId, stencil: { bridgeWidth: 2.4, bridgesPerCounter: 2 } }, origin).length
+      check(count === 1, `${fontId}: the point of "${text}" is not split, got ${count} pieces`)
+    }
+  }
+
   const same = (a: TextToolConfig, b: TextToolConfig) =>
     JSON.stringify(generateTextShapes(a, origin)) === JSON.stringify(generateTextShapes(b, origin))
   check(same({ ...base, text: 'L', stencil: STENCIL }, { ...base, text: 'L' }), 'a letter without an opening is unchanged')

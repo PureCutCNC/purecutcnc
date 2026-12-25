@@ -127,6 +127,18 @@ function crossings(path: Path, x: number): number[] {
   return found.sort((a, b) => a - b)
 }
 
+/**
+ * Whether a hole comes to a point on one side, like the top of an `A` or `4`.
+ * A bridge there would split the tip and leave slivers beside it.
+ */
+function isPointed(hole: Path, side: 'up' | 'down', width: number): boolean {
+  const box = boxOf(hole)
+  const depth = Math.min(width, (box.maxY - box.minY) / 2)
+  const level = side === 'up' ? box.minY + depth : box.maxY - depth
+  const xs = crossings(hole.map(({ X, Y }) => ({ X: Y, Y: X })), level)
+  return xs.length >= 2 && xs[xs.length - 1] - xs[0] < width
+}
+
 /** The strip that joins `hole` to whatever lies past the wall on one side of it. */
 function bridgeAt(region: Path[], hole: Path, x: number, side: 'up' | 'down', width: number, extent: Box): Bridge | null {
   const ys = crossings(hole, x)
@@ -208,7 +220,9 @@ function bridgeAtWidth(parts: StencilPart[], options: StencilBridgeOptions): Poi
   const width = options.width * SCALE
   const chosen: Bridge[] = []
   for (const hole of holesOf(region)) {
-    const candidates = [bestBridge(region, hole, 'up', width, extent), bestBridge(region, hole, 'down', width, extent)]
+    const sides = (['up', 'down'] as const).filter((side) => !isPointed(hole, side, width))
+    const candidates = (sides.length > 0 ? sides : ['up', 'down'] as const)
+      .map((side) => bestBridge(region, hole, side, width, extent))
       .filter((bridge): bridge is Bridge => bridge !== null)
       .sort((a, b) => a.cost - b.cost)
     const wanted = candidates
