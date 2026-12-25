@@ -35,6 +35,7 @@ import type { Operation, Project } from '../../types/project'
 import { convertLength } from '../../utils/units'
 import { projectRapidSpeeds, rapidMoveSeconds } from '../gcode/rapidSpeed'
 import { appendAll } from './appendAll'
+import { expandedClampBounds, moveIntersectsClamp } from './clamps'
 import { canStayDown } from './clearingControls'
 import { getOperationClearance, normalizeToolForProject, surfaceCutCeiling } from './geometry'
 import { resolveSlotFeedScale, updateBounds } from './pocket'
@@ -216,16 +217,10 @@ export class SweptGround {
     const { radius, tolerance, widest } = this
     const { z } = path[0].a
     const spans: Span[] = []
-    // Every level repeats the same moves, and one copy of each is enough.
-    const known = new Set<string>()
     const seen = new Set<Span>()
     const add = (span: Span): void => {
       const below = partBelow(span, z)
-      if (!below) return
-      const key = `${placeKey(below.a)};${placeKey(below.b)};${below.radius ?? radius}`
-      if (known.has(key)) return
-      known.add(key)
-      spans.push(below)
+      if (below) spans.push(below)
     }
     for (const { a, b } of path) {
       for (const span of this.near(a, b, radius + widest)) {
@@ -252,7 +247,9 @@ export class SweptGround {
         }
       }
     }
-    return this.pathInside(path, spans)
+    // Every level repeats the same moves, and one copy of each is enough.
+    const known = new Map(spans.map((span) => [`${placeKey(span.a)};${placeKey(span.b)};${span.radius ?? radius}`, span]))
+    return this.pathInside(path, [...known.values()])
   }
 
   /** The lowest level from `least` to `most` at which the whole path is on swept ground, or null. */
@@ -274,9 +271,11 @@ export class SweptGround {
   private near(a: ToolpathPoint, b: ToolpathPoint, reach: number): Span[] {
     const seen = new Set<Span>()
     const found: Span[] = []
+    const top = Math.max(a.z, b.z) + Z_EPS
     for (const key of this.cellsNear(a, b, reach)) {
       for (const span of this.cells.get(key) ?? []) {
-        if (seen.has(span)) continue
+        // Most of what a deep cut finds nearby was swept higher up.
+        if ((span.a.z > top && span.b.z > top) || seen.has(span)) continue
         seen.add(span)
         if (mayReach(span, a, b, reach)) found.push(span)
       }
@@ -458,6 +457,14 @@ export function stayDownBetweenCuts(
   const leastGain = convertLength(LEAST_GAIN_MM, 'mm', units)
   const clearance = Math.max(getOperationClearance(project), convertLength(LEAST_CLEARANCE_MM, 'mm', units))
 
+  // The clamp check keeps a square corner clear, which ground cut by a round cutter can reach into.
+  const clamps = expandedClampBounds(project, tool.radius)
+  const clearOfClamps = (moves: ToolpathMove[] | null): ToolpathMove[] | null => (
+    moves?.some((move) => move.source === STAY_DOWN_SOURCE && clamps.some((clamp) => (
+      Math.min(move.from.z, move.to.z) < clamp.requiredZ && moveIntersectsClamp(move, clamp)
+    ))) ? null : moves
+  )
+
   /** Where a descent goes, seen from above. */
   const footprint = (path: readonly ToolpathMove[], z: number): Span[] => {
     // Each turn of a helix repeats the last, and one of them is enough.
@@ -563,7 +570,7 @@ export function stayDownBetweenCuts(
     let run = result.moves.slice(runStartIndex, index)
     const last = output.at(-1)
     if (last && run.length > 0 && travel.some(({ from, to }) => to.z > from.z + Z_EPS)) {
-      run = link(last.to, travel, run) ?? stepOver(last.to, travel, run) ?? shorterDescent(travel, run)
+      run = clearOfClamps(link(last.to, travel, run)) ?? clearOfClamps(stepOver(last.to, travel, run)) ?? shorterDescent(travel, run)
       changed = true
     } else {
       appendAll(output, travel)

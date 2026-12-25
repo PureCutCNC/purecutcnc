@@ -208,6 +208,7 @@ export function clearingControlApplies(kind: OperationKind, control: ClearingCon
 export function canStayDown(kind: OperationKind, toolType: ToolType | undefined): boolean {
   if (kind === 'finish_surface') return true
   return toolType === 'flat_endmill' && (
-    kind === 'pocket' || kind === 'edge_route_inside' || kind === 'edge_route_outside' || kind === 'finish_surface_cleanup'
+    kind === 'pocket' || kind === 'edge_route_inside' || kind === 'edge_route_outside'
+    || kind === 'rough_surface' || kind === 'finish_surface_cleanup'
   )
 }
