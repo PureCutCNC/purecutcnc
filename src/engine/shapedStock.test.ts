@@ -25,7 +25,7 @@ import { useProjectStore } from '../store/projectStore'
 import { decodeProjectFormat } from '../store/helpers/projectFormat'
 import { polygonProfile, rectProfile, newProject } from '../types/project'
 import { getManifoldModule, buildStockMesh } from './csg'
-import { sectionContact, shapeFromProfiles, columnAt, sectionStrips, unsupportedRanges } from './shapedStock'
+import { sectionContact, shapeFromProfiles, columnAt, sectionStrips, shapedCellTops, unsupportedRanges } from './shapedStock'
 import { simulateReplayItemsHeightfield } from './simulation/replay'
 import { localBandFrame } from './toolpaths/bandFrame'
 import { projectInSetupFrame } from './setupFrameProject'
@@ -190,6 +190,31 @@ for (const outline of [false, true]) {
   equal(current().project, before.project)
   equal(current().history, before.history)
   deepStrictEqual(current().project, snapshot)
+}
+// Cell tops (#1551): never below the real blank anywhere in the cell, on either axis.
+{
+  const steps = [[0,0],[20,0],[20,8],[50,8],[80,0],[80,6],[50,20],[0,20]].map(([x,y]) => ({x,y}))
+  const outline = [[0,0],[80,0],[70,24],[40,17],[0,24]].map(([x,y]) => ({x,y}))
+  for (const axis of ['x', 'y'] as const) {
+    const plan = axis === 'x' ? outline : outline.map(({x,y}) => ({x:y,y:x}))
+    const made = shapeFromProfiles(polygonProfile(plan), polygonProfile(steps), a, { axis, reverse: false, offset: 0 })
+    ok(typeof made !== 'string')
+    const stock = { ...newProject('Cells','mm').stock, profile: polygonProfile(plan), ...made }
+    const grid = { originX: -3.3, originY: -3.3, cellSize: 1.7, width: 52, height: 52 }
+    const tops = shapedCellTops(stock, grid, -1)
+    const cellOf = (x: number, y: number) =>
+      Math.floor((y - grid.originY) / 1.7) * grid.width + Math.floor((x - grid.originX) / 1.7)
+    for (let x = 0.05; x < 80; x += 0.21) {
+      for (let y = 0.05; y < 80; y += 0.21) {
+        const column = columnAt(stock, { x, y })
+        if (column) ok(tops[cellOf(x, y)] >= column.high - 1e-5, `${axis} ${x} ${y}`)
+      }
+    }
+    const [low, ledge, off] = [[35,8],[20,8],[35,40]].map(([x,y]) => axis === 'x' ? cellOf(x,y) : cellOf(y,x))
+    equal(tops[low], 12)
+    equal(tops[ledge], 20)
+    equal(tops[off], -1)
+  }
 }
 await getManifoldModule()
 const mesh = buildStockMesh(p.stock, THEME_PALETTES.dark.three)

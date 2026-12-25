@@ -90,6 +90,61 @@ export function columnAt(stock: Stock, point: Point) {
   return shapedColumn(stock, point[stock.shaped?.axis ?? 'x'])
 }
 
+/** Highest blank top within each grid cell, or `empty` where the cell holds no
+ * blank. Every cell the blank touches counts, so a step or slope inside a cell
+ * is never read lower than it is. */
+export function shapedCellTops(stock: Stock, grid: { originX: number; originY: number; cellSize: number;
+  width: number; height: number }, empty: number): Float32Array {
+  const { originX, originY, cellSize, width, height } = grid
+  const tops = new Float32Array(width * height).fill(empty)
+  if (!stock.shaped) return tops
+  const { section, axis } = stock.shaped
+  const alongX = axis === 'x'
+  const origin = alongX ? originX : originY
+  const sliceTops = Array.from({ length: alongX ? width : height }, (_, i) => {
+    const range = clippedRange(section, origin + i * cellSize - eps, origin + (i + 1) * cellSize + eps, 'x')
+    return range ? Math.min(stock.thickness, range[1]) : empty
+  })
+  const plan = sampleProfilePoints(stock.profile)
+  for (let row = 0; row < height; row++) {
+    const y = originY + row * cellSize
+    const spans: number[][] = []
+    const inside = hits(plan, y + cellSize / 2, 'y')
+    for (let i = 1; i < inside.length; i += 2) spans.push([inside[i-1], inside[i]])
+    // The outline itself, for cells it crosses without covering their middle.
+    for (let i = 0; i < plan.length; i++) {
+      const span = clippedRange([plan[i], plan[(i + 1) % plan.length]], y - eps, y + cellSize + eps, 'y')
+      if (span) spans.push(span)
+    }
+    for (const [a,b] of spans) {
+      const first = Math.max(0, Math.floor((a - eps - originX) / cellSize))
+      const last = Math.min(width - 1, Math.floor((b + eps - originX) / cellSize))
+      for (let col = first; col <= last; col++) tops[row * width + col] = sliceTops[alongX ? col : row]
+    }
+  }
+  return tops
+}
+
+/** Extent across `axis` of the ring's edges between two values along it. */
+function clippedRange(ring: Point[], low: number, high: number, axis: 'x' | 'y'): number[] | null {
+  const cross = axis === 'x' ? 'y' : 'x'
+  let min = Infinity, max = -Infinity
+  let a = ring[ring.length - 1]
+  for (const b of ring) {
+    const d = b[axis] - a[axis]
+    if (Math.max(a[axis], b[axis]) >= low && Math.min(a[axis], b[axis]) <= high) {
+      for (const end of [low, high]) {
+        const t = d ? Math.max(0, Math.min(1, (end - a[axis]) / d)) : end === low ? 0 : 1
+        const value = a[cross] + (b[cross] - a[cross]) * t
+        min = Math.min(min, value)
+        max = Math.max(max, value)
+      }
+    }
+    a = b
+  }
+  return max >= min ? [min, max] : null
+}
+
 /** Keep ledges on either side of a horizontal face. */
 function stripRanges(stock: Stock, z: number): number[][] {
   if (!stock.shaped || z < 0 || z > stock.thickness) return []

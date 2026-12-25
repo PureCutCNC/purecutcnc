@@ -61,6 +61,8 @@ export interface CreateSurfaceStockMapOptions {
 export interface BuildSurfaceStockMapOptions {
   readonly heightMap: HeightMap
   readonly initialStockZ: number
+  /** Blank top per cell, for stock that is not one flat height. Capped at `initialStockZ`. */
+  readonly initialStockTops?: Float32Array
   readonly passes: readonly SurfaceStockSourcePass[]
   readonly stockFloorZ?: number
 }
@@ -629,7 +631,7 @@ export function applyToolpathToSurfaceStockMap(
 }
 
 export function buildSurfaceInProcessStockMap(options: BuildSurfaceStockMapOptions): SurfaceInProcessStockMap {
-  const { heightMap, initialStockZ, passes, stockFloorZ = Number.NEGATIVE_INFINITY } = options
+  const { heightMap, initialStockZ, initialStockTops, passes, stockFloorZ = Number.NEGATIVE_INFINITY } = options
   const map = createSurfaceStockMap({
     width: heightMap.width,
     height: heightMap.height,
@@ -638,6 +640,11 @@ export function buildSurfaceInProcessStockMap(options: BuildSurfaceStockMapOptio
     cellSize: heightMap.cellSize,
     initialStockZ,
   })
+  if (initialStockTops) {
+    for (let i = 0; i < map.stockZ.length; i += 1) {
+      if (initialStockTops[i] < map.stockZ[i]) map.stockZ[i] = initialStockTops[i]
+    }
+  }
   for (const pass of passes) {
     applyToolpathToSurfaceStockMap(map, pass.tool, pass.moves, stockFloorZ)
   }
