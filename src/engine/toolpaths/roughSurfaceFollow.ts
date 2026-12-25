@@ -35,7 +35,7 @@ import { formatLength } from '../../utils/units'
 import { appendAll } from './appendAll'
 import { barEntryStartZ } from './barSection'
 import { expandedClampBounds } from './clamps'
-import { indexClipperPath, pointInIndexedPath } from './clipperPathIndex'
+import { indexClipperPath, pointInIndexedPath, type IndexedClipperPath } from './clipperPathIndex'
 import { createEntryPolicy, withEntryHandoffFeedScale, withEntryStartZ } from './entry'
 import { EngagementTelemetryAccumulator, nominalEngagement } from './engagement'
 import { prepareSurfaceDomainAndSupport } from './finishSurface'
@@ -45,7 +45,7 @@ import { applyContourDirection, DEFAULT_CLIPPER_SCALE, getOperationClearance, op
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 import { differenceClipperPaths, intersectClipperPaths, offsetClipperPaths, safeSubtractBottomZAtPoint, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
 import { sliceDecimationTolerance } from './modelSection'
-import { cornerSmoothingRadius, planContourSmoothing } from './offsetSmoothing'
+import { cornerSmoothingRadius } from './offsetSmoothing'
 import {
   SLOT_FEED_ADJACENCY_FACTOR,
   SLOT_FEED_ENGAGEMENT_FACTOR,
@@ -55,6 +55,7 @@ import {
   buildOffsetRegionTree,
   buildPocketParallelSegments,
   engagementRadialDepth,
+  prepareOffsetOuterContour,
   executeDifference,
   orderClosedContoursGreedy,
   orderOpenSegmentsGreedy,
@@ -305,25 +306,36 @@ export function extractSuperlevelClipperPaths(
   return loops.length > 0 ? unionClipperPathsEvenOdd(loops) : []
 }
 
+/** Inside or on the edge of an outline with holes, in Clipper units. */
+function insideIndexedPaths(paths: readonly IndexedClipperPath[], x: number, y: number): boolean {
+  let inside = false
+  for (const path of paths) {
+    const hit = pointInIndexedPath(path, x, y)
+    if (hit === -1) return true
+    if (hit === 1) inside = !inside
+  }
+  return inside
+}
+
 /** Outer rings from the wall inwards, then island rings from the farthest in to the island wall (#1545). */
 export function collectOffsetTreeContours(
   node: OffsetRegionNode,
   direction: Operation['cutDirection'],
   smoothRadius: number | undefined,
+  toolRadius: number,
   depth: number,
   out: Array<{ points: Point[]; anchor: Point }>,
+  parent?: OffsetRegionNode,
 ): void {
   const dir = direction ?? 'conventional'
-  if (node.region.outer.length >= 3) {
-    // Outer rings inside the root one have their stock on the other side (#1544).
-    const directed = applyContourDirection([node.region.outer], depth > 0 ? oppositeDirection(dir) : dir)[0]
-    const contour = smoothRadius && depth > 0
-      ? planContourSmoothing(directed, smoothRadius, { broadCorners: true }).points
-      : directed
-    if (contour.length >= 3) out.push({ points: contour, anchor: contour[0] })
-  }
+  // Outer rings inside the root one have their stock on the other side (#1544).
+  // Rounding a corner keeps the tip no other ring cuts, as in a pocket (#1535).
+  const contour = prepareOffsetOuterContour(
+    node, depth > 0 ? oppositeDirection(dir) : dir, smoothRadius, depth, undefined, toolRadius, parent,
+  )?.points
+  if (contour && contour.length >= 3) out.push({ points: contour, anchor: contour[0] })
   for (const child of node.children) {
-    collectOffsetTreeContours(child, dir, smoothRadius, depth + 1, out)
+    collectOffsetTreeContours(child, dir, smoothRadius, toolRadius, depth + 1, out, node)
   }
   for (const island of applyContourDirection(node.region.islands.filter((i) => i.length >= 3), dir)) {
     out.push({ points: island, anchor: island[0] })
@@ -410,6 +422,28 @@ export function generateRoughSurfaceFollowToolpath(
     return Math.max(baseFloor, tabOrSubFloor, retainedZ)
   }
 
+  // The height grid rounds the model's edge outwards, so a lane that just fits the
+  // cutter looks blocked. The sliced outline of each level is exact: inside it the
+  // cutter reaches that level, as it does with the option off (#1535).
+  const outlines = resolved.levels
+    .map(({ z, insetRegions }) => ({
+      z,
+      paths: offsetClipperPaths(
+        differenceClipperPaths(
+          insetRegions.map((region) => toClipperPath(region.outer)),
+          insetRegions.flatMap((region) => region.islands.map((island) => toClipperPath(island))),
+        ),
+        2 / DEFAULT_CLIPPER_SCALE,
+      ).map(indexClipperPath),
+    }))
+    .sort((a, b) => a.z - b.z)
+  const lowestOutlineZ = (x: number, y: number, limit: number): number => {
+    const px = Math.round(x * DEFAULT_CLIPPER_SCALE)
+    const py = Math.round(y * DEFAULT_CLIPPER_SCALE)
+    const reached = outlines.find(({ z, paths }) => z >= limit || insideIndexedPaths(paths, px, py))
+    return Math.min(limit, reached?.z ?? limit)
+  }
+
   let shankClearanceHit = false
   const shankTracker = tool.taperedBall ? { hit: false } : undefined
   const targetAllowanceZ = (x: number, y: number): number => {
@@ -425,7 +459,7 @@ export function generateRoughSurfaceFollowToolpath(
     if (shankTracker && (support?.lastTipHitShank?.() || (shankTracker.hit && dropped === mapped))) {
       shankClearanceHit = true
     }
-    const clamped = Math.max(surfaceZ + axialLeave, floor)
+    const clamped = Math.max(lowestOutlineZ(x, y, surfaceZ + axialLeave), floor)
     return clamped > cutCeiling + 1e-9 ? Number.NEGATIVE_INFINITY : clamped
   }
 
@@ -516,13 +550,7 @@ export function generateRoughSurfaceFollowToolpath(
       const rowBase = row * width
       for (let col = 0; col < width; col += 1) {
         const cxScaled = Math.round((originX + (col + 0.5) * cellSize) * DEFAULT_CLIPPER_SCALE)
-        let parity = 0
-        for (let p = 0; p < indexedClearable.length; p += 1) {
-          const hit = pointInIndexedPath(indexedClearable[p], cxScaled, cyScaled)
-          if (hit === -1) { parity = 1; break }
-          if (hit === 1) parity ^= 1
-        }
-        insideClearable[rowBase + col] = parity
+        insideClearable[rowBase + col] = insideIndexedPaths(indexedClearable, cxScaled, cyScaled) ? 1 : 0
       }
     }
   }
@@ -1030,7 +1058,7 @@ export function generateRoughSurfaceFollowToolpath(
       for (const region of activeRegions) {
         const tree = buildOffsetRegionTree(region, resolved.effectiveStepover, project.meta.units, islandJoinType)
         const contours: Array<{ points: Point[]; anchor: Point }> = []
-        collectOffsetTreeContours(tree, resolved.direction, smoothRadius, 0, contours)
+        collectOffsetTreeContours(tree, resolved.direction, smoothRadius, tool.radius, 0, contours)
         for (const item of contours) {
           const rotated = rotateContourToNearestEntry(item.points, currentPosition)
           emitSurfacePolyline(rotated, true)

@@ -2594,7 +2594,7 @@ function neighbourCentrelines(
   return lines
 }
 
-function prepareOffsetOuterContour(
+export function prepareOffsetOuterContour(
   node: OffsetRegionNode,
   direction: CutDirection,
   smoothRadius: number | null | undefined,

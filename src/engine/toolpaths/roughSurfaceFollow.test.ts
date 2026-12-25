@@ -68,6 +68,7 @@ import { normalizeToolForProject } from './geometry'
 import { buildOffsetRegionTree, cutOffsetRegionRecursive } from './pocket'
 import { buildHeightMap, computeXYBounds, safeToolTipZAt } from './finishSurfaceParallel'
 import { modelMayHaveUndercut } from './modelSection'
+import { buildSweptCoverage, type SweptCoverage } from './sweptCoverage'
 import { collectOffsetTreeContours, generateRoughSurfaceFollowToolpath, inflateToolForRadialLeave } from './roughSurfaceFollow'
 import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap, createSurfaceStockMap } from './surfaceStockMap'
 import { warningSeverity } from './warningCodes'
@@ -338,7 +339,7 @@ test('rough_surface cuts the outer rings inwards, then the island rings towards 
     }
   }
   const following: Array<{ points: Point[]; anchor: Point }> = []
-  collectOffsetTreeContours(buildOffsetRegionTree(region, 4, 'mm'), 'conventional', undefined, 0, following)
+  collectOffsetTreeContours(buildOffsetRegionTree(region, 4, 'mm'), 'conventional', undefined, 1, 0, following)
   assert.deepEqual(flatWidths, [40, 32, 24, 20, 12, 4])
   assert.deepEqual(following.map(({ points }) => widthOf(points)), flatWidths)
 })
@@ -474,6 +475,81 @@ test('followModelSurface clears 1-cutter-wide perimeter lanes without leaving ex
         `${rel} ${pocketPattern}: unexpected surface3dFollowCleanupIncomplete warning: ${JSON.stringify(onRes.result.warnings)}`,
       )
     }
+  }
+})
+
+test('rounding a ring keeps the tip no other ring cuts (#1535)', () => {
+  // A long ellipse: its inner rings end in tips narrower than the rounding.
+  const [radius, stepover] = [3, 2]
+  const outer = Array.from({ length: 36 }, (_, i) => (
+    { x: 40 * Math.cos((i * Math.PI) / 18), y: 6.5 * Math.sin((i * Math.PI) / 18) }
+  ))
+  const region = { outer, islands: [], targetFeatureIds: [], islandFeatureIds: [] }
+  const tree = buildOffsetRegionTree(region, stepover, 'mm')
+  const cut = (smoothRadius: number | undefined): SweptCoverage => {
+    const rings: Array<{ points: Point[]; anchor: Point }> = []
+    collectOffsetTreeContours(tree, 'conventional', smoothRadius, radius, 0, rings)
+    return buildSweptCoverage(rings.map((ring) => ring.points), radius)
+  }
+  const [exact, rounded] = [cut(undefined), cut(stepover)]
+  let missed = 0
+  for (let x = -45; x < 45; x += 0.3) {
+    for (let y = -10; y < 10; y += 0.3) if (exact.covers(x, y) && !rounded.covers(x, y)) missed += 1
+  }
+  assert.equal(missed, 0, `rounding left ${missed} spots that the exact rings cut`)
+})
+
+/** A plate whose right side bulges and rises to a thin rim, thinner than a height-grid cell. */
+function rimmedPlateStl(width: number, depth: number, top: number): string {
+  const n = 24
+  const right = (i: number): number => width - 0.6 * (2 * i / n - 1) ** 2
+  const lines: string[] = []
+  // Cross-section at step i: floor, rim, foot of the rim, left edge.
+  const section = (i: number): Vertex[] => {
+    const y = (depth * i) / n
+    return [[0, y, 0], [right(i), y, 0], [right(i), y, top + 2], [right(i) - 0.2, y, top], [0, y, top]]
+  }
+  for (let i = 0; i < n; i += 1) {
+    const [a, b] = [section(i), section(i + 1)]
+    for (let k = 0; k < 5; k += 1) {
+      const m = (k + 1) % 5
+      pushTri(lines, a[k], b[k], b[m])
+      pushTri(lines, a[k], b[m], a[m])
+    }
+  }
+  const [first, last] = [section(0), section(n)]
+  for (const [u, v] of [[1, 3], [3, 4]]) {
+    pushTri(lines, first[0], first[u], first[v])
+    pushTri(lines, last[0], last[v], last[u])
+  }
+  pushTri(lines, first[1], first[2], first[3])
+  pushTri(lines, last[1], last[3], last[2])
+  const stl = ['solid plate', ...lines, 'endsolid plate'].join('\n')
+  return `data:model/stl;base64,${Buffer.from(stl, 'utf8').toString('base64')}`
+}
+
+test('a lane the grid rounds shut is still cut to the floor beside a thin rim (#1535)', () => {
+  const [width, depth, thickness] = [40.2, 40, 12]
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6.35 }
+  const { project, modelId } = buildProject(rimmedPlateStl(width, depth, 6), width, depth, thickness, [tool])
+  project.stock.profile = rectProfile(-15, -15, width + 30, depth + 30)
+  for (const pocketPattern of ['offset', 'parallel'] as const) {
+    const tallest = [false, true].map((followModelSurface) => {
+      const op = makeRoughOp(project, modelId, tool.id, {
+        pocketPattern, stepdown: 3, stepover: 0.4, stockToLeaveAxial: 0, stockToLeaveRadial: 0, followModelSurface,
+      })
+      const moves = computeOperationToolpath({ ...project, operations: [op] }, op)!.result.moves
+      const stock = createSurfaceStockMap({ width: 400, height: 400, minX: -15, minY: -15, cellSize: 0.2, initialStockZ: thickness })
+      applyToolpathToSurfaceStockMap(stock, normalizeToolForProject(tool, project), moves, 0)
+      let top = 0
+      for (let y = 5; y < depth - 5; y += 0.2) {
+        for (let x = width + 0.5; x < width + 5.5; x += 0.2) {
+          top = Math.max(top, stock.stockZ[Math.floor((y + 15) / 0.2) * 400 + Math.floor((x + 15) / 0.2)])
+        }
+      }
+      return top
+    })
+    assert.ok(tallest[1] <= tallest[0] + 0.05, `${pocketPattern}: ${tallest[1].toFixed(2)} mm left, ${tallest[0].toFixed(2)} with the option off`)
   }
 })
 
