@@ -396,7 +396,7 @@ export function prepareSurfaceDomainAndSupport(
           modelBbox,
           cellSize,
         )
-    support = buildExactCutterSupport(surface.mesh, heightMap, supportTool)
+    support = buildExactCutterSupport(surface.mesh, heightMap, supportTool, true)
   }
 
   return {

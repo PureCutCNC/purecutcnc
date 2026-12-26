@@ -524,6 +524,8 @@ export function generateRoughSurfaceFollowToolpath(
   const residualField = new Float32Array(width * height)
   const sampleStep = cellSize
   const linkSpacing = cellSize * 0.5
+  // The refinement lets a path dip a quarter of this below the surface (#1560).
+  const pathCheckCell = cellSize * 0.5
   const linkMaxDistance = resolved.effectiveStepover * 2
 
   const allMoves: ToolpathMove[] = []
@@ -776,7 +778,7 @@ export function generateRoughSurfaceFollowToolpath(
           const minZ = layerCutZ(x, y)
           sampled.push({ x, y, z: Number.isFinite(minZ) ? Math.max(plannedZ, minZ) : plannedZ })
         }
-        const refined = refineSurfacePathAtCliffs(sampled, layerCutZ, cellSize, false)
+        const refined = refineSurfacePathAtCliffs(sampled, layerCutZ, pathCheckCell, false)
         for (let i = 1; i < refined.length; i += 1) {
           const from = refined[i - 1]
           const to = refined[i]
@@ -925,7 +927,7 @@ export function generateRoughSurfaceFollowToolpath(
       }
 
       for (const run of runs) {
-        const refined = refineSurfacePathAtCliffs(run.points, layerCutZ, cellSize, run.closed)
+        const refined = refineSurfacePathAtCliffs(run.points, layerCutZ, pathCheckCell, run.closed)
         const retainedRuns = retainedCheck === null
           ? [{ points: refined, closed: run.closed }]
           : retainedCheck.splitPolyline(refined, run.closed, (p) => p.z, (x, y, z) => ({ x, y, z }))
@@ -988,7 +990,7 @@ export function generateRoughSurfaceFollowToolpath(
           if (currentPosition && currentPosition.z < levelSafeZ && Math.abs(entry.z - currentPosition.z) <= maxLinkZStep) {
             const rawLifted = liftedLink(currentPosition, entry)
             if (rawLifted) {
-              const refinedLink = refineSurfacePathAtCliffs(rawLifted, layerCutZ, cellSize, false)
+              const refinedLink = refineSurfacePathAtCliffs(rawLifted, layerCutZ, pathCheckCell, false)
               let linkSafe = true
               for (let i = 1; i < refinedLink.length; i += 1) {
                 const a = refinedLink[i - 1]
