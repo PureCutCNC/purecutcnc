@@ -334,6 +334,58 @@ function testAutomaticResolutionKeepsScaledTopologyStable(): void {
   console.log(`scaled topology: ${largeGraph.nodes.length} nodes PASSED`)
 }
 
+/** Block E whose arms end in half circles of `capSegments` chords. */
+function roundEndedE(strokeWidth: number, armLength: number, capSegments: number): Point[] {
+  const radius = strokeWidth / 2
+  const cap = (x: number, y: number): Point[] =>
+    Array.from({ length: capSegments + 1 }, (_, i) => {
+      const angle = -Math.PI / 2 + (Math.PI * i) / capSegments
+      return { x: x + radius * Math.cos(angle), y: y + radius + radius * Math.sin(angle) }
+    })
+  return [
+    { x: 0, y: 0 },
+    ...cap(armLength, 0),
+    { x: strokeWidth, y: strokeWidth },
+    { x: strokeWidth, y: 21 },
+    ...cap(armLength - 7, 21),
+    { x: strokeWidth, y: 21 + strokeWidth },
+    { x: strokeWidth, y: 48 - strokeWidth },
+    ...cap(armLength, 48 - strokeWidth),
+    { x: 0, y: 48 },
+  ]
+}
+
+// #1563: spur pruning ate constant-width strokes link by link from their ends.
+function testRoundEndedStrokesKeepTheirFullLength(): void {
+  console.log('Testing round-ended strokes keep their full length...')
+  for (const strokeWidth of [6, 6.4]) {
+    for (const armLength of [28, 30, 31]) {
+      for (const capSegments of [8, 16, 24, 36]) {
+        const outer = roundEndedE(strokeWidth, armLength, capSegments)
+        const resolution = resolveMedialResolution({ outer, islands: [] })?.resolution ?? 0
+        const graph = computeMedialAxis({ outer, islands: [] }, { resolution })
+        const label = `E stroke ${strokeWidth}, arm ${armLength}, ${capSegments} cap segments`
+        assert(componentCount(graph) === 1, `${label}: skeleton should be connected`)
+        const arms = [
+          { name: 'bottom', y: strokeWidth / 2, tipX: armLength },
+          { name: 'middle', y: 21 + strokeWidth / 2, tipX: armLength - 7 },
+          { name: 'top', y: 48 - strokeWidth / 2, tipX: armLength },
+        ]
+        for (const arm of arms) {
+          const reach = Math.max(...graph.nodes
+            .filter((node) => Math.abs(node.y - arm.y) < strokeWidth / 4)
+            .map((node) => node.x))
+          assert(
+            Math.abs(reach - arm.tipX) < 4 * resolution,
+            `${label}: ${arm.name} arm should reach x=${arm.tipX}, got ${reach.toFixed(2)}`,
+          )
+        }
+      }
+    }
+  }
+  console.log('round-ended strokes PASSED')
+}
+
 // ---------------------------------------------------------------------------
 // Generator integration tests
 // ---------------------------------------------------------------------------
@@ -831,6 +883,7 @@ try {
   testRegionConvexCorners()
   testAcuteCornerTipsSurviveContactFiltering()
   testAutomaticResolutionKeepsScaledTopologyStable()
+  testRoundEndedStrokesKeepTheirFullLength()
   testGeneratorSquare()
   testGeneratorDepthMatchesVBitGeometry()
   testGeneratorRequiresVBit()
