@@ -4,6 +4,9 @@ Shared test-only infrastructure.
 
 ## Files
 
+- `vcarveLettering.ts` — `checkLetteringCase()` carves one letter (live text, expanded text or DXF) with V-carve offset, V-carve medial or Flat-bottom V-carve, simulates it and compares it with the shape it should be (issue #1565). `correctShape()` works that out from the outline, bit angle and depth alone; it must never use the V-carve planning code or Verify's model target
+- `vcarveLetteringCases.ts` — the small set of letters every PR carves, the full nightly set, and `letteringVerdict()`
+- `vcarveLetteringKnown.json` — letters that come out wrong, by open issue, with the wrong area in mm². A listed letter fails when it gets worse, goes wrong in another way or comes out right, so the fix for an issue removes its entries. Write a new list from `npm run test:vcarve-letters -- --report FILE`
 - `pointRoundoverFixture.ts` — a flat block and a configurable Direct Follow Line guide for testing a rounded edge or centered groove.
 - `bowlTrayVerificationFixture.ts` — a bowl/tray pocket, an open engraving guide, and a lowered origin for Verify regressions.
 - `linkCensusFixtures.ts` — two linked Rest projects, a pocket and an outside profile, each with three leftover areas over several depths; run by `scripts/link-census.ts` (#1489).
