@@ -645,6 +645,9 @@ function contractMicroClusters(builder: GraphBuilder, cellSize: number): Mutable
  * Genuine corner branches lose clearance toward the tip (the medial ball
  * shrinks into the corner); discretization spurs keep roughly the clearance
  * of their junction and are never longer than a couple of sampling steps.
+ * The whole branch is measured, not its last link: along a constant-width
+ * stroke every link is short and level, so judging links one at a time would
+ * eat the stroke from its end (#1563).
  */
 function pruneSpurs(graph: MutableGraph, resolution: number, pruneFactor: number): void {
   const maxLen = pruneFactor * resolution
@@ -652,13 +655,23 @@ function pruneSpurs(graph: MutableGraph, resolution: number, pruneFactor: number
     let removed = 0
     for (let leaf = 0; leaf < graph.adjacency.length; leaf += 1) {
       if (graph.adjacency[leaf].size !== 1) continue
-      const junction = graph.adjacency[leaf].values().next().value as number
-      const len = Math.hypot(graph.xs[leaf] - graph.xs[junction], graph.ys[leaf] - graph.ys[junction])
-      if (len >= maxLen) continue
-      const descends = graph.clearances[leaf] < graph.clearances[junction] - 0.25 * len
-      if (descends) continue
-      graph.adjacency[leaf].delete(junction)
-      graph.adjacency[junction].delete(leaf)
+      // Measure the whole branch, leaf to junction, before removing any of it.
+      const branch = [leaf]
+      let node = graph.adjacency[leaf].values().next().value as number
+      let len = Math.hypot(graph.xs[leaf] - graph.xs[node], graph.ys[leaf] - graph.ys[node])
+      while (len < maxLen && graph.adjacency[node].size === 2) {
+        const previous = branch[branch.length - 1]
+        branch.push(node)
+        const next = [...graph.adjacency[node]].find((n) => n !== previous) as number
+        len += Math.hypot(graph.xs[node] - graph.xs[next], graph.ys[node] - graph.ys[next])
+        node = next
+      }
+      if (len >= maxLen || graph.adjacency[node].size < 3) continue
+      if (graph.clearances[leaf] < graph.clearances[node] - 0.25 * len) continue
+      for (const n of branch) {
+        for (const other of graph.adjacency[n]) graph.adjacency[other].delete(n)
+        graph.adjacency[n].clear()
+      }
       removed += 1
     }
     if (removed === 0) break
