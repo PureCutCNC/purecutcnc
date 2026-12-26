@@ -79,12 +79,15 @@ interface SupportMesh {
 
 /**
  * The exact support for `tool` over `mesh`, consulted where `heightMap` has a
- * cliff in reach; `null` for a cutter it cannot drop exactly.
+ * cliff in reach; `null` for a cutter it cannot drop exactly. `everywhere` also
+ * consults it on gentle surfaces: a flat end mill touches a slope with its rim,
+ * up to a cell uphill of the last centre the map can offer (#1560).
  */
 export function buildExactCutterSupport(
   mesh: SupportMesh,
   heightMap: HeightMap,
   tool: NormalizedTool,
+  everywhere = false,
 ): ExactCutterSupport | null {
   const isBall = tool.type === 'ball_endmill'
   const isVBit = tool.type === 'v_bit'
@@ -100,7 +103,7 @@ export function buildExactCutterSupport(
   }
   const radius = tool.radius
   if (!(radius > 0)) return null
-  const near = cliffReach(heightMap, radius)
+  const near = everywhere ? () => true : cliffReach(heightMap, radius)
   if (!near) return null
 
   const { positions, index } = mesh

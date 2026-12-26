@@ -652,6 +652,35 @@ test('positive radial/axial leave produces zero Verify gouges with wide cutter o
   }
 })
 
+test('a flat end mill with no stock to leave does not cut into a plain slope (#1560)', async () => {
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6 }
+  // About 27 degrees: far from the steep steps the exact check used to need.
+  const slope = encodeGridHeightfieldStl('slope', [0, 6, 34, 40], [0, 40], (ix) => [2, 2, 16, 16][ix])
+  const { project, modelId } = buildProject(slope, 40, 40, 16, [tool])
+  for (const pocketPattern of ['parallel', 'offset'] as const) {
+    const op = makeRoughOp(project, modelId, tool.id, {
+      pocketPattern, stepdown: 3, stockToLeaveAxial: 0, stockToLeaveRadial: 0, followModelSurface: true,
+    })
+    const res = computeOperationToolpath({ ...project, operations: [op] }, op)
+    assert.ok(res)
+    const surfaceZ = (x: number): number => 2 + Math.max(0, Math.min(28, x - 6)) / 2
+    let deepest = 0
+    for (const move of res.result.moves) {
+      if (move.kind === 'rapid') continue
+      const steps = Math.max(1, Math.ceil(Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y) / 0.1))
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / steps
+        const x = move.from.x + (move.to.x - move.from.x) * t
+        const y = move.from.y + (move.to.y - move.from.y) * t
+        // Beside the block the cutter is meant to go down to the floor.
+        if (y < 0 || y > 40 || x < -2.9 || x > 42.9) continue
+        deepest = Math.max(deepest, surfaceZ(Math.min(40, x + 3)) - (move.from.z + (move.to.z - move.from.z) * t))
+      }
+    }
+    assert.ok(deepest < 0.05, `${pocketPattern}: ${deepest.toFixed(3)} mm into the slope`)
+  }
+})
+
 test('holding tabs, booklet row, and cache invalidation work with followModelSurface', () => {
   const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6.35 }
   const { project, modelId } = buildProject(domeReliefStl(), 48, 48, 16, [tool])
