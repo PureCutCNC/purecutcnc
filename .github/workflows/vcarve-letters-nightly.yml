@@ -11,9 +11,6 @@ on:
     # 08:15 UTC: after the perf gates, which need nothing else to run beside them.
     - cron: '15 8 * * *'
   workflow_dispatch:
-  # TEMPORARY, to time it on the CI runner before the PR.
-  push:
-    branches: [test/issue-1565-vcarve-lettering]
 
 permissions:
   contents: read
@@ -27,6 +24,7 @@ jobs:
   letters:
     name: V-carve letters (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
+    # About 12 minutes per shard when added.
     timeout-minutes: 30
     strategy:
       fail-fast: false
