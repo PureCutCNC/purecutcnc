@@ -27,6 +27,7 @@
     "convert-post-processor": "npx tsx src/postProcessorConverter/cli.ts",
     "test": "npx tsx scripts/check-license-headers.ts && npx tsx scripts/build-phases.test.ts && npx tsx scripts/test-shard.test.ts && npx tsx scripts/flake-digest.test.ts && npx tsx scripts/check-shard-coverage.test.ts && npx tsx scripts/check-seam-absent.test.ts && npx tsx scripts/check-e2e-shard-coverage.test.ts && npx tsx scripts/e2e-quarantine.test.ts && npx tsx scripts/resave-examples.test.ts && npx tsx scripts/link-census.test.ts && npx tsx scripts/run-tests.ts",
     "test:perf": "npx tsx scripts/run-perf-gates.ts",
+    "test:vcarve-letters": "npx tsx scripts/run-vcarve-letters.ts",
     "test:agent": "bash scripts/test-claude-deepseek-agent.sh",
     "test:e2e": "playwright test",
     "check:headers": "npx tsx scripts/check-license-headers.ts",

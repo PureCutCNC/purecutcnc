@@ -1,0 +1,84 @@
+name: V-carve letters nightly
+
+# The full alphabet, carved with every V-carve operation and compared with the
+# correct shape (#1565). PRs carve only a small set: this takes far longer and
+# must never run there. A failing run opens an issue, or comments on the open
+# one; a passing run closes it again. A release needs it green on its commit
+# (RELEASE.md): dispatch it when the last nightly ran on an older one.
+
+on:
+  schedule:
+    # 08:15 UTC: after the perf gates, which need nothing else to run beside them.
+    - cron: '15 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: vcarve-letters-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  letters:
+    name: V-carve letters (${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    # About 12 minutes per shard when added.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Carve the letters
+        run: npm run test:vcarve-letters -- --shard ${{ matrix.shard }}/2
+
+  report:
+    name: Report
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    needs: letters
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Open, update or close the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.letters.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nightly V-carve letters are failing"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          summary="V-carve letters: $RESULT, at $GITHUB_SHA. Run: $RUN_URL"
+          if [ "$RESULT" = "success" ]; then
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Passing again. $summary"
+              gh issue close "$open" --repo "$GITHUB_REPOSITORY" --reason completed
+            fi
+            exit 0
+          fi
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Still failing. $summary"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label bug --body "The nightly run that carves the full alphabet found letters that do not come out right (#1565). PRs carve only a few letters, so a merged change can break others until this run.
+
+          $summary
+
+          The run log names each letter and what is wrong with it. Reproduce one with \`npm run test:vcarve-letters -- --only '<name>'\`. This issue closes itself on the next passing night."
+          fi
+          exit 1
