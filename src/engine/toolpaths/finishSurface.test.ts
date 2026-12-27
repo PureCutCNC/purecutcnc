@@ -25,6 +25,7 @@ import { defaultTool, newProject, rectProfile, type Operation, type Project, typ
 import { normalizeProject, useProjectStore } from '../../store/projectStore'
 import { convertProjectUnits } from '../../utils/units'
 import { generateFinishSurfaceToolpath, maxContourGap } from './finishSurface'
+import { buildExactCutterSupport } from './exactCutterSupport'
 import { snapClosedContourEntryToAnchor } from './finishSurfaceWaterline'
 import { generateRoughSurfaceToolpath } from './roughSurface'
 import { toClipperPath, normalizeWinding, DEFAULT_CLIPPER_SCALE, applyContourDirectionBySide, isClockwise, normalizeToolForProject } from './geometry'
@@ -1770,11 +1771,14 @@ function testWaterlineProjectsPathsToBallContactSurface(): void {
     bbox,
     cellSize,
   )
+  // The contact on the model's own triangles, not the height map's reading of them.
+  const support = buildExactCutterSupport(stlData, heightMap, tool, true)
+  if (!support) throw new Error('Assertion failed: expected exact support for a ball')
   const tolerance = Math.max(1e-5, tool.radius * 0.05)
   let comparedPoints = 0
   let correctedSlopePoints = 0
   for (const point of cuts.flatMap((move) => [move.from, move.to])) {
-    const contactZ = safeToolTipZAt(point.x, point.y, heightMap, tool)
+    const contactZ = support.tipZAt(point.x, point.y, Number.NEGATIVE_INFINITY)
     if (!Number.isFinite(contactZ)) continue
     const expectedZ = Math.max(0, contactZ)
     assert(Math.abs(point.z - expectedZ) <= tolerance,

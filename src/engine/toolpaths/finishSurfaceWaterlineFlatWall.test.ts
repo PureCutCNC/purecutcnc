@@ -250,7 +250,7 @@ function testVBitWallAndOverhangSupport(): void {
 }
 
 function testSupportIsBuiltOnlyWhenRead(): void {
-  console.log('Testing the exact support is built only for a flat end mill or V-bit at zero stock...')
+  console.log('Testing the exact support is built only at zero stock and for a cutter it can drop...')
   const mesh = verticalWall(5.09)
   const map = buildHeightMap(mesh.positions, mesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
   assert(buildWaterlineCutterSupport(mesh, map, flatTool(1.5), LENGTH_EPSILON, false) === null,
@@ -260,8 +260,10 @@ function testSupportIsBuiltOnlyWhenRead(): void {
   assert(buildWaterlineCutterSupport(mesh, map, vBitTool(1.5, 0), LENGTH_EPSILON, true) === null,
     'an invalid V-bit angle gets no support')
   const ball = { ...flatTool(1.5), type: 'ball_endmill' } as NormalizedTool
-  assert(buildWaterlineCutterSupport(mesh, map, ball, LENGTH_EPSILON, true) === null,
-    'a ball\'s rings are not dropped on the exact support')
+  assert(buildWaterlineCutterSupport(mesh, map, ball, LENGTH_EPSILON, false) === null,
+    'with stock to leave no ball ring reads the support, so it is not built')
+  assert(buildWaterlineCutterSupport(mesh, map, ball, LENGTH_EPSILON, true) !== null,
+    'a ball at zero stock has an exact support (#1526)')
 }
 
 testFlatCutterStaysOutOfSteepWall()

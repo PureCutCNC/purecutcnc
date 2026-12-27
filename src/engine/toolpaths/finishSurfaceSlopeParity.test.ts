@@ -111,6 +111,13 @@ import type { Project } from '../../types/project'
 // chords (`|dz| <= 0.01"`) drops 0.0043" -> 0.0034" (worst overall 0.0066" is
 // unchanged on a single short vertical stepdown move). Every other row is
 // byte-identical.
+//
+// Two rows have moved since, deliberately, from #1526: waterline reads the
+// smooth cutter location, a ball takes the exact drop near a cliff, and the
+// short link between two rings is checked against the surface.
+// `issue-401-cone-finish.camj` waterline (both ops): 6,081 -> 5,920 moves.
+// Verify at 0.0127 mm and 0.1 mm cells, on op0927 as saved: gouged area 107.7 ->
+// 11.4 mm2, deepest 0.321 -> 0.040 mm. Every other row is byte-identical.
 const baseline: Record<string, {moves: number; motion: string; gcode: string}> = {
   "3d-imported-block-test3.camj/op6792424/parallel": {
     "moves": 3984,
@@ -138,9 +145,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "302210ad61af8a79a426946a5756243bd1a21c48e33389634806df6a3a56977e"
   },
   "issue-401-cone-finish.camj/op0925/waterline": {
-    "moves": 6081,
-    "motion": "a8618a3f3b222afeeb152eda156ce4ccde075ca33172ee916453b178a6e5ba27",
-    "gcode": "a1dd721a05322e491a6aa0342cc1b3d1429521accf15ae1c6c51491f888ab27d"
+    "moves": 5920,
+    "motion": "0128cf5bcfa3392723f54a42d2a8bd2644ac25055bb1bb9044d6ea6084e493a6",
+    "gcode": "bd20db9e5b8cb9ee2d55c575aac32694abddb5249654017b2d3413bf94fa11a0"
   },
   "issue-401-cone-finish.camj/op0927/parallel": {
     "moves": 28615,
@@ -148,9 +155,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "3e7a4e07c27803633e021fcdbc755c548585bbb676f74762ab90e493f4751310"
   },
   "issue-401-cone-finish.camj/op0927/waterline": {
-    "moves": 6081,
-    "motion": "b4e0cc3177c452b1e4f3259da63efa67a88d5f5f5cad907eae9b622f7647cc1f",
-    "gcode": "291a75d8d4cc6dc02aa5e6d4e8d53ff03d1ba1627354b57b21ce99e93a6dfd32"
+    "moves": 5920,
+    "motion": "b645cb2f60c2b45ee3208f18c345c5e183678070dfe3cc08ce2fee050d6f6a7b",
+    "gcode": "830c0228cef1bf2f3b78c23cc5f02fb9062ff9c489dd217725b053a8963fa006"
   },
   "model-in-pocket.camj/op6792442/parallel": {
     "moves": 802,
