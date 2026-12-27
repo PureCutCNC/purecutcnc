@@ -26,7 +26,7 @@ import { resolveRegionDomainCentre } from './regionDomain'
 import { boundsOf } from './rotaryModelMotion'
 import { appendAll } from './appendAll'
 import type { NormalizedTool, ToolpathMove, ToolpathPoint, ToolpathResult } from './types'
-import { computeMedialAxis } from './vcarveMedial/medialAxis'
+import { computeMedialAxis, type MedialGraph, type MedialNode } from './vcarveMedial/medialAxis'
 import { resolveMedialResolution } from './vcarveMedial/resolution'
 import { extractChains, medialLinkReach } from './vcarveMedial/toolpath'
 import type { ToolpathWarning } from './warningCodes'
@@ -35,18 +35,25 @@ const GRID = 1 / DEFAULT_CLIPPER_SCALE
 const CORNER_MARGIN = GRID * 2
 const CONTACT_TOLERANCE = GRID * 12
 
-interface Edge {
+interface Segment {
   a: Point
   b: Point
   minX: number
   minY: number
   maxX: number
   maxY: number
+}
+
+interface Edge extends Segment {
   bevel: boolean
   topZ: number
 }
 
-function distanceToEdge(x: number, y: number, { a, b }: Edge): number {
+function segmentBetween(a: Point, b: Point): Segment {
+  return { a, b, minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) }
+}
+
+function distanceToEdge(x: number, y: number, { a, b }: Segment): number {
   const dx = b.x - a.x
   const dy = b.y - a.y
   const length2 = dx * dx + dy * dy
@@ -54,11 +61,15 @@ function distanceToEdge(x: number, y: number, { a, b }: Edge): number {
   return Math.hypot(x - a.x - t * dx, y - a.y - t * dy)
 }
 
-/** Distance to a segment minus the linearly changing cone radius is convex. */
-function sweptEdgeClear(from: ToolpathPoint, to: ToolpathPoint, a: number, b: number, edge: Edge): boolean {
+/**
+ * The least room between an edge and a cone going from radius `a` to `b`:
+ * negative where it cuts past the edge, Infinity when they are far apart.
+ * Distance to a segment minus the linearly changing cone radius is convex.
+ */
+function sweptEdgeRoom(from: Point, to: Point, a: number, b: number, edge: Segment): number {
   const radius = Math.max(a, b)
   if (edge.minX > Math.max(from.x, to.x) + radius || edge.maxX < Math.min(from.x, to.x) - radius
-    || edge.minY > Math.max(from.y, to.y) + radius || edge.maxY < Math.min(from.y, to.y) - radius) return true
+    || edge.minY > Math.max(from.y, to.y) + radius || edge.maxY < Math.min(from.y, to.y) - radius) return Infinity
   const dx = to.x - from.x
   const dy = to.y - from.y
   const dr = b - a
@@ -72,7 +83,30 @@ function sweptEdgeClear(from: ToolpathPoint, to: ToolpathPoint, a: number, b: nu
     if (clearance(first) <= clearance(second)) high = second
     else low = first
   }
-  return clearance((low + high) / 2) - (high - low) * lipschitz / 2 >= -GRID / 2
+  return clearance((low + high) / 2) - (high - low) * lipschitz / 2
+}
+
+/**
+ * How far each skeleton point has to rise for the cuts beside it to fit.
+ * Clearance is exact at the points but interpolated between them, which comes
+ * out slightly too deep along a curve or past an inner corner; the fit check
+ * would drop those cuts whole and leave the wall standing (#1569). Cuts that
+ * share a point rise together, so they stay joined.
+ */
+function skeletonExcess({ nodes, adjacency }: MedialGraph, outline: Segment[], reach: number): number[] {
+  const excess = nodes.map(() => 0)
+  for (const [i, from] of nodes.entries()) {
+    for (const j of adjacency[i]) {
+      const to = nodes[j]
+      if (j < i || Math.min(from.clearance, to.clearance) >= reach) continue
+      const over = outline.reduce((worst, edge) => (
+        Math.max(worst, -sweptEdgeRoom(from, to, from.clearance, to.clearance, edge))
+      ), 0)
+      excess[i] = Math.max(excess[i], over)
+      excess[j] = Math.max(excess[j], over)
+    }
+  }
+  return excess
 }
 
 function wallEdges(section: FlatBottomWallSection): Edge[] {
@@ -80,9 +114,7 @@ function wallEdges(section: FlatBottomWallSection): Edge[] {
     const b = points[(index + 1) % points.length]
     if (a.x === b.x && a.y === b.y) return []
     return [{
-      a, b, bevel, topZ: section.topZ,
-      minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y),
-      maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y),
+      ...segmentBetween(a, b), bevel, topZ: section.topZ,
     }]
   }))
 }
@@ -148,8 +180,7 @@ function generateWallSection(
     if (!around) return edge
     const a = scaleAcross(edge.a, around.axis, factor)
     const b = scaleAcross(edge.b, around.axis, factor)
-    return { ...edge, a, b, minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y),
-      maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) }
+    return { ...edge, ...segmentBetween(a, b) }
   }
   const checkEdges = edges.map((edge) => {
     const factor = around ? wrappedConeScale(around.radius, edge.topZ, z, slope) : 1
@@ -183,7 +214,7 @@ function generateWallSection(
       const atTo = Math.max(0, (edge.topZ - to.z) * slope)
       const first = around ? scaleAcross(from, around.axis, factor) : from
       const last = around ? scaleAcross(to, around.axis, factor) : to
-      return sweptEdgeClear(first, last, atFrom, atTo, edge)
+      return sweptEdgeRoom(first, last, atFrom, atTo, edge) >= -GRID / 2
     })
   )
   const cut = (from: ToolpathPoint, to: ToolpathPoint, contact: number, linkCorner = false) => {
@@ -224,24 +255,37 @@ function generateWallSection(
     if (!sampling) continue
     const graph = computeMedialAxis(scaled, { resolution: sampling.resolution })
     const reach = radius + CORNER_MARGIN
-    const corner = ({ x, y, clearance }: typeof graph.nodes[number]): ToolpathPoint => ({
+    const outline = [scaled.outer, ...scaled.islands].flatMap((points) => (
+      points.map((point, i) => segmentBetween(point, points[(i + 1) % points.length]))
+    ))
+    const excess = skeletonExcess(graph, outline, reach)
+    const nodes = graph.nodes.map((node, i) => ({ ...node, clearance: node.clearance - excess[i] }))
+    const corner = ({ x, y, clearance }: MedialNode): ToolpathPoint => ({
       ...fromSection({ x, y }),
       z: section.topZ - Math.min(maxDepth, Math.max(0, clearance - CORNER_MARGIN) / slope),
     })
-    const atReach = (low: typeof graph.nodes[number], high: typeof graph.nodes[number]) => {
-      const t = (reach - low.clearance) / (high.clearance - low.clearance)
-      return { x: low.x + (high.x - low.x) * t, y: low.y + (high.y - low.y) * t, clearance: reach }
+    const between = (clearance: number, low: MedialNode, high: MedialNode): MedialNode => {
+      const t = (clearance - low.clearance) / (high.clearance - low.clearance)
+      return { x: low.x + (high.x - low.x) * t, y: low.y + (high.y - low.y) * t, clearance }
+    }
+    // Clip an end that lies on the full-depth pass, or above the surface.
+    const clip = (end: MedialNode, other: MedialNode): MedialNode => {
+      if (end.clearance > reach) return between(reach, other, end)
+      if (end.clearance < CORNER_MARGIN) return between(CORNER_MARGIN, end, other)
+      return end
     }
     for (const chain of extractChains(graph)) {
       for (let i = 1; i < chain.length; i += 1) {
-        const first = graph.nodes[chain[i - 1]]
-        const last = graph.nodes[chain[i]]
-        if (Math.min(first.clearance, last.clearance) >= reach) continue
+        const first = nodes[chain[i - 1]]
+        const last = nodes[chain[i]]
+        if (Math.min(first.clearance, last.clearance) >= reach
+          || Math.max(first.clearance, last.clearance) <= CORNER_MARGIN) continue
         // Clip either endpoint without reversing the edge. Adjacent cuts keep
         // the same shared node and can be emitted as one continuous run.
-        const from = first.clearance > reach ? atReach(last, first) : first
-        const to = last.clearance > reach ? atReach(first, last) : last
-        cut(corner(from), corner(to), (from.clearance + to.clearance) / 2, true)
+        const from = clip(first, last)
+        const to = clip(last, first)
+        const raised = Math.max(excess[chain[i - 1]], excess[chain[i]])
+        cut(corner(from), corner(to), (from.clearance + to.clearance) / 2 + raised, true)
       }
     }
   }

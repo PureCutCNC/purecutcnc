@@ -19,6 +19,8 @@ import { defaultTool, newProject, rectProfile, roundStock } from '../../types/pr
 import { squareStock } from '../../types/barStock'
 import type { Operation, Project, SketchFeature, Tool } from '../../types/project'
 import { projectWithFeatures, withBottomSetup } from '../../test/projectFixtures'
+import { checkLetteringCase, letteringProject, type LetteringCase } from '../../test/vcarveLettering'
+import { letteringVerdict } from '../../test/vcarveLetteringCases'
 import { getTextFontOptions } from '../../text'
 import { useProjectStore } from '../../store/projectStore'
 import { decodeProjectFormat } from '../../store/helpers/projectFormat'
@@ -264,6 +266,14 @@ const shallow = pathFor(capped, 1)
 assert.ok(shallow.moves.length > 0)
 assert.ok(shallow.moves.every(({ to }) => to.z >= 19))
 assert.ok(shallow.warnings.some(({ code }) => code === 'flatBottomWallIncomplete'))
+// Skeleton depths a few microns too deep used to drop whole wall cuts (#1569).
+for (const glyph of [{ char: '+', fontId: 'optimer_regular' }, { char: '@', fontId: 'droid_serif_bold' }] as const) {
+  const letter: LetteringCase = { operation: 'flatPocketed', source: 'text', glyph, bitAngle: 90 }
+  assert.ok(pathFor(letteringProject(letter).project, 1).warnings.every(({ code }) => code !== 'flatBottomWallIncomplete'),
+    `${glyph.char}: a wall with room for the bit is not reported unfinished`)
+  assert.deepEqual(letteringVerdict(checkLetteringCase(letter)), { status: 'correct', messages: [] })
+}
+
 const toolChanged = { ...raised, tools: [raised.tools[0], { ...raised.tools[1], vBitAngle: 90 }] }
 const widerBevel = pathFor(toolChanged, 0)
 assert.notDeepEqual(widerBevel.generatedRestRegions, clearance.generatedRestRegions)
@@ -348,6 +358,8 @@ for (const mode of ['recessed', 'pocket', 'open'] as const) {
     const cuts = result.moves.filter(({ kind }) => kind === 'cut').map(({ to }) => to.a!)
     assert.ok(cuts.some((a) => a < 180) && cuts.some((a) => a > 180), `${mode} ${result.operationId} wraps across the seam`)
   }
+
+  assert.ok(finish.warnings.every(({ code }) => code !== 'flatBottomWallIncomplete'), `${mode}: every wall cut fits (#1569)`)
 
   if (mode === 'pocket') {
     const map = new Map([[rough.operationId, rough], [finish.operationId, finish]])
