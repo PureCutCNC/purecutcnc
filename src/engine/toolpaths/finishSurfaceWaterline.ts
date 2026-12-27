@@ -43,6 +43,7 @@ import {
   computeXYBounds,
   getCachedHeightMap,
   safeToolTipZAt,
+  smoothToolTipZAt,
   type FinishSurfaceParallelCacheHost,
   type HeightMap,
 } from './finishSurfaceParallel'
@@ -91,7 +92,8 @@ const WATERLINE_LENGTH_EPSILON_MM = 0.01
  * overhangs it by less than that reads the floor beside the wall: the ring is
  * emitted at the floor with the cutter standing inside the wall, by more the
  * coarser the map. Dropping the cutter on the mesh's own triangles there, as
- * parallel and constant scallop do, finds the wall.
+ * parallel and constant scallop do, finds the wall. A ball reads a wall late the
+ * same way (#1526).
  *
  * A waterline ring is tangent to its wall by construction, and an exact drop at
  * the full radius would lift a ring that rounding left a few microns inside the
@@ -100,9 +102,8 @@ const WATERLINE_LENGTH_EPSILON_MM = 0.01
  * tolerance: the cutter never stands further inside the model than that,
  * whatever the cell size.
  *
- * Flat end mills and V-bits only; a ball's contact at a wall is not a step and
- * its rings are not changed here. Only rings projected onto the target contact
- * read the support, so with stock to leave it is not built.
+ * Only rings projected onto the target contact read the support, so with stock
+ * to leave it is not built.
  */
 export function buildWaterlineCutterSupport(
   mesh: Parameters<typeof buildExactCutterSupport>[0],
@@ -130,7 +131,7 @@ export function buildWaterlineCutterSupport(
       taperedBall: shrunk,
     })
   }
-  if ((tool.type !== 'flat_endmill' && tool.type !== 'v_bit') || tool.radius <= lengthEpsilon) return null
+  if (tool.radius <= lengthEpsilon) return null
   return buildExactCutterSupport(mesh, heightMap, { ...tool, radius: tool.radius - lengthEpsilon })
 }
 
@@ -2323,7 +2324,7 @@ export function generateFinishSurfaceWaterline(
     const cached = targetToolTipZCache.get(key)
     if (cached !== undefined) return cached
     if (shankTracker) shankTracker.hit = false
-    const mapped = safeToolTipZAt(point.x, point.y, baseHeightMap, tool, 0, shankTracker)
+    const mapped = smoothToolTipZAt(point.x, point.y, baseHeightMap, tool, shankTracker)
     const z = exactSupport ? exactSupport.tipZAt(point.x, point.y, mapped) : mapped
     if (exactSupport?.lastTipHitShank?.() || (shankTracker?.hit && z === mapped)) {
       shankClearanceHit = true
@@ -2701,6 +2702,18 @@ export function generateFinishSurfaceWaterline(
     addClearance?.tipZAt(x, y) ?? -Infinity,
     retainedCheck?.requiredTipZ(x, y) ?? -Infinity,
   )
+  // The short straight link between two rings of a column is a cut like any
+  // other: past the model's rim it can fall a whole level through the edge (#1526).
+  const columnLinkIsClear = (from: ToolpathPoint, to: ToolpathPoint): boolean => {
+    if (!shouldProjectToTargetContact) return true
+    const steps = Math.max(2, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (heightMapCellSize / 2)))
+    for (let step = 1; step < steps; step += 1) {
+      const t = step / steps
+      const required = linkTipZ(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
+      if (from.z + (to.z - from.z) * t + waterlineLengthEpsilon < required) return false
+    }
+    return true
+  }
   const surfaceLink = (from: ToolpathPoint, to: ToolpathPoint): ToolpathPoint[] | null => {
     const length = Math.hypot(to.x - from.x, to.y - from.y)
     if (length <= waterlineLengthEpsilon || !withinSurfaceLinkReach(from, to, tool.radius)) return null
@@ -3061,6 +3074,7 @@ export function generateFinishSurfaceWaterline(
             : { ...safeRun.contour[0], z: liftedZAtPoint(safeRun.contour[0]) }
           const linksAlready = canLinkFromPreviousRing && currentPosition !== null
             && Math.hypot(entry.x - currentPosition.x, entry.y - currentPosition.y) <= columnLinkDistance
+            && columnLinkIsClear(currentPosition, entry)
           if (staysDown && currentPosition && !linksAlready) {
             const link = surfaceLink(currentPosition, entry)
             if (link) {
@@ -3102,7 +3116,7 @@ export function generateFinishSurfaceWaterline(
             currentPosition,
             entry,
             safeZ,
-            canLinkFromPreviousRing ? columnLinkDistance : 0,
+            linksAlready ? columnLinkDistance : 0,
             slopeSafeLink,
           )
           const transitionMove = allMoves[moveCountBeforeTransition]
@@ -3133,10 +3147,14 @@ export function generateFinishSurfaceWaterline(
                 // probe, which holds both, has to decide.
                 if (addClearance?.mayConstrainSegment(a.x, a.y, b.x, b.y, threshold)) return 'fallback'
                 const needsOffMeshFallback = Boolean(ringEntry.projectZAtPoint) || Math.max(stockFloor, ringEntry.z) > threshold
-                return checkHeightMapSegment(
+                const checked = checkHeightMapSegment(
                   baseHeightMap, a, b, tool, tolerance, sampleSpacing, 0, false, true,
                   exactSupport, needsOffMeshFallback ? waterlineProbeZ : undefined,
                 )
+                if (typeof checked === 'string' || !waterlineProbeZ) return checked
+                // Found on the raw map; the vertex added there takes the ring's own reading.
+                const z = waterlineProbeZ(a.x + (b.x - a.x) * checked.t, a.y + (b.y - a.y) * checked.t)
+                return z > checked.z ? { t: checked.t, z } : checked
               }
             : shouldLiftForMeshSafety && intersectingAdds.length > 0
               ? (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number): SegmentCliffCheckResult => {

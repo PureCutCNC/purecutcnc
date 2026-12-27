@@ -181,11 +181,14 @@ export function buildExactCutterSupport(
       for (let r = r0; r <= r1; r += 1) {
         for (let col = c0; col <= c1; col += 1) {
           const cell = r * cols + col
+          // How far below a top anywhere in this bucket a ball's tip may sit; a
+          // triangle reaching nearer than the bucket is in the nearer one too.
+          const drop = isBall ? ballBucketDrop(minX + col * bucket - x, minY + r * bucket - y, bucket, radius) : 0
           for (let k = counts[cell]; k < counts[cell + 1]; k += 1) {
             const t = members[k]
             // A tip already at or above a triangle's top cannot be lifted by it,
             // nor by any after it in this bucket.
-            if (triangleMaxZ[t] <= best) break
+            if (triangleMaxZ[t] - drop <= best) break
             if (seen[t] === query) continue
             seen[t] = query
             // Its top at the nearest point of its plan box bounds the contact.
@@ -201,6 +204,7 @@ export function buildExactCutterSupport(
                   ? triangleMaxZ[t] - vBitInvSlope * Math.sqrt(dSq)
                   : triangleMaxZ[t]
             if (bound <= best) continue
+            if (isBall && ballClearsPlane(positions, index, t, x, y, best + radius, radiusSq)) continue
             const z = isBall
               ? ballContact(positions, index, t, x, y, radius)
               : taperedBall
@@ -376,6 +380,38 @@ function cliffReach(heightMap: HeightMap, radius: number): ((x: number, y: numbe
     if (col < 0 || row < 0 || col >= width || row >= height) return true
     return nearCliff[row * width + col] === 1
   }
+}
+
+/**
+ * How far a ball's tip may sit below a point of a square bucket, at least: the
+ * ball's rise at the bucket's nearest point, `dx, dy` being the bucket's low
+ * corner from the axis. Infinity where the ball cannot reach the bucket.
+ */
+function ballBucketDrop(dx: number, dy: number, size: number, radius: number): number {
+  // Short by a hair, so rounding never drops a bucket the ball just reaches.
+  const slack = size * 1e-9
+  const nearX = Math.max(dx, -dx - size, 0) - slack
+  const nearY = Math.max(dy, -dy - size, 0) - slack
+  const distanceSq = (nearX > 0 ? nearX * nearX : 0) + (nearY > 0 ? nearY * nearY : 0)
+  if (distanceSq > radius * radius) return Number.POSITIVE_INFINITY
+  return (radius - Math.sqrt(radius * radius - distanceSq)) * (1 - 1e-9)
+}
+
+/**
+ * Whether a ball centred at (x, y, z) lies wholly above triangle `t`'s plane,
+ * so that the triangle cannot lift it. Cheaper than the contact it saves.
+ */
+function ballClearsPlane(
+  positions: Float32Array, index: Uint32Array, t: number, x: number, y: number, z: number, radiusSq: number,
+): boolean {
+  const a = index[t * 3] * 3, b = index[t * 3 + 1] * 3, c = index[t * 3 + 2] * 3
+  const ax = positions[a], ay = positions[a + 1], az = positions[a + 2]
+  const ux = positions[b] - ax, uy = positions[b + 1] - ay, uz = positions[b + 2] - az
+  const vx = positions[c] - ax, vy = positions[c + 1] - ay, vz = positions[c + 2] - az
+  const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+  const above = nx * (x - ax) + ny * (y - ay) + nz * (z - az)
+  // Above means on the side the normal's upward direction points to.
+  return above * nz > 0 && above * above > radiusSq * (nx * nx + ny * ny + nz * nz) * (1 + 1e-9)
 }
 
 /** Lowest ball tip at (x, y) clear of triangle `t`, or -Infinity if it cannot touch it. */
