@@ -31,6 +31,7 @@
 
 import type { ToolpathMove, ToolpathPoint } from '../types'
 import { pushRapidAndPlunge, retractToSafe } from '../pocket'
+import { linkWaypoints } from '../vcarveLink'
 import type { MedialGraph } from './medialAxis'
 
 export interface MedialToolpathParams {
@@ -76,29 +77,6 @@ const LINK_CLEARANCE_FRACTION = 0.9
 
 export function medialLinkReach(fromRadius: number, toRadius: number): number {
   return LINK_CLEARANCE_FRACTION * Math.min(fromRadius, toRadius)
-}
-
-/**
- * Waypoints of a tool-down link after `from`, ending at `to`. A straight move
- * can cut past the outline midway, where nothing says how much room there is
- * (#1567). Rising out of one end's cone at the bit's own flank angle and
- * sinking into the other's stays inside the two cones, which fit by definition.
- * When one cone already contains the other, the straight move does too.
- */
-function linkWaypoints(from: Point3, to: Point3, topZ: number, slope: number): Point3[] {
-  const gap = Math.hypot(to.x - from.x, to.y - from.y)
-  const fromRadius = (topZ - from.z) * slope
-  const toRadius = (topZ - to.z) * slope
-  if (gap <= Math.abs(fromRadius - toRadius)) return [to]
-  const t = (gap + fromRadius - toRadius) / (2 * gap)
-  return [
-    {
-      x: from.x + (to.x - from.x) * t,
-      y: from.y + (to.y - from.y) * t,
-      z: topZ - (fromRadius + toRadius - gap) / (2 * slope),
-    },
-    to,
-  ]
 }
 
 // ---------------------------------------------------------------------------
