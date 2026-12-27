@@ -8,11 +8,13 @@ the robust successor to the offset-stepping skeleton experiments (issue #177).
   interior-circumcenter medial graph, exact clearance via a segment grid,
   contact-spread filtering of curve-flattening spokes (λ-medial axis on the
   exact boundary), micro-edge contraction, spur pruning, small-component
-  cleanup, fixed-grid kink rejection, and inward-bisector tip extension into
-  sharp convex corners.
+  cleanup, fixed-grid kink rejection, inward-bisector tip extension into
+  sharp convex corners, and splitting long links so each part has its real
+  clearance (#1567).
 - `toolpath.ts` — graph → chains (junction-to-junction paths, cycles, plunge
   points), depth-aware Douglas-Peucker simplification, greedy chain ordering
-  with junction continuation, ToolpathMove emission.
+  with junction continuation, tool-down links that stay inside the cones at
+  their ends (#1567), ToolpathMove emission.
 - `index.ts` — `generateVCarveMedialToolpath(project, operation)` entry point
   mirroring the other v-carve generators (bands/regions via
   `resolvePocketRegions`, v-bit validation, per-region sample budget and
@@ -26,7 +28,7 @@ the robust successor to the offset-stepping skeleton experiments (issue #177).
   clearances, square diagonals, circle spoke filtering, ring with island,
   L-shape junction/reflex behavior, acute-corner preservation, scale-stable
   lowercase-`g` filtering, generator depth math (60°/90°), clamping,
-  determinism, and multi-feature separation.
+  link clearance, determinism, and multi-feature separation.
 - `noiseRegression.test.ts` — loads the user-reported linked small/large `gA`
   project fixture, derives a freshly generated 0.25-inch case, and locks their
   automatic resolution, corner count, leaves, and chain topology against

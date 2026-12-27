@@ -303,7 +303,9 @@ const BASE_HASHES = {
   // 0.01 mm, so rings around islands gain chords. The cleared area is the same
   // to within 0.0015 in.
   'pocket-feed-reduction.camj': '7779ca0d3c9feb5d',
-  'v-carve-noise-test.camj': '24623f98ba01c484',
+  // #1567 recaptured this: long skeleton links are split so the depth between
+  // their ends follows the real clearance, which adds six moves per operation.
+  'v-carve-noise-test.camj': '5a33859fb60ee954',
   // Its four Bézier edges now carry sampling allowances, so runs of their
   // short chords fit as arcs.
   'another-pocket-test.camj': '176c43ea48b9bbea',
