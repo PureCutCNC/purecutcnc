@@ -584,6 +584,9 @@ export function computeMedialAxis(region: MedialAxisRegion, options: MedialAxisO
   // --- 8. Extend branch tips into sharp convex corners ---------------------
   extendIntoCorners(contracted, regionConvexCorners(region, cornerAngleRad), loops, resolution)
 
+  // --- 9. Give long links their real clearance in between ------------------
+  splitLongLinks(contracted, resolution * 2, distanceGrid)
+
   return finalizeGraph(contracted, resolution)
 }
 
@@ -776,6 +779,41 @@ function extendIntoCorners(
     graph.clearances.push(0)
     graph.adjacency.push(new Set([best]))
     graph.adjacency[best].add(tip)
+  }
+}
+
+/**
+ * Split links longer than `maxLength`, giving each new node its exact distance
+ * to the boundary. Between two reflex corners the axis is a straight line with
+ * Voronoi vertices only at its ends, but its clearance dips in between; taking
+ * the depth from the ends alone cuts past the outline there (#1567).
+ */
+function splitLongLinks(graph: MutableGraph, maxLength: number, distanceGrid: SegmentDistanceGrid): void {
+  const originalCount = graph.xs.length
+  for (let a = 0; a < originalCount; a += 1) {
+    for (const b of [...graph.adjacency[a]]) {
+      if (b <= a || b >= originalCount) continue // seen from the other end, or a new node
+      const dx = graph.xs[b] - graph.xs[a]
+      const dy = graph.ys[b] - graph.ys[a]
+      const parts = Math.ceil(Math.hypot(dx, dy) / maxLength)
+      if (parts < 2) continue
+      graph.adjacency[a].delete(b)
+      graph.adjacency[b].delete(a)
+      let previous = a
+      for (let part = 1; part < parts; part += 1) {
+        const x = graph.xs[a] + (dx * part) / parts
+        const y = graph.ys[a] + (dy * part) / parts
+        const node = graph.xs.length
+        graph.xs.push(x)
+        graph.ys.push(y)
+        graph.clearances.push(distanceGrid.distanceTo(x, y))
+        graph.adjacency.push(new Set([previous]))
+        graph.adjacency[previous].add(node)
+        previous = node
+      }
+      graph.adjacency[previous].add(b)
+      graph.adjacency[b].add(previous)
+    }
   }
 }
 

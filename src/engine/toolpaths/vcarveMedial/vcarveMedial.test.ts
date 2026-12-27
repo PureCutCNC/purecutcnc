@@ -386,6 +386,32 @@ function testRoundEndedStrokesKeepTheirFullLength(): void {
   console.log('round-ended strokes PASSED')
 }
 
+// #1567: between two reflex corners the axis had nodes only at its ends, so the
+// depth in between was interpolated past the outline.
+function testLinksKeepToTheRealClearance(): void {
+  console.log('Testing skeleton links keep to the real clearance between their nodes...')
+  // A T: the inner corners where the stem meets the bar face each other.
+  const outer: Point[] = [
+    { x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 6 }, { x: 18, y: 6 },
+    { x: 18, y: 30 }, { x: 12, y: 30 }, { x: 12, y: 6 }, { x: 0, y: 6 },
+  ]
+  const resolution = resolveMedialResolution({ outer, islands: [] })?.resolution ?? 0
+  const graph = computeMedialAxis({ outer, islands: [] }, { resolution })
+  let worst = 0
+  graph.nodes.forEach((a, index) => {
+    for (const neighbor of graph.adjacency[index]) {
+      const b = graph.nodes[neighbor]
+      for (let step = 1; step < 20; step += 1) {
+        const t = step / 20
+        const room = distanceToLoopSegments(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, [outer])
+        worst = Math.max(worst, a.clearance + (b.clearance - a.clearance) * t - room)
+      }
+    }
+  })
+  assert(worst < resolution * 0.25, `links claim up to ${worst.toFixed(3)} more room than there is (step ${resolution.toFixed(3)})`)
+  console.log('skeleton link clearance PASSED')
+}
+
 // ---------------------------------------------------------------------------
 // Generator integration tests
 // ---------------------------------------------------------------------------
@@ -796,7 +822,7 @@ function testEmissionLinksNearbyChainEnds(): void {
   )
   const plunges = moves.filter((m) => m.kind === 'plunge')
   assert(plunges.length === 1, `expected a single plunge (link, not retract), got ${plunges.length}`)
-  assert(cutMoves(moves).length === 3, `expected 2 chain cuts + 1 link cut, got ${cutMoves(moves).length}`)
+  assert(cutMoves(moves).length === 4, `expected 2 chain cuts + 2 link cuts, got ${cutMoves(moves).length}`)
 
   // Shallow clearance 0.05: the carved disk is only 0.045 across, smaller than
   // the 0.2 gap, so the tool must retract instead of gouging across raw stock.
@@ -816,6 +842,42 @@ function testEmissionLinksNearbyChainEnds(): void {
     'expected a retract + replunge when the gap exceeds the carved-disk reach',
   )
   console.log('chain-end linking PASSED')
+}
+
+// #1567: a straight link between two chain ends cut past the outline midway.
+function testLinkStaysInsideTheConesAtItsEnds(): void {
+  console.log('Testing a tool-down link stays inside the cones at its ends...')
+  const slope = Math.tan(Math.PI / 6)
+  for (const [fromClearance, toClearance, gap, maxDepth] of [[1, 1, 0.8, 5], [1, 2, 0.8, 5], [2, 1, 0.8, 5], [1, 1.3, 0.8, 5], [3, 3, 0.8, 1.6]]) {
+    const start = { x: 5, y: 0, clearance: fromClearance }
+    const end = { x: 5, y: gap, clearance: toClearance }
+    const graph: MedialGraph = {
+      nodes: [{ x: 0, y: 0, clearance: fromClearance }, start, end, { x: 0, y: 20, clearance: toClearance }],
+      adjacency: [[1], [0], [3], [2]],
+    }
+    const moves: ToolpathMove[] = []
+    emitMedialToolpath(
+      graph,
+      { topZ: 0, maxDepth, slope, safeZ: 3, simplifyTolerance: 0, enableChainLinks: true, redundancyTolerance: 0 },
+      moves,
+      { x: 0, y: 0, z: 3 },
+    )
+    const label = `clearances ${fromClearance} and ${toClearance}, max depth ${maxDepth}`
+    assert(moves.filter((m) => m.kind === 'plunge').length === 1, `${label}: expected a link, not a retract`)
+    const link = cutMoves(moves).filter((m) => m.from.x === 5 && m.to.x === 5)
+    assert(link.length > 0, `${label}: expected link cuts`)
+    const radius = (clearance: number): number => Math.min(clearance, maxDepth * slope)
+    for (const { from, to } of link) {
+      for (let step = 0; step <= 20; step += 1) {
+        const t = step / 20
+        const y = from.y + (to.y - from.y) * t
+        const cut = -(from.z + (to.z - from.z) * t) * slope
+        const allowed = Math.max(radius(fromClearance) - y, radius(toClearance) - (gap - y))
+        assert(cut <= allowed + 1e-9, `${label}: link cuts ${cut.toFixed(3)} wide at ${y.toFixed(2)}, the cones allow ${allowed.toFixed(3)}`)
+      }
+    }
+  }
+  console.log('link cone containment PASSED')
 }
 
 function testLinkRespectsClampedDepth(): void {
@@ -884,6 +946,7 @@ try {
   testAcuteCornerTipsSurviveContactFiltering()
   testAutomaticResolutionKeepsScaledTopologyStable()
   testRoundEndedStrokesKeepTheirFullLength()
+  testLinksKeepToTheRealClearance()
   testGeneratorSquare()
   testGeneratorDepthMatchesVBitGeometry()
   testGeneratorRequiresVBit()
@@ -896,6 +959,7 @@ try {
   testOutlineGRejectsFlatteningSpokesAcrossScales()
   testDotRegionCollapsesToSinglePlunge()
   testEmissionLinksNearbyChainEnds()
+  testLinkStaysInsideTheConesAtItsEnds()
   testLinkRespectsClampedDepth()
   testGeneratorTriangle()
   console.log('\nAll vcarveMedial tests PASSED.')
