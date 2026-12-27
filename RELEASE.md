@@ -17,6 +17,9 @@ holds its plan of record; this file holds only the procedure.
   check:gcode`. QtPlasmaC is slow locally; let it finish rather than calling a
   timeout a failure.
 - The maintainer merges.
+- `vcarve-letters-nightly.yml` must be green on the merge commit. PR checks carve
+  only a few letters (#1565), so dispatch it on `main` rather than relying on a
+  nightly run of an older commit.
 
 ## 2. Build the desktop RCs, after the merge
 
