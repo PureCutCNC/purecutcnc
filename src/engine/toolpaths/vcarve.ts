@@ -26,6 +26,14 @@ import { resolveRegionDomainArea } from './regionDomain'
 import { buildRegionMask, splitFeatureTargets } from './regions'
 import { resolvePocketRegions } from './resolver'
 import { appendAll } from './appendAll'
+import { vcarveLink } from './vcarveLink'
+import { convertLength } from '../../utils/units'
+
+/**
+ * How far a link between depths may cut past the outline. The contours it joins
+ * are themselves only within 0.01 mm of their true offset (round-join chords).
+ */
+const LINK_TOLERANCE_MM = 0.02
 
 function regionCentroid(region: { outer: Point[] }): { x: number; y: number } {
   let sx = 0
@@ -173,6 +181,7 @@ function generateVCarveToolpathSingle(project: Project, operation: Operation): T
   const safeZ = getOperationSafeZ(project)
   // stepover is the absolute contour spacing distance in project units.
   const stepoverDistance = operation.stepover
+  const linkTolerance = convertLength(LINK_TOLERANCE_MM, 'mm', project.meta.units)
   const direction = operation.cutDirection ?? 'conventional'
   const moves: ToolpathMove[] = []
   const warnings = [...resolved.warnings]
@@ -269,13 +278,23 @@ function generateVCarveToolpathSingle(project: Project, operation: Operation): T
           // For cross-Z transitions (between depth levels) use a generous link
           // budget so the tool ramps diagonally to the next level rather than
           // retracting.  Curved features like "C" can shift the entry point
-          // significantly between levels, so 8 × stepover is needed.
+          // significantly between levels, so 8 × stepover is needed.  Where the
+          // bit does not fit along the straight ramp, it rises on the way, and
+          // retracts only when that does not fit either (#1568).
           // For same-Z transitions (multiple counter-loops at the same depth)
           // always retract: a direct cut between disjoint loops would gouge
           // across the gap and ruin the work piece.
           const isCrossZ = currentPosition !== null && Math.abs(currentPosition.z - z) > 1e-6
           const linkBudget = isCrossZ ? stepoverDistance * 8 : 0
-          currentPosition = transitionToCutEntry(moves, currentPosition, entryPoint, safeZ, linkBudget)
+          const from = currentPosition
+          const linkable = from !== null && isCrossZ && from.z < band.topZ
+            && Math.hypot(entryPoint.x - from.x, entryPoint.y - from.y) <= linkBudget
+          const waypoints = linkable
+            ? vcarveLink(from, entryPoint, { topZ: band.topZ, slope, region, tolerance: linkTolerance })
+            : null
+          for (const waypoint of waypoints ?? [entryPoint]) {
+            currentPosition = transitionToCutEntry(moves, currentPosition, waypoint, safeZ, waypoints ? linkBudget : 0)
+          }
           const cutMoves = toClosedCutMoves(contour, z)
           appendAll(moves, cutMoves)
           currentPosition = cutMoves.at(-1)?.to ?? currentPosition
