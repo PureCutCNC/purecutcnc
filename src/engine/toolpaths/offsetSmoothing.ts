@@ -125,6 +125,21 @@ export interface ContourTurnTransition {
   spanPoints?: Point[]
 }
 
+/** One turn at or above the deflection threshold that could not be rounded. */
+export interface SkippedContourCorner {
+  /** Cyclic source index of the first vertex of the skipped turn run. Runs are
+   *  cyclic intervals: a run crossing the seam has firstIndex > lastIndex. */
+  firstIndex: number
+  /** Cyclic source index of the last vertex of the skipped turn run. */
+  lastIndex: number
+  /** Source indices of every vertex in the skipped run, in contour order. */
+  runIndices: number[]
+  /** Accumulated signed turn of the run, radians, in (-π, π]. */
+  signedTurn: number
+  /** Why the corner was skipped. */
+  reason: 'plan-declined' | 'arc-outside-domain' | 'return-outside-domain'
+}
+
 /** Result of the pure contour-level turn planner. */
 export interface ContourSmoothingPlan {
   /** The normalized source ring (distinct vertices, no duplicated closing
@@ -138,6 +153,10 @@ export interface ContourSmoothingPlan {
   /** One entry per changed turn, in emitted contour order (source cyclic
    *  order starting at index 0). */
   transitions: ContourTurnTransition[]
+  /** Turns at or above the deflection threshold that were not rounded,
+   *  excluding turns kept verbatim because they already fit an arc at or
+   *  above the requested radius. */
+  skippedCorners: SkippedContourCorner[]
 }
 
 const DEFAULT_MIN_DEFLECTION_DEG = 20
@@ -390,8 +409,28 @@ function fitLocalCircle(infos: VertexInfo[], start: number, end: number): {
   for (let offset = 0; offset <= length; offset += 1) {
     points.push(infos[(start + offset) % count].point)
   }
-  const fit = fitCircleKasa(points)
+  // Fit in local coordinates (translate by the first vertex and divide by the
+  // run's span) so Kasa's quadratic terms stay well-conditioned far from the
+  // origin and the fit's fixed determinant epsilon does not depend on project
+  // units (mm vs inch).
+  const origin = points[0]
+  let span = 0
+  for (let index = 1; index < points.length; index += 1) {
+    span = Math.max(
+      span,
+      Math.abs(points[index].x - origin.x),
+      Math.abs(points[index].y - origin.y),
+    )
+  }
+  if (!(span > 0) || !Number.isFinite(span)) return null
+  const localPoints: Point[] = points.map((point) => ({
+    x: (point.x - origin.x) / span,
+    y: (point.y - origin.y) / span,
+  }))
+  const fit = fitCircleKasa(localPoints)
   if (!fit) return null
+  const radius = fit.radius * span
+  if (!(radius > 0) || !Number.isFinite(radius)) return null
   // Measure the *path*, not just the vertices. Vertices alone say almost
   // nothing: any three points fit a circle exactly, and the corners of a square
   // are perfectly concyclic — a vertex-only test calls both "smooth" and would
@@ -406,14 +445,32 @@ function fitLocalCircle(infos: VertexInfo[], start: number, end: number): {
     const dist = Math.hypot(x - fit.cx, y - fit.cy)
     maxDev = Math.max(maxDev, Math.abs(dist - fit.radius) / fit.radius)
   }
-  for (let index = 0; index < points.length; index += 1) {
-    measure(points[index].x, points[index].y)
-    if (index + 1 < points.length) {
-      const next = points[index + 1]
-      measure((points[index].x + next.x) / 2, (points[index].y + next.y) / 2)
+  for (let index = 0; index < localPoints.length; index += 1) {
+    measure(localPoints[index].x, localPoints[index].y)
+    if (index + 1 < localPoints.length) {
+      const next = localPoints[index + 1]
+      measure((localPoints[index].x + next.x) / 2, (localPoints[index].y + next.y) / 2)
     }
   }
-  return { radius: fit.radius, smooth: maxDev <= SMOOTH_DEV_TOL }
+  return { radius, smooth: maxDev <= SMOOTH_DEV_TOL }
+}
+
+function makeSkippedCorner(
+  count: number,
+  start: number,
+  end: number,
+  signedTurn: number,
+): SkippedContourCorner {
+  return {
+    firstIndex: start,
+    lastIndex: end,
+    runIndices: Array.from(
+      { length: cyclicRunLength(count, start, end) + 1 },
+      (_, offset) => (start + offset) % count,
+    ),
+    signedTurn,
+    reason: 'plan-declined',
+  }
 }
 
 /**
@@ -434,7 +491,7 @@ function findTurnRuns(
   infos: VertexInfo[],
   request: number,
   minDeflection: number,
-): RunGeometry[] {
+): { runs: RunGeometry[]; unbuiltSkipped: SkippedContourCorner[] } {
   const count = infos.length
   // Prefix sums give each candidate's accumulated turn in O(1) no matter how
   // many vertices it wraps.
@@ -511,7 +568,18 @@ function findTurnRuns(
       covered[(run.start + offset) % count] = true
     }
   }
-  return runs
+  // Sharp vertices that could not form even a single-vertex run (for example a
+  // 180-degree spike where the shoulders are parallel) are still turns at or
+  // above the threshold that were not rounded.
+  const unbuiltSkipped: SkippedContourCorner[] = []
+  for (let index = 0; index < count; index += 1) {
+    const info = infos[index]
+    if (info.degenerate || info.straight) continue
+    if (preserved[index] || covered[index]) continue
+    if (Math.abs(info.signedTurn) < minDeflection) continue
+    unbuiltSkipped.push(makeSkippedCorner(count, index, index, info.signedTurn))
+  }
+  return { runs, unbuiltSkipped }
 }
 
 /**
@@ -806,6 +874,7 @@ export function planContourSmoothing(
     points,
     requestedRadius: radius,
     transitions: [],
+    skippedCorners: [],
   }
   if (!(radius > 0) || points.length < 3) return identity
   for (const point of points) {
@@ -825,9 +894,15 @@ export function planContourSmoothing(
   const minDeflection = ((options.minDeflectionDeg ?? DEFAULT_MIN_DEFLECTION_DEG) * Math.PI) / 180
   const arcStep = Math.max(options.arcStepRadians ?? DEFAULT_FLATTEN_ARC_STEP, 1e-3)
   const infos = analyzeRing(ring)
-  const runs = findTurnRuns(infos, radius, minDeflection)
+  const { runs, unbuiltSkipped } = findTurnRuns(infos, radius, minDeflection)
   if (runs.length === 0) {
-    return { sourcePoints: ring, points: ring, requestedRadius: radius, transitions: [] }
+    return {
+      sourcePoints: ring,
+      points: ring,
+      requestedRadius: radius,
+      transitions: [],
+      skippedCorners: unbuiltSkipped,
+    }
   }
 
   // Contour-scope setback allocation. Each source edge can be consumed from
@@ -920,7 +995,16 @@ export function planContourSmoothing(
     : transitions
 
   if (planned.length === 0) {
-    return { sourcePoints: ring, points: ring, requestedRadius: radius, transitions: [] }
+    return {
+      sourcePoints: ring,
+      points: ring,
+      requestedRadius: radius,
+      transitions: [],
+      skippedCorners: [
+        ...runs.map((run) => makeSkippedCorner(count, run.start, run.end, run.signedTurn)),
+        ...unbuiltSkipped,
+      ],
+    }
   }
 
   // Emission walks the ring from index 0, replacing every run with its arc.
@@ -948,8 +1032,37 @@ export function planContourSmoothing(
   }
 
   if (!out.every(isFinitePoint) || contourSelfIntersects(out)) {
-    return { sourcePoints: ring, points: ring, requestedRadius: radius, transitions: [] }
+    return {
+      sourcePoints: ring,
+      points: ring,
+      requestedRadius: radius,
+      transitions: [],
+      skippedCorners: [
+        ...runs.map((run) => makeSkippedCorner(count, run.start, run.end, run.signedTurn)),
+        ...unbuiltSkipped,
+      ],
+    }
   }
+
+  const roundedIndices = new Set<number>()
+  for (const transition of planned) {
+    const length = cyclicRunLength(count, transition.start, transition.end)
+    for (let offset = 0; offset <= length; offset += 1) {
+      roundedIndices.add((transition.start + offset) % count)
+    }
+  }
+  const skippedCorners: SkippedContourCorner[] = [
+    ...runs
+      .filter((run) => {
+        const length = cyclicRunLength(count, run.start, run.end)
+        for (let offset = 0; offset <= length; offset += 1) {
+          if (!roundedIndices.has((run.start + offset) % count)) return true
+        }
+        return false
+      })
+      .map((run) => makeSkippedCorner(count, run.start, run.end, run.signedTurn)),
+    ...unbuiltSkipped,
+  ]
 
   const metadata: ContourTurnTransition[] = walkOrder.map((transition) => ({
     firstIndex: transition.start,
@@ -970,7 +1083,13 @@ export function planContourSmoothing(
     ...(transition.spanPoints ? { spanPoints: transition.spanPoints } : {}),
   }))
 
-  return { sourcePoints: ring, points: out, requestedRadius: radius, transitions: metadata }
+  return {
+    sourcePoints: ring,
+    points: out,
+    requestedRadius: radius,
+    transitions: metadata,
+    skippedCorners,
+  }
 }
 
 /**

@@ -91,7 +91,7 @@ import {
   tangentSLink,
   type TangentLinkOptions,
 } from './tangentLink'
-import { buildWallCornerCleanupContour } from './wallCornerCleanup'
+import { buildWallCornerCleanupContour, hasWarnableSkippedWallCorner } from './wallCornerCleanup'
 import {
   beginXyLeadLevel,
   emitXyLead,
@@ -2675,21 +2675,18 @@ export function prepareOffsetOuterContour(
     return { points: directed, cleanupFallback: false, preserveRotation: false }
   }
 
+  const isInsideDomain = buildOffsetDomainCheck([node.region])
   const plan = planContourSmoothing(directed, smoothRadius)
-  const cleanup = buildWallCornerCleanupContour(plan, {
-    isInsideDomain: buildOffsetDomainCheck([node.region]),
-  })
-  // A corner the cleanup declines keeps its exact sharp geometry, which is what
-  // ships today, so a partly-cleaned ring is a normal outcome and stays quiet —
-  // every reflex corner declines by construction, and warning on those would cry
-  // wolf on any notched pocket. Warn only when the ring came back with nothing
-  // cleaned at all despite planned transitions: there the feature did nothing.
+  const cleanup = buildWallCornerCleanupContour(plan, { isInsideDomain })
+  // Warn whenever any corner turning into the pocket was skipped (either by
+  // the planner or by cleanup). Corners that bulge into the pocket stay quiet
+  // because rounding them would cut into the wall and they always decline.
   if (!cleanup) {
     return { points: directed, cleanupFallback: true, preserveRotation: false }
   }
   return {
     points: cleanup.points,
-    cleanupFallback: cleanup.cleanupCount === 0 && plan.transitions.length > 0,
+    cleanupFallback: hasWarnableSkippedWallCorner(plan.sourcePoints, cleanup.skippedCorners, isInsideDomain),
     preserveRotation: cleanup.cleanupCount > 0,
   }
 }
@@ -4790,7 +4787,9 @@ function generateFinishBandMoves(
           onWallCleanupFallback()
           return directed
         }
-        if (cleaned.cleanupCount === 0 && plan.transitions.length > 0) onWallCleanupFallback()
+        if (hasWarnableSkippedWallCorner(plan.sourcePoints, cleaned.skippedCorners, isInsideDomain)) {
+          onWallCleanupFallback()
+        }
         if (cleaned.cleanupCount > 0) wallRotationPreserved = true
         return cleaned.points
       })

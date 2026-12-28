@@ -104,7 +104,7 @@ import {
   roughingRingIsTheFinishedWall,
   warnXyLeadDeclined,
 } from './xyLead'
-import { buildWallCornerCleanupContour } from './wallCornerCleanup'
+import { buildWallCornerCleanupContour, hasWarnableSkippedWallCorner } from './wallCornerCleanup'
 import { seedStartRadius, planSeedCircles, seedCircleContours } from './seedClearing'
 import { areaCoverage, effectivePocketPattern, usesTangentLinks } from './pocketPatterns'
 import { clearingControlApplies } from './clearingControls'
@@ -1296,7 +1296,9 @@ function generateFinishBandMoves(
           onWallCleanupFallback()
           return directed
         }
-        if (cleaned.cleanupCount === 0 && plan.transitions.length > 0) onWallCleanupFallback()
+        if (hasWarnableSkippedWallCorner(plan.sourcePoints, cleaned.skippedCorners, isInsideDomain)) {
+          onWallCleanupFallback()
+        }
         if (cleaned.cleanupCount > 0) wallRotationPreserved = true
         return cleaned.points
       })

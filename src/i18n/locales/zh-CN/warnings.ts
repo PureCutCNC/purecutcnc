@@ -253,7 +253,7 @@ export const warningsZhCN: Record<keyof typeof warningsEn, string> = {
   'warnings.cleanupNoContours': '此3D曲面加工操作没有可用的清理轮廓',
   'warnings.pocketNoFloorRegion': '深度带 {topZ} -> {bottomZ} 没有可加工的平行底面区域',
   'warnings.pocketNoFloorSegments': '深度带 {topZ} -> {bottomZ} 没有可加工的平行底面段',
-  'warnings.pocketWallCornerCleanupFallback': '无法安全清理圆滑的型腔壁转角；该环保留了原有的尖角壁路径',
+  'warnings.pocketWallCornerCleanupFallback': '无法安全圆化或清理型腔壁转角；跳过的转角保留了原有的尖角壁路径',
   'warnings.pocketFinishIslandWallTooTight': '刀具无法通过岛屿与型腔壁之间的间隙；岛屿精加工路径已裁剪至刀具可达的范围，因此该处会残留材料',
   'warnings.setupTargetNotThrough': '{features}：绘制在另一面且不是贯穿毛坯的切除特征，因此此装夹无法加工到它。只有同时到达毛坯两面的切除特征或导入的 3D 模型才能从另一面加工。未生成任何刀路。',
   'warnings.setupFlipAxisMismatch': '装夹“{setup}”绕 {axis} 轴翻转工件，但棒料沿 {barAxis} 方向。请将该装夹的翻转轴设为 {barAxis}，使 A180 旋转与底面程序一致。',

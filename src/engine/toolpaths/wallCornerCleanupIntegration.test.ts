@@ -16,7 +16,8 @@
 
 import { readFileSync } from 'node:fs'
 
-import type { CutDirection, Point, Project } from '../../types/project'
+import { rectProfile, type CutDirection, type Point, type Project } from '../../types/project'
+import { roundedRectProfile } from '../../store/helpers/cannedRectProfiles'
 import { normalizeProject } from '../../store/helpers/projectFormat'
 import { applyContourDirection } from './geometry'
 import { cutOffsetRegionRecursive, generatePocketToolpath } from './pocket'
@@ -261,9 +262,221 @@ function testFinishWallContourIsRounded(): void {
   console.log('   finish wall contour rounds and cleans when the control is on: PASSED')
 }
 
+function makeMmPocketProject(
+  pockets: Array<{ id: string; profile: Project['stock']['profile'] }>,
+  stockW: number,
+  stockH: number,
+  cutDirection: CutDirection = 'conventional',
+): Project {
+  const featureDefinitions: Record<string, unknown> = {}
+  const features: unknown[] = []
+  const featureTree: unknown[] = []
+  const featureIds: string[] = []
+  for (const pocket of pockets) {
+    const defId = `def-${pocket.id}`
+    featureDefinitions[defId] = {
+      id: defId,
+      kind: 'rect',
+      profile: pocket.profile,
+      dimensions: [],
+      text: null,
+      stl: null,
+      operation: 'subtract',
+    }
+    features.push({
+      id: pocket.id,
+      name: pocket.id,
+      definitionId: defId,
+      transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+      constraints: [],
+      z_top: 10,
+      z_bottom: 8,
+      folderId: null,
+      visible: true,
+      locked: false,
+    })
+    featureTree.push({ type: 'feature', featureId: pocket.id })
+    featureIds.push(pocket.id)
+  }
+  return normalizeProject({
+    version: '3.0',
+    meta: {
+      name: 'wall-corner-1534',
+      created: '2026-12-28T00:00:00.000Z',
+      modified: '2026-12-28T00:00:00.000Z',
+      units: 'mm',
+      showFeatureInfo: true,
+      showDimensions: true,
+      copyMode: 'reference',
+      maxTravelZ: 30,
+      operationClearanceZ: 5,
+      clampClearanceXY: 2,
+      clampClearanceZ: 5,
+      machineDefinitions: [],
+      selectedMachineId: null,
+    },
+    grid: {
+      extent: 200,
+      majorSpacing: 10,
+      minorSpacing: 1,
+      snapEnabled: true,
+      snapIncrement: 1,
+      visible: true,
+    },
+    stock: {
+      profile: rectProfile(0, 0, stockW, stockH),
+      thickness: 10,
+      material: 'aluminum_6061',
+      color: '#b9a83c',
+      visible: true,
+      origin: { x: 0, y: 0 },
+    },
+    origin: { name: 'Origin', x: 0, y: stockH, z: 10, visible: true },
+    backdrop: null,
+    dimensions: {},
+    annotations: [],
+    modelAssets: {},
+    featureDefinitions,
+    features,
+    featureFolders: [],
+    featureTree,
+    global_constraints: [],
+    tools: [
+      {
+        id: 't1',
+        name: '4 mm flat',
+        units: 'mm',
+        type: 'flat_endmill',
+        diameter: 4,
+        vBitAngle: null,
+        flutes: 2,
+        material: 'carbide',
+        defaultRpm: 18000,
+        defaultFeed: 800,
+        defaultPlungeFeed: 300,
+        defaultStepdown: 2,
+        defaultStepover: 0.3,
+        maxCutDepth: 10,
+        alreadyImported: false,
+      },
+    ],
+    operations: [
+      {
+        id: 'op1',
+        name: 'Pocket',
+        description: '',
+        kind: 'pocket',
+        pass: 'rough',
+        enabled: true,
+        showToolpath: true,
+        debugToolpath: false,
+        target: { source: 'features', featureIds },
+        toolRef: 't1',
+        stepdown: 2,
+        stepover: 0.3,
+        feed: 800,
+        plungeFeed: 300,
+        rpm: 18000,
+        pocketPattern: 'offset',
+        pocketAngle: 0,
+        pocketSlotFeedPercent: 60,
+        pocketFeedReduction: 'none',
+        roundOutsideCorners: true,
+        cleanWallCorners: true,
+        cornerRelief: 'none',
+        stockToLeaveRadial: 0,
+        stockToLeaveAxial: 0,
+        finishWalls: true,
+        finishFloor: true,
+        carveDepth: 1,
+        maxCarveDepth: 1,
+        cutDirection,
+        machiningOrder: 'feature_first',
+        waterlineAdaptiveRefinement: true,
+        waterlineMicroStepover: 0.08,
+        waterlineRefinementThreshold: 0,
+        waterlineMaxRingsPerBand: 0,
+        waterlineTipStepdown: 0,
+        arcFittingEnabled: false,
+      },
+    ],
+    tabs: [],
+    clamps: [],
+    ai_history: [],
+  } as unknown as Project)
+}
+
+function testIdenticalRoundedRectPocketsGetSameWallLoops(): void {
+  const project = makeMmPocketProject([
+    { id: 'p1', profile: roundedRectProfile({ x: 8, y: 10 }, { x: 30, y: 72 }, 1.99) },
+    { id: 'p2', profile: roundedRectProfile({ x: 100, y: 10 }, { x: 122, y: 72 }, 1.99) },
+  ], 140, 85)
+  const result = generatePocketToolpath(project, project.operations[0])
+  assert(
+    !result.warnings.some((warning) => warning.code === 'pocketWallCornerCleanupFallback'),
+    `expected no wall cleanup fallback warning, got ${JSON.stringify(result.warnings)}`,
+  )
+  const nearCornerCount = (cx: number, cy: number): number => result.moves.filter((move) =>
+    move.kind === 'cut'
+    && (Math.hypot(move.to.x - cx, move.to.y - cy) <= 1.5 || Math.hypot(move.from.x - cx, move.from.y - cy) <= 1.5),
+  ).length
+  const corners: Point[] = [
+    { x: 10, y: 12 }, { x: 28, y: 12 }, { x: 28, y: 70 }, { x: 10, y: 70 },
+    { x: 102, y: 12 }, { x: 120, y: 12 }, { x: 120, y: 70 }, { x: 102, y: 70 },
+  ]
+  const counts = corners.map((corner) => nearCornerCount(corner.x, corner.y))
+  for (let index = 0; index < corners.length; index += 1) {
+    assert(
+      counts[index] >= 20,
+      `corner ${index} (${corners[index].x},${corners[index].y}) must get a cleanup loop, got ${counts[index]} cut moves`,
+    )
+    assert(
+      counts[index] === counts[0],
+      `all 8 identical corners must get identical loop counts, got ${JSON.stringify(counts)}`,
+    )
+  }
+
+  // Single-pocket runs at x=8 and x=100 must emit the same move count.
+  const p1 = makeMmPocketProject([{ id: 'p1', profile: roundedRectProfile({ x: 8, y: 10 }, { x: 30, y: 72 }, 1.99) }], 140, 85)
+  const p2 = makeMmPocketProject([{ id: 'p2', profile: roundedRectProfile({ x: 100, y: 10 }, { x: 122, y: 72 }, 1.99) }], 140, 85)
+  const r1 = generatePocketToolpath(p1, p1.operations[0])
+  const r2 = generatePocketToolpath(p2, p2.operations[0])
+  assert(
+    r1.moves.length === r2.moves.length,
+    `identical pockets at x=8 and x=100 must match move counts (${r1.moves.length} vs ${r2.moves.length})`,
+  )
+  console.log('   identical rounded-rect pockets at x=8 and x=100 get all 8 loops: PASSED')
+}
+
+function testNotchedPocketReflexCornerRaisesNoWarning(): void {
+  const notchedProfile: Project['stock']['profile'] = {
+    start: { x: 10, y: 10 },
+    segments: [
+      { type: 'line', to: { x: 50, y: 10 } },
+      { type: 'line', to: { x: 50, y: 30 } },
+      { type: 'line', to: { x: 30, y: 30 } },
+      { type: 'line', to: { x: 30, y: 50 } },
+      { type: 'line', to: { x: 10, y: 50 } },
+      { type: 'line', to: { x: 10, y: 10 } },
+    ],
+    closed: true,
+  }
+  for (const direction of ['conventional', 'climb'] as const) {
+    const project = makeMmPocketProject([{ id: 'notch', profile: notchedProfile }], 60, 60, direction)
+    const result = generatePocketToolpath(project, project.operations[0])
+    assert(
+      !result.warnings.some((warning) => warning.code === 'pocketWallCornerCleanupFallback'),
+      `${direction}: notched pocket with only reflex corners declined must not warn`,
+    )
+  }
+  console.log('   notched pocket reflex-only skipped corners raise no warning: PASSED')
+}
+
 testRootRingRoundsAndCleans('conventional')
 testRootRingRoundsAndCleans('climb')
 testDisabledIsByteIdentical()
 testWallCleanupIsOptIn()
 testFinishWallContourIsRounded()
+testIdenticalRoundedRectPocketsGetSameWallLoops()
+testNotchedPocketReflexCornerRaisesNoWarning()
 console.log('wallCornerCleanup integration tests: PASSED')

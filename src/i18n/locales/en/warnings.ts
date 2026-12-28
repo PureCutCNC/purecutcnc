@@ -270,7 +270,7 @@ export const warningsEn = {
   // pocket floors
   'warnings.pocketNoFloorRegion': 'No machinable parallel floor region for band {topZ} -> {bottomZ}',
   'warnings.pocketNoFloorSegments': 'No machinable parallel floor segments for band {topZ} -> {bottomZ}',
-  'warnings.pocketWallCornerCleanupFallback': 'A rounded pocket wall corner could not be cleaned safely; the sharp wall path was kept for that ring',
+  'warnings.pocketWallCornerCleanupFallback': 'A pocket wall corner could not be rounded or cleaned safely; the sharp wall path was kept for the skipped corners',
   'warnings.pocketFinishIslandWallTooTight': 'The cutter does not fit between an island and the pocket wall; the island finish pass was trimmed to where it fits, so stock is left in that gap',
   // postprocessor
   'warnings.setupTargetNotThrough': '{features}: drawn on the other face and not a cut that goes through the stock, so this setup cannot reach it. Only a subtract that reaches both stock faces, or an imported 3D model, can be machined from the other side. Nothing was generated.',

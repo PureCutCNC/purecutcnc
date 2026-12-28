@@ -268,7 +268,7 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   // pocket floors
   'warnings.pocketNoFloorRegion': 'Kein bearbeitbarer paralleler Bodenbereich für Band {topZ} -> {bottomZ}',
   'warnings.pocketNoFloorSegments': 'Keine bearbeitbaren parallelen Bodensegmente für Band {topZ} -> {bottomZ}',
-  'warnings.pocketWallCornerCleanupFallback': 'Eine abgerundete Taschenwandecke konnte nicht sicher nachbearbeitet werden; für diesen Ring wurde die scharfe Wandbahn beibehalten',
+  'warnings.pocketWallCornerCleanupFallback': 'Eine Taschenwandecke konnte nicht sicher abgerundet oder nachbearbeitet werden; für die übersprungenen Ecken wurde die scharfe Wandbahn beibehalten',
   'warnings.pocketFinishIslandWallTooTight': 'Der Fräser passt nicht zwischen eine Insel und die Taschenwand; der Schlichtgang an der Insel wurde auf den Bereich gekürzt, in den er passt, sodass dort Material stehen bleibt',
   // postprocessor
   'warnings.setupTargetNotThrough': '{features}: auf der anderen Seite gezeichnet und kein durchgehender Ausschnitt, daher kann diese Aufspannung es nicht erreichen. Nur ein Abzug, der beide Rohteilseiten erreicht, oder ein importiertes 3D-Modell kann von der anderen Seite bearbeitet werden. Es wurde nichts erzeugt.',
