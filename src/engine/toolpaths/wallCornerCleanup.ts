@@ -16,7 +16,11 @@
 
 import type { Point } from '../../types/project'
 import { DEFAULT_FLATTEN_ARC_STEP } from './geometry'
-import type { ContourSmoothingPlan, ContourTurnTransition } from './offsetSmoothing'
+import type {
+  ContourSmoothingPlan,
+  ContourTurnTransition,
+  SkippedContourCorner,
+} from './offsetSmoothing'
 
 const EPS = 1e-9
 const HANDLE_FACTORS = [1.25, 1, 0.8, 0.6, 0.45, 0.3] as const
@@ -44,12 +48,16 @@ export interface WallCornerCleanupResult {
    * motion removes may drop that corner's loop; nothing else can decide it,
    * because the question is about swept material and not about the span. */
   loops: Array<{ transition: ContourTurnTransition; path: Point[] }>
+  /** All skipped turns from the plan (in `plan.sourcePoints` indices) plus any
+   *  transitions this cleanup declined itself. */
+  skippedCorners: SkippedContourCorner[]
 }
 
 interface DirectedTransition extends ContourTurnTransition {
   firstIndex: number
   lastIndex: number
   runIndices: number[]
+  original: ContourTurnTransition
 }
 
 function distance(a: Point, b: Point): number {
@@ -192,6 +200,7 @@ function rotatePlanForWalk(plan: ContourSmoothingPlan): {
       firstIndex: runIndices[0],
       lastIndex: runIndices[runIndices.length - 1],
       runIndices,
+      original: transition,
     }
   }).sort((a, b) => a.firstIndex - b.firstIndex)
   if (transitions.some((transition) =>
@@ -200,6 +209,55 @@ function rotatePlanForWalk(plan: ContourSmoothingPlan): {
     return null
   }
   return { source, transitions }
+}
+
+/**
+ * True when any skipped corner on a wall ring turns into the pocket (so
+ * rounding it stays inside the tool-centre domain near the corner) and should
+ * raise `pocketWallCornerCleanupFallback`. Corners that bulge into the pocket
+ * always decline because rounding them would cut into the wall, so they stay
+ * quiet to avoid false warnings on notched pockets and islands.
+ *
+ * Testing `isInsideDomain` directly handles outer pocket walls and island
+ * rings, as well as both conventional and climb winding, without relying on
+ * winding-sign assumptions.
+ */
+export function hasWarnableSkippedWallCorner(
+  sourcePoints: Point[],
+  skippedCorners: readonly SkippedContourCorner[],
+  isInsideDomain: (x: number, y: number) => boolean,
+): boolean {
+  const count = sourcePoints.length
+  if (skippedCorners.length === 0 || count < 3) return false
+  for (const skipped of skippedCorners) {
+    // The arc itself stayed inside the domain; only the cleanup return failed.
+    if (skipped.reason === 'return-outside-domain') return true
+    const prev = sourcePoints[(skipped.firstIndex + count - 1) % count]
+    const first = sourcePoints[skipped.firstIndex]
+    const last = sourcePoints[skipped.lastIndex]
+    const next = sourcePoints[(skipped.lastIndex + 1) % count]
+    const uPrev = normalized(first, prev)
+    const uNext = normalized(last, next)
+    if (!uPrev || !uNext) return true
+    const bx = uPrev.x + uNext.x
+    const by = uPrev.y + uNext.y
+    const bLen = Math.hypot(bx, by)
+    if (!(bLen > EPS)) return true
+    const prevLen = distance(first, prev)
+    const nextLen = distance(last, next)
+    const minEdge = Math.min(prevLen, nextLen)
+    const dot = Math.max(-1, Math.min(1, uPrev.x * uNext.x + uPrev.y * uNext.y))
+    const sinHalf = Math.max(0.05, Math.sqrt(Math.max(0, (1 - dot) / 2)))
+    // Step clear of `pointOnBoxedLoopEdge`'s 1e-6 on-edge tolerance without
+    // jumping far across a narrow pocket or thin wall.
+    const minClear = 1e-5 / sinHalf
+    const step = Math.min(Math.max(minClear, minEdge * 0.01), minEdge * 0.25)
+    const anchor = sourcePoints[skipped.runIndices[Math.floor(skipped.runIndices.length / 2)]]
+    if (isInsideDomain(anchor.x + (bx / bLen) * step, anchor.y + (by / bLen) * step)) {
+      return true
+    }
+  }
+  return false
 }
 
 /**
@@ -213,22 +271,28 @@ function rotatePlanForWalk(plan: ContourSmoothingPlan): {
  * A corner whose arc or return cannot be kept inside the tool-centre domain
  * keeps its exact source geometry instead — the legacy sharp path, which leaves
  * no stock and so needs no cleanup. `cleanupCount` reports how many corners were
- * actually rounded and cleaned, so a caller can tell a fully rounded ring from a
- * partly or wholly declined one. null is returned only when the plan cannot be
- * walked at all.
+ * actually rounded and cleaned, and `skippedCorners` reports every skipped turn
+ * from the plan plus any transition declined here. null is returned only when
+ * the plan cannot be walked at all.
  */
 export function buildWallCornerCleanupContour(
   plan: ContourSmoothingPlan,
   options: WallCornerCleanupOptions,
 ): WallCornerCleanupResult | null {
   if (plan.transitions.length === 0) {
-    return { points: plan.points, cleanupCount: 0, loops: [] }
+    return {
+      points: plan.points,
+      cleanupCount: 0,
+      loops: [],
+      skippedCorners: [...plan.skippedCorners],
+    }
   }
   const rotated = rotatePlanForWalk(plan)
   if (!rotated) return null
   const { source, transitions } = rotated
   const points: Point[] = []
   const loops: WallCornerCleanupResult['loops'] = []
+  const skippedCorners: SkippedContourCorner[] = [...plan.skippedCorners]
   const mode = options.cleanup ?? 'all'
   let cursor = 0
   let cleanupCount = 0
@@ -266,6 +330,13 @@ export function buildWallCornerCleanupContour(
       // source has — the legacy sharp path, which needs no cleanup. Declining
       // one corner must not cost the whole ring its rounding: a single reflex
       // corner would otherwise disable the feature for the entire pocket.
+      skippedCorners.push({
+        firstIndex: transition.original.firstIndex,
+        lastIndex: transition.original.lastIndex,
+        runIndices: transition.original.runIndices,
+        signedTurn: transition.original.signedTurn,
+        reason: arcStaysInside ? 'return-outside-domain' : 'arc-outside-domain',
+      })
       pushDistinct(points, spanPath)
       cursor = transition.lastIndex + 1
       continue
@@ -286,5 +357,5 @@ export function buildWallCornerCleanupContour(
     pushDistinct(points, [source[cursor]])
     cursor += 1
   }
-  return { points, cleanupCount, loops }
+  return { points, cleanupCount, loops, skippedCorners }
 }

@@ -1051,6 +1051,106 @@ function testSmoothnessIsMeasuredOnThePathNotTheVertices() {
   console.log('smoothness measured on the path, not the vertices: PASSED')
 }
 
+function makeRoundedRectRing(ox: number, oy: number, w: number, h: number, r: number, steps = 4): Point[] {
+  const pts: Point[] = []
+  const corners = [
+    { cx: ox + w - r, cy: oy + r, a0: -Math.PI / 2, a1: 0 },
+    { cx: ox + w - r, cy: oy + h - r, a0: 0, a1: Math.PI / 2 },
+    { cx: ox + r, cy: oy + h - r, a0: Math.PI / 2, a1: Math.PI },
+    { cx: ox + r, cy: oy + r, a0: Math.PI, a1: (3 * Math.PI) / 2 },
+  ]
+  for (const corner of corners) {
+    for (let step = 0; step <= steps; step += 1) {
+      const angle = corner.a0 + ((corner.a1 - corner.a0) * step) / steps
+      pts.push({ x: corner.cx + r * Math.cos(angle), y: corner.cy + r * Math.sin(angle) })
+    }
+  }
+  return pts
+}
+
+function testPositionInvariantLocalFit(): void {
+  console.log('Testing fitLocalCircle behaves identically across positions in mm and inch...')
+  const offsetsMm = [0, 8, 50, 100, 200, 400, 600]
+  for (const scale of [1, 1 / 25.4]) {
+    const unitLabel = scale === 1 ? 'mm' : 'inch'
+    // Tight rounded corners (r=0.4 mm < request=1.2 mm) must be rounded at every position.
+    for (const dx of offsetsMm) {
+      const ring = makeRoundedRectRing(dx * scale, 10 * scale, 18 * scale, 58 * scale, 0.4 * scale, 4)
+      const plan = planContourSmoothing(ring, 1.2 * scale)
+      assert(
+        plan.transitions.length === 4,
+        `${unitLabel} dx=${dx}: expected 4 rounded corners, got ${plan.transitions.length}`,
+      )
+      assert(
+        plan.skippedCorners.length === 0,
+        `${unitLabel} dx=${dx}: expected no skipped corners, got ${plan.skippedCorners.length}`,
+      )
+    }
+
+    // Real broad arc (r=4 mm >= request=3 mm) must stay unchanged at every position.
+    for (const dx of offsetsMm) {
+      const ring = ARC_CORNER_CONTOUR.map((point) => ({
+        x: (point.x + dx) * scale,
+        y: (point.y + 10) * scale,
+      }))
+      const plan = planContourSmoothing(ring, 3 * scale)
+      assert(
+        plan.transitions.length === 3,
+        `${unitLabel} broad dx=${dx}: expected only 3 sharp corners rounded, got ${plan.transitions.length}`,
+      )
+      assert(
+        plan.skippedCorners.length === 0,
+        `${unitLabel} broad dx=${dx}: kept broad arc must not be reported as skipped`,
+      )
+      for (let index = 1; index <= 5; index += 1) {
+        const vertex = ring[index]
+        assert(
+          plan.points.some((point) => approx(point.x, vertex.x, 1e-9) && approx(point.y, vertex.y, 1e-9)),
+          `${unitLabel} broad dx=${dx}: arc vertex ${index} must survive verbatim`,
+        )
+      }
+    }
+  }
+  console.log('position-invariant local circle fit (mm & inch): PASSED')
+}
+
+function testSkippedCornersReported(): void {
+  console.log('Testing planContourSmoothing reports skipped turns while excluding broad arcs...')
+
+  // Starved shoulder: run 0..1 is declined in emission and must be reported.
+  const starved = planContourSmoothing(STARVED_SHOULDER_CONTOUR, 4.5)
+  assert(
+    starved.skippedCorners.some((corner) =>
+      corner.firstIndex === 0 && corner.lastIndex === 1 && corner.reason === 'plan-declined'),
+    'declined starved shoulder run 0..1 must be reported in skippedCorners',
+  )
+
+  // Self-intersection fallback returns no transitions and reports every run.
+  const crossed = planContourSmoothing(SELF_INTERSECT_CASE.contour, SELF_INTERSECT_CASE.radius)
+  assert(crossed.transitions.length === 0, 'self-intersecting plan returns no transitions')
+  assert(
+    crossed.skippedCorners.length > 0
+      && crossed.skippedCorners.every((corner) => corner.reason === 'plan-declined'),
+    'self-intersection fallback must report skipped corners',
+  )
+
+  // Preserved broad arc is excluded from skippedCorners.
+  const broad = planContourSmoothing(ARC_CORNER_CONTOUR, 3)
+  assert(
+    broad.skippedCorners.length === 0,
+    'turns preserved because they fit a broad arc must not be reported as skipped',
+  )
+
+  // Gentle corner below threshold is excluded from skippedCorners.
+  const gentle: Point[] = [
+    { x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0.4 }, { x: 20, y: 20 }, { x: 0, y: 20 },
+  ]
+  const gentlePlan = planContourSmoothing(gentle, 3, { minDeflectionDeg: 20 })
+  assert(gentlePlan.skippedCorners.length === 0, 'sub-threshold turns are not skipped corners')
+
+  console.log('skipped corners reported accurately: PASSED')
+}
+
 try {
   testIdentityWhenDisabled()
   testRoundsSquareCorners()
@@ -1062,6 +1162,8 @@ try {
   testMultiVertexTurnRunBecomesOneTransition()
   testSmootherRunStaysUnchanged()
   testSmoothnessIsMeasuredOnThePathNotTheVertices()
+  testPositionInvariantLocalFit()
+  testSkippedCornersReported()
   testFailClosedDegenerateCases()
   testOrientationReversalEquivalent()
   testScaleEquivalence()

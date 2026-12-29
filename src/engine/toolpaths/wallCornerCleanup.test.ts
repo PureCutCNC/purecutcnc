@@ -16,7 +16,7 @@
 
 import type { Point } from '../../types/project'
 import { planContourSmoothing } from './offsetSmoothing'
-import { buildWallCornerCleanupContour } from './wallCornerCleanup'
+import { buildWallCornerCleanupContour, hasWarnableSkippedWallCorner } from './wallCornerCleanup'
 
 function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -154,6 +154,7 @@ function testFailClosedWhenReturnCannotFit(): void {
   // result is the sharp source ring and no corner claims a cleanup.
   assert(result !== null, 'a fully declined ring is still a walkable result')
   assert(result.cleanupCount === 0, 'no corner may claim cleanup when no return fits')
+  assert(result.skippedCorners.length === 4, 'all four declined corners are reported')
   assert(
     result.points.length === square.length,
     `a fully declined ring emits the sharp source, got ${result.points.length} points`,
@@ -188,6 +189,14 @@ function testArcLeavingTheDomainDeclinesItsCorner(): void {
   assert(
     result.cleanupCount === 3,
     `the three unobstructed corners still round and clean, got ${result.cleanupCount}`,
+  )
+  assert(
+    result.skippedCorners.length === 1 && result.skippedCorners[0].reason === 'arc-outside-domain',
+    `expected 1 arc-outside-domain skipped corner, got ${JSON.stringify(result.skippedCorners)}`,
+  )
+  assert(
+    hasWarnableSkippedWallCorner(plan.sourcePoints, result.skippedCorners, domain),
+    'skipping a corner that turns into the pocket must warn even when 3 others cleaned',
   )
   assert(
     result.points.some((point) => Math.hypot(point.x, point.y) <= 1e-9),
@@ -303,6 +312,81 @@ function testIdentityPlanNeedsNoCleanup(): void {
   assert(JSON.stringify(result.points) === JSON.stringify(source), 'identity points stay unchanged')
 }
 
+function testSkippedCornerWarningClassification(): void {
+  // L-shaped pocket: only the reflex corner (18,12) bulges into the pocket.
+  const lShape: Point[] = [
+    { x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 12 },
+    { x: 18, y: 12 }, { x: 18, y: 30 }, { x: 0, y: 30 },
+  ]
+  const lDomain = (x: number, y: number): boolean =>
+    x >= -1e-8 && y >= -1e-8 && x <= 30 + 1e-8 && y <= 30 + 1e-8
+    && (x <= 18 + 1e-8 || y <= 12 + 1e-8)
+
+  for (const ring of [lShape, [...lShape].reverse()]) {
+    const plan = planContourSmoothing(ring, 5)
+    const cleaned = buildWallCornerCleanupContour(plan, { isInsideDomain: lDomain })
+    assert(cleaned !== null, 'notched ring is walkable')
+    assert(cleaned.cleanupCount === 5, 'the 5 convex corners round and clean')
+    assert(cleaned.skippedCorners.length === 1, 'only the reflex corner is skipped')
+    assert(
+      !hasWarnableSkippedWallCorner(plan.sourcePoints, cleaned.skippedCorners, lDomain),
+      'inward-bulging reflex corner must not warn in either winding direction',
+    )
+  }
+
+  // Island ring inside a pocket: all 4 convex island corners bulge into the pocket.
+  const outerPocket = (x: number, y: number): boolean =>
+    x >= 0 && x <= 50 && y >= 0 && y <= 50
+    && !(x > 20 + 1e-8 && x < 30 - 1e-8 && y > 20 + 1e-8 && y < 30 - 1e-8)
+  const island: Point[] = [
+    { x: 20, y: 20 }, { x: 20, y: 30 }, { x: 30, y: 30 }, { x: 30, y: 20 },
+  ]
+  const islandPlan = planContourSmoothing(island, 2)
+  const islandCleaned = buildWallCornerCleanupContour(islandPlan, { isInsideDomain: outerPocket })
+  assert(islandCleaned !== null, 'island ring is walkable')
+  assert(islandCleaned.skippedCorners.length === 4, 'all 4 convex island corners decline')
+  assert(
+    !hasWarnableSkippedWallCorner(islandPlan.sourcePoints, islandCleaned.skippedCorners, outerPocket),
+    'island corners bulging into the pocket must not raise a warning',
+  )
+
+  // Return-outside-domain always warns even when other corners cleaned.
+  // The arc at (0,0) passes through (2.343, 2.343); the return curves sweep
+  // through [4.5, 11] x [4.5, 11] for every handle factor in HANDLE_FACTORS.
+  const square: Point[] = [
+    { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 40 }, { x: 0, y: 40 },
+  ]
+  const returnBlocked = (x: number, y: number): boolean =>
+    x >= -1e-8 && y >= -1e-8 && x <= 40 + 1e-8 && y <= 40 + 1e-8
+    && !(x > 4.5 && x < 11 && y > 4.5 && y < 11)
+  const sqPlan = planContourSmoothing(square, 8)
+  const sqCleaned = buildWallCornerCleanupContour(sqPlan, { isInsideDomain: returnBlocked })
+  assert(sqCleaned !== null && sqCleaned.cleanupCount > 0, 'other corners still clean')
+  assert(
+    sqCleaned.skippedCorners.some((corner) => corner.reason === 'return-outside-domain'),
+    'blocked return curve records return-outside-domain',
+  )
+  assert(
+    hasWarnableSkippedWallCorner(sqPlan.sourcePoints, sqCleaned.skippedCorners, returnBlocked),
+    'skipped return-outside-domain corner raises warning',
+  )
+
+  // Self-intersection fallback (empty transitions, non-empty skippedCorners) flows through.
+  const selfIntersect: Point[] = [
+    { x: 23, y: 0 }, { x: 23, y: -13 }, { x: 26, y: -13 }, { x: 26, y: 0 },
+    { x: 40, y: 14 }, { x: 44, y: 14 }, { x: 44, y: 19 }, { x: 40, y: 19 },
+  ]
+  const siPlan = planContourSmoothing(selfIntersect, 14)
+  assert(siPlan.transitions.length === 0 && siPlan.skippedCorners.length > 0, 'self-intersect fallback reports skipped')
+  const siCleaned = buildWallCornerCleanupContour(siPlan, { isInsideDomain: () => true })
+  assert(siCleaned !== null && siCleaned.skippedCorners.length === siPlan.skippedCorners.length, 'cleanup preserves plan skippedCorners')
+  assert(
+    hasWarnableSkippedWallCorner(siPlan.sourcePoints, siCleaned.skippedCorners, () => true),
+    'self-intersection fallback with inward-turning corners warns',
+  )
+  console.log('skipped corner warning classification: PASSED')
+}
+
 testRoundedFirstThenExactCleanup()
 testEveryEmittedSegmentStaysInDomain()
 testFailClosedWhenReturnCannotFit()
@@ -310,4 +394,5 @@ testArcLeavingTheDomainDeclinesItsCorner()
 testIdentityPlanNeedsNoCleanup()
 testCutAcrossModeCleansOnlyWhatCutMaterial()
 testBroadCornerCleanupLeavesNoMoreThanTodaysFillet()
+testSkippedCornerWarningClassification()
 console.log('wallCornerCleanup tests: PASSED')
