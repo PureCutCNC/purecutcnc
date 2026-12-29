@@ -113,7 +113,7 @@ const ALL_CODES = [
   'replayNoTool', 'bookletNoTool', 'bookletNoToolpath',
   'flatBottomTargetUnavailable', 'flatBottomAmbiguousPocket', 'flatBottomWallDepthInvalid', 'flatBottomWallIncomplete',
   'flatBottomNeedsVBit', 'flatBottomNeedsFlatTool', 'flatBottomClearanceToolDepth', 'flatBottomFloorUnreachable',
-  'restOperationNotFound', 'restChainInvalidLink', 'restChainInvalidPass', 'restChainSmallerTool', 'restChainMissingPrerequisite', 'restOnlyPocketEdgeTargets', 'restTrochoidalUnsupported',
+  'restOperationNotFound', 'restChainInvalidLink', 'restChainInvalidPass', 'restChainSmallerTool', 'restChainMissingPrerequisite', 'restNothingToCut', 'restOnlyPocketEdgeTargets', 'restTrochoidalUnsupported',
   'pocketTrochoidalInvalidGuide', 'pocketTrochoidalMoveBudget', 'pocketTrochoidalEntryBudget',
   'pocketTrochoidalWidthTooSmall', 'pocketTrochoidalWidthLeavesCore', 'pocketTrochoidalAdvanceDegenerate',
   'pocketTrochoidalStepoverHigh', 'pocketTrochoidalCornerReliefUnsupported', 'pocketTrochoidalTightSpot',

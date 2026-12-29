@@ -361,6 +361,12 @@ function generatedRegions(levels: Map<number, ClipperPath[]>): GeneratedRestRegi
   }))
 }
 
+/** What a 3D rough reports when a pass's own settings leave it no levels to look at. */
+const NO_ROUGH_LEVELS: ReadonlySet<ToolpathWarning['code']> = new Set<ToolpathWarning['code']>([
+  'stepoverRatioRange', 'surface3dStockToLeaveTooLarge', 'surface3dNoDepthInPocket',
+  'surface3dNoStepLevels', 'surface3dNoLevels', 'surface3dMeshTooDense',
+])
+
 /** Resolve the prefix once in the same top-down setup frame as the requested pass. */
 export function generateLinkedRest(
   project: Project,
@@ -397,7 +403,13 @@ export function generateLinkedRest(
       || warning.code === 'operationStepoverRatioRange' || warning.code === 'toolDiameterPositive')) {
       return pass === operation ? result : invalid(pass.name)
     }
-    if (pass === operation) return { ...result, generatedRestRegions: generatedRegions(levels) }
+    if (pass === operation) {
+      const generatedRestRegions = generatedRegions(levels)
+      const nothingToCut = root.kind === 'rough_surface' && generatedRestRegions.length === 0 && !hasCut(result)
+        && !result.warnings.some(({ code }) => NO_ROUGH_LEVELS.has(code))
+      const warnings: ToolpathWarning[] = nothingToCut ? [{ code: 'restNothingToCut' }, ...result.warnings] : result.warnings
+      return { ...result, warnings, generatedRestRegions }
+    }
     previous.push(coverageFor(result, tool, Math.max(0, settings.stockToLeaveRadial)))
   }
   return invalid(operation.name)

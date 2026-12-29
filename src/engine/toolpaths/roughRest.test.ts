@@ -32,6 +32,7 @@ import { normalizeToolForProject } from './geometry'
 import { STAY_DOWN_SOURCE } from './stayDown'
 import { applyToolpathToSurfaceStockMap, createSurfaceStockMap, type SurfaceInProcessStockMap } from './surfaceStockMap'
 import type { ToolpathMove, ToolpathResult } from './types'
+import { warningSeverity } from './warningCodes'
 
 const WIDTH = 60
 const DEPTH = 40
@@ -510,3 +511,35 @@ for (const machiningOrder of ['level_first', 'feature_first'] as const) {
     })
   })
 }
+
+const NOTHING = 'restNothingToCut'
+const warnsNothingToCut = ({ warnings }: ToolpathResult): boolean => warnings.some(({ code }) => code === NOTHING)
+
+for (const follow of FOLLOW) {
+  test(`says so when there is nothing to cut, follow ${follow}`, () => {
+    const project = fixture(slope, [6, 3, 1.5], { followModelSurface: follow })
+    const [first, middle, last] = generate(project)
+    assert(!warnsNothingToCut(first))
+    for (const rest of [middle, last]) {
+      assert.equal(rest.moves.length, 0)
+      assert.deepEqual(rest.generatedRestRegions, [])
+      assert.equal(rest.warnings.filter(({ code }) => code === NOTHING).length, 1)
+    }
+    assert.equal(warningSeverity(NOTHING), 'warning', 'an empty pass does not block the export of the others')
+  })
+}
+
+test('an empty pass before it does not add the message to a pass that cuts', () => {
+  // 3.5 mm does not fit the 3 mm slot either; 1.5 mm does.
+  const project = fixture(slots([10, 13, 5, 35]), [6, 3.5, 1.5])
+  const [, middle, last] = generate(project)
+  assert(warnsNothingToCut(middle))
+  assert(last.moves.length > 0)
+  assert(!warnsNothingToCut(last))
+})
+
+test('a rest pass whose own settings stop it keeps the real reason', () => {
+  const [, rest] = generate(fixture(grooveAndPocket, [6, 3], {}, [{}, { stockToLeaveAxial: 20 }]))
+  assert.equal(rest.moves.length, 0)
+  assert.deepEqual(rest.warnings.map(({ code }) => code), ['surface3dStockToLeaveTooLarge'])
+})
