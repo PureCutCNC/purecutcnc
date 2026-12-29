@@ -203,10 +203,12 @@ export function clearingControlApplies(kind: OperationKind, control: ClearingCon
 /**
  * Whether a move at depth can replace a lift between two cuts (#1495). Only a
  * flat cutter leaves level ground beside its path. A 3D finish follows the
- * surface instead (#1519, #1528), with any cutter.
+ * surface instead (#1519, #1528), with any cutter, and a V-bit follows its own
+ * grooves (#1585).
  */
 export function canStayDown(kind: OperationKind, toolType: ToolType | undefined): boolean {
   if (kind === 'finish_surface') return true
+  if (kind === 'v_carve_medial') return toolType === 'v_bit'
   return toolType === 'flat_endmill' && (
     kind === 'pocket' || kind === 'edge_route_inside' || kind === 'edge_route_outside'
     || kind === 'rough_surface' || kind === 'finish_surface_cleanup'

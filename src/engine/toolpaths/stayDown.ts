@@ -59,7 +59,7 @@ const LEAST_CLEARANCE_MM = 0.5
 /** Going lower than safe Z is not worth checking for less than this, in mm. */
 const LEAST_GAIN_MM = 1
 /** How far above cleared ground the cutter crosses it, in mm, so vibration leaves no marks. */
-const STEP_GAP_MM = 0.25
+export const STEP_GAP_MM = 0.25
 
 /** A move, with the radius it swept when an earlier pass's cutter made it. */
 interface Span { a: ToolpathPoint; b: ToolpathPoint; radius?: number }

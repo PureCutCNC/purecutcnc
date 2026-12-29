@@ -562,6 +562,7 @@ function testMovesBetweenCutsShowsWhereItApplies() {
     assert(field.appliesTo(makeOperation({ kind }), flat), `${kind} must offer Moves between cuts`)
     assert(!field.appliesTo(makeOperation({ kind }), { ...flat, type: 'ball_endmill' }), `${kind} must hide it for a ball cutter`)
   }
+  assert(field.appliesTo(makeOperation({ kind: 'v_carve_medial' }), { ...flat, type: 'v_bit' }), 'a medial V-carve must offer it')
   for (const pocketPattern of ['waterline', 'parallel', 'constant_scallop'] as const) {
     assert(field.appliesTo(makeOperation({ kind: 'finish_surface', pocketPattern }), { ...flat, type: 'ball_endmill' }), `a ${pocketPattern} finish must offer it`)
   }
