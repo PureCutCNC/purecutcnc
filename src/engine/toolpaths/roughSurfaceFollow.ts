@@ -306,6 +306,34 @@ export function extractSuperlevelClipperPaths(
   return loops.length > 0 ? unionClipperPathsEvenOdd(loops) : []
 }
 
+/**
+ * Drop the holes that growing the outlines by `radius` fills in whole, along with
+ * any pieces inside them. Rough ground has thousands, and each slows every offset (#1582).
+ */
+export function dropFilledHoles(paths: ClipperPath[], radius: number): ClipperPath[] {
+  const filled = 2 * radius * DEFAULT_CLIPPER_SCALE
+  return unionClipperPaths(paths.filter((path) => {
+    if (ClipperLib.Clipper.Area(path) > 0) return true
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+    for (const { X, Y } of path) {
+      if (X < minX) minX = X
+      if (X > maxX) maxX = X
+      if (Y < minY) minY = Y
+      if (Y > maxY) maxY = Y
+    }
+    return Math.min(maxX - minX, maxY - minY) > filled
+  }))
+}
+
+/** Grow in doubling steps: the short ones merge neighbours, so the long ones move few points (#1582). */
+export function growInSteps(paths: ClipperPath[], distance: number, firstStep: number): ClipperPath[] {
+  let grown = paths
+  for (let done = 0, step = firstStep; done < distance; done += step, step *= 2) {
+    grown = offsetClipperPaths(grown, Math.min(step, distance - done))
+  }
+  return grown
+}
+
 /** Inside or on the edge of an outline with holes, in Clipper units. */
 function insideIndexedPaths(paths: readonly IndexedClipperPath[], x: number, y: number): boolean {
   let inside = false
@@ -673,14 +701,15 @@ export function generateRoughSurfaceFollowToolpath(
     let surfacePaths = maxResid >= minResidual
       ? extractSuperlevelClipperPaths(residualField, width, height, originX, originY, cellSize, minResidual)
       : []
+    const closeRadius = resolved.effectiveStepover * 1.5
+    surfacePaths = dropFilledHoles(surfacePaths, closeRadius)
     if (surfacePaths.length > 0 && !isCleanupPass) {
       const openRadius = cellSize * 0.75
       surfacePaths = offsetClipperPaths(offsetClipperPaths(surfacePaths, -openRadius), openRadius)
     }
     let activePaths = unionClipperPaths([...surfacePaths, ...flatPaths, ...seedPaths])
     if (activePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
-    const closeRadius = resolved.effectiveStepover * 1.5
-    activePaths = offsetClipperPaths(offsetClipperPaths(activePaths, closeRadius), -closeRadius)
+    activePaths = offsetClipperPaths(growInSteps(activePaths, closeRadius, cellSize), -closeRadius)
     activePaths = intersectClipperPaths(activePaths, envelopePaths)
     if (options.restClipperPaths) {
       if (options.restClipperPaths.length === 0) return { emitted: false, remainingCappedStock: 0 }

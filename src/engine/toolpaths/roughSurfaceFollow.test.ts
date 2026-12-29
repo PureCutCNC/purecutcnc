@@ -29,6 +29,7 @@
  * - Undercut overhang models clear open stock without cutting under the lip.
  * - Raised features on a flat block leave no deep uncut collar.
  * - Cone Offset and Parallel lift counts and < 1 mm cuts stay bounded.
+ * - Holes that rounding off the leftover outlines fills in are dropped first (#1582).
  * - Shaped stock with several top heights is roughed along its whole length.
  *
  * Run with: npx tsx src/engine/toolpaths/roughSurfaceFollow.test.ts
@@ -64,12 +65,13 @@ import type { SimulationReplayItem } from '../simulation/types'
 import { effectiveFeed } from './feed'
 import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { computeOperationToolpath } from './generateOperation'
-import { normalizeToolForProject } from './geometry'
+import { normalizeToolForProject, toClipperPath } from './geometry'
+import { calculateClipperArea, differenceClipperPaths, offsetClipperPaths, unionClipperPaths } from './modelProtection'
 import { buildOffsetRegionTree, cutOffsetRegionRecursive } from './pocket'
 import { buildHeightMap, computeXYBounds, safeToolTipZAt } from './finishSurfaceParallel'
 import { modelMayHaveUndercut } from './modelSection'
 import { buildSweptCoverage, type SweptCoverage } from './sweptCoverage'
-import { collectOffsetTreeContours, generateRoughSurfaceFollowToolpath, inflateToolForRadialLeave } from './roughSurfaceFollow'
+import { collectOffsetTreeContours, dropFilledHoles, generateRoughSurfaceFollowToolpath, growInSteps, inflateToolForRadialLeave } from './roughSurfaceFollow'
 import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap, createSurfaceStockMap } from './surfaceStockMap'
 import { warningSeverity } from './warningCodes'
 import { loadSTLTransformedGeometry } from '../csg'
@@ -1468,5 +1470,52 @@ test('followModelSurface roughs the whole length of shaped stock (#1551)', async
     })
     assert.equal(report.status, 'verified')
     assert.equal(report.summary.gougeCells, 0, `${pocketPattern}: gouged the model`)
+  }
+})
+
+/** A rectangle as a Clipper outline. */
+function box(x: number, y: number, width: number, height: number) {
+  return toClipperPath([{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }])
+}
+
+test('only holes that growing fills in are dropped, with the pieces inside them (#1582)', () => {
+  const radius = 2
+  const holes = {
+    small: box(5, 5, 3, 3),
+    longSlot: box(5, 20, 50, 3),
+    wide: box(40, 40, 6, 6),
+  }
+  const ground = differenceClipperPaths([box(0, 0, 100, 100)], Object.values(holes))
+  const leftover = unionClipperPaths([...ground, box(6, 6, 1, 1), box(42, 42, 1, 1)])
+  assert.equal(leftover.length, 6)
+
+  const kept = dropFilledHoles(leftover, radius)
+  assert.equal(kept.length, 3, 'the ground, the wide hole and the piece inside it')
+  const missing = calculateClipperArea(differenceClipperPaths([box(0, 0, 100, 100)], kept))
+  assert.equal(missing, calculateClipperArea(differenceClipperPaths([holes.wide], [box(42, 42, 1, 1)])))
+})
+
+test('many tiny holes give the same cleared ground when dropped (#1582)', () => {
+  const holes = Array.from({ length: 400 }, (_, i) => box(4 + (i % 20) * 4.7, 4 + Math.floor(i / 20) * 4.7, 1 + (i % 3) * 0.8, 1 + (i % 4) * 0.6))
+  const wide = box(105, 10, 15, 60)
+  const leftover = differenceClipperPaths([box(0, 0, 130, 100)], [...holes, wide])
+  assert.equal(leftover.length, 402)
+  const kept = dropFilledHoles(leftover, 2)
+  assert.equal(kept.length, 2, 'only the outer edge and the wide hole are left to offset')
+
+  const slow = offsetClipperPaths(offsetClipperPaths(leftover, 2), -2)
+  const fast = offsetClipperPaths(growInSteps(kept, 2, 0.5), -2)
+  const area = (paths: ReturnType<typeof box>[]) => calculateClipperArea(paths)
+  assert.ok(area(slow) > 0)
+  assert.equal(area(differenceClipperPaths(slow, fast)), 0, 'ground was lost')
+  assert.equal(area(differenceClipperPaths(fast, slow)), 0, 'ground was added')
+})
+
+test('growing in steps grows by the whole distance and no more (#1582)', () => {
+  for (const [distance, firstStep] of [[3, 0.5], [3, 1], [3, 5], [0.3, 0.02]]) {
+    const grown = growInSteps([box(0, 0, 10, 10)], distance, firstStep)
+    const expected = box(-distance, -distance, 10 + 2 * distance, 10 + 2 * distance)
+    assert.equal(calculateClipperArea(differenceClipperPaths(grown, [expected])), 0, `${distance} in steps from ${firstStep} grew too far`)
+    assert.equal(calculateClipperArea(differenceClipperPaths([expected], grown)), 0, `${distance} in steps from ${firstStep} fell short`)
   }
 })
