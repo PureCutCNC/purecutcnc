@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { buildSurfaceSlopeDomain, createSurfaceDomainLinkCheck, intersectSurfaceSlopeDomain } from './finishSurfaceSlope'
+import { buildSurfaceCutLimit, createSurfaceDomainLinkCheck, intersectSurfaceSlopeDomain, restLinkDomain } from './finishSurfaceSlope'
 import ClipperLib from 'clipper-lib'
 import type { ToolpathWarning } from './warningCodes'
 import type { CutDirection, Operation, Project, SketchFeature } from '../../types/project'
@@ -63,8 +63,9 @@ import {
 import { retractToSafe, rotateContourToNearestEntry, toClosedCutMoves, toOpenCutMoves, transitionToCutEntry } from './pocket'
 import { resolveRegionDomainCentre } from './regionDomain'
 import { buildRegionMask } from './regions'
-import type { ClipperPath, NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
+import type { ClipperPath, FinishRestArea, NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
 import { appendAll } from './appendAll'
+import { emitNearestFirst, type WaitingRun } from './nearestFirst'
 import { finishScallopSpacing, finishScallopWaterlineStepdown } from './scallopHeight'
 import {
   effectiveToolTipRadius,
@@ -2028,6 +2029,8 @@ function refuseMeshTooDense(
   return { moves: [], stepLevels: new Set<number>() }
 }
 
+interface WaterlineRun { contour: XYPoint[]; closed: boolean }
+
 export function generateFinishSurfaceWaterline(
   project: Project,
   operation: Operation,
@@ -2046,6 +2049,7 @@ export function generateFinishSurfaceWaterline(
   retainedCheck: RetainedMaterialCheck | null = null,
   stockFloor = -Infinity,
   cutCeiling = Infinity,
+  rest: FinishRestArea | null = null,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const radialLeave = Math.max(0, operation.stockToLeaveRadial)
   const tipRadius = effectiveToolTipRadius(tool)
@@ -2278,8 +2282,8 @@ export function generateFinishSurfaceWaterline(
     heightMapBbox,
     heightMapCellSize,
   )
-  const slopeMask = buildSurfaceSlopeDomain(operation, baseHeightMap,
-    (x, y) => safeToolTipZAt(x, y, baseHeightMap, tool), warnings)
+  const slopeMask = buildSurfaceCutLimit(operation, baseHeightMap,
+    (x, y) => safeToolTipZAt(x, y, baseHeightMap, tool), warnings, rest)
   const slopeDomain = slopeMask === null ? null
     : intersectSurfaceSlopeDomain(compositeAllowedForRegion ?? modelSilhouettePaths, slopeMask)
   if (slopeDomain !== null && slopeDomain.length === 0) {
@@ -2291,7 +2295,9 @@ export function generateFinishSurfaceWaterline(
     effectiveBottom,
   )
   const safetyHeightMap = heightMapWithIntersectingAddTops(baseHeightMap, intersectingAdds)
-  const linkInSlopeDomain = slopeDomain === null ? null : createSurfaceDomainLinkCheck(slopeDomain)
+  const linkInSlopeDomain = slopeDomain === null ? null
+    : createSurfaceDomainLinkCheck(rest === null ? slopeDomain
+      : restLinkDomain(compositeAllowedForRegion ?? modelSilhouettePaths, rest))
   const slopeSafeLink = linkInSlopeDomain === null ? undefined : (from: ToolpathPoint, to: ToolpathPoint): boolean => {
     if (!linkInSlopeDomain(from, to)) return false
     const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (heightMapCellSize / 2)))
@@ -2650,7 +2656,9 @@ export function generateFinishSurfaceWaterline(
 
   const allMoves: ToolpathMove[] = []
   const allStepLevels = new Set<number>()
-  let currentPosition: ToolpathPoint | null = null
+  let currentPosition = null as ToolpathPoint | null
+  // A Rest pass cuts its pieces nearest first, so they wait until all are known (#1588).
+  const waiting: WaitingRun<XYPoint>[] = []
 
   const depthWarning = checkMaxCutDepthWarning(tool, Math.abs(modelTopZ - effectiveBottom))
   if (depthWarning) warnings.push(depthWarning)
@@ -3056,10 +3064,10 @@ export function generateFinishSurfaceWaterline(
           ? Math.max((tipRadius + radialLeave) * 0.5, stepoverDistance)
           : Math.max(toolOffset * 0.5, stepoverDistance)
         let canLinkFromPreviousRing = previousRingHadCut && protectedAtLevel.length === 0
-        for (const safeRun of clearRuns) {
-          if (safeRun.contour.length < 2) continue
+        const emitRun = (safeRun: WaterlineRun): void => {
+          if (safeRun.contour.length < 2) return
           if (!safeRun.closed && contourPolylineLength(safeRun.contour, false) <= minOpenRunLength) {
-            continue
+            return
           }
           if (
             ringEntry.projectZAtPoint
@@ -3067,7 +3075,7 @@ export function generateFinishSurfaceWaterline(
               liftedZAtPoint(point) > zAtPoint(point) + waterlineLengthEpsilon
             ))
           ) {
-            continue
+            return
           }
           const entry = safeRun.closed
             ? projectedContourStartPoint(safeRun.contour, liftedZAtPoint)
@@ -3183,10 +3191,16 @@ export function generateFinishSurfaceWaterline(
           currentPosition = simplified.at(-1)?.to ?? entry
           emittedRingCut = emittedRingCut || simplified.length > 0
         }
+        if (rest === null) clearRuns.forEach(emitRun)
+        else for (const run of clearRuns) waiting.push({
+          points: run.contour, z: ringEntry.z, closed: run.closed,
+          emit: (contour) => emitRun({ contour, closed: run.closed }),
+        })
       }
       previousRingHadCut = emittedRingCut
     }
   }
+  emitNearestFirst(waiting, () => currentPosition)
 
   if (operation.debugToolpath) {
     warnings.push({ code: 'debug', params: { text: `Debug: waterline machining envelope ${machiningEnvelopePaths === null ? 'not built' : 'built'}` } })

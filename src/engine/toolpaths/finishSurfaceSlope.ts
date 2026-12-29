@@ -22,7 +22,7 @@ import type { HeightMap } from './finishSurfaceParallel'
 import { DEFAULT_CLIPPER_SCALE } from './geometry'
 import { pointInClipperPaths, unionClipperPaths } from './modelProtection'
 import { resolveRegionDomainCentre } from './regionDomain'
-import type { ClipperPath } from './types'
+import type { ClipperPath, FinishRestArea } from './types'
 import type { ToolpathWarning } from './warningCodes'
 
 export interface SurfaceSlopeRange { min: number; max: number }
@@ -82,6 +82,21 @@ export function buildSurfaceSlopeDomain(
     const degrees = Math.atan(Math.hypot(dx, dy)) * 180 / Math.PI
     return Number.isFinite(degrees) && degrees >= range.min - 1e-8 && degrees <= range.max + 1e-8
   }
+  const rectangles = gridAreaPaths(heightMap, (at) => eligible(at % width, Math.floor(at / width)), MAX_SLOPE_RECTANGLES)
+  if (rectangles === null) {
+    warnings.push({ code: 'finishSlopeTooComplex' })
+    return []
+  }
+  if (rectangles.length === 0) warnings.push({ code: 'finishSlopeEmpty' })
+  return rectangles
+}
+
+/** The marked cells of a height map as areas, or `null` past `mostRectangles`. */
+export function gridAreaPaths(
+  { width, height, cellSize, originX, originY }: HeightMap,
+  marked: (cell: number) => boolean,
+  mostRectangles = Infinity,
+): ClipperPath[] | null {
   const rectangles: ClipperPath[] = []
   let previous = new Map<string, ClipperPath>()
   const sx = (col: number): number => Math.round((originX + col * cellSize) * DEFAULT_CLIPPER_SCALE)
@@ -89,9 +104,9 @@ export function buildSurfaceSlopeDomain(
   for (let row = 0; row < height; row += 1) {
     const next = new Map<string, ClipperPath>()
     for (let col = 0; col < width;) {
-      if (!eligible(col, row)) { col += 1; continue }
+      if (!marked(row * width + col)) { col += 1; continue }
       const start = col
-      while (col < width && eligible(col, row)) col += 1
+      while (col < width && marked(row * width + col)) col += 1
       const key = `${start}:${col}`
       const prior = previous.get(key)
       if (prior) {
@@ -99,10 +114,7 @@ export function buildSurfaceSlopeDomain(
         prior[3].Y = sy(row + 1)
         next.set(key, prior)
       } else {
-        if (rectangles.length >= MAX_SLOPE_RECTANGLES) {
-          warnings.push({ code: 'finishSlopeTooComplex' })
-          return []
-        }
+        if (rectangles.length >= mostRectangles) return null
         const path = [
           { X: sx(start), Y: sy(row) }, { X: sx(col), Y: sy(row) },
           { X: sx(col), Y: sy(row + 1) }, { X: sx(start), Y: sy(row + 1) },
@@ -113,9 +125,31 @@ export function buildSurfaceSlopeDomain(
     }
     previous = next
   }
-  const domain = unionClipperPaths(rectangles)
-  if (domain.length === 0) warnings.push({ code: 'finishSlopeEmpty' })
-  return domain
+  return unionClipperPaths(rectangles)
+}
+
+/**
+ * Where a finish may cut: the slope range, the spots of a Rest pass (#1588), or
+ * both. `null` leaves it the whole surface.
+ */
+export function buildSurfaceCutLimit(
+  operation: Operation,
+  heightMap: HeightMap,
+  toolTipZAt: (x: number, y: number) => number,
+  warnings: ToolpathWarning[],
+  rest: FinishRestArea | null,
+): ClipperPath[] | null {
+  const slope = buildSurfaceSlopeDomain(operation, heightMap, toolTipZAt, warnings)
+  if (rest === null || slope?.length === 0) return slope
+  if (slope === null) return rest.spots
+  const limit = intersectSurfaceSlopeDomain(rest.spots, slope)
+  if (limit.length === 0) warnings.push({ code: 'finishSlopeEmpty' })
+  return limit
+}
+
+/** Where a Rest pass may move between its spots, out of everywhere its cutter may go. */
+export function restLinkDomain(legal: ClipperPath[], rest: FinishRestArea): ClipperPath[] {
+  return rest.links === null ? legal : intersectSurfaceSlopeDomain(legal, rest.links)
 }
 
 /** The slope mask is already in tool-centre space, so its inset is zero. */

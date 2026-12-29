@@ -16,16 +16,17 @@
 
 import { getProfileBounds, type Operation, type Point, type Project, type SketchFeature } from '../../types/project'
 import type { ToolpathWarning } from './warningCodes'
-import type { ClipperPath, NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
+import type { ClipperPath, FinishRestArea, NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
 import { DEFAULT_CLIPPER_SCALE, flattenProfile, normalizeWinding, resolveFeatureZSpan, toClipperPath } from './geometry'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
-import { buildSurfaceSlopeDomain, createSurfaceDomainLinkCheck, intersectSurfaceSlopeDomain } from './finishSurfaceSlope'
+import { buildSurfaceCutLimit, createSurfaceDomainLinkCheck, intersectSurfaceSlopeDomain, restLinkDomain } from './finishSurfaceSlope'
 import { retractToSafe, transitionToCutEntry } from './pocket'
 import { buildRegionMask } from './regions'
 import { resolveRegionDomainCentre } from './regionDomain'
 import { significantSilhouettePaths } from './silhouette'
 import { appendClampBlockedWarnings, buildProtectedFootprintPaths, clampsBlockingArea, clipperPathsToTupleContours, differenceClipperPaths, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
 import { appendAll } from './appendAll'
+import { emitNearestFirst, type WaitingRun } from './nearestFirst'
 import { finishScallopSpacing } from './scallopHeight'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
@@ -1350,6 +1351,7 @@ export function generateFinishSurfaceParallel(
   warnings: ToolpathWarning[],
   retainedCheck: RetainedMaterialCheck | null = null,
   cutCeiling = Infinity,
+  rest: FinishRestArea | null = null,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const stepoverRatio = operation.stepover ?? 0.5
   const tipRadius = effectiveToolTipRadius(tool)
@@ -1380,8 +1382,8 @@ export function generateFinishSurfaceParallel(
   const requestedWaterlineCellSize = Math.min(tipRadius / 3, stepoverDistance * 0.5)
   const heightMapCellSize = chooseHeightMapCellSize(heightMapBbox, requestedWaterlineCellSize, warnings)
   const heightMap = getCachedHeightMap(sliceIndexHost, transformedPos, index, heightMapBbox, heightMapCellSize)
-  const slopeDomain = buildSurfaceSlopeDomain(operation, heightMap,
-    (x, y) => safeToolTipZAt(x, y, heightMap, tool), warnings)
+  const slopeDomain = buildSurfaceCutLimit(operation, heightMap,
+    (x, y) => safeToolTipZAt(x, y, heightMap, tool), warnings, rest)
   if (slopeDomain !== null && slopeDomain.length === 0) return { moves: [], stepLevels: new Set() }
   let edgeLink: RowLink | null = null
   let linkInSlopeDomain: ((from: Point, to: Point) => boolean) | null = null
@@ -1516,6 +1518,8 @@ export function generateFinishSurfaceParallel(
     const rotMaxY = Math.max(...corners.map((c) => c.y))
     const rotatedContours = contours.map((contour) => contour.map(([x, y]) => rotatePoint({ x, y }, cosNeg, sinNeg)))
     let pos = position
+    // A Rest pass cuts its pieces nearest first, so they wait until all are known (#1588).
+    const waiting: WaitingRun<ToolpathPoint>[] = []
     // startScanIndex is preserved on the signature for API stability but no
     // longer drives an even/odd zigzag flip — phase 5 of the link-optimization
     // plan replaces that with closer-endpoint pickup per segment.
@@ -1590,7 +1594,7 @@ export function generateFinishSurfaceParallel(
             : retainedCheck.splitPolyline(clampedPoints, false, (point) => point.z, (x, y, z) => ({ x, y, z }))
           const inStock = cutCeiling === Infinity ? runs : runs.flatMap((run) => runsBelowStockTop(run, cutCeiling))
 
-          for (const { points: cutPoints3D } of inStock) {
+          const emitRun = (cutPoints3D: ToolpathPoint[]): void => {
             for (const sp of cutPoints3D) {
               outStepLevels.add(sp.z)
             }
@@ -1624,10 +1628,15 @@ export function generateFinishSurfaceParallel(
             appendAll(moves, toOpenCutMoves3D(cutPoints3D))
             pos = cutPoints3D[cutPoints3D.length - 1]
           }
+          for (const { points } of inStock) {
+            if (rest === null) emitRun(points)
+            else waiting.push({ points, closed: false, emit: emitRun })
+          }
         }
       }
     }
 
+    emitNearestFirst(waiting, () => pos)
     return pos
   }
 
@@ -1678,10 +1687,15 @@ export function generateFinishSurfaceParallel(
   }
   const clippedContours = subtractProtectedContours(slopeContours, protectedPaths)
   const coveredPaths = coverageContoursToClipperPaths(clippedContours)
-  if (slopeDomain !== null) linkInSlopeDomain = createSurfaceDomainLinkCheck(coveredPaths)
+  // A Rest pass may cross the finished surface between its spots.
+  const linkContours = rest === null ? clippedContours : subtractProtectedContours(
+    clipperPathsToTupleContours(restLinkDomain(coverageContoursToClipperPaths(coverageContours), rest)), protectedPaths,
+  )
+  const linkPaths = rest === null ? coveredPaths : coverageContoursToClipperPaths(linkContours)
+  if (slopeDomain !== null) linkInSlopeDomain = createSurfaceDomainLinkCheck(linkPaths)
   edgeLink = buildEdgeLink(
-    unionClipperPathsEvenOdd(coveredPaths),
-    clippedContours.map((contour) => contour.map(([x, y]) => ({ x, y }))),
+    unionClipperPathsEvenOdd(linkPaths),
+    linkContours.map((contour) => contour.map(([x, y]) => ({ x, y }))),
     tool.radius,
     project.meta.units,
   )

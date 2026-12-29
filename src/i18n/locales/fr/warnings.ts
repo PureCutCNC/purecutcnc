@@ -319,6 +319,6 @@ export const warningsFr: Record<keyof typeof warningsEn, string> = {
   'warnings.restChainMissingPrerequisite': 'Incluez {prerequisite} avant d’exécuter {operation}.',
   'warnings.restOperationNotFound': 'Opération introuvable',
   'warnings.restNothingToCut': 'Rien à usiner : les fraises des passes précédentes passent partout où celle-ci passe',
-  'warnings.restOnlyPocketEdgeTargets': 'Les opérations de reprise ne peuvent être créées qu’à partir d’opérations de poche, de contournage ou d’ébauche de surface 3D avec des entités cibles',
+  'warnings.restOnlyPocketEdgeTargets': 'Les opérations de reprise ne peuvent être créées qu’à partir d’opérations de poche, de contournage, d’ébauche ou de finition de surface 3D avec des entités cibles',
   'warnings.restTrochoidalUnsupported': 'La reprise n’est pas disponible pour le contournage trochoïdal, car son canal balayé ne peut pas encore être représenté comme une région de reprise.',
 }

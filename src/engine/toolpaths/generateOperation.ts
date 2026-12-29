@@ -68,6 +68,7 @@ import { generateDrillingToolpath } from './drilling'
 import { edgeRouteTargetWalls, generateEdgeRouteToolpath } from './edge'
 import { generateFinishSurfaceCleanupToolpath } from './finishSurfaceCleanup'
 import { generateFinishSurfaceToolpath } from './finishSurface'
+import { generateFinishRest } from './finishRest'
 import { generateFollowLineToolpath } from './carving'
 import { generatePocketToolpath } from './pocket'
 import { getOperationClearance, modelClearanceTopZ, cutterProfileToolError } from './geometry'
@@ -78,7 +79,7 @@ import { stayDownBetweenCuts } from './stayDown'
 import { generateSurfaceCleanToolpath } from './surface'
 import { generateVCarveMedialToolpath } from './vcarveMedial'
 import { generateVCarveToolpath } from './vcarve'
-import type { ToolpathResult } from './types'
+import type { FinishRestArea, ToolpathResult } from './types'
 import type { ToolpathWarning } from './warningCodes'
 import type { Operation, Project } from '../../types/project'
 import { formatLength } from '../../utils/units'
@@ -286,6 +287,15 @@ export function computeOperationToolpath(
         if (options.trace) raw = result
         result = applyClampWarnings(local, optimizeLinearMoves(result), operation)
       }
+      return { result, raw }
+    }
+    if (operation.chainLink && root?.kind === 'finish_surface') {
+      let raw: ToolpathResult | null = null
+      const result = generateFinishRest(local, operation, prefix, (pass, area) => {
+        const envelope = computeTopDownToolpath(local, inFrame(pass), options, materials, undefined, undefined, area)
+        raw = envelope?.raw ?? null
+        return envelope?.result ?? null
+      })
       return { result, raw }
     }
     const { roughReuse } = options
@@ -502,6 +512,7 @@ function computeTopDownToolpath(
   materials?: AroundMaterialBands,
   restDomain?: LinkedRestDomain,
   clearance?: FlatBottomClearance,
+  finishRest?: FinishRestArea,
 ): OperationToolpathEnvelope | null {
   let raw: ToolpathResult | null = null
 
@@ -545,7 +556,7 @@ function computeTopDownToolpath(
     const tabbed = isFollowSurfaceRough(operation) ? applyTabsToEdgeRoute(project, operation, warned) : warned
     result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, tabbed, restDomain?.earlier)), operation)
   } else if (operation.kind === 'finish_surface') {
-    const warned = applyTabWarnings(project, operation, generateFinishSurfaceToolpath(project, operation))
+    const warned = applyTabWarnings(project, operation, generateFinishSurfaceToolpath(project, operation, finishRest))
     result = applyClampWarnings(project, optimizeAndCapture(applyTabsToEdgeRoute(project, operation, warned)), operation)
   } else if (operation.kind === 'finish_surface_cleanup') {
     const warned = applyTabWarnings(project, operation, generateFinishSurfaceCleanupToolpath(project, operation))

@@ -16,7 +16,7 @@
 
 import type { Operation, Point, Project, SketchFeature } from '../../types/project'
 import type { ToolpathWarning } from './warningCodes'
-import type { ClipperPath, NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
+import type { ClipperPath, FinishRestArea, NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
 import { appendAll } from './appendAll'
 import { DEFAULT_CLIPPER_SCALE, applyContourDirectionBySide } from './geometry'
 import { buildRegionMask } from './regions'
@@ -30,9 +30,10 @@ import {
   unionClipperPaths,
 } from './modelProtection'
 import {
-  buildSurfaceSlopeDomain,
+  buildSurfaceCutLimit,
   createSurfaceDomainCheck,
   intersectSurfaceSlopeDomain,
+  restLinkDomain,
   type SurfaceDomainCheck,
 } from './finishSurfaceSlope'
 import {
@@ -499,6 +500,7 @@ function orderForTravel(
 function emitContours(
   contours: PlannedContour[],
   domain: ClipperPath[],
+  linkDomain: ClipperPath[],
   heightMap: HeightMap,
   tool: NormalizedTool,
   operation: Operation,
@@ -515,12 +517,13 @@ function emitContours(
   const moves: ToolpathMove[] = []
   const stepLevels = new Set<number>()
   const domainCheck = createSurfaceDomainCheck(domain)
+  const linkCheck = linkDomain === domain ? domainCheck : createSurfaceDomainCheck(linkDomain)
   const axialLeave = Math.max(0, operation.stockToLeaveAxial)
   const safeLinkCheck = buildLinkCheck(
     heightMap,
     tool,
     axialLeave,
-    domainCheck.linkInside,
+    linkCheck.linkInside,
     retainedCheck,
     support,
     minCutZAtPoint,
@@ -535,7 +538,7 @@ function emitContours(
   const liftedLink = buildLiftedLink({
     surfaceTipZ,
     spacing: heightMap.cellSize / 2,
-    linkInside: domainCheck.linkInside,
+    linkInside: linkCheck.linkInside,
     retainedCheck,
     safeZ,
     cutCeiling,
@@ -546,7 +549,7 @@ function emitContours(
     withinSurfaceLinkReach(from, to, tool.radius)
       ? buildSurfaceLink(from, to, {
         tipZ: surfaceTipZ,
-        allowed: (x, y) => domainCheck.containsPoint({ x, y }),
+        allowed: (x, y) => linkCheck.containsPoint({ x, y }),
         cellSize: heightMap.cellSize,
         retainedCheck,
         safeZ,
@@ -634,20 +637,22 @@ function resolveDomain(
   tool: NormalizedTool,
   heightMap: HeightMap,
   warnings: ToolpathWarning[],
-): ClipperPath[] {
+  rest: FinishRestArea | null,
+): { domain: ClipperPath[]; linkDomain: ClipperPath[] } {
   const silhouette = modelFeatures.length === 1
     ? modelSilhouettePathsForFinishSurface(modelFeatures[0])
     : unionClipperPaths(modelFeatures.flatMap((feature) => modelSilhouettePathsForFinishSurface(feature)))
   const regionMask = buildRegionMask(regionFeatures)
   const centreInset = tool.radius + Math.max(0, operation.stockToLeaveRadial ?? 0)
-  let domain = resolveRegionDomainCentre(silhouette, regionMask, centreInset)
-  const slope = buildSurfaceSlopeDomain(
+  const legal = resolveRegionDomainCentre(silhouette, regionMask, centreInset)
+  const limit = buildSurfaceCutLimit(
     operation,
     heightMap,
     (x, y) => safeToolTipZAt(x, y, heightMap, tool),
     warnings,
+    rest,
   )
-  if (slope !== null) domain = intersectSurfaceSlopeDomain(domain, slope)
+  const domain = limit === null ? legal : intersectSurfaceSlopeDomain(legal, limit)
   // Name the clamps that actually ate into this operation, the same way the 2D
   // generators do. Avoiding a clamp without saying so leaves an unexplained bare
   // patch on the finished surface (issue #458).
@@ -662,7 +667,8 @@ function resolveDomain(
     includeTabs: false,
     machiningEnvelopePaths: silhouette,
   })
-  return differenceClipperPaths(domain, protectedPaths)
+  const cut = differenceClipperPaths(domain, protectedPaths)
+  return { domain: cut, linkDomain: rest === null ? cut : differenceClipperPaths(restLinkDomain(legal, rest), protectedPaths) }
 }
 
 export function generateFinishSurfaceConstantScallop(
@@ -678,6 +684,7 @@ export function generateFinishSurfaceConstantScallop(
   warnings: ToolpathWarning[],
   retainedCheck: RetainedMaterialCheck | null = null,
   cutCeiling = Infinity,
+  rest: FinishRestArea | null = null,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const stepoverRatio = operation.stepover ?? 0.5
   const tipRadius = effectiveToolTipRadius(tool)
@@ -700,7 +707,7 @@ export function generateFinishSurfaceConstantScallop(
     return { moves: [], stepLevels: new Set() }
   }
   const heightMap = getCachedHeightMap(cacheHost, transformedPos, index, bounds, cellSize)
-  const domain = resolveDomain(project, operation, modelFeatures, regionFeatures, tool, heightMap, warnings)
+  const { domain, linkDomain } = resolveDomain(project, operation, modelFeatures, regionFeatures, tool, heightMap, warnings, rest)
   if (domain.length === 0) {
     if (!warnings.some((warning) => warning.code === 'finishSlopeEmpty')) {
       warnings.push({ code: 'constantScallopEmpty' })
@@ -716,7 +723,7 @@ export function generateFinishSurfaceConstantScallop(
   const contours = planContours(domain, extractConstantDistanceContours(field, spacing))
   let shankClearanceHit = false
   const result = emitContours(
-    contours, domain, heightMap, tool, operation, safeZ, spacing, minCutZAtPoint, hasMachinableSurface, retainedCheck,
+    contours, domain, linkDomain, heightMap, tool, operation, safeZ, spacing, minCutZAtPoint, hasMachinableSurface, retainedCheck,
     buildExactCutterSupport(surface.mesh, heightMap, tool),
     cutCeiling,
     (operation.movesBetweenCuts ?? project.meta.movesBetweenCuts) !== 'full_retract',

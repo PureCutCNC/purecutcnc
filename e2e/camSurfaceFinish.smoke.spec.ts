@@ -446,3 +446,37 @@ test('a 3D rough rest pass is added, given its own settings, and says when it ha
   expect(first.followModelSurface ?? false).toBe(false)
   await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
 })
+
+test('a 3D finish rest pass is added with its own pattern, and says when it has nothing to cut (#1588)', async ({ app, ui }) => {
+  test.setTimeout(120_000)
+  const { page } = app
+  const project = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8'))
+  const roughOp = project.operations.find((operation: { kind: string }) => operation.kind === 'rough_surface')
+  const [tool] = project.tools
+  project.tools = [['big', 0.25], ['nearly as big', 0.248], ['small', 0.125]]
+    .map(([name, diameter]) => ({ ...tool, id: name, name: `Cutter ${name}`, type: 'ball_endmill', diameter }))
+  project.operations = [{
+    ...roughOp, kind: 'finish_surface', pass: 'finish', name: 'First finish', toolRef: 'big', pocketPattern: 'parallel',
+    stepover: 0.2, stockToLeaveRadial: 0, stockToLeaveAxial: 0,
+  }]
+  await seedProject(page, JSON.stringify(project))
+  await ui.operations.rowByName(page, 'First finish').click()
+  await page.getByRole('button', { name: 'Add rest pass', exact: true }).click()
+  await expect(ui.operations.rows(page)).toHaveCount(2)
+  const chooseTool = async (name: RegExp) => {
+    await ui.cam.operationField(page, 'Tool').locator('.ui-select__trigger').click()
+    await page.getByRole('option', { name }).click()
+  }
+  const nothing = page.getByText("Nothing to cut: the earlier passes' cutters fit everywhere this one does", { exact: true })
+  await chooseTool(/Cutter nearly as big/)
+  await expect(nothing).toBeVisible({ timeout: 60_000 })
+  await chooseTool(/Cutter small/)
+  const areas = page.getByRole('button', { name: 'Generated Regions', exact: true })
+  await expect(areas).toBeVisible({ timeout: 60_000 })
+  await expect(nothing).toHaveCount(0)
+  await areas.click()
+  await expect(page.locator('.properties-group > .disclosure-section').filter({ has: areas }).locator('svg path')).toBeVisible()
+  const [first, rest] = (await getProject(page)).operations as Array<Record<string, unknown>>
+  expect(rest).toMatchObject({ kind: 'finish_surface', pocketPattern: 'parallel', chainLink: { rootId: first.id, role: 'rest' } })
+  await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
+})
