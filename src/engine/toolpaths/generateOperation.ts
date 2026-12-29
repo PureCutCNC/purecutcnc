@@ -73,6 +73,7 @@ import { generatePocketToolpath } from './pocket'
 import { getOperationClearance, modelClearanceTopZ, cutterProfileToolError } from './geometry'
 import { generateRoughSurfaceToolpath } from './roughSurface'
 import { isFollowSurfaceRough } from './roughSurfaceFollow'
+import { stayDownInGrooves } from './grooveLinks'
 import { stayDownBetweenCuts } from './stayDown'
 import { generateSurfaceCleanToolpath } from './surface'
 import { generateVCarveMedialToolpath } from './vcarveMedial'
@@ -278,6 +279,7 @@ export function computeOperationToolpath(
         return envelope?.result ?? null
       }, flatBottomAround, validatedClearance)
       if (operation.chainLink?.role === 'required') {
+        result = stayDownInGrooves(local, inFrame(operation), result)
         if (options.trace) raw = result
         result = applyClampWarnings(local, optimizeLinearMoves(result), operation)
       }
@@ -507,7 +509,7 @@ function computeTopDownToolpath(
   } else if (operation.kind === 'v_carve') {
     result = applyClampWarnings(project, optimizeAndCapture(generateVCarveToolpath(project, operation)), operation)
   } else if (operation.kind === 'v_carve_medial') {
-    result = applyClampWarnings(project, optimizeAndCapture(generateVCarveMedialToolpath(project, operation)), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(stayDownInGrooves(project, operation, generateVCarveMedialToolpath(project, operation))), operation)
   } else if (operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside') {
     // Warnings first: applyTabWarnings judges each tab against the cut Z range, and
     // applyTabsToEdgeRoute raises that range to the tab tops. Run it on the adjusted
