@@ -289,5 +289,37 @@ console.log('\nToolpath cache: another operation claiming a folded subtract')
   )
 }
 
+// ── 9. A 3D rough rest pass depends on every pass before it (#1580) ─
+{
+  const cutter = (id: string, diameter: number) => ({ ...defaultTool('mm', 1), id, diameter })
+  const roughPass = (id: string, toolRef: string): Operation => ({
+    ...makeOperation(id, 'rough_surface', ['body']),
+    toolRef,
+    ...(id === 'first' ? {} : { chainLink: { rootId: 'first', role: 'rest' as const } }),
+  })
+  const [first, middle, last] = [roughPass('first', 'big'), roughPass('middle', 'medium'), roughPass('last', 'small')]
+  const before: Project = {
+    ...BASE,
+    tools: [cutter('big', 12), cutter('medium', 6), cutter('small', 3)],
+    operations: [first, middle, last, farOwner],
+  }
+  const inputs = captureCacheInputs(before, last)
+  const valid = (change: Partial<Project>) => cacheInputsValid(inputs, last, { ...before, ...change })
+  const resized = (id: string) => before.tools.map((row) => (row.id === id ? { ...row, diameter: row.diameter + 1 } : row))
+
+  check('changing the first rough invalidates its rest pass',
+    !valid({ operations: [{ ...first, stepdown: 1 }, middle, last, farOwner] }), 'the first rough now cuts something else')
+  check('changing an earlier rest pass invalidates the next one',
+    !valid({ operations: [first, { ...middle, stockToLeaveRadial: 0.5 }, last, farOwner] }), 'the pass before now leaves more')
+  check('removing an earlier rest pass invalidates the next one',
+    !valid({ operations: [first, last, farOwner] }), 'the removed pass no longer cuts anything')
+  check('changing the first cutter invalidates the rest pass', !valid({ tools: resized('big') }), 'the first cutter fits elsewhere now')
+  check('changing an earlier rest cutter invalidates the next pass', !valid({ tools: resized('medium') }), 'that cutter fits elsewhere now')
+  check('changing the model invalidates the rest pass',
+    !valid({ modelAssets: { ...before.modelAssets } }), 'the spots come from the model')
+  check('an unrelated operation does NOT invalidate the rest pass',
+    valid({ operations: [first, middle, last, { ...farOwner, stepdown: 1 }] }), 'only the passes before it matter')
+}
+
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed > 0) process.exit(1)
