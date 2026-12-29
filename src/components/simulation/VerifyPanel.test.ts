@@ -17,7 +17,7 @@
 /// <reference types="node" />
 
 /**
- * Linkedom render test for VerifyPanel's advice tier and collapsed 9-bin
+ * Linkedom render test for VerifyPanel's advice tier (tip rubbing, heavy cuts #1479) and collapsed 9-bin
  * Cutter contact disclosure (issue #1481).
  *
  * Run with: npx tsx src/components/simulation/VerifyPanel.test.ts
@@ -63,6 +63,7 @@ const COLOURS: VerifyKindColours = {
   exportedLeftover: '#ffb347',
   feed: '#ff3df2',
   tipRubbing: '#2dd4bf',
+  heavyCut: '#f5e663',
 }
 
 async function run(): Promise<void> {
@@ -85,6 +86,10 @@ async function run(): Promise<void> {
     at: { x: 10, y: 10, z: 2 },
     bounds: { minX: 5, minY: 5, maxX: 15, maxY: 15 },
     zRange: { min: 2, max: 2 },
+  }
+
+  const heavyFinding: VerifyFinding = {
+    ...tipFinding, id: 'advice:heavyCut:op-1', kind: 'heavyCut', deadTipRatio: undefined, size: 5, depthLimit: 2, area: 12,
   }
 
   const project = newProject('Verify advice test', 'mm')
@@ -120,7 +125,8 @@ async function run(): Promise<void> {
         verdict: 'verified',
         reasons: [],
         deviationCount: 0,
-        findings: [tipFinding],
+        findings: [heavyFinding, tipFinding],
+        heavyCutUnjudged: true,
         cutterContact: {
           latitudeBins: [62, 16, 9, 5, 3, 2, 1, 1, 1],
           taperFlankDistance: 12.5,
@@ -170,6 +176,15 @@ async function run(): Promise<void> {
     flushSync(() => findingBtn.click())
     assert.equal(selectedCalls.length, 1)
     assert.equal(selectedCalls[0].id, tipFinding.id)
+
+    const heavyBtn = document.body.querySelector<HTMLButtonElement>('[data-verify-finding="heavyCut"]')
+    assert.ok(heavyBtn, 'heavyCut finding button rendered')
+    assert.equal(heavyBtn.getAttribute('data-verify-tier'), 'advice')
+    assert.ok(heavyBtn.textContent?.includes('5.000 mm deep in one pass, limit 2.000 mm'), 'depth and limit shown')
+    assert.ok(heavyBtn.textContent?.includes('CAM panel order'), 'the order it assumes is stated')
+    assert.ok(document.body.querySelector('[data-verify-heavy-cut-unjudged]')?.textContent?.includes('too coarse'), 'a coarse grid is stated')
+    flushSync(() => heavyBtn.click())
+    assert.equal(selectedCalls[1].id, heavyFinding.id)
 
     const toggle = document.body.querySelector<HTMLButtonElement>('.verify-contact__toggle')
     assert.ok(toggle, 'collapsed Cutter contact toggle rendered')

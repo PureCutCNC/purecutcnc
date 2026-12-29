@@ -206,6 +206,8 @@ export interface ThreeThemePalette {
   verifyUnverified: number
   /** Verify view: ball-cutter dead-tip rubbing advice highlight (#1481). */
   verifyTipRubbing: number
+  /** Verify view: a cut too deep and too wide for one pass (#1479). */
+  verifyHeavyCut: number
   /** Verify view: an Internal ↔ Exported deviation marker. */
   verifyMarker: number
 }
@@ -346,6 +348,7 @@ export const THEME_PALETTES: Record<ResolvedTheme, ThemePalette> = {
       verifyUnintendedLeftover: 0xffb347,
       verifyUnverified: 0xb07cff,
       verifyTipRubbing: 0x2dd4bf,
+      verifyHeavyCut: 0xf5e663,
       verifyMarker: 0xff3df2,
     },
   },
@@ -479,6 +482,7 @@ export const THEME_PALETTES: Record<ResolvedTheme, ThemePalette> = {
       verifyUnintendedLeftover: 0xe07b00,
       verifyUnverified: 0x7b3fd1,
       verifyTipRubbing: 0x0d9488,
+      verifyHeavyCut: 0x8a5a00,
       verifyMarker: 0xc2008f,
     },
   },

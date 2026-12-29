@@ -91,6 +91,7 @@ function testFindingText(): void {
   assert(verifyFindingText(t, finding({ kind: 'feed', area: null, size: Infinity, expectedFeed: 600 }), 'mm') === 'No feed stated; 600 expected', 'a missing feed')
   assert(verifyFindingText(t, finding({ kind: 'tipRubbing', deadTipRatio: 0.62, size: 0.62, area: 12.5 }), 'mm') === '62% below 12° · 12.50 mm²', 'tip rubbing in mm')
   assert(verifyFindingText(t, finding({ kind: 'tipRubbing', deadTipRatio: 0.4, size: 0.4, area: 0.02 }), 'inch') === '40% below 12° · 0.020 in²', 'tip rubbing in inch')
+  assert(verifyFindingText(t, finding({ kind: 'heavyCut', size: 0.15, depthLimit: 0.075, area: 0.02 }), 'inch') === '0.1500 in deep in one pass, limit 0.0750 in · 0.020 in²', 'a heavy cut')
   assert(formatVerifyArea(0.00034, 'inch') === '0.00034 in²', `a small inch area keeps two significant digits, got ${formatVerifyArea(0.00034, 'inch')}`)
   assert(formatVerifyArea(0.004, 'mm') === '0.0040 mm²', `a small mm area keeps two significant digits, got ${formatVerifyArea(0.004, 'mm')}`)
   assert(formatVerifyArea(0, 'inch') === '0.000 in²', 'zero stays at the base precision')
