@@ -75,6 +75,9 @@ export interface Resolved3DSurfaceLevel {
    *  inset by `tool.radius + radialLeave`, keeping non-overhang target-model
    *  area open so surface-following roughing can continue over the model. */
   envelopeInsetPaths?: ClipperPath[]
+  /** One per `earlierInsets` entry: the area to clear at this level as a pass
+   *  with that inset sees it. The model side is this operation's own. */
+  earlierClearablePaths?: ClipperPath[][]
 }
 
 export interface Resolved3DSurfaceStepdown {
@@ -109,6 +112,8 @@ export type Resolve3DSurfaceStepdownResult =
 interface Resolve3DSurfaceStepdownOptions {
   operationLabel?: string
   includeEnvelopeRegions?: boolean
+  /** Cutter radius plus radial leave of each earlier pass of a Rest chain. */
+  earlierInsets?: readonly number[]
   resolveStepdown?: (context: {
     project: Project
     operation: Operation
@@ -481,10 +486,10 @@ export function resolve3DSurfaceStepdown(
   // measured against an envelope narrower than the protection reaching it.
   const silhouetteUnion = unionClipperPaths(modelSilhouettePaths)
   const baseSilhouetteOffset = 2 * initialInset + Math.max(minStepover, OUTER_WALL_MARGIN)
-  const outlineForFootprint = (footprintPaths: ClipperPath[], shift: number): ClipperPath[] => {
+  const outlineForFootprint = (footprintPaths: ClipperPath[], shift: number, centreInset = initialInset): ClipperPath[] => {
     let paths = offsetClipperPaths(footprintPaths, baseSilhouetteOffset + shift)
     if (regionMask) {
-      paths = resolveRegionDomainArea(paths, regionMask, initialInset)
+      paths = resolveRegionDomainArea(paths, regionMask, centreInset)
     }
     return paths
   }
@@ -743,8 +748,25 @@ export function resolve3DSurfaceStepdown(
   // them before, and roughing cut up into them from below. Finish cleanup
   // shares this resolver and takes the same protection (issue #934).
   const protectsNeighbourMeshes = operation.kind === 'rough_surface' || operation.kind === 'finish_surface_cleanup'
+  // An earlier, wider cutter works in a wider band round the model. Only a Rest
+  // chain asks for it, to see where that cutter fits.
+  const earlierInsets = options?.earlierInsets ?? []
+  const earlierOutlineCache = new Map<string, ClipperPath[]>()
+  const earlierOutline = (inset: number, shift: number): ClipperPath[] => {
+    const key = `${inset}:${Math.round(shift * DEFAULT_CLIPPER_SCALE)}`
+    let paths = earlierOutlineCache.get(key)
+    if (!paths) {
+      const footprint = !project.bands && floorFootprintPaths.length > 0 ? floorFootprintPaths : silhouetteUnion
+      // That pass's own band is one micron wide for the cutter centre at the
+      // model's foot. One cutter more keeps rounding from closing it.
+      paths = outlineForFootprint(footprint, shift + 4 * inset - 2 * initialInset, inset)
+      earlierOutlineCache.set(key, paths)
+    }
+    return paths
+  }
   const neighbourPlan = protectsNeighbourMeshes
-    ? neighbourModelKeepOutPlan(project, targetFeatureIds, outlineForShift(0), tool.diameter, decimationTolerance,
+    ? neighbourModelKeepOutPlan(project, targetFeatureIds,
+      earlierInsets.length > 0 ? earlierOutline(Math.max(...earlierInsets), 0) : outlineForShift(0), tool.diameter, decimationTolerance,
       roughLevels.map((z) => z - axialLeave), warnings)
     : null
 
@@ -870,8 +892,9 @@ export function resolve3DSurfaceStepdown(
       }
     }
 
-    let clearablePaths = differenceClipperPaths(levelOutlinePaths, protectedAtLevel)
-    if (clearablePaths.length > 0) {
+    const clearableWithin = (outline: ClipperPath[]): ClipperPath[] => {
+      let clearablePaths = differenceClipperPaths(outline, protectedAtLevel)
+      if (clearablePaths.length === 0) return clearablePaths
       // The erode/dilate pair is the pre-existing sliver cleanup; the extra
       // `appliedDecimation` on the erode is the decimation safety margin, and
       // it rides along for free (issue #674). Eroding by `a + m` and dilating by
@@ -903,6 +926,14 @@ export function resolve3DSurfaceStepdown(
       if (section) {
         clearablePaths = section.halfWidth <= 0 ? [] : clipPathsToBarSection(section, clearablePaths)
       }
+      return clearablePaths
+    }
+    const clearablePaths = clearableWithin(levelOutlinePaths)
+    const earlier = earlierInsets.length === 0 ? {} : {
+      earlierClearablePaths: earlierInsets.map((inset) => {
+        const outline = earlierOutline(inset, 2 * appliedDecimation)
+        return clearableWithin(relatedSubtracts.length > 0 ? intersectClipperPaths(outline, activeSubtractPaths) : outline)
+      }),
     }
 
     if (operation.debugToolpath) {
@@ -973,6 +1004,7 @@ export function resolve3DSurfaceStepdown(
             insetRegions: [],
             isCriticalFloorLevel,
             envelopeInsetPaths,
+            ...earlier,
           })
         }
       } else {
@@ -983,6 +1015,7 @@ export function resolve3DSurfaceStepdown(
           insetRegions,
           isCriticalFloorLevel,
           ...(envelopeInsetPaths !== undefined ? { envelopeInsetPaths } : {}),
+          ...earlier,
         })
       }
     } else if (envelopeInsetPaths && envelopeInsetPaths.length > 0) {
@@ -993,6 +1026,7 @@ export function resolve3DSurfaceStepdown(
         insetRegions: [],
         isCriticalFloorLevel,
         envelopeInsetPaths,
+        ...earlier,
       })
     } else if (operation.debugToolpath) {
       warnings.push({ code: 'debug', params: { text: `Debug: Z=${z.toFixed(4)} fully protected — no clearance area` } })
