@@ -32,13 +32,18 @@ import type { ToolpathWarning } from './warningCodes'
 import { warningSeverity } from './warningCodes'
 
 const GRID = 1 / DEFAULT_CLIPPER_SCALE
-const SWEEP_TOLERANCE = 4 * GRID
+/** Integer-grid and arc sampling noise in a swept area. */
+export const SWEEP_TOLERANCE = 4 * GRID
 
 type RestPathGenerator = (operation: Operation, domain?: LinkedRestDomain) => ToolpathResult | null
 
-interface CutCoverage extends EarlierCuts {
+/** What an earlier pass cut, and what limited where it could go. */
+export interface CutCoverage extends EarlierCuts {
   radius: number
+  radialLeave: number
   atDepth(z: number): ClipperPath[]
+  /** The same, from only the moves whose sweep can reach `areas`. */
+  atDepthNear(z: number, areas: ClipperPath[]): ClipperPath[]
 }
 
 /** Segments offset together in a sweep. Clipper slows sharply when more of the path overlaps itself in one call. */
@@ -119,6 +124,15 @@ export function growAreas(paths: ClipperPath[], radius: number): ClipperPath[] {
   return mergePieces(separateAreas(paths).map((area) => offsetOnce(area, radius, ClipperLib.EndType.etClosedPolygon)))
 }
 
+/**
+ * Shrink closed areas inwards, by taking off what a round cutter covers along
+ * their edges. Offsetting inwards in one call can lose a whole small area.
+ */
+export function shrinkAreas(paths: ClipperPath[], radius: number): ClipperPath[] {
+  if (paths.length === 0 || radius <= GRID) return paths
+  return differenceClipperPaths(paths, sweepPaths(paths.map((path) => [...path, path[0]]), radius))
+}
+
 function pathsKey(paths: readonly ClipperPath[]): string {
   return paths.map((path) => path.map(({ X, Y }) => X + ',' + Y).join(';')).join('|')
 }
@@ -140,14 +154,41 @@ function profileRadius(tool: NormalizedTool, tipZ: number, z: number): number {
   return lower
 }
 
+interface Frame { minX: number; minY: number; maxX: number; maxY: number }
+
+/** The box round each separate area, grown by `reach`. */
+function areaFrames(paths: ClipperPath[], reach: number): Frame[] {
+  return separateAreas(paths).map(([outline]) => {
+    const frame = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
+    for (const { X, Y } of outline) {
+      frame.minX = Math.min(frame.minX, X * GRID - reach)
+      frame.maxX = Math.max(frame.maxX, X * GRID + reach)
+      frame.minY = Math.min(frame.minY, Y * GRID - reach)
+      frame.maxY = Math.max(frame.maxY, Y * GRID + reach)
+    }
+    return frame
+  })
+}
+
+function moveInFrame({ from, to }: ToolpathMove, frame: Frame): boolean {
+  return Math.max(from.x, to.x) >= frame.minX && Math.min(from.x, to.x) <= frame.maxX
+    && Math.max(from.y, to.y) >= frame.minY && Math.min(from.y, to.y) <= frame.maxY
+}
+
 /** The paths of a conservative cutter cross section over the part of a cut that reaches z, by radius. */
-function cutPathsAtDepth(moves: readonly ToolpathMove[], tool: NormalizedTool, z: number): Map<number, ClipperPath[]> {
+function cutPathsAtDepth(
+  moves: readonly ToolpathMove[],
+  tool: NormalizedTool,
+  z: number,
+  frames?: readonly Frame[],
+): Map<number, ClipperPath[]> {
   const pathsByRadius = new Map<number, ClipperPath[]>()
   let active: { radius: number; points: ClipperPath } | undefined
   for (const move of moves) {
     if (move.kind === 'rapid' || move.kind === 'plunge'
       || (move.from.x === move.to.x && move.from.y === move.to.y)
-      || Math.min(move.from.z, move.to.z) > z + GRID / 10) {
+      || Math.min(move.from.z, move.to.z) > z + GRID / 10
+      || (frames && !frames.some((frame) => moveInFrame(move, frame)))) {
       active = undefined
       continue
     }
@@ -183,14 +224,18 @@ function cutPathsAtDepth(moves: readonly ToolpathMove[], tool: NormalizedTool, z
   return pathsByRadius
 }
 
-function coverageFor(result: ToolpathResult, tool: NormalizedTool): CutCoverage {
+function coverageFor(result: ToolpathResult, tool: NormalizedTool, radialLeave: number): CutCoverage {
   const byDepth = new Map<number, ClipperPath[]>()
   // Neighbouring levels are often reached by exactly the same cuts.
   const byCuts = new Map<string, ClipperPath[]>()
+  const sweepCuts = (cuts: Iterable<[number, ClipperPath[]]>): ClipperPath[] => (
+    mergePieces([...cuts].map(([radius, paths]) => sweepPaths(paths, radius)))
+  )
   return {
     moves: result.moves,
     tool,
     radius: tool.radius,
+    radialLeave,
     atDepth(z) {
       const cached = byDepth.get(z)
       if (cached) return cached
@@ -198,18 +243,21 @@ function coverageFor(result: ToolpathResult, tool: NormalizedTool): CutCoverage 
       const key = cuts.map(([radius, paths]) => radius + ':' + pathsKey(paths)).join('/')
       let covered = byCuts.get(key)
       if (!covered) {
-        covered = mergePieces(cuts.map(([radius, paths]) => sweepPaths(paths, radius)))
+        covered = sweepCuts(cuts)
         byCuts.set(key, covered)
       }
       byDepth.set(z, covered)
       return covered
     },
+    atDepthNear: (z, areas) => sweepCuts(cutPathsAtDepth(result.moves, tool, z, areaFrames(areas, tool.radius))),
   }
 }
 
 export interface LinkedRestDomain {
   /** What the earlier passes of the chain cut. */
-  earlier: readonly EarlierCuts[]
+  earlier: readonly CutCoverage[]
+  /** Show `paths` as rest area at this depth. */
+  remember(z: number, paths: ClipperPath[]): void
   area(z: number, eligible: ClipperPath[], centres: ClipperPath[]): ClipperPath[]
   curves(z: number, fragments: ClosedGuideFragment[]): ClosedGuideFragment[]
 }
@@ -247,6 +295,7 @@ function remainingAreas(
   }
   return {
     earlier: previous,
+    remember,
     area(z, eligible, centres) {
       if (centres.length === 0) return []
       const { covered, searches } = coverageAt(z)
@@ -340,7 +389,7 @@ export function generateLinkedRest(
       return pass === operation ? result : invalid(pass.name)
     }
     if (pass === operation) return { ...result, generatedRestRegions: generatedRegions(levels) }
-    previous.push(coverageFor(result, tool))
+    previous.push(coverageFor(result, tool, Math.max(0, settings.stockToLeaveRadial)))
   }
   return invalid(operation.name)
 }

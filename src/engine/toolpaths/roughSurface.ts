@@ -70,6 +70,8 @@ import { clearingControlApplies } from './clearingControls'
 import { appendAll } from './appendAll'
 import { barEntryStartZ } from './barSection'
 import { generateRoughSurfaceFollowToolpath, isFollowSurfaceRough } from './roughSurfaceFollow'
+import type { LinkedRestDomain } from './linkedRest'
+import { earlierInsets, roughRestLevels } from './roughRest'
 
 /** Every closed loop of a region set, for the bar section's own tests. */
 function roughRegionLoops(regions: readonly ResolvedPocketRegion[]): Point[][] {
@@ -102,6 +104,7 @@ function everyPartKeepsAMesh(project: Project, parts: Operation[]): boolean {
 export function generateRoughSurfaceToolpath(
   project: Project,
   operation: Operation,
+  restDomain?: LinkedRestDomain,
 ): PocketToolpathResult {
   const featureFirstParts = isFeatureFirst(operation, project)
     ? perFeatureOperations(operation, project)
@@ -114,7 +117,7 @@ export function generateRoughSurfaceToolpath(
     // planning/TROCHOIDAL_EDGE_DESIGN.md § Machining order gives.
     const sharedTrochoidalBudget = isTrochoidal ? createPocketTrochoidalBudget() : null
     const results = parts.map((subOp) =>
-      generateRoughSurfaceToolpathSingle(project, subOp, sharedTelemetry, sharedTrochoidalBudget))
+      generateRoughSurfaceToolpathSingle(project, subOp, sharedTelemetry, sharedTrochoidalBudget, restDomain))
     // A target that failed closed must not be silently skipped while its
     // neighbours are cut; multi-target trochoidal stays atomic.
     if (isTrochoidal && results.some((part) => hasFatalPocketTrochoidalWarning(part.warnings))) {
@@ -137,6 +140,7 @@ export function generateRoughSurfaceToolpath(
     operation,
     undefined,
     isTrochoidal ? createPocketTrochoidalBudget() : null,
+    restDomain,
   )
 }
 
@@ -145,12 +149,14 @@ function generateRoughSurfaceToolpathSingle(
   operation: Operation,
   sharedTelemetry?: EngagementTelemetryAccumulator | null,
   trochoidalBudget: TrochoidalOperationBudget | null = null,
+  restDomain?: LinkedRestDomain,
 ): PocketToolpathResult {
   if (isFollowSurfaceRough(operation)) {
-    return generateRoughSurfaceFollowToolpath(project, operation, { sharedTelemetry })
+    return generateRoughSurfaceFollowToolpath(project, operation, { sharedTelemetry, restDomain })
   }
   const resolvedResult = resolve3DSurfaceStepdown(project, operation, {
     operationLabel: 'Rough surface',
+    earlierInsets: earlierInsets(restDomain),
   })
   if (!resolvedResult.ok) {
     return resolvedResult.result
@@ -231,7 +237,8 @@ function generateRoughSurfaceToolpathSingle(
   // prune is its own question with its own evidence.
   const wallCleanupToolRadius = wallCleanup ? resolved.tool.radius : undefined
 
-  for (const level of resolved.levels) {
+  const levels = restDomain ? roughRestLevels(operation, resolved, restDomain).levels : resolved.levels
+  for (const level of levels) {
     const levelStartIndex = allMoves.length
     allStepLevels.add(level.z)
 

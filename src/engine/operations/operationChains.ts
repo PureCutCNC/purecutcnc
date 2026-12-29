@@ -29,7 +29,8 @@ export function isFlatBottomVCarveTarget(project: Project, target: OperationTarg
 
 export function isRestSource(operation: Operation): boolean {
   return operation.target.source === 'features'
-    && (operation.kind === 'pocket' || operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside')
+    && (operation.kind === 'pocket' || operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside'
+      || operation.kind === 'rough_surface')
 }
 
 export function operationChain(operations: readonly Operation[], rootId: string): Operation[] {

@@ -45,6 +45,7 @@ import { applyContourDirection, DEFAULT_CLIPPER_SCALE, getOperationClearance, op
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 import { differenceClipperPaths, intersectClipperPaths, offsetClipperPaths, safeSubtractBottomZAtPoint, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
 import { sliceDecimationTolerance } from './modelSection'
+import type { LinkedRestDomain } from './linkedRest'
 import { cornerSmoothingRadius } from './offsetSmoothing'
 import {
   SLOT_FEED_ADJACENCY_FACTOR,
@@ -69,9 +70,10 @@ import {
   type OffsetRegionNode,
 } from './pocket'
 import { areaCoverage, effectivePocketPattern } from './pocketPatterns'
+import { earlierInsets, roughRestLevels } from './roughRest'
 import { refineSurfacePathAtCliffs, runsBelowStockTop } from './surfacePathCliffs'
 import { resolve3DSurfaceStepdown } from './surfaceStepdown3d'
-import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap, type SurfaceStockSourcePass } from './surfaceStockMap'
+import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap } from './surfaceStockMap'
 import type {
   ClipperPath,
   NormalizedTool,
@@ -371,8 +373,8 @@ export function collectOffsetTreeContours(
 }
 
 export interface RoughSurfaceFollowOptions {
-  readonly restClipperPaths?: ClipperPath[]
-  readonly priorPasses?: readonly SurfaceStockSourcePass[]
+  /** Rest pass: cut only the spots the earlier passes' cutters do not fit into. */
+  readonly restDomain?: LinkedRestDomain
   readonly sharedTelemetry?: EngagementTelemetryAccumulator | null
   readonly maxCleanupPasses?: number
 }
@@ -390,9 +392,14 @@ export function generateRoughSurfaceFollowToolpath(
   const resolvedResult = resolve3DSurfaceStepdown(project, operation, {
     operationLabel: 'Rough surface',
     includeEnvelopeRegions: true,
+    earlierInsets: earlierInsets(options.restDomain),
   })
   if (!resolvedResult.ok) return resolvedResult.result
   const { resolved } = resolvedResult
+  const restClipperPaths = options.restDomain && roughRestLevels(operation, resolved, options.restDomain).centres
+  if (restClipperPaths?.length === 0) {
+    return { operationId: resolved.operationId, moves: [], warnings: resolved.warnings, bounds: null, stepLevels: [] }
+  }
   const radialLeave = Math.max(0, operation.stockToLeaveRadial)
   const supportRadiusTol = sliceDecimationTolerance(resolved.tool.radius, project.meta.units)
   const roughCellCap = project.meta.units === 'inch' ? 0.02 : 0.5
@@ -512,7 +519,7 @@ export function generateRoughSurfaceFollowToolpath(
     initialStockTops: project.stock.shaped
       ? shapedCellTops(project.stock, heightMap, Number.isFinite(stockFloor) ? stockFloor : 0)
       : undefined,
-    passes: options.priorPasses ?? [],
+    passes: options.restDomain?.earlier ?? [],
     stockFloorZ: Number.isFinite(stockFloor) ? stockFloor : Number.NEGATIVE_INFINITY,
   })
 
@@ -676,11 +683,7 @@ export function generateRoughSurfaceFollowToolpath(
         activeFlatRegions.flatMap((r) => r.islands.map((island) => toClipperPath(island))),
       )
       flatPaths = intersectClipperPaths(flatPaths, envelopePaths)
-      if (options.restClipperPaths) {
-        flatPaths = options.restClipperPaths.length === 0
-          ? []
-          : intersectClipperPaths(flatPaths, options.restClipperPaths)
-      }
+      if (restClipperPaths) flatPaths = intersectClipperPaths(flatPaths, restClipperPaths)
     }
     const seedHalf = Math.max(cellSize * 2, resolved.effectiveStepover)
     const seedPaths: ClipperPath[] = []
@@ -711,10 +714,7 @@ export function generateRoughSurfaceFollowToolpath(
     if (activePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
     activePaths = offsetClipperPaths(growInSteps(activePaths, closeRadius, cellSize), -closeRadius)
     activePaths = intersectClipperPaths(activePaths, envelopePaths)
-    if (options.restClipperPaths) {
-      if (options.restClipperPaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
-      activePaths = intersectClipperPaths(activePaths, options.restClipperPaths)
-    }
+    if (restClipperPaths) activePaths = intersectClipperPaths(activePaths, restClipperPaths)
     if (activePaths.length === 0) return { emitted: false, remainingCappedStock: 0 }
 
     const activeRegions = orderRegionsGreedy(
