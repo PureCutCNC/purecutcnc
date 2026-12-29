@@ -409,3 +409,40 @@ test('3D rough Follow the model surface toggles for Offset/Parallel and hides on
   await follow.check()
   await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
 })
+
+test('a 3D rough rest pass is added, given its own settings, and says when it has nothing to cut (#1580)', async ({ app, ui }) => {
+  test.setTimeout(120_000)
+  const { page } = app
+  const project = JSON.parse(readFileSync(new URL('../src/engine/test-fixtures/3d-imported-block-test3.camj', import.meta.url), 'utf8'))
+  const roughOp = project.operations.find((operation: { kind: string }) => operation.kind === 'rough_surface')
+  const [tool] = project.tools
+  project.tools = [['big', 0.25], ['nearly as big', 0.24], ['small', 0.125]]
+    .map(([name, diameter]) => ({ ...tool, id: name, name: `Cutter ${name}`, diameter }))
+  project.operations = [{ ...roughOp, name: 'First rough', toolRef: 'big', stepdown: 0.2, stockToLeaveRadial: 0, stockToLeaveAxial: 0 }]
+  await seedProject(page, JSON.stringify(project))
+  await ui.operations.rowByName(page, 'First rough').click()
+  await page.getByRole('button', { name: 'Add rest pass', exact: true }).click()
+  await expect(ui.operations.rows(page)).toHaveCount(2)
+  await expect(page.getByText('Rest pass added. Assign a smaller cutter.', { exact: true })).toBeVisible()
+  const chooseTool = async (name: RegExp) => {
+    await ui.cam.operationField(page, 'Tool').locator('.ui-select__trigger').click()
+    await page.getByRole('option', { name }).click()
+  }
+
+  const nothing = page.getByText("Nothing to cut: the earlier passes' cutters fit everywhere this one does", { exact: true })
+  await chooseTool(/Cutter nearly as big/)
+  await expect(nothing).toBeVisible({ timeout: 60_000 })
+  await chooseTool(/Cutter small/)
+  const areas = page.getByRole('button', { name: 'Generated Regions', exact: true })
+  await expect(areas).toBeVisible({ timeout: 60_000 })
+  await expect(nothing).toHaveCount(0)
+  await areas.click()
+  await expect(page.locator('.properties-group > .disclosure-section').filter({ has: areas }).locator('svg path')).toBeVisible()
+
+  await ui.cam.operationGroup(page, 'Strategy').click()
+  await page.getByRole('checkbox', { name: 'Follow the model surface', exact: true }).check()
+  const [first, rest] = (await getProject(page)).operations as Array<Record<string, unknown>>
+  expect(rest).toMatchObject({ kind: 'rough_surface', followModelSurface: true, chainLink: { rootId: first.id, role: 'rest' } })
+  expect(first.followModelSurface ?? false).toBe(false)
+  await expect(ui.generation.gearStatus(page)).toHaveAttribute('aria-label', /up to date/, { timeout: 60_000 })
+})
