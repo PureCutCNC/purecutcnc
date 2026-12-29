@@ -27,6 +27,7 @@ import { cutterProfileCode, outlineMasks, refineEdgeCrossings, stampEdgeCrossing
 import { createSimulationGrid } from './grid'
 import { appendMoveTableEntry, moveTableDistanceSq, moveTableRadius, moveTableReach, moveTableToolSlot, reserveMoveTable, WINNER_UNKNOWN } from './moveTable'
 import { cutterRayIntervalInPlace } from './tools'
+import type { RemovalObserver } from './heavyCut'
 import type { DirtyRegion, SimulationBuildOptions, SimulationGrid, SimulationReplayItem, SimulationResult, SimulationStats } from './types'
 
 function clamp(value: number, min: number, max: number): number {
@@ -68,6 +69,7 @@ function applyMoveKernel(
   winnerIndex: number | undefined,
   bowlTray?: BowlTrayGeometry,
   taperedBall?: TaperedBallProfile,
+  removal?: RemovalObserver,
 ): ApplyMoveResult {
   const minX = Math.min(move.from.x, move.to.x) + -toolRadius
   const maxX = Math.max(move.from.x, move.to.x) + toolRadius
@@ -361,6 +363,7 @@ function applyMoveKernel(
         const lowered = nextZ < curTopZ - 1e-9
         if (lowered) {
           topZ[idx] = nextZ
+          if (removal !== undefined) removal.lowered(idx, curTopZ)
           changed += 1
           if (col < dirtyColMin) dirtyColMin = col
           if (col > dirtyColMax) dirtyColMax = col
@@ -492,6 +495,7 @@ function applyMoveKernel(
         const lowered = nextZ < curTopZ - 1e-9
         if (lowered) {
           topZ[idx] = nextZ
+          if (removal !== undefined) removal.lowered(idx, curTopZ)
           changed += 1
           if (col < dirtyColMin) dirtyColMin = col
           if (col > dirtyColMax) dirtyColMax = col
@@ -1414,6 +1418,7 @@ export function applyMoveToGrid(
   winnerIndex?: number,
   bowlTray?: BowlTrayGeometry,
   taperedBall?: TaperedBallProfile,
+  removal?: RemovalObserver,
 ): ApplyMoveResult {
   if (toolType === 'bowl_tray') {
     if (!bowlTray || grid.wrap) return { changedCount: 0, dirtyRegion: null }
@@ -1430,7 +1435,7 @@ export function applyMoveToGrid(
     return applyWrappedMoveKernel(grid, move, toolRadius, toolType, vBitAngle, sweep, elapsed)
   }
 
-  const result = applyMoveKernel(grid, move, toolRadius, toolType, vBitAngle, winnerIndex, bowlTray, taperedBall)
+  const result = applyMoveKernel(grid, move, toolRadius, toolType, vBitAngle, winnerIndex, bowlTray, taperedBall, removal)
   if (!grid.wrap) return result
   // Periodic cutter overlap is dispatched outside the unchanged cell kernel.
   const { axis, period } = grid.wrap
@@ -1803,6 +1808,8 @@ export interface SimulationChunkOptions {
   sliceMs?: number
   /** Optional deterministic move cap per slice alongside `sliceMs` (used by Verify). */
   movesPerSlice?: number
+  /** Told what each move removes from a flat grid (the Verify heavy-cut check). */
+  removal?: RemovalObserver
 }
 
 const DEFAULT_SLICE_MS = 16
@@ -1832,6 +1839,7 @@ export async function replayItemsIntoGridChunked(
   const yieldToPaint = options.yieldToPaint ?? yieldMacrotask
   const sliceMs = options.sliceMs ?? DEFAULT_SLICE_MS
   const movesPerSlice = options.movesPerSlice
+  const removal = options.removal
   const warnings: ToolpathWarning[] = []
   let processedMoveCount = 0
   let sinceYield = 0
@@ -1849,12 +1857,16 @@ export async function replayItemsIntoGridChunked(
   try {
     for (const [itemIndex, item] of items.entries()) {
       const slot = replayToolSlot(grid, item)
+      removal?.beginItem(itemIndex)
       for (const move of item.toolpath.moves) {
         if (!moveIsMaterialRemoving(move)) {
+          removal?.travel()
           continue
         }
         if (options.signal?.aborted) return null
-        applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move), item.bowlTray, item.taperedBall)
+        removal?.beginMove(move)
+        applyMoveToGrid(grid, move, item.toolRadius, item.toolType, item.vBitAngle, move, 1, replayWinnerIndex(grid, slot, move), item.bowlTray, item.taperedBall, removal)
+        removal?.endMove()
         processedMoveCount += 1
         sinceYield += 1
         if ((movesPerSlice !== undefined && sinceYield >= movesPerSlice) || Date.now() - sliceStart >= sliceMs) {
@@ -1871,6 +1883,7 @@ export async function replayItemsIntoGridChunked(
         sliceStart = Date.now()
       }
     }
+    removal?.finish()
   } finally {
     DEFERRING_CROSSINGS.delete(grid)
   }

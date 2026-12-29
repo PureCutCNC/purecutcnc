@@ -282,6 +282,7 @@ export const THEME_TOKENS: readonly ThemeTokenMeta[] = [
   three('verifyUnintendedLeftover', 'Verify: unintended leftover'),
   three('verifyUnverified', 'Verify: unverified operation'),
   three('verifyTipRubbing', 'Verify: tip rubbing'),
+  three('verifyHeavyCut', 'Verify: heavy cut'),
   three('verifyMarker', 'Verify: deviation marker'),
 ] as const
 

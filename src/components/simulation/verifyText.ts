@@ -86,6 +86,7 @@ export const VERIFY_KIND_KEYS: Record<VerifyFindingKind | 'unverified', MessageK
   exportedLeftover: 'verify.kind.exportedLeftover',
   feed: 'verify.kind.feed',
   tipRubbing: 'verify.kind.tipRubbing',
+  heavyCut: 'verify.kind.heavyCut',
   unverified: 'verify.kind.unverified',
 }
 
@@ -130,6 +131,13 @@ export function verifyFindingText(t: Translate, finding: VerifyFinding, units: U
   if (finding.kind === 'tipRubbing') {
     return t('verify.findingTipRubbing', {
       percent: Math.round((finding.deadTipRatio ?? finding.size) * 100),
+      area: formatVerifyArea(finding.area ?? 0, units),
+    })
+  }
+  if (finding.kind === 'heavyCut') {
+    return t('verify.findingHeavyCut', {
+      depth: formatVerifyLength(finding.size, units),
+      limit: formatVerifyLength(finding.depthLimit ?? 0, units),
       area: formatVerifyArea(finding.area ?? 0, units),
     })
   }

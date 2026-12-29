@@ -58,6 +58,7 @@ import { isRotaryOperationKind, isRoundStock, type MachiningSetup, type Operatio
 import { barCentre, barInscribedRadius, barLength, barPivotZ } from '../../types/barStock'
 import { applyFlatBottomModelTarget } from './flatBottomModelTarget'
 import { createSimulationGrid } from './grid'
+import { HeavyCutRecorder, heavyCutLimit, type HeavyCutResult, type RemovalObserver } from './heavyCut'
 import { modelSetupView, modelTessellationTolerances, rasterModelTargetHeightsChunked, yieldToHostMacrotask, type ModelTargetYieldOptions } from './modelTarget'
 import { spacingToScallopHeight } from '../toolpaths/scallopHeight'
 import { finalizeEdgeCrossings, moveIsMaterialRemoving, replayItemsIntoGrid, replayItemsIntoGridChunked } from './replay'
@@ -198,6 +199,8 @@ export type ModelVerificationResult =
     tolerance: ModelDeviationTolerance
     regions: ModelDeviationRegion[]
     summary: ModelDeviationSummary
+    /** Cuts too deep and too wide for one pass (issue #1479); advice, never part of the verdict. */
+    heavyCut: HeavyCutResult
   }
   | {
     status: 'unverified'
@@ -213,6 +216,7 @@ export type ModelVerificationResult =
     tolerance: null
     regions: []
     summary: null
+    heavyCut: null
   }
 
 export interface VerifyAgainstModelInput {
@@ -324,6 +328,7 @@ export async function replayItemsWithRemovalAttributionChunked(
   grid: SimulationGrid,
   items: readonly SimulationReplayItem[],
   options: ModelVerificationYieldOptions = {},
+  removal?: RemovalObserver,
 ): Promise<RemovalAttribution | null> {
   const lastItem = new Int32Array(grid.cols * grid.rows).fill(-1)
   if (options.signal?.aborted) return null
@@ -338,6 +343,7 @@ export async function replayItemsWithRemovalAttributionChunked(
       yieldToPaint: options.yieldNow ?? yieldToHostMacrotask,
       sliceMs: VERIFY_SLICE_MS,
       movesPerSlice: VERIFY_MOVES_PER_YIELD,
+      ...(removal ? { removal } : {}),
     },
     async (itemIndex) => {
       const topZ = grid.topZ
@@ -1603,7 +1609,7 @@ async function groupNearbyRegionsChunked(
 function unverified(reason: ModelVerificationReason, warnings: ModelVerificationWarning[] = [], operationIds: string[] = []): ModelVerificationResult {
   return {
     status: 'unverified', reason, warnings, grid: null, target: null, cellClasses: null, deviation: null,
-    cellOperation: null, operationIds, allowances: null, tolerance: null, regions: [], summary: null,
+    cellOperation: null, operationIds, allowances: null, tolerance: null, regions: [], summary: null, heavyCut: null,
   }
 }
 
@@ -1738,7 +1744,10 @@ export async function verifyAgainstModelChunked(
   if (!(await budget.yieldNow())) return null
 
   const localItems = items.map((item) => ({ ...item, toolpath: translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) }))
-  const attribution = await replayItemsWithRemovalAttributionChunked(grid, localItems, { ...options, yieldNow: options?.yieldNow ?? yieldToHostMacrotask })
+  const heavyCut = new HeavyCutRecorder(grid, localItems.map((item) => heavyCutLimit(project, operations.get(item.operationId), item)))
+  const attribution = await replayItemsWithRemovalAttributionChunked(
+    grid, localItems, { ...options, yieldNow: options?.yieldNow ?? yieldToHostMacrotask }, heavyCut,
+  )
   if (!attribution || budget.aborted()) return null
   const { lastItem } = attribution
 
@@ -1841,5 +1850,6 @@ export async function verifyAgainstModelChunked(
     tolerance,
     regions,
     summary,
+    heavyCut: heavyCut.result(),
   }
 }

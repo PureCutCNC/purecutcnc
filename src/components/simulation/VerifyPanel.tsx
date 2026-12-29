@@ -75,7 +75,7 @@ interface VerifyPanelProps {
 /** The panel holds no canvas state to clear. */
 function noTransientState(): void {}
 
-const LEGEND_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['gouge', 'intendedLeftover', 'unintendedLeftover', 'tipRubbing', 'unverified']
+const LEGEND_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['gouge', 'intendedLeftover', 'unintendedLeftover', 'heavyCut', 'tipRubbing', 'unverified']
 const MARKER_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['missingCut', 'extraCut', 'feed', 'unverified']
 const STOCK_KINDS: ReadonlyArray<VerifyFindingKind | 'unverified'> = ['extraRemoval', 'exportedLeftover', ...MARKER_KINDS]
 
@@ -156,6 +156,9 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
           {finding.kind === 'tipRubbing' && (
             <span className="verify-panel__finding-note">{t('verify.findingTipRubbingAdvice')}</span>
           )}
+          {finding.kind === 'heavyCut' && (
+            <span className="verify-panel__finding-note">{t('verify.findingHeavyCutAdvice')}</span>
+          )}
         </button>
       </li>
     )
@@ -180,6 +183,9 @@ export function VerifyPanel({ verify, units, setupName, uptoOperationName, colou
           <p className="verify-panel__empty">{t('verify.noFindings')}</p>
         ) : null}
         {more > 0 && <p className="verify-panel__empty">{t('verify.moreDeviations', { count: more })}</p>}
+        {operation.heavyCutUnjudged && (
+          <p className="verify-panel__empty" data-verify-heavy-cut-unjudged="">{t('verify.heavyCutUnjudged')}</p>
+        )}
         {operation.cutterContact && (
           <VerifyCutterContact
             telemetry={operation.cutterContact}

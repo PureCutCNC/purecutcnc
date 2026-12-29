@@ -69,6 +69,7 @@ import { toolpathInSetupFrame } from '../../engine/setupFrameProject'
 import { normalizeToolForProject } from '../../engine/toolpaths/geometry'
 import type { ToolpathResult } from '../../engine/toolpaths/types'
 import type { MachiningSetup, Operation, Project } from '../../types/project'
+import { addHeavyCutAdvice } from './verifyHeavyCut'
 import { comparisonUsesExport, usesProfileStockComparison, type VerifyRequest } from './verifyRequest'
 import { compareStock, type StockFindingKind } from './verifyStock'
 
@@ -93,13 +94,13 @@ export interface VerifyReason {
   axis?: string
 }
 
-export type VerifyFindingKind = Exclude<ModelDeviationClass, 'ok'> | ExportDeviationKind | StockFindingKind | 'tipRubbing'
+export type VerifyFindingKind = Exclude<ModelDeviationClass, 'ok'> | ExportDeviationKind | StockFindingKind | 'tipRubbing' | 'heavyCut'
 
 /** Shared finding severity tier: `'advice'` findings never flip a run or operation to `deviation` (#1479, #1481). */
 export type VerifyFindingTier = 'deviation' | 'advice'
 
 export function isAdviceFindingKind(kind: VerifyFindingKind): boolean {
-  return kind === 'tipRubbing'
+  return kind === 'tipRubbing' || kind === 'heavyCut'
 }
 
 export function isDeviationFindingKind(kind: VerifyFindingKind): boolean {
@@ -113,6 +114,8 @@ export interface VerifyFinding {
   tier?: VerifyFindingTier
   /** Share of cutting distance rubbing on the dead tip (0..1) for `tipRubbing`. */
   deadTipRatio?: number
+  /** The most one pass should take, for `heavyCut`; `size` is what it takes. */
+  depthLimit?: number
   operationId: string | null
   /** Max deviation of a region, distance of a geometric deviation, feed difference of a feed one. */
   size: number
@@ -145,6 +148,8 @@ export interface VerifyOperationReport {
   deviationCount: number
   /** Ephemeral cutter-contact distribution computed on demand during Verify (#1481). */
   cutterContact?: VerifyCutterContactTelemetry
+  /** It cuts deeper than its limit, but the grid is too coarse to tell how wide (#1479). */
+  heavyCutUnjudged?: boolean
 }
 
 /** Cell codes of the overlay: model classes, unverified, verifyStock codes, then advice highlights. */
@@ -532,8 +537,10 @@ async function modelComparison(
     if (report !== selected && report.verdict === 'verified') report.verdict = 'included'
   }
 
-  // On-demand cutter-contact & tip-rubbing advice for ball/tapered-ball finish ops (#1481).
   const findingCells = new Map<string, VerifyFindingCellOverlay>()
+  addHeavyCutAdvice(model, stage.reports, stage.unverifiedOperations, findingCells)
+
+  // On-demand cutter-contact & tip-rubbing advice for ball/tapered-ball finish ops (#1481).
   const view = flatView(request.project, setup)
   const opsById = new Map(input.operations.map((operation) => [operation.id, operation]))
   for (const item of stage.items) {

@@ -873,12 +873,15 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
     needsRenderRef.current = true
   }, [threePalette, verifyCellCodes])
 
-  // Internal ↔ Exported draws motion deviations as markers and stock regions as tints.
-  const verifyMarkers = useMemo(() => (
-    verifyDisplay && verifyResult?.request.comparison === 'internalExported'
+  // Internal ↔ Exported draws motion deviations as markers and stock regions as tints. A selected
+  // heavy cut gets one too: where it goes through the stock no surface is left to tint.
+  const verifyMarkers = useMemo(() => {
+    if (!verifyDisplay) return null
+    if (verifyFinding?.kind === 'heavyCut') return [verifyFinding]
+    return verifyResult?.request.comparison === 'internalExported'
       ? verifyResult.operations.flatMap((operation) => operation.findings.filter(({ area }) => area === null))
       : null
-  ), [verifyDisplay, verifyResult])
+  }, [verifyDisplay, verifyFinding, verifyResult])
   // A new result, or leaving Verify, drops the selection.
   useEffect(() => {
     setVerifyFinding(null)

@@ -37,13 +37,18 @@ tolerance marks it out of date.
   a `tipRubbing` advice finding is selected; #1481).
   `VerifyFindingTier` (`'deviation' | 'advice'`) and `isDeviationFindingKind`
   keep advice items from flipping a clean run to `deviation` (#1479, #1481),
-  and `tipRubbing` advice is appended after gouges and leftovers.
+  and advice is appended after gouges and leftovers. `heavyCut` advice (#1479)
+  is listed under the operation that makes the cut, earlier ones included, and
+  tints its cells (`VERIFY_CELL_HEAVY_CUT`) while selected; `heavyCutUnjudged`
+  marks an operation the grid is too coarse to judge.
   The model comparisons group part findings on the selected (last covered)
   operation — the stock after it is what they describe — each naming the
   operation that last cut there; `modelFindings` drops regions under
   `VERIFY_MIN_REGION_CELLS` and collapses intended leftover (a finish's
   scallops) to one finding per responsible operation. Earlier operations get
   no model verdict of their own: they read `included` (or `unverified`). Untouched exterior stock after Flat-bottom V-carve is reported separately.
+- `verifyHeavyCut.ts` — turns the replay's heavy cuts into advice findings and
+  their overlay cells (#1479).
 - `verifyStock.ts` — paired, cancellable replay for Internal ↔ Exported with a
   bowl/tray or point-cutting roundover cut (#1361, #1365). Compares cumulative cell-centre heights on matching
   grids and assigns connected above-tolerance regions to the last cut that

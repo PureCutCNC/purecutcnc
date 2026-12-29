@@ -66,6 +66,7 @@ import { BOTTOM_SETUP_ID, projectWithFeatures, withBottomSetup } from '../../tes
 import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature } from '../../types/project'
 import { setupOperations } from '../simulationSetup'
 import { activeVerifyCellCodes, exportedReplayItem, internalReplayItem, isAdviceFindingKind, isDeviationFindingKind, modelFindings, motionReasons, runVerification, VERIFY_CELL_TIP_RUBBING, VERIFY_CELL_UNVERIFIED, type VerifyRunResult } from './verifyRun'
+import { VERIFY_CELL_HEAVY_CUT } from './verifyHeavyCut'
 import { verifyOperations, type VerifyComparison, type VerifyRequest } from './verifyRequest'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -196,7 +197,7 @@ async function testModelComparisons(): Promise<void> {
     assert(missing.verdict === 'unverified' && missing.reasons[0]?.code === 'noToolpath', 'a missing path is listed unverified with its reason')
     // Model findings describe the stock after the selection, so they are listed
     // on it and name the operation that cut there (issue #1269).
-    assert(clear.verdict === 'included' && clear.findings.length === 0, `an earlier operation reads included, with no findings of its own, got ${clear.verdict}`)
+    assert(clear.verdict === 'included' && !clear.findings.some(({ kind }) => isDeviationFindingKind(kind)), `an earlier operation reads included, with no deviations of its own, got ${clear.verdict}`)
     const corners = missing.findings.filter((finding) => finding.kind === 'unintendedLeftover')
     assert(corners.length === 4, `four corner regions on the selected operation, got ${corners.length}`)
     assert(corners.every((finding) => finding.operationId === 'clear'), 'each corner names the clear')
@@ -507,7 +508,8 @@ async function testTipRubbingAdvice(): Promise<void> {
   const advice = report.findings.find((f) => f.kind === 'tipRubbing')
   assert(advice && advice.tier === 'advice', 'tipRubbing advice emitted')
   assert(report.findings.length >= 2 && report.findings.at(-1)?.kind === 'tipRubbing', 'tipRubbing listed after gouges and leftovers')
-  assert(report.findings.slice(0, -1).every((f) => !isAdviceFindingKind(f.kind)), 'gouges and leftovers precede tipRubbing advice')
+  const firstAdvice = report.findings.findIndex((f) => isAdviceFindingKind(f.kind))
+  assert(report.findings.slice(firstAdvice).every((f) => isAdviceFindingKind(f.kind)), 'gouges and leftovers precede advice')
   assert(isAdviceFindingKind('tipRubbing') && !isDeviationFindingKind('tipRubbing'), 'advice tier helper excludes tipRubbing from deviations')
   assert(!report.findings.some((f) => isDeviationFindingKind(f.kind)) ? report.verdict === 'verified' : report.verdict === 'deviation', 'verdict ignores advice-only findings')
 
@@ -542,6 +544,35 @@ async function testTipRubbingAdvice(): Promise<void> {
   }
 }
 
+async function testHeavyCutAdvice(): Promise<void> {
+  console.log('Testing a heavy cut is advice under the operation that makes it...')
+  const base = project()
+  // The 4 mm deep clearing pass takes twice its 2 mm stepdown; the pass after it cuts nothing.
+  const operations = [base.operations[0], { ...base.operations[0], id: 'again', name: 'Again' }]
+  const p = syncProjectSetups({ ...base, tools: [{ ...base.tools[0], defaultStepdown: 2 }], operations })
+  const setup = activeSetup(p)
+  const toolpaths = new Map(operations.map(({ id }) => [id, { ...clearPath(), operationId: id }]))
+  const runAt = async (comparison: VerifyComparison, detailCells: number) => {
+    const request: VerifyRequest = { project: p, setupId: setup.id, comparison, uptoOperationId: 'again', detailCells }
+    const result = await runVerification({ request, setup, operations, toolpaths, definition: grbl() }, { yieldNow: () => Promise.resolve() })
+    assert(result?.display, 'verified')
+    return result
+  }
+  for (const comparison of ['modelInternal', 'modelExported'] as const) {
+    const result = await runAt(comparison, 240)
+    const [first, second] = result.operations
+    const cut = first.findings.find(({ kind }) => kind === 'heavyCut')
+    assert(cut && cut.tier === 'advice' && Math.abs(cut.size - 4) < 0.01 && cut.depthLimit === 2, `${comparison}: marked with its depth and limit`)
+    assert(first.verdict === 'included', `${comparison}: advice gives no verdict`)
+    assert(!second.findings.some(({ kind }) => kind === 'heavyCut'), `${comparison}: the pass that cuts nothing is not marked`)
+    assert(!activeVerifyCellCodes(result.display!, null).includes(VERIFY_CELL_HEAVY_CUT), 'no tint until selected')
+    assert(activeVerifyCellCodes(result.display!, cut.id).includes(VERIFY_CELL_HEAVY_CUT), 'tinted while selected')
+  }
+  assert(isAdviceFindingKind('heavyCut') && !isDeviationFindingKind('heavyCut'), 'heavy cuts are advice')
+  const coarse = await runAt('modelInternal', 40)
+  assert(coarse.operations[0].heavyCutUnjudged && !coarse.operations[0].findings.some(({ kind }) => kind === 'heavyCut'), 'a coarse grid is said, not shown clean')
+}
+
 await testEarlierFace()
 testExportedItems()
 testModelFindings()
@@ -549,6 +580,7 @@ await testModelComparisons()
 await testFlatBottomModelComparisons()
 await testInternalExported()
 await testTipRubbingAdvice()
+await testHeavyCutAdvice()
 await testRefusals()
 await testCancelDuringModelComparison()
 await testExistingFixtureParity()
