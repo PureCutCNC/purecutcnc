@@ -22,9 +22,11 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature } from '../../types/project'
+import { defaultTool, newProject, polygonProfile, rectProfile, roundStock, type Operation, type Point, type Project, type SketchFeature, type Stock } from '../../types/project'
+import { isBarStock } from '../../types/barStock'
 import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
 import { projectWithFeatures } from '../../test/projectFixtures'
+import { columnAt, shapeFromProfiles } from '../shapedStock'
 import { computeOperationToolpath } from './generateOperation'
 import { normalizeToolForProject } from './geometry'
 import { STAY_DOWN_SOURCE } from './stayDown'
@@ -69,23 +71,37 @@ function modelStl({ xs, ys, heightAt }: Shape): string {
   return 'data:model/stl;base64,' + Buffer.from([...lines, 'endsolid shape'].join('\n')).toString('base64')
 }
 
+/** The part as an imported model, over the rectangle its grid lines span. */
+function modelFeature(id: string, shape: Shape): SketchFeature {
+  const [left, right] = [shape.xs[0], shape.xs[shape.xs.length - 1]]
+  const outline = rectProfile(left, 0, right - left, DEPTH)
+  return {
+    id, name: id, kind: 'stl', folderId: null, operation: 'model',
+    z_top: TOP, z_bottom: 0, visible: true, locked: false,
+    sketch: { profile: outline, origin: { x: 0, y: 0 }, orientationAngle: 0, dimensions: [], constraints: [] },
+    stl: {
+      format: 'stl', fileData: modelStl(shape), scale: 1, axisSwap: 'none',
+      silhouettePaths: [[{ x: left, y: 0 }, { x: right, y: 0 }, { x: right, y: DEPTH }, { x: left, y: DEPTH }]],
+    },
+  }
+}
+
+const region = (id: string, x: number, y: number, w: number, h: number): SketchFeature => ({
+  id, name: id, kind: 'rect', folderId: null, operation: 'region',
+  z_top: TOP, z_bottom: 0, visible: true, locked: false,
+  sketch: { profile: rectProfile(x, y, w, h), origin: { x: 0, y: 0 }, orientationAngle: 0, dimensions: [], constraints: [] },
+})
+
 /** A 3D rough with the first diameter, then a Rest pass for each of the others. */
 function fixture(
-  shape: Shape,
+  shapes: Shape | Shape[],
   diameters: number[],
   settings: Partial<Operation> = {},
   passes: Partial<Operation>[] = [],
+  regions: SketchFeature[] = [],
 ): Project {
   const blank = newProject('Rough rest', 'mm')
-  const model: SketchFeature = {
-    id: 'model', name: 'model', kind: 'stl', folderId: null, operation: 'model',
-    z_top: TOP, z_bottom: 0, visible: true, locked: false,
-    sketch: { profile: rectProfile(0, 0, WIDTH, DEPTH), origin: { x: 0, y: 0 }, orientationAngle: 0, dimensions: [], constraints: [] },
-    stl: {
-      format: 'stl', fileData: modelStl(shape), scale: 1, axisSwap: 'none',
-      silhouettePaths: [[{ x: 0, y: 0 }, { x: WIDTH, y: 0 }, { x: WIDTH, y: DEPTH }, { x: 0, y: DEPTH }]],
-    },
-  }
+  const features = [...[shapes].flat().map((shape, index) => modelFeature('model-' + index, shape)), ...regions]
   const project = projectWithFeatures({
     ...blank,
     stock: { ...blank.stock, shape: 'block', profile: rectProfile(0, 0, WIDTH, DEPTH), thickness: TOP },
@@ -93,8 +109,8 @@ function fixture(
       ...defaultTool('mm', index + 1), id: 'tool-' + index, type: 'flat_endmill', diameter, maxCutDepth: 40,
     })),
     operations: [],
-  }, [model])
-  const target = { source: 'features' as const, featureIds: ['model'] }
+  }, features)
+  const target = { source: 'features' as const, featureIds: features.map(({ id }) => id) }
   return {
     ...project,
     operations: diameters.map((_, index): Operation => ({
@@ -119,20 +135,35 @@ function generate(project: Project): ToolpathResult[] {
 
 const toolOf = (project: Project, index: number) => normalizeToolForProject(project.tools[index], project)
 
+const cellCentre = (stock: SurfaceInProcessStockMap, cell: number): Point => ({
+  x: stock.minX + (cell % stock.width + 0.5) * CELL, y: stock.minY + (Math.floor(cell / stock.width) + 0.5) * CELL,
+})
+
+/** The top of a round bar along x or of shaped stock; nothing outside it. */
+function blankTop(stock: Stock, at: Point): number {
+  if (!isBarStock(stock)) return columnAt(stock, at)?.high ?? 0
+  const radius = stock.thickness / 2
+  const across = Math.abs(at.y - DEPTH / 2)
+  return across < radius && at.x > 0 && at.x < WIDTH ? radius + Math.sqrt(radius ** 2 - across ** 2) : 0
+}
+
 /** The blank once the first rough has cut it, and a copy to compare with. */
 function stockAfter(project: Project, first: ToolpathResult): { stock: SurfaceInProcessStockMap; before: Float32Array } {
   const stock = createSurfaceStockMap({
     width: (WIDTH + 20) / CELL, height: (DEPTH + 20) / CELL, minX: -10, minY: -10, cellSize: CELL, initialStockZ: TOP,
   })
+  if (project.stock.shaped || isBarStock(project.stock)) {
+    stock.stockZ.forEach((_, cell) => { stock.stockZ[cell] = Math.max(0, blankTop(project.stock, cellCentre(stock, cell))) })
+  }
   applyToolpathToSurfaceStockMap(stock, toolOf(project, 0), first.moves, 0)
   return { stock, before: stock.stockZ.slice() }
 }
 
 /** Cut the moves and return the deepest bite any one of them took. */
-function deepestBite(stock: SurfaceInProcessStockMap, project: Project, index: number, moves: readonly ToolpathMove[]): number {
+function deepestBite(stock: SurfaceInProcessStockMap, project: Project, index: number, moves: readonly ToolpathMove[], graze = 0.02): number {
   const tool = toolOf(project, index)
   // Points the cutter's edge only grazes do not count as a bite.
-  const inner = { ...tool, radius: tool.radius - 0.02 }
+  const inner = { ...tool, radius: tool.radius - graze }
   let deepest = 0
   for (const move of moves) {
     if (move.kind === 'rapid') continue
@@ -156,12 +187,11 @@ function deepestBite(stock: SurfaceInProcessStockMap, project: Project, index: n
 /** The most any cut since `before` passes the shape grown by its stock to leave. */
 function cutPastLeave(stock: SurfaceInProcessStockMap, before: Float32Array, shape: Shape, radial = 0, axial = 0): number {
   const reach = Math.max(0, radial - CELL)
-  const around = [[0, 0], ...Array.from({ length: 16 }, (_, i) => [Math.cos(i * Math.PI / 8) * reach, Math.sin(i * Math.PI / 8) * reach])]
+  const around = [[0, 0], ...Array.from({ length: reach > 0 ? 16 : 0 }, (_, i) => [Math.cos(i * Math.PI / 8) * reach, Math.sin(i * Math.PI / 8) * reach])]
   let most = 0
   stock.stockZ.forEach((z, cell) => {
     if (z >= before[cell]) return
-    const x = stock.minX + (cell % stock.width + 0.5) * CELL
-    const y = stock.minY + (Math.floor(cell / stock.width) + 0.5) * CELL
+    const { x, y } = cellCentre(stock, cell)
     for (const [dx, dy] of around) {
       if (x + dx < 0 || x + dx > WIDTH || y + dy < 0 || y + dy > DEPTH) continue
       most = Math.max(most, shape.heightAt(x + dx, y + dy) + axial - z)
@@ -296,8 +326,12 @@ test('a second rest pass cuts only what the first one left', () => {
 })
 
 test('follows a change of the first cutter', () => {
-  const project = fixture(grooveAndPocket, [3.8, 3], {}, [{}, { stepdown: 2 }])
-  assert.equal(cutsIn(generate(project)[1].moves, 10, 14, 10, 30), 0, 'a first cutter that fits the groove leaves no spot in it')
+  // The floor is 4 wide. Either first cutter leaves steps on the sides, which are no spot.
+  const passes = [{ stepdown: 4.5 }, { stepdown: 1 }]
+  assert(cutsIn(generate(fixture(valley, [6, 3], {}, passes))[1].moves, 26, 30) > 0)
+  assert.equal(generate(fixture(valley, [3.8, 3], {}, passes))[1].moves.length, 0, 'a first cutter that fits leaves no spot')
+  const leave = { stockToLeaveRadial: 0.3 }
+  assert(generate(fixture(valley, [3.8, 3], leave, passes))[1].moves.length > 0, 'with stock to leave it no longer fits')
 })
 
 for (const pocketPattern of ['parallel', 'seeded_offset'] as const) {
@@ -329,3 +363,150 @@ test('a rest pass that follows the surface cuts only the spots', () => {
     if (shape === grooveAndPocket) assert.equal(cutsIn(rest.moves, 30, 38, 14, 26), 0)
   }
 })
+
+test('a rest pass that follows a rolling surface sees the steps at the edge of its cutter', () => {
+  const lines = (end: number) => Array.from({ length: end * 2 + 1 }, (_, i) => i / 2)
+  const rolling: Shape = {
+    xs: [...lines(18), WIDTH], ys: [...lines(20), DEPTH],
+    heightAt: (x, y) => (x > 17.5 || y > 19.5 ? 7 : 7 + 2.4 * Math.sin(x / 2.1) + 2.4 * Math.cos(y / 2.3 + x / 7)),
+  }
+  const project = fixture(rolling, [6, 3], {}, [{ stepdown: 3 }, { stepdown: 1.5, followModelSurface: true }])
+  const [first, rest] = generate(project)
+  assert(deepestBite(stockAfter(project, first).stock, project, 1, rest.moves, 0.05) <= 1.5 + 0.02)
+})
+
+test('a trochoidal rest pass clears a wide groove and gets into the corners of a pocket', () => {
+  const shape = slots([10, 15.2, 5, 35], POCKET)
+  const project = fixture(shape, [6, 3], {}, [{}, { stepdown: 2, pocketPattern: 'trochoidal' }])
+  const [first, rest] = generate(project)
+  const { stock, before } = stockAfter(project, first)
+  // Inside the round the circles leave, outside the one the 6 mm cutter leaves.
+  const [x, y] = [24.75, 8.75]
+  assert.equal(stock.sampleStockZ(x, y), TOP)
+  applyToolpathToSurfaceStockMap(stock, toolOf(project, 1), rest.moves, 0)
+  assert(Math.abs(stock.sampleStockZ(12.6, 20) - 4) < 1e-3)
+  assert(Math.abs(stock.sampleStockZ(x, y) - 4) < 1e-3)
+  assert.equal(cutsIn(rest.moves, 32, 36, 16, 24), 0, 'the middle of the pocket is left alone')
+  assert(cutPastLeave(stock, before, shape) < 1e-3)
+  assert.deepEqual(rest.warnings, [])
+})
+
+/** Each case with the option on or off in both passes: spots cleared, bites within the stepdown, model intact. */
+function checkBothWays(
+  shapes: Shape | Shape[],
+  part: Shape,
+  change: (project: Project) => Project,
+  check: (rest: ToolpathResult, stock: SurfaceInProcessStockMap, follow: boolean) => void,
+  regions: SketchFeature[] = [],
+): void {
+  for (const followModelSurface of FOLLOW) {
+    const project = change(fixture(shapes, [6, 3], { followModelSurface }, [{}, { stepdown: 2 }], regions))
+    const [first, rest] = generate(project)
+    const { stock, before } = stockAfter(project, first)
+    assert(rest.moves.length > 0)
+    const bite = deepestBite(stock, project, 1, rest.moves)
+    assert(bite <= 2 + 0.02, `follow ${followModelSurface}, bite ${bite}`)
+    assert(cutPastLeave(stock, before, part) < 1e-3)
+    check(rest, stock, followModelSurface)
+  }
+}
+
+const grooveFloor = (stock: SurfaceInProcessStockMap, y: number): number => stock.sampleStockZ(12, y)
+
+for (const [name, types] of [['both', ['ball_endmill', 'ball_endmill']], ['the first', ['ball_endmill', 'flat_endmill']]] as const) {
+  test(`with a ball cutter in ${name}, the full diameter decides what fits`, () => {
+    const withBalls = (project: Project): Project => ({
+      ...project, tools: project.tools.map((tool, index) => ({ ...tool, type: types[index] })),
+    })
+    checkBothWays(grooveAndPocket, grooveAndPocket, withBalls, (rest, stock) => {
+      assert(grooveFloor(stock, 20) < 4.1)
+      assert.equal(cutsIn(rest.moves, 30, 38, 14, 26), 0)
+    })
+    for (const followModelSurface of FOLLOW) {
+      const project = withBalls(fixture(slope, [6, 3], { followModelSurface }, [{}, { stepdown: 1 }]))
+      assert.equal(generate(project)[1].moves.length, 0)
+    }
+  })
+}
+
+test('does not cut again what an earlier flat or ball cutter cut above a spot', () => {
+  // The first cutter goes down to 4. A ball is only wide enough somewhat above its tip.
+  for (const [type, cleared] of [['flat_endmill', 4.5], ['ball_endmill', 5.5]] as const) {
+    const project = fixture(valley, [6, 3], {}, [{}, { stepdown: 1 }])
+    const [, rest] = generate({ ...project, tools: [{ ...project.tools[0], type }, project.tools[1]] })
+    assert(cutsIn(rest.moves, 27, 29) > 0)
+    const again = rest.moves.filter((move) => move.from.z > cleared && isCut(move) && cutsIn([move], 26, 30) > 0)
+    assert.equal(again.length, 0, type)
+  }
+})
+
+test('stays inside a region', () => {
+  checkBothWays(grooveAndPocket, grooveAndPocket, (project) => project, (rest, stock) => {
+    assert(Math.abs(grooveFloor(stock, 12) - 4) < 1e-3)
+    assert.equal(grooveFloor(stock, 28), TOP)
+    assert.equal(cutsIn(rest.moves, 0, WIDTH, 20.01, DEPTH), 0)
+  }, [region('mask', 5, 0, 43, 20)])
+})
+
+test('keeps clear of a clamp over a spot', () => {
+  const clamp = { id: 'clamp', name: 'clamp', type: 'step_clamp' as const, x: 11, y: 24, w: 2, h: 4, height: 20, visible: true }
+  checkBothWays(grooveAndPocket, grooveAndPocket, (project) => ({ ...project, clamps: [clamp] }), (rest, stock) => {
+    assert.equal(rest.collidingMoveIndices?.length ?? 0, 0)
+    assert(rest.moves.every(({ from, to }) => Math.min(from.z, to.z) >= clamp.height
+      || Math.max(from.y, to.y) <= clamp.y - 1.5 || Math.min(from.y, to.y) >= clamp.y + clamp.h + 1.5
+      || Math.min(from.x, to.x) >= clamp.x + clamp.w + 1.5))
+    assert(Math.abs(grooveFloor(stock, 12) - 4) < 1e-3)
+  })
+})
+
+test('leaves a tab standing in a spot', () => {
+  const tab = { id: 'tab', name: 'tab', x: 8, y: 18, w: 8, h: 6, z_top: 8, z_bottom: 0, visible: true }
+  checkBothWays(grooveAndPocket, grooveAndPocket, (project) => ({ ...project, tabs: [tab] }), (_rest, stock) => {
+    assert(grooveFloor(stock, 21) >= 8 - 1e-6)
+    assert(Math.abs(grooveFloor(stock, 10) - 4) < 1e-3)
+  })
+})
+
+test('cuts down from the top of a round bar', () => {
+  for (const followModelSurface of FOLLOW) {
+    const project = {
+      ...fixture(grooveAndPocket, [6, 3], {}, [{}, { stepdown: 2, followModelSurface }]),
+      stock: roundStock(DEPTH, WIDTH),
+    }
+    const [first, rest] = generate(project)
+    const { stock, before } = stockAfter(project, first)
+    assert(deepestBite(stock, project, 1, rest.moves) <= 2 + 0.02)
+    assert(Math.abs(grooveFloor(stock, 20) - 4) < 1e-3)
+    assert(cutPastLeave(stock, before, grooveAndPocket) < 1e-3)
+  }
+})
+
+test('works on shaped stock, higher at one end', () => {
+  const side = polygonProfile([[0, 0], [18, 0], [18, 3], [WIDTH, 3], [WIDTH, TOP], [0, TOP]].map(([x, y]) => ({ x, y })))
+  const shape: Shape = { ...grooveAndPocket, heightAt: (x, y) => (x > 18 ? Math.min(9, grooveAndPocket.heightAt(x, y)) : grooveAndPocket.heightAt(x, y)) }
+  checkBothWays({ ...shape, xs: [...shape.xs, ...wall(18)].sort((a, b) => a - b) }, shape, (project) => {
+    const stepped = shapeFromProfiles(rectProfile(0, 0, WIDTH, DEPTH), side, { ...project.features[0], id: 'side' }, { axis: 'x', reverse: false, offset: 0 })
+    assert(typeof stepped !== 'string')
+    return { ...project, stock: { ...project.stock, ...stepped } }
+  }, (_rest, stock) => {
+    assert(Math.abs(grooveFloor(stock, 20) - 4) < 1e-3)
+    assert(Math.abs(stock.sampleStockZ(CORNER.x, CORNER.y) - 4) < 1e-3)
+  })
+})
+
+for (const machiningOrder of ['level_first', 'feature_first'] as const) {
+  test(`clears the spots of two models, ${machiningOrder}`, () => {
+    const cuts = slots([4, 8, 5, 35], [12, 22, 8, 32], [38, 42, 5, 35], [46, 56, 8, 32])
+    const parts = [[0, 26], [34, WIDTH]].map(([left, right]): Shape => (
+      { ...cuts, xs: [left, ...cuts.xs.filter((x) => x > left && x < right), right] }
+    ))
+    const both: Shape = { ...cuts, heightAt: (x, y) => (x > 26 && x < 34 ? 0 : cuts.heightAt(x, y)) }
+    checkBothWays(parts, both, (project) => ({
+      ...project, operations: project.operations.map((operation) => ({ ...operation, machiningOrder })),
+    }), (rest, stock) => {
+      for (const x of [6, 40]) assert(Math.abs(stock.sampleStockZ(x, 20) - 4) < 1e-3)
+      for (const x of [12.6, 46.6]) assert(Math.abs(stock.sampleStockZ(x, 8.6) - 4) < 1e-3)
+      assert.equal(cutsIn(rest.moves, 26.5, 33.5), 0, 'the ground between the models is no spot')
+    })
+  })
+}

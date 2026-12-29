@@ -42,8 +42,8 @@ export interface CutCoverage extends EarlierCuts {
   radius: number
   radialLeave: number
   atDepth(z: number): ClipperPath[]
-  /** The same, from only the moves whose sweep can reach `areas`. */
-  atDepthNear(z: number, areas: ClipperPath[]): ClipperPath[]
+  /** The same round `areas` only, for depths asked for from the lowest up. */
+  risingNear(areas: ClipperPath[]): (z: number) => ClipperPath[]
 }
 
 /** Segments offset together in a sweep. Clipper slows sharply when more of the path overlaps itself in one call. */
@@ -180,15 +180,13 @@ function cutPathsAtDepth(
   moves: readonly ToolpathMove[],
   tool: NormalizedTool,
   z: number,
-  frames?: readonly Frame[],
 ): Map<number, ClipperPath[]> {
   const pathsByRadius = new Map<number, ClipperPath[]>()
   let active: { radius: number; points: ClipperPath } | undefined
   for (const move of moves) {
     if (move.kind === 'rapid' || move.kind === 'plunge'
       || (move.from.x === move.to.x && move.from.y === move.to.y)
-      || Math.min(move.from.z, move.to.z) > z + GRID / 10
-      || (frames && !frames.some((frame) => moveInFrame(move, frame)))) {
+      || Math.min(move.from.z, move.to.z) > z + GRID / 10) {
       active = undefined
       continue
     }
@@ -249,7 +247,18 @@ function coverageFor(result: ToolpathResult, tool: NormalizedTool, radialLeave: 
       byDepth.set(z, covered)
       return covered
     },
-    atDepthNear: (z, areas) => sweepCuts(cutPathsAtDepth(result.moves, tool, z, areaFrames(areas, tool.radius))),
+    risingNear(areas) {
+      const frames = areaFrames(areas, tool.radius)
+      let waiting = result.moves.filter((move) => frames.some((frame) => moveInFrame(move, frame)))
+      let covered: ClipperPath[] = []
+      return (z) => {
+        const reached = sweepCuts(cutPathsAtDepth(waiting, tool, z))
+        if (reached.length > 0) covered = unionClipperPaths([...covered, ...reached])
+        // A flat cutter covers no more ground higher up than where it cut.
+        if (tool.type === 'flat_endmill') waiting = waiting.filter(({ from, to }) => Math.max(from.z, to.z) > z)
+        return covered
+      }
+    },
   }
 }
 

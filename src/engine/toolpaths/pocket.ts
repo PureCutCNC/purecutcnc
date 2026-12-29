@@ -157,7 +157,7 @@ import { buildRowLink, transitionToRow } from './rowLink'
 /** Guide offset safety allowance (1 % of D). Same contract as edge routes:
  *  the orbit is emitted as a polyline and the allowance covers the sagitta
  *  between chords. See planning/TROCHOIDAL_EDGE_DESIGN.md. */
-const TROCHOIDAL_GUIDE_SAFETY_FRACTION = 0.01
+export const TROCHOIDAL_GUIDE_SAFETY_FRACTION = 0.01
 
 /**
  * Rebuilds a pocket's raw domain with the model material that remains above a

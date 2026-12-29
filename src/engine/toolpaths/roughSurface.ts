@@ -71,7 +71,8 @@ import { appendAll } from './appendAll'
 import { barEntryStartZ } from './barSection'
 import { generateRoughSurfaceFollowToolpath, isFollowSurfaceRough } from './roughSurfaceFollow'
 import type { LinkedRestDomain } from './linkedRest'
-import { earlierInsets, roughRestLevels } from './roughRest'
+import type { ToolpathWarning } from './warningCodes'
+import { earlierInsets, roughRestLevels, tightSpotCounts, type RoughRestLevel } from './roughRest'
 
 /** Every closed loop of a region set, for the bar section's own tests. */
 function roughRegionLoops(regions: readonly ResolvedPocketRegion[]): Point[][] {
@@ -237,7 +238,7 @@ function generateRoughSurfaceToolpathSingle(
   // prune is its own question with its own evidence.
   const wallCleanupToolRadius = wallCleanup ? resolved.tool.radius : undefined
 
-  const levels = restDomain ? roughRestLevels(operation, resolved, restDomain).levels : resolved.levels
+  const levels: RoughRestLevel[] = restDomain ? roughRestLevels(operation, resolved, restDomain).levels : resolved.levels
   for (const level of levels) {
     const levelStartIndex = allMoves.length
     allStepLevels.add(level.z)
@@ -396,6 +397,7 @@ function generateRoughSurfaceToolpathSingle(
     // threshold), the silhouette envelope and clamp expansion, so the guide
     // offset is applied here on top of it rather than by widening it there —
     // widening it there would change which levels exist.
+    const trochoidalWarnings: ToolpathWarning[] = []
     const levelTrochoidalPlan = coverage.trochoidal
       ? resolveTrochoidalClearing({
         operation,
@@ -405,9 +407,12 @@ function generateRoughSurfaceToolpathSingle(
         regions: level.insetRegions,
         regionsInsetBy: resolved.tool.radius + radialLeave,
         budget: trochoidalBudget,
-        warnings,
+        warnings: trochoidalWarnings,
       })
       : null
+    for (const warning of trochoidalWarnings) {
+      if (tightSpotCounts(level, resolved.tool.radius, warning)) appendUniqueWarning(warnings, warning)
+    }
     if (coverage.trochoidal && !levelTrochoidalPlan) break
 
     for (const region of orderedRegions) {
