@@ -618,6 +618,7 @@ export type ToolpathWarningCode =
   | 'restChainInvalidPass'
   | 'restChainSmallerTool'
   | 'restChainMissingPrerequisite'
+  | 'restNothingToCut'
   | 'restOnlyPocketEdgeTargets'
   | 'restTrochoidalUnsupported'
 

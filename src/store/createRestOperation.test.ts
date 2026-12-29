@@ -33,7 +33,7 @@ import {
 import { projectWithFeatures } from '../test/projectFixtures'
 import { decodeProjectFormat } from './helpers/projectFormat'
 import { mergeCamjFolders } from '../import/camj'
-import { operationChainPrefix } from '../engine/operations/operationChains'
+import { linkedRestSettings, operationChainPrefix } from '../engine/operations/operationChains'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -240,7 +240,61 @@ function testTrochoidalEdgeRestIsRejectedWithoutMutation(): void {
   assert(useProjectStore.getState().history.past.length === 0, 'trochoidal edge rest rejection must not add history')
 }
 
+/** A 3D rough gets the same linked pass a Pocket does, with its own cutting settings (#1580). */
+function testRoughSurfaceRest(): void {
+  const { project, operation } = makeProject()
+  const model: SketchFeature = {
+    ...makeFeature('f-model', 'Model', 'model'),
+    kind: 'stl',
+    stl: { format: 'stl', scale: 1, axisSwap: 'none', meshAssetId: 'mesh' },
+  }
+  const rough: Operation = {
+    ...operation, id: 'op-rough', name: '3D rough', kind: 'rough_surface',
+    target: { source: 'features', featureIds: [model.id] },
+    followModelSurface: true, stockToLeaveRadial: 0.5, stockToLeaveAxial: 0.4,
+  }
+  const later: Operation = { ...rough, id: 'op-later', name: 'Later' }
+  const fine = { ...project.tools[0], id: 't2', name: 'Tool 2', diameter: 3 }
+  useProjectStore.setState({
+    project: projectWithFeatures({
+      ...newProject('Rough rest test', 'mm'), tools: [...project.tools, fine], operations: [rough, later],
+    }, [model]),
+    history: { past: [], future: [], transactionStart: null },
+  })
+  const store = useProjectStore.getState()
+  const operations = () => useProjectStore.getState().project.operations
+
+  const first = store.createRestOperation(rough.id).operationId
+  assert(first !== null, 'a rest pass was added to a 3D rough')
+  const second = store.createRestOperation(rough.id).operationId
+  assert(second !== null, 'a second rest pass was added')
+  assert(operations().map(({ id }) => id).join() === [rough.id, first, second, later.id].join(), 'rest passes follow their rough in order')
+  const rest = operations()[1]
+  assert(rest.kind === 'rough_surface' && rest.toolRef === null, 'the pass is a 3D rough waiting for its cutter')
+  assert(rest.chainLink?.rootId === rough.id && rest.chainLink.role === 'rest', 'the pass is linked to the first rough')
+  assert(rest.followModelSurface === true && rest.stepdown === rough.stepdown, 'cutting settings start from the first rough')
+
+  const patch: Partial<Operation> = {
+    toolRef: fine.id, stepdown: 0.5, stepover: 0.3, feed: 80, plungeFeed: 40, rpm: 15000,
+    pocketPattern: 'parallel', followModelSurface: false, stockToLeaveRadial: 0.2, stockToLeaveAxial: 0.6,
+  }
+  store.updateOperation(first, patch)
+  const edited = operations()[1]
+  for (const key of Object.keys(patch) as (keyof Operation)[]) {
+    assert(edited[key] === patch[key], `${key} can be changed on the rest pass`)
+  }
+  const cut = linkedRestSettings(operations()[0], edited)
+  assert(cut.stockToLeaveRadial === 0.5 && cut.stockToLeaveAxial === 0.6, 'stock to leave never goes below the first rough\'s')
+  assert(cut.followModelSurface === false && cut.pocketPattern === 'parallel', 'the rest pass cuts with its own settings')
+
+  store.updateOperation(first, { target: { source: 'features', featureIds: [] } })
+  assert(operations()[1].target === edited.target, 'the target stays shared')
+  store.deleteOperation(rough.id)
+  assert(operations().map(({ id }) => id).join() === later.id, 'deleting the rough deletes its rest passes')
+}
+
 testLinkedRestLifecycle()
+testRoughSurfaceRest()
 testTrochoidalEdgeRestIsRejectedWithoutMutation()
 
 console.log('createRestOperation tests passed')

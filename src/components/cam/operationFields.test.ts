@@ -46,6 +46,7 @@ import {
   type OperationPass,
   type PocketPattern,
 } from '../../types/project'
+import { isRestSource } from '../../engine/operations/operationChains'
 import { CLEARING_CONTROL_SUPPORT, clearingControlApplies } from '../../engine/toolpaths/clearingControls'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -644,6 +645,14 @@ for (const kind of ['rough_surface', 'finish_surface', 'finish_surface_cleanup',
   const fields = operationFieldsForGroup('target', makeOperation({ kind }))
   assert(fields.filter(f => f.id === 'tabs').length === 1, kind + ' offers a single outline tab action')
 }
+
+// Rest passes are offered where `isRestSource` can start a chain (#1580).
+for (const kind of ALL_KINDS) {
+  const operation = makeOperation({ kind })
+  const offered = operationFieldsForGroup('target', operation).some((field) => field.id === 'restMachining')
+  assert(offered === isRestSource(operation), `${kind} ${offered ? 'offers' : 'hides'} rest machining`)
+}
+assert(isRestSource(makeOperation({ kind: 'rough_surface' })), 'a 3D rough can start a rest chain')
 
 // followModelSurface appears in Strategy on rough_surface for Offset and Parallel only.
 for (const pattern of ['offset', 'parallel'] as const) {

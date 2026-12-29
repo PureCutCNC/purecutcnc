@@ -318,6 +318,7 @@ export const warningsEs: Record<keyof typeof warningsEn, string> = {
   'warnings.restChainSmallerTool': 'Asigne a {operation} una fresa más pequeña que la de la pasada anterior.',
   'warnings.restChainMissingPrerequisite': 'Incluya {prerequisite} antes de ejecutar {operation}.',
   'warnings.restOperationNotFound': 'Operación no encontrada',
-  'warnings.restOnlyPocketEdgeTargets': 'Las operaciones de mecanizado de restos solo se pueden crear a partir de operaciones de cajera o fresado de borde con elementos objetivo',
+  'warnings.restNothingToCut': 'Nada que cortar: las fresas de las pasadas anteriores caben en todos los lugares donde cabe esta',
+  'warnings.restOnlyPocketEdgeTargets': 'Las operaciones de mecanizado de restos solo se pueden crear a partir de operaciones de cajera, fresado de borde o desbaste de superficie 3D con elementos objetivo',
   'warnings.restTrochoidalUnsupported': 'El mecanizado de restos no está disponible para el fresado de borde trocoidal porque su canal barrido aún no puede representarse como una región de restos.',
 }

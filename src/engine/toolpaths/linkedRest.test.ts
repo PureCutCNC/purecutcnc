@@ -98,7 +98,9 @@ assert(cutsIntoBranch(afterRemoval))
 assert.notDeepEqual(afterRemoval.generatedRestRegions, paths[2].generatedRestRegions, 'middle coverage is subtracted from the fine pass')
 const noCutMiddle = { ...middle, stockToLeaveRadial: 20 }
 const clearances = { ...project, operations: [rough, noCutMiddle, fine] }
-assert.equal(generate(clearances, noCutMiddle).moves.length, 0)
+const noCutPath = generate(clearances, noCutMiddle)
+assert.equal(noCutPath.moves.length, 0)
+assert(!noCutPath.warnings.some(({ code }) => code === 'restNothingToCut'), 'that message is for 3D rough only')
 assert(cutsIntoBranch(generate(clearances, fine)), 'a valid pass without reachable stock allows the next cutter to try')
 
 // Stock left on the walls on purpose is not left over (#1511), so no pass runs along it.

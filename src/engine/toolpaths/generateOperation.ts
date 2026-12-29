@@ -98,6 +98,7 @@ import type { AroundMaterialBands } from '../aroundFrame'
 import { setupFrameForOperation } from '../setupOrientation'
 import { operationFace, setupGenerationBlock, withoutUnreachableSubtracts } from '../setupTargets'
 import type { SetupGenerationBlock } from '../setupTargets'
+import type { RoughReuse } from './roughReuse'
 import { liftSquareSheetTravel, squareSheetPathBlock, squareSheetTravelZ } from './squareSheetPath'
 import { operationTurnSurfaceRadius } from '../../store/helpers/turnedSheet'
 
@@ -114,6 +115,8 @@ export interface ComputeOperationOptions {
   trace?: boolean
   /** Successful flat clearance checks, owned by one immutable project snapshot. */
   validatedFlatBottomClearance?: Set<string>
+  /** 3D roughs already calculated, for the Rest passes after them. */
+  roughReuse?: RoughReuse
 }
 
 /** The asynchronous entry's options: the synchronous ones plus the batch seam. */
@@ -285,14 +288,23 @@ export function computeOperationToolpath(
       }
       return { result, raw }
     }
-    if (!operation.chainLink) return computeTopDownToolpath(local, inFrame(operation), options, materials)
+    const { roughReuse } = options
+    if (!operation.chainLink) {
+      if (!roughReuse || options.trace) return computeTopDownToolpath(local, inFrame(operation), options, materials)
+      const path = roughReuse.pathFor(project, operation, () => computeTopDownToolpath(local, inFrame(operation), options, materials)?.result ?? null)
+      return path && { result: path, raw: null }
+    }
     let raw: ToolpathResult | null = null
     const result = generateLinkedRest(local, operation, prefix, (pass, restDomain) => {
       const requested = pass.id === operation.id
-      const envelope = computeTopDownToolpath(local, inFrame(pass), requested ? options : {}, materials, restDomain)
-      if (requested) raw = envelope?.raw ?? null
-      if (!requested && envelope && canUsePrefixCut && !canUsePrefixCut(envelope.result, pass)) return null
-      return envelope?.result ?? null
+      if (requested) {
+        const envelope = computeTopDownToolpath(local, inFrame(pass), options, materials, restDomain)
+        raw = envelope?.raw ?? null
+        return envelope?.result ?? null
+      }
+      const compute = (): ToolpathResult | null => computeTopDownToolpath(local, inFrame(pass), {}, materials, restDomain)?.result ?? null
+      const path = roughReuse ? roughReuse.pathFor(project, pass, compute) : compute()
+      return path && canUsePrefixCut && !canUsePrefixCut(path, pass) ? null : path
     })
     return { result, raw }
   }
@@ -529,9 +541,9 @@ function computeTopDownToolpath(
     const toolpath = generateSurfaceCleanToolpath(project, operation, boundary)
     result = applyClampWarnings(project, optimizeAndCapture(applyTabWarnings(project, operation, toolpath)), operation)
   } else if (operation.kind === 'rough_surface') {
-    const warned = applyTabWarnings(project, operation, generateRoughSurfaceToolpath(project, operation))
+    const warned = applyTabWarnings(project, operation, generateRoughSurfaceToolpath(project, operation, restDomain))
     const tabbed = isFollowSurfaceRough(operation) ? applyTabsToEdgeRoute(project, operation, warned) : warned
-    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, tabbed)), operation)
+    result = applyClampWarnings(project, optimizeAndCapture(stayDownBetweenCuts(project, operation, tabbed, restDomain?.earlier)), operation)
   } else if (operation.kind === 'finish_surface') {
     const warned = applyTabWarnings(project, operation, generateFinishSurfaceToolpath(project, operation))
     result = applyClampWarnings(project, optimizeAndCapture(applyTabsToEdgeRoute(project, operation, warned)), operation)

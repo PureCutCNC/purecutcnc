@@ -339,6 +339,7 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.restChainSmallerTool': 'Wählen Sie für {operation} einen kleineren Fräser als im vorherigen Durchgang.',
   'warnings.restChainMissingPrerequisite': 'Führen Sie {prerequisite} vor {operation} aus.',
   'warnings.restOperationNotFound': 'Operation nicht gefunden',
-  'warnings.restOnlyPocketEdgeTargets': 'Restoperationen können nur aus Tasche- oder Kontur-Operationen mit Feature-Zielen erstellt werden',
+  'warnings.restNothingToCut': 'Nichts zu fräsen: Die Fräser der früheren Durchgänge passen überall hin, wo dieser hinpasst',
+  'warnings.restOnlyPocketEdgeTargets': 'Restoperationen können nur aus Tasche-, Kontur- oder 3D-Oberflächenschrupp-Operationen mit Feature-Zielen erstellt werden',
   'warnings.restTrochoidalUnsupported': 'Restbearbeitung ist für trochoidale Konturfräsung nicht verfügbar, weil ihr ausgefräster Kanal noch nicht als Restregion dargestellt werden kann.',
 }

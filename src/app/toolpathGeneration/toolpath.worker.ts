@@ -58,6 +58,7 @@ import {
   computeOperationToolpathAsync,
 } from '../../engine/toolpaths/generateOperation'
 import type { OperationToolpathEnvelope } from '../../engine/toolpaths/generateOperation'
+import { RoughReuse } from '../../engine/toolpaths/roughReuse'
 import { clearImportedModelCaches } from '../../engine/importedMesh'
 import { createRotaryAnglePool } from '../../engine/toolpaths/rotaryAnglePool'
 import type { RotaryAnglePool, RotaryAnglePoolStats } from '../../engine/toolpaths/rotaryAnglePool'
@@ -104,6 +105,8 @@ interface InstalledSnapshot {
 }
 
 let installed: InstalledSnapshot | null = null
+/** Outlives a snapshot: changing a Rest pass makes a new one, and its 3D rough still holds. */
+let roughReuse = new RoughReuse()
 
 /**
  * Bumped by every generate and every snapshot install. A rotary generation
@@ -187,6 +190,7 @@ function handleLoadSnapshot(message: MainToWorker & { kind: 'loadSnapshot' }): v
   // replacing a snapshot has to clear it here or a document's meshes accumulate
   // for the life of the worker.
   clearImportedModelCaches()
+  if (installed?.documentKey !== message.documentKey) roughReuse = new RoughReuse()
   installed = {
     documentKey: message.documentKey,
     snapshotId: message.snapshotId,
@@ -346,6 +350,7 @@ async function handleGenerate(identity: RequestIdentity, availableParallelism: n
     envelope = computeOperationToolpath(installed.project, operation, {
       trace: identity.traceMode,
       validatedFlatBottomClearance: installed.validatedFlatBottomClearance,
+      roughReuse,
     })
   } catch (error: unknown) {
     fail(identity, {
