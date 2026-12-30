@@ -78,6 +78,7 @@ import type {
   ClipperPath,
   NormalizedTool,
   PocketToolpathResult,
+  ResolvedPocketRegion,
   ToolpathBounds,
   ToolpathMove,
   ToolpathPoint,
@@ -336,6 +337,17 @@ export function growInSteps(paths: ClipperPath[], distance: number, firstStep: n
   return grown
 }
 
+/**
+ * The area of a level's regions. A ledge on the model is a region inside another
+ * region's island, so each region loses only its own islands (#1555).
+ */
+export function regionAreas(regions: readonly ResolvedPocketRegion[]): ClipperPath[] {
+  return unionClipperPaths(regions.flatMap((region) => differenceClipperPaths(
+    [toClipperPath(region.outer)],
+    region.islands.map((island) => toClipperPath(island)),
+  )))
+}
+
 /** Inside or on the edge of an outline with holes, in Clipper units. */
 function insideIndexedPaths(paths: readonly IndexedClipperPath[], x: number, y: number): boolean {
   let inside = false
@@ -472,10 +484,7 @@ export function generateRoughSurfaceFollowToolpath(
     .map(({ z, insetRegions }) => ({
       z,
       paths: offsetClipperPaths(
-        differenceClipperPaths(
-          insetRegions.map((region) => toClipperPath(region.outer)),
-          insetRegions.flatMap((region) => region.islands.map((island) => toClipperPath(island))),
-        ),
+        regionAreas(insetRegions),
         2 / DEFAULT_CLIPPER_SCALE,
       ).map(indexClipperPath),
     }))
@@ -692,10 +701,7 @@ export function generateRoughSurfaceFollowToolpath(
     )
     let flatPaths: ClipperPath[] = []
     if (activeFlatRegions.length > 0) {
-      flatPaths = differenceClipperPaths(
-        activeFlatRegions.map((r) => toClipperPath(r.outer)),
-        activeFlatRegions.flatMap((r) => r.islands.map((island) => toClipperPath(island))),
-      )
+      flatPaths = regionAreas(activeFlatRegions)
       flatPaths = intersectClipperPaths(flatPaths, envelopePaths)
     }
     const seedHalf = Math.max(cellSize * 2, resolved.effectiveStepover)
