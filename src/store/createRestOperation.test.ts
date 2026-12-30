@@ -293,8 +293,37 @@ function testRoughSurfaceRest(): void {
   assert(operations().map(({ id }) => id).join() === later.id, 'deleting the rough deletes its rest passes')
 }
 
+/** A 3D finish gets one too, and keeps its own pattern and scallop height (#1588). */
+function testFinishSurfaceRest(): void {
+  const { project, operation } = makeProject()
+  const model: SketchFeature = {
+    ...makeFeature('f-model', 'Model', 'model'),
+    kind: 'stl',
+    stl: { format: 'stl', scale: 1, axisSwap: 'none', meshAssetId: 'mesh' },
+  }
+  const finish: Operation = {
+    ...operation, id: 'op-finish', name: '3D finish', kind: 'finish_surface', pass: 'finish',
+    target: { source: 'features', featureIds: [model.id] },
+    pocketPattern: 'constant_scallop', finishScallopHeight: 0.01, stockToLeaveAxial: 0.4,
+  }
+  useProjectStore.setState({
+    project: projectWithFeatures({ ...newProject('Finish rest test', 'mm'), tools: project.tools, operations: [finish] }, [model]),
+    history: { past: [], future: [], transactionStart: null },
+  })
+  const store = useProjectStore.getState()
+  const id = store.createRestOperation(finish.id).operationId
+  assert(id !== null, 'a rest pass was added to a 3D finish')
+  store.updateOperation(id, { pocketPattern: 'waterline', finishScallopHeight: 0.02 })
+  const [, rest] = useProjectStore.getState().project.operations
+  assert(rest.kind === 'finish_surface' && rest.pass === 'finish' && rest.toolRef === null, 'the pass is a 3D finish waiting for its cutter')
+  assert(rest.chainLink?.rootId === finish.id && rest.chainLink.role === 'rest', 'the pass is linked to the finish')
+  assert(rest.pocketPattern === 'waterline' && rest.finishScallopHeight === 0.02, 'its cutting settings are its own')
+  assert(linkedRestSettings(finish, rest).stockToLeaveAxial === 0.4, 'stock to leave never goes below the finish\'s')
+}
+
 testLinkedRestLifecycle()
 testRoughSurfaceRest()
+testFinishSurfaceRest()
 testTrochoidalEdgeRestIsRejectedWithoutMutation()
 
 console.log('createRestOperation tests passed')

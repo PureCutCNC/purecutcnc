@@ -74,6 +74,14 @@ export interface DrillCycle {
 }
 
 /** Generated in the operation's top-down setup coordinates for CAM inspection. */
+/** What limits a 3D finish Rest pass (#1588). */
+export interface FinishRestArea {
+  /** Where its cutter centre cuts: the spots, with a little overlap. */
+  spots: ClipperPath[]
+  /** Where it may cross between them: ground an earlier pass finished. `null` for anywhere it may cut. */
+  links: ClipperPath[] | null
+}
+
 export interface GeneratedRestRegion {
   z: number
   loops: Point[][]

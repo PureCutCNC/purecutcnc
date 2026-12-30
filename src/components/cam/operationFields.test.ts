@@ -652,7 +652,7 @@ for (const kind of ALL_KINDS) {
   const offered = operationFieldsForGroup('target', operation).some((field) => field.id === 'restMachining')
   assert(offered === isRestSource(operation), `${kind} ${offered ? 'offers' : 'hides'} rest machining`)
 }
-assert(isRestSource(makeOperation({ kind: 'rough_surface' })), 'a 3D rough can start a rest chain')
+for (const kind of ['rough_surface', 'finish_surface'] as const) assert(isRestSource(makeOperation({ kind })), `${kind} can start a rest chain`)
 
 // followModelSurface appears in Strategy on rough_surface for Offset and Parallel only.
 for (const pattern of ['offset', 'parallel'] as const) {

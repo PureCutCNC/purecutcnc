@@ -29,7 +29,7 @@ import { isBarStock } from '../../types/barStock'
 import { surfaceSlopeRange } from './finishSurfaceSlope'
 import type { Operation, Point, Project, SketchFeature } from '../../types/project'
 import type { ToolpathWarning, ToolpathWarningCode } from './warningCodes'
-import type { ClipperPath, NormalizedTool, PocketToolpathResult, ToolpathBounds } from './types'
+import type { ClipperPath, FinishRestArea, NormalizedTool, PocketToolpathResult, ToolpathBounds } from './types'
 import { getOperationSafeZ, normalizeToolForProject, surfaceCutCeiling } from './geometry'
 import { generateStepLevels, retractToSafe, updateBounds } from './pocket'
 import { resolveFinishModelSurface, type FinishModelSurface } from './finishModelSurface'
@@ -228,6 +228,28 @@ function emptySurfaceResult(operation: Operation, code: ToolpathWarningCode): Po
   return { operationId: operation.id, moves: [], warnings: [{ code }], bounds: null, stepLevels: [] }
 }
 
+/** Where the cutter centre may stand: over the models, inside the regions, clear of clamps and other features. */
+export function machinableCentreDomain(
+  project: Project,
+  operation: Operation,
+  modelSilhouettePaths: ClipperPath[],
+  regionFeatures: SketchFeature[],
+  tool: NormalizedTool,
+  radialLeave: number,
+): ClipperPath[] {
+  const centreInset = tool.radius + radialLeave
+  return differenceClipperPaths(
+    resolveRegionDomainCentre(modelSilhouettePaths, buildRegionMask(regionFeatures), centreInset),
+    buildProtectedFootprintPaths(project, {
+      targetFeatureIds: new Set(operation.target.source === 'features' ? operation.target.featureIds : []),
+      featureExpansion: centreInset,
+      clampExpansion: tool.radius,
+      includeTabs: false,
+      machiningEnvelopePaths: modelSilhouettePaths,
+    }),
+  )
+}
+
 /**
  * Shared 3D surface preparation for finishing and linked 3D rough-rest passes:
  * validates targets/tool/mesh, computes stock floor/ceiling/related subtracts/
@@ -358,20 +380,11 @@ export function prepareSurfaceDomainAndSupport(
   let heightMap: HeightMap | null = null
   let support: ExactCutterSupport | null = null
   if (options.buildDomainAndSupport) {
-    const regionMask = buildRegionMask(regionFeatures)
-    const baseDomain = resolveRegionDomainCentre(modelSilhouettePaths, regionMask, centreInset)
     appendClampBlockedWarnings(
       warnings,
       clampsBlockingArea(project, modelSilhouettePaths, { expansion: tool.radius }),
     )
-    const protectedPaths = buildProtectedFootprintPaths(project, {
-      targetFeatureIds: retainedTargetIds,
-      featureExpansion: centreInset,
-      clampExpansion: tool.radius,
-      includeTabs: false,
-      machiningEnvelopePaths: modelSilhouettePaths,
-    })
-    machinableDomain = differenceClipperPaths(baseDomain, protectedPaths)
+    machinableDomain = machinableCentreDomain(project, operation, modelSilhouettePaths, regionFeatures, tool, radialLeave)
     const rawModelBbox = computeXYBounds(transformedPos)
     const pad = options.boundsPadding !== undefined && options.boundsPadding > 0 ? options.boundsPadding : 0
     const modelBbox = pad > 0
@@ -434,6 +447,8 @@ export function prepareSurfaceDomainAndSupport(
 export function generateFinishSurfaceToolpath(
   project: Project,
   operation: Operation,
+  /** The spots a Rest pass is limited to (#1588). */
+  rest: FinishRestArea | null = null,
 ): PocketToolpathResult {
   if (surfaceSlopeRange(operation) === 'invalid') {
     return { operationId: operation.id, moves: [], warnings: [{ code: 'finishSlopeInvalid' }], bounds: null, stepLevels: [] }
@@ -543,6 +558,7 @@ export function generateFinishSurfaceToolpath(
       retainedCheck,
       stockFloor,
       cutCeiling,
+      rest,
     )
     : isConstantScallop
       ? generateFinishSurfaceConstantScallop(
@@ -558,6 +574,7 @@ export function generateFinishSurfaceToolpath(
         warnings,
         retainedCheck,
         cutCeiling,
+        rest,
       )
       : generateFinishSurfaceParallel(
         project,
@@ -572,6 +589,7 @@ export function generateFinishSurfaceToolpath(
         warnings,
         retainedCheck,
         cutCeiling,
+        rest,
       )
 
   const finalMoves = strategyResult.moves

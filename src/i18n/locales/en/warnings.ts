@@ -342,6 +342,6 @@ export const warningsEn = {
   'warnings.restChainMissingPrerequisite': 'Include {prerequisite} before running {operation}.',
   'warnings.restOperationNotFound': 'Operation not found',
   'warnings.restNothingToCut': "Nothing to cut: the earlier passes' cutters fit everywhere this one does",
-  'warnings.restOnlyPocketEdgeTargets': 'Rest operations can only be created from pocket, edge-route or 3D surface rough operations with feature targets',
+  'warnings.restOnlyPocketEdgeTargets': 'Rest operations can only be created from pocket, edge-route, 3D surface rough or 3D surface finish operations with feature targets',
   'warnings.restTrochoidalUnsupported': 'Rest machining is unavailable for trochoidal edge routing because its swept channel cannot yet be represented as a rest region.',
 } as const satisfies Record<string, string>
