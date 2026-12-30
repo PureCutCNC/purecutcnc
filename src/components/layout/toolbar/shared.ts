@@ -61,6 +61,8 @@ interface PopoverMenuOption<T extends string> {
   value: T
   icon: string
   label: string
+  /** Short name shown while the left toolbar is expanded; defaults to `label`. */
+  name?: string
   enabled?: boolean
 }
 

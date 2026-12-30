@@ -21,6 +21,7 @@ import { CreationActions } from './CreationActions'
 import { FeatureEditActions } from './FeatureEditActions'
 import { ShapeToolActions } from './ShapeToolActions'
 import { ToolbarDialog } from './ToolbarDialog'
+import { ToolbarExpandButton } from './ToolbarExpandButton'
 import { useToolbarState } from './useToolbarState'
 import type { CreationToolbarProps, ToolbarProps } from './shared'
 
@@ -34,6 +35,7 @@ export function CreationToolbar({
   return (
     <>
       <div className={`toolbar toolbar--creation toolbar--${layout}`}>
+        {layout === 'vertical' && <ToolbarExpandButton variant="toolbar" />}
         <CreationActions
           pendingShape={toolbar.pendingShape}
           creationTarget={toolbar.creationCommands.creationTarget}

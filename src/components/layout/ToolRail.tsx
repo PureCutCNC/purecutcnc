@@ -30,10 +30,14 @@ import type { MessageKey } from '../../i18n/locales/en'
 import type { CreationTarget } from '../../store/types'
 import { RotaryPatternActions } from './toolbar/RotaryPatternActions'
 import { RotarySolidActions } from './toolbar/RotarySolidActions'
+import { ToolbarExpandButton } from './toolbar/ToolbarExpandButton'
+import { useToolbarExpanded } from './toolbar/toolbarExpanded'
+import { ToolbarName } from './toolbar/ToolbarName'
 
 function RailButton({
   icon,
   label,
+  name = label,
   active = false,
   emphasized = false,
   disabled = false,
@@ -42,6 +46,8 @@ function RailButton({
 }: {
   icon: string
   label: string
+  /** Short name shown while the toolbar is expanded; defaults to `label`. */
+  name?: string
   active?: boolean
   emphasized?: boolean
   disabled?: boolean
@@ -62,6 +68,7 @@ function RailButton({
         }}
       >
         <Icon id={icon} />
+        <ToolbarName name={name} />
       </button>
       <span className="tool-rail__tooltip" role="tooltip">
         {disabled && disabledReason ? `${label} — ${disabledReason}` : label}
@@ -94,6 +101,7 @@ function RailFlyout({
 }) {
   const btnRef = useRef<HTMLButtonElement | null>(null)
   const popRef = useRef<HTMLDivElement | null>(null)
+  const expanded = useToolbarExpanded()
   const coords = usePortalPosition(btnRef, popRef, open, (b, p) => {
     const margin = 8
     let left = b.right + 6
@@ -115,13 +123,14 @@ function RailFlyout({
         onClick={onToggle}
       >
         <Icon id={icon} />
+        <ToolbarName name={tooltip} />
       </button>
       <span className="tool-rail__tooltip" role="tooltip">{tooltip}</span>
       {open
         ? createPortal(
             <div
               ref={popRef}
-              className="tool-rail__popover tool-rail__popover--floating"
+              className={`tool-rail__popover tool-rail__popover--floating ${expanded ? 'tool-rail__popover--named' : ''}`}
               style={{
                 position: 'fixed',
                 top: coords?.top ?? -9999,
@@ -230,6 +239,7 @@ export function ToolRail({ onZoomToModel: _onZoomToModel, onImportComplete: _onI
   return (
     <>
       <nav className="tool-rail" aria-label={t('appShell.drawer.tools')}>
+        <ToolbarExpandButton variant="rail" />
         {/* Creation target toggle */}
         {sketchAuthoringRefused ? null : (
         <>
@@ -243,6 +253,7 @@ export function ToolRail({ onZoomToModel: _onZoomToModel, onImportComplete: _onI
               onClick={() => creationCommands.setCreationTarget('feature')}
             >
               <Icon id="plus" />
+              <ToolbarName name={t(TARGET_NOUN_KEYS.feature)} />
             </button>
             <button
               className={`tool-rail__target-btn tool-rail__target-btn--line ${creationCommands.creationTarget === 'line' ? 'tool-rail__target-btn--active' : ''}`}
@@ -252,6 +263,7 @@ export function ToolRail({ onZoomToModel: _onZoomToModel, onImportComplete: _onI
               onClick={() => creationCommands.setCreationTarget('line')}
             >
               <Icon id="line-target" />
+              <ToolbarName name={t(TARGET_NOUN_KEYS.line)} />
             </button>
             <button
               className={`tool-rail__target-btn tool-rail__target-btn--region ${creationCommands.creationTarget === 'region' ? 'tool-rail__target-btn--active' : ''}`}
@@ -261,6 +273,7 @@ export function ToolRail({ onZoomToModel: _onZoomToModel, onImportComplete: _onI
               onClick={() => creationCommands.setCreationTarget('region')}
             >
               <Icon id="region" />
+              <ToolbarName name={t(TARGET_NOUN_KEYS.region)} />
             </button>
             <button
               className={`tool-rail__target-btn tool-rail__target-btn--construction ${creationCommands.creationTarget === 'construction' ? 'tool-rail__target-btn--active' : ''}`}
@@ -270,6 +283,7 @@ export function ToolRail({ onZoomToModel: _onZoomToModel, onImportComplete: _onI
               onClick={() => creationCommands.setCreationTarget('construction')}
             >
               <Icon id="construction" />
+              <ToolbarName name={t(TARGET_NOUN_KEYS.construction)} />
             </button>
           </div>
         </div>
@@ -297,12 +311,14 @@ export function ToolRail({ onZoomToModel: _onZoomToModel, onImportComplete: _onI
                 onClick={() => selectCreationShape(option.id)}
               >
                 <Icon id={option.icon} />
+                <ToolbarName name={t(option.nounKey)} />
               </button>
             ))}
           </RailFlyout>
           <RailButton
             icon={lastCreationOption.icon}
             label={lastCreationOption.label}
+            name={t(lastCreationOption.nounKey)}
             active={lastCreationOption.active}
             onClick={lastCreationOption.onActivate}
           />
@@ -349,12 +365,12 @@ export function ToolRail({ onZoomToModel: _onZoomToModel, onImportComplete: _onI
                 onToggle={() => { setShowAlignPopover((v) => !v); setShowDistributePopover(false) }}
                 onClose={() => setShowAlignPopover(false)}
               >
-                <button type="button" aria-label={t('sketch.align.left')} onClick={() => handleAlign('left')}><Icon id="align-left" /></button>
-                <button type="button" aria-label={t('sketch.align.centerHorizontal')} onClick={() => handleAlign('center_horizontal')}><Icon id="align-center-horizontal" /></button>
-                <button type="button" aria-label={t('sketch.align.right')} onClick={() => handleAlign('right')}><Icon id="align-right" /></button>
-                <button type="button" aria-label={t('sketch.align.top')} onClick={() => handleAlign('top')}><Icon id="align-top" /></button>
-                <button type="button" aria-label={t('sketch.align.centerVertical')} onClick={() => handleAlign('center_vertical')}><Icon id="align-center-vertical" /></button>
-                <button type="button" aria-label={t('sketch.align.bottom')} onClick={() => handleAlign('bottom')}><Icon id="align-bottom" /></button>
+                <button type="button" aria-label={t('sketch.align.left')} onClick={() => handleAlign('left')}><Icon id="align-left" /><ToolbarName name={t('sketch.align.left')} /></button>
+                <button type="button" aria-label={t('sketch.align.centerHorizontal')} onClick={() => handleAlign('center_horizontal')}><Icon id="align-center-horizontal" /><ToolbarName name={t('sketch.align.centerHorizontal')} /></button>
+                <button type="button" aria-label={t('sketch.align.right')} onClick={() => handleAlign('right')}><Icon id="align-right" /><ToolbarName name={t('sketch.align.right')} /></button>
+                <button type="button" aria-label={t('sketch.align.top')} onClick={() => handleAlign('top')}><Icon id="align-top" /><ToolbarName name={t('sketch.align.top')} /></button>
+                <button type="button" aria-label={t('sketch.align.centerVertical')} onClick={() => handleAlign('center_vertical')}><Icon id="align-center-vertical" /><ToolbarName name={t('sketch.align.centerVertical')} /></button>
+                <button type="button" aria-label={t('sketch.align.bottom')} onClick={() => handleAlign('bottom')}><Icon id="align-bottom" /><ToolbarName name={t('sketch.align.bottom')} /></button>
               </RailFlyout>
             )}
             <RailFlyout
@@ -365,15 +381,15 @@ export function ToolRail({ onZoomToModel: _onZoomToModel, onImportComplete: _onI
               onToggle={() => { setShowDistributePopover((v) => !v); setShowAlignPopover(false) }}
               onClose={() => setShowDistributePopover(false)}
             >
-              <button type="button" aria-label={t('sketch.distribute.horizontalGaps')} disabled={!sketchCommands.predicates.canDistributeSelectedFeatures} onClick={() => handleDistribute('horizontal_gaps')}><Icon id="distribute-horizontal-gaps" /></button>
-              <button type="button" aria-label={t('sketch.distribute.horizontalCenters')} disabled={!sketchCommands.predicates.canDistributeSelectedFeatures} onClick={() => handleDistribute('horizontal_centers')}><Icon id="distribute-horizontal-centers" /></button>
-              <button type="button" aria-label={t('sketch.distribute.verticalGaps')} disabled={!sketchCommands.predicates.canDistributeSelectedFeatures} onClick={() => handleDistribute('vertical_gaps')}><Icon id="distribute-vertical-gaps" /></button>
-              <button type="button" aria-label={t('sketch.distribute.verticalCenters')} disabled={!sketchCommands.predicates.canDistributeSelectedFeatures} onClick={() => handleDistribute('vertical_centers')}><Icon id="distribute-vertical-centers" /></button>
-              <button type="button" aria-label={t('canvas.featureDistribution.grid')} disabled={!sketchCommands.predicates.canCreateFeatureDistribution} onClick={() => startFeatureDistribution('grid')}><Icon id="grid" /></button>
-              <button type="button" aria-label={t('canvas.featureDistribution.radial')} disabled={!sketchCommands.predicates.canCreateFeatureDistribution} onClick={() => startFeatureDistribution('radial')}><Icon id="rotate" /></button>
-              <button type="button" aria-label={t('canvas.featureDistribution.path')} disabled={!sketchCommands.predicates.canCreateFeatureDistribution} onClick={() => startFeatureDistribution('path')}><Icon id="spline" /></button>
-              <button type="button" aria-label={t('canvas.textLayout.title')} disabled={!sketchCommands.predicates.canLayOutText} onClick={() => startTextLayout()}><Icon id="text" /></button>
-              <button type="button" aria-label={t('canvas.nest.title')} disabled={!sketchCommands.predicates.canNest} onClick={() => startNest()}><Icon id="nest" /></button>
+              <button type="button" aria-label={t('sketch.distribute.horizontalGaps')} disabled={!sketchCommands.predicates.canDistributeSelectedFeatures} onClick={() => handleDistribute('horizontal_gaps')}><Icon id="distribute-horizontal-gaps" /><ToolbarName name={t('sketch.distribute.horizontalGapsShort')} /></button>
+              <button type="button" aria-label={t('sketch.distribute.horizontalCenters')} disabled={!sketchCommands.predicates.canDistributeSelectedFeatures} onClick={() => handleDistribute('horizontal_centers')}><Icon id="distribute-horizontal-centers" /><ToolbarName name={t('sketch.distribute.horizontalCentersShort')} /></button>
+              <button type="button" aria-label={t('sketch.distribute.verticalGaps')} disabled={!sketchCommands.predicates.canDistributeSelectedFeatures} onClick={() => handleDistribute('vertical_gaps')}><Icon id="distribute-vertical-gaps" /><ToolbarName name={t('sketch.distribute.verticalGapsShort')} /></button>
+              <button type="button" aria-label={t('sketch.distribute.verticalCenters')} disabled={!sketchCommands.predicates.canDistributeSelectedFeatures} onClick={() => handleDistribute('vertical_centers')}><Icon id="distribute-vertical-centers" /><ToolbarName name={t('sketch.distribute.verticalCentersShort')} /></button>
+              <button type="button" aria-label={t('canvas.featureDistribution.grid')} disabled={!sketchCommands.predicates.canCreateFeatureDistribution} onClick={() => startFeatureDistribution('grid')}><Icon id="grid" /><ToolbarName name={t('canvas.featureDistribution.grid')} /></button>
+              <button type="button" aria-label={t('canvas.featureDistribution.radial')} disabled={!sketchCommands.predicates.canCreateFeatureDistribution} onClick={() => startFeatureDistribution('radial')}><Icon id="rotate" /><ToolbarName name={t('canvas.featureDistribution.radial')} /></button>
+              <button type="button" aria-label={t('canvas.featureDistribution.path')} disabled={!sketchCommands.predicates.canCreateFeatureDistribution} onClick={() => startFeatureDistribution('path')}><Icon id="spline" /><ToolbarName name={t('canvas.featureDistribution.path')} /></button>
+              <button type="button" aria-label={t('canvas.textLayout.title')} disabled={!sketchCommands.predicates.canLayOutText} onClick={() => startTextLayout()}><Icon id="text" /><ToolbarName name={t('canvas.textLayout.title')} /></button>
+              <button type="button" aria-label={t('canvas.nest.title')} disabled={!sketchCommands.predicates.canNest} onClick={() => startNest()}><Icon id="nest" /><ToolbarName name={t('canvas.nest.title')} /></button>
             </RailFlyout>
           </div>
         )}

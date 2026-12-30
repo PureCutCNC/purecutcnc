@@ -374,6 +374,80 @@
   height: 24px;
 }
 
+/* ── Expanded left toolbar: a name beside each icon (issue #1594) ── */
+
+.toolbar-name {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.1;
+  /* Two-word names take two lines. A single word breaks only in a font too
+     wide for it, so a name is never cut off. */
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* The shape and target nouns are lowercase in some catalogs because they are
+   also used inside sentences. */
+.toolbar-name::first-letter {
+  text-transform: uppercase;
+}
+
+.toolbar-expand-btn {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 6px;
+}
+
+.app-body--toolbar-expanded .toolbar--creation.toolbar--vertical .toolbar-creation-block,
+.app-body--toolbar-expanded .toolbar--creation.toolbar--vertical .toolbar-group,
+.app-body--toolbar-expanded .toolbar--creation.toolbar--vertical .toolbar-target-toggle {
+  width: 100%;
+  justify-items: stretch;
+}
+
+.app-body--toolbar-expanded .toolbar--creation.toolbar--vertical .toolbar-action {
+  width: 100%;
+}
+
+/* 34px rows keep the named list no taller than the icon-only one. */
+.app-body--toolbar-expanded .toolbar--creation.toolbar--vertical .toolbar-icon-btn,
+.toolbar-popover--named .toolbar-icon-btn {
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 0 3px 0 6px;
+}
+
+.toolbar-icon-btn .icon-sprite,
+.tool-rail__btn .icon-sprite,
+.tool-rail__target-btn .icon-sprite {
+  flex-shrink: 0;
+}
+
+/* Named menus are wide enough to reach an open drawing panel (z-index 1200);
+   the menu the user just opened goes on top. */
+.toolbar-popover--named {
+  z-index: 1210;
+}
+
+.toolbar-popover--named .toolbar-name,
+.tool-rail__popover--named .toolbar-name {
+  white-space: nowrap;
+}
+
+.toolbar-creation-picker__row {
+  display: flex;
+}
+
+.toolbar-popover--named .toolbar-creation-picker__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
 .toolbar-btn:hover,
 .toolbar-project-name:hover,
 .toolbar-icon-btn:hover {
@@ -818,6 +892,10 @@
 .app-body--toolbar-left {
   grid-template-columns: var(--left-toolbar-width) minmax(200px, 17%) minmax(400px, 1fr) minmax(240px, 22%);
   gap: 2px;
+}
+
+.app-body--toolbar-expanded {
+  --left-toolbar-width: 138px;
 }
 
 .app-body--lc {

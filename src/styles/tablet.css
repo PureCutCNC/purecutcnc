@@ -1051,6 +1051,44 @@
   height: 20px;
 }
 
+/* Expanded: a name beside each icon (issue #1594). Rows keep their height. */
+.app-body--toolbar-expanded .tool-rail {
+  width: 100%;
+  padding: 4px;
+}
+
+.app-body--toolbar-expanded .tool-rail__section,
+.app-body--toolbar-expanded .tool-rail__action {
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+.app-body--toolbar-expanded .tool-rail__btn,
+.app-body--toolbar-expanded .tool-rail__target-btn {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 0 3px 0 6px;
+}
+
+/* The dimmed icon colour is too faint for text on the light theme's rail. */
+.app-body--toolbar-expanded .tool-rail button:not(.tool-rail__btn--active, .tool-rail__target-btn--active) {
+  color: var(--text);
+}
+
+.tool-rail__popover--named {
+  /* Above an open drawing panel, as .toolbar-popover--named is. */
+  z-index: 1210;
+  grid-template-columns: repeat(2, auto);
+}
+
+.tool-rail__popover--named button {
+  width: auto;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 10px;
+}
+
 /* ── Snap Popover ──────────────────────────────────────── */
 
 .snap-popover-host {
@@ -1209,14 +1247,35 @@
 [data-shell-mode="tablet-compact"] .app-body--tablet {
   /* A wide command bar must not push viewport controls past the screen. */
   max-width: 100vw;
-  grid-template-columns: 48px minmax(0, 1fr) !important;
+  grid-template-columns: var(--tool-rail-column, 48px) minmax(0, 1fr) !important;
   grid-template-rows: 1fr !important;
   gap: 0 !important;
   padding: 0 !important;
 }
 
+.app-body--tablet {
+  --left-toolbar-width: 48px;
+}
+
+.app-body--tablet.app-body--toolbar-expanded {
+  --left-toolbar-width: 146px;
+  --tool-rail-column: var(--left-toolbar-width);
+}
+
+/* A compact tablet has no width to spare, so the expanded toolbar keeps its
+   collapsed column and lies over the sketch instead (issue #1594). */
+[data-shell-mode="tablet-compact"] .app-body--tablet.app-body--toolbar-expanded {
+  --tool-rail-column: 48px;
+}
+
+[data-shell-mode="tablet-compact"] .app-body--toolbar-expanded .app-left-rail--tablet {
+  position: relative;
+  z-index: 15;
+  box-shadow: 8px 0 24px var(--shadow-strong);
+}
+
 .app-left-rail--tablet {
-  width: 48px;
+  width: var(--left-toolbar-width);
   display: flex;
   flex-direction: column;
   align-content: start;

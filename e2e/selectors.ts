@@ -888,6 +888,21 @@ export const panelHandles = {
   sketchStage: (page: Page) => page.locator('#workspace-panel-sketch'),
 }
 
+// ── Left toolbar: icons with names (issue #1594) ───────────────────
+
+export const leftToolbar = {
+  rail: (page: Page) => page.locator('.app-left-rail'),
+  expandButton: (page: Page) => page.getByRole('button', { name: 'Expand toolbar', exact: true }),
+  collapseButton: (page: Page) => page.getByRole('button', { name: 'Collapse toolbar', exact: true }),
+  buttons: (page: Page) => leftToolbar.rail(page).getByRole('button'),
+  names: (page: Page) => leftToolbar.rail(page).locator('.toolbar-name'),
+  menu: (page: Page) => page.locator('.toolbar-popover--floating, .tool-rail__popover--floating'),
+  /** The Shapes menu opener, in any language. */
+  shapesButton: (page: Page) => leftToolbar.rail(page).locator('button:has(use[href$="#feature-drawer"])'),
+  alignButton: (page: Page) => leftToolbar.rail(page).locator('button:has(use[href$="#align"])'),
+  distributeButton: (page: Page) => leftToolbar.rail(page).locator('button:has(use[href$="#distribute"])'),
+}
+
 // ── Top / Bottom / Around faces (issues #945, #395, #1112) ─────────
 
 /** The lowercase face a menu entry and the control's `data-face` carry. */

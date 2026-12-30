@@ -89,6 +89,7 @@ function FeatureEditActions({
       <div className="toolbar-group">
         <ToolbarActionButton
           icon="copy"
+          name={t('appShell.toolRail.copy')}
           label={pendingMoveMode === 'copy' ? t('sketch.transform.cancelCopy') : t('sketch.transform.copy')}
           active={pendingMoveMode === 'copy'}
           tooltipSide={tooltipSide}
@@ -96,6 +97,7 @@ function FeatureEditActions({
         />
         <ToolbarActionButton
           icon="move"
+          name={t('appShell.toolRail.move')}
           label={pendingMoveMode === 'move' ? t('sketch.transform.cancelMove') : t('sketch.transform.move')}
           active={pendingMoveMode === 'move'}
           disabled={hasLockedSelection}
@@ -104,12 +106,14 @@ function FeatureEditActions({
         />
         <ToolbarActionButton
           icon="trash"
+          name={t('appShell.toolRail.delete')}
           label={t('sketch.transform.delete')}
           tooltipSide={tooltipSide}
           onClick={onDelete}
         />
         <ToolbarActionButton
           icon="resize"
+          name={t('appShell.toolRail.resize')}
           label={pendingTransformMode === 'resize' ? t('sketch.transform.cancelResize') : t('sketch.transform.resize')}
           active={pendingTransformMode === 'resize'}
           disabled={hasLockedSelection || hasRotaryCannedSelection}
@@ -119,6 +123,7 @@ function FeatureEditActions({
         />
         <ToolbarActionButton
           icon="rotate"
+          name={t('appShell.toolRail.rotate')}
           label={pendingTransformMode === 'rotate' ? t('sketch.transform.cancelRotate') : t('sketch.transform.rotate')}
           active={pendingTransformMode === 'rotate'}
           disabled={hasLockedSelection || hasRotaryCannedSelection}
@@ -128,6 +133,7 @@ function FeatureEditActions({
         />
         <ToolbarActionButton
           icon="mirror"
+          name={t('appShell.toolRail.mirror')}
           label={pendingTransformMode === 'mirror' ? t('sketch.transform.cancelMirror') : t('sketch.transform.mirror')}
           active={pendingTransformMode === 'mirror'}
           disabled={hasLockedSelection || hasRotaryCannedSelection}
@@ -137,6 +143,7 @@ function FeatureEditActions({
         />
         <ToolbarActionButton
           icon="offset"
+          name={t('appShell.toolRail.offset')}
           label={pendingOffset ? t('sketch.boolean.cancelOffset') : t('sketch.boolean.offset')}
           active={pendingOffset}
           disabled={hasLockedSelection || !hasClosedSelection || hasCannedSelection}
@@ -146,6 +153,7 @@ function FeatureEditActions({
         />
         <ToolbarActionButton
           icon="constraint"
+          name={t('appShell.toolRail.constraint')}
           label={constraintActive ? t('sketch.constraint.cancel') : t('sketch.constraint.add')}
           active={constraintActive}
           disabled={hasLockedSelection || hasCannedSelection}

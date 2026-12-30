@@ -38,6 +38,7 @@ import { useI18n } from '../../../i18n/i18nContext'
 import type { MessageKey } from '../../../i18n/locales/en'
 import { Icon } from '../../Icon'
 import { ToolbarActionButton } from './primitives'
+import { ToolbarName } from './ToolbarName'
 import type { RotaryPatternCannedKind } from '../../../store/types'
 
 interface RotaryCommand {
@@ -95,6 +96,7 @@ function RotaryPatternActions({ variant = 'drawer', tooltipSide = 'bottom' }: Ro
                 onClick={() => start(entry.kind)}
               >
                 <Icon id={entry.icon} />
+                <ToolbarName name={label} />
               </button>
               <span className="tool-rail__tooltip" role="tooltip">
                 {blockedReason ? `${label} — ${blockedReason}` : label}
@@ -116,6 +118,7 @@ function RotaryPatternActions({ variant = 'drawer', tooltipSide = 'bottom' }: Ro
           key={entry.kind}
           icon={entry.icon}
           label={t(entry.labelKey)}
+          name={t(entry.labelKey)}
           command={entry.command}
           disabled={blockedReason !== undefined}
           disabledReason={blockedReason}

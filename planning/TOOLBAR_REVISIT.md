@@ -1,7 +1,7 @@
 ---
 status: proposed
 authoritative-for: toolbar redesign constraints and unresolved interaction decisions
-last-verified: 2026-07-15
+last-verified: 2026-12-29
 ---
 
 # Toolbar — revisit (tech debt)
@@ -15,7 +15,10 @@ usable we added:
 
 - a **scrollable left rail** with top/bottom fade hints so tall tool sets are reachable;
 - **portaled popover menus** (align / distribute / dimensions, plus the tablet
-  `RailFlyout`) so they aren't clipped by the scrolling rail.
+  `RailFlyout`) so they aren't clipped by the scrolling rail;
+- an **expanded view** (#1594) that shows a short name beside each icon, collapsed by
+  default and remembered on the device. It shows the same context-aware tools as the
+  icon-only view. Compact tablets lay it over the sketch instead of shrinking it.
 
 This was deliberately minimal — it fixes "buttons cut off" and "popover clipped" without
 redesigning anything. See archived

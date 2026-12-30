@@ -165,6 +165,9 @@ export const appShellEn = {
   'appShell.toolpath.levelAll': 'All',
 
   // ── ToolRail ──
+  'appShell.toolRail.expandToolbar': 'Expand toolbar',
+  'appShell.toolRail.collapseToolbar': 'Collapse toolbar',
+  'appShell.toolRail.collapse': 'Collapse',
   'appShell.toolRail.shapes': 'Shapes',
   'appShell.toolRail.align': 'Align',
   'appShell.toolRail.distribute': 'Distribute',

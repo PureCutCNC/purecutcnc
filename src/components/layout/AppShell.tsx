@@ -38,6 +38,7 @@ import { TopCommandBar } from './TopCommandBar'
 import { CommandNoticeToast } from './CommandNoticeToast'
 import { TextEditDialogHost } from '../project/TextEditDialogHost'
 import { ToolRail } from './ToolRail'
+import { TOOLBAR_EXPANDED_STORAGE_KEY, ToolbarExpandedContext } from './toolbar/toolbarExpanded'
 import type { SnapMode, SnapSettings } from '../../sketch/snapping'
 import '../../styles/layout.css'
 import { useI18n } from '../../i18n/i18nContext'
@@ -186,6 +187,12 @@ export function AppShell({
   // pins tablet to the default `lcr` branch.
   const [leftPanelVisible, setLeftPanelVisible] = useLocalStorageState<boolean>('panel-visibility:left', true)
   const [rightPanelVisible, setRightPanelVisible] = useLocalStorageState<boolean>('panel-visibility:right', true)
+
+  const [toolbarExpanded, setToolbarExpanded] = useLocalStorageState<boolean>(TOOLBAR_EXPANDED_STORAGE_KEY, false)
+  const toolbarExpandedState = useMemo(
+    () => ({ expanded: toolbarExpanded, toggle: () => setToolbarExpanded((value) => !value) }),
+    [toolbarExpanded, setToolbarExpanded],
+  )
 
   const leftPanelRef = useRef<HTMLElement>(null)
   const leftRailRef = useRef<HTMLElement>(null)
@@ -474,7 +481,8 @@ export function AppShell({
       )}
 
       {/* Main work area */}
-      <div className={`app-body app-body--${workspaceLayoutClass} app-body--toolbar-left ${tabletShell ? 'app-body--tablet' : ''}`} style={bodyStyle}>
+      <div className={`app-body app-body--${workspaceLayoutClass} app-body--toolbar-left ${tabletShell ? 'app-body--tablet' : ''} ${toolbarExpanded ? 'app-body--toolbar-expanded' : ''}`} style={bodyStyle}>
+        <ToolbarExpandedContext.Provider value={toolbarExpandedState}>
         {tabletShell ? (
           <aside className="app-left-rail app-left-rail--tablet" aria-label={t('appShell.drawer.tools')}>
             <ToolRail onZoomToModel={onZoomToModel} onImportComplete={onImportComplete} />
@@ -484,6 +492,7 @@ export function AppShell({
             {creationToolbar}
           </aside>
         )}
+        </ToolbarExpandedContext.Provider>
 
         <aside className="panel-left" id="panel-left" ref={leftPanelRef}>
           <PanelSplit storageKey="project-tree" initialRatio={0.55} minFirst={160} minSecond={160}>

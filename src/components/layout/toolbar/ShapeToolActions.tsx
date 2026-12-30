@@ -38,6 +38,7 @@ function ShapeToolActions({
     <div className="toolbar-group">
       <ToolbarActionButton
         icon="merge"
+        name={t('appShell.toolRail.join')}
         label={pendingShapeAction === 'join' ? t('sketch.boolean.cancelJoin') : t('sketch.boolean.join')}
         active={pendingShapeAction === 'join'}
         disabled={hasCannedSelection}
@@ -47,6 +48,7 @@ function ShapeToolActions({
       />
       <ToolbarActionButton
         icon="cut"
+        name={t('appShell.toolRail.cut')}
         label={pendingShapeAction === 'cut' ? t('sketch.boolean.cancelCut') : t('sketch.boolean.cut')}
         active={pendingShapeAction === 'cut'}
         disabled={hasCannedSelection}

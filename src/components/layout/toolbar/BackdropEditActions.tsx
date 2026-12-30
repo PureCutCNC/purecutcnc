@@ -44,6 +44,7 @@ function BackdropEditActions({
     <div className="toolbar-group">
       <ToolbarActionButton
         icon="move"
+        name={t('appShell.toolRail.move')}
         label={pendingMoveMode === 'move' ? t('sketch.backdrop.cancelMove') : t('sketch.backdrop.move')}
         active={pendingMoveMode === 'move'}
         tooltipSide={tooltipSide}
@@ -51,12 +52,14 @@ function BackdropEditActions({
       />
       <ToolbarActionButton
         icon="trash"
+        name={t('appShell.toolRail.delete')}
         label={t('sketch.backdrop.delete')}
         tooltipSide={tooltipSide}
         onClick={onDelete}
       />
       <ToolbarActionButton
         icon="resize"
+        name={t('appShell.toolRail.resize')}
         label={pendingTransformMode === 'resize' ? t('sketch.backdrop.cancelResize') : t('sketch.backdrop.resize')}
         active={pendingTransformMode === 'resize'}
         tooltipSide={tooltipSide}
@@ -64,6 +67,7 @@ function BackdropEditActions({
       />
       <ToolbarActionButton
         icon="rotate"
+        name={t('appShell.toolRail.rotate')}
         label={pendingTransformMode === 'rotate' ? t('sketch.backdrop.cancelRotate') : t('sketch.backdrop.rotate')}
         active={pendingTransformMode === 'rotate'}
         tooltipSide={tooltipSide}
