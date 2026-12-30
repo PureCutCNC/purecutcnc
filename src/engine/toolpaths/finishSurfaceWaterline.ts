@@ -2301,9 +2301,10 @@ export function generateFinishSurfaceWaterline(
   )
   const slopeMask = buildSurfaceCutLimit(operation, baseHeightMap,
     (x, y) => safeToolTipZAt(x, y, baseHeightMap, tool), warnings, rest)
-  const slopeDomain = slopeMask === null ? null
-    // On the bare silhouette, as without a region: a region must not widen it.
-    : intersectSurfaceSlopeDomain(resolveRegionDomainCentre(modelSilhouettePaths, regionMask, toolOffset), slopeMask)
+  // The slope and Rest limits stay on the model silhouette, as they do without
+  // a region: a region must not widen them.
+  const limitBase = resolveRegionDomainCentre(modelSilhouettePaths, regionMask, toolOffset)
+  const slopeDomain = slopeMask === null ? null : intersectSurfaceSlopeDomain(limitBase, slopeMask)
   if (slopeDomain !== null && slopeDomain.length === 0) {
     if (!warnings.some((warning) => warning.code === 'finishSlopeEmpty')) warnings.push({ code: 'finishSlopeEmpty' })
     return { moves: [], stepLevels: new Set() }
@@ -2315,7 +2316,7 @@ export function generateFinishSurfaceWaterline(
   const safetyHeightMap = heightMapWithIntersectingAddTops(baseHeightMap, intersectingAdds)
   const linkInSlopeDomain = slopeDomain === null ? null
     : createSurfaceDomainLinkCheck(rest === null ? slopeDomain
-      : restLinkDomain(compositeAllowedForRegion ?? modelSilhouettePaths, rest))
+      : restLinkDomain(limitBase, rest))
   const slopeSafeLink = linkInSlopeDomain === null ? undefined : (from: ToolpathPoint, to: ToolpathPoint): boolean => {
     if (!linkInSlopeDomain(from, to)) return false
     const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (heightMapCellSize / 2)))
