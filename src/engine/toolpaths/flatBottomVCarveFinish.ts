@@ -20,7 +20,8 @@ import { flatBottomWallCentrelines, scaleAcross, scaleAroundPaths } from './flat
 import { wrappedConeScale, type FlatBottomAround } from './flatBottomVCarveAround'
 import type { FlatBottomTarget, FlatBottomWallSection } from './flatBottomVCarveTarget'
 import { buildExpandedTabFootprints, clampKeepOutPaths, differenceClipperPaths, unionClipperPaths } from './modelProtection'
-import { pushRapidAndPlunge, retractToSafe } from './pocket'
+import { takeNearest } from './areaOrder'
+import { pushRapidAndPlunge, retractToSafe, rotateContourToNearestEntry } from './pocket'
 import { buildMaskFromClipperPaths, buildRegionMask } from './regions'
 import { resolveRegionDomainCentre } from './regionDomain'
 import { boundsOf } from './rotaryModelMotion'
@@ -47,6 +48,12 @@ interface Segment {
 interface Edge extends Segment {
   bevel: boolean
   topZ: number
+}
+
+interface CornerCut {
+  from: ToolpathPoint
+  to: ToolpathPoint
+  contact: number
 }
 
 function segmentBetween(a: Point, b: Point): Segment {
@@ -242,13 +249,18 @@ function generateWallSection(
     position = to
   }
 
-  for (const loop of flatBottomWallCentrelines(geometry, radius)) {
+  const here = (): Point | null => position && toSection(position)
+  const loops = flatBottomWallCentrelines(geometry, radius)
+  while (loops.length > 0) {
+    const from = here()
+    const loop = rotateContourToNearestEntry(takeNearest(loops, (points) => points, from), from)
     for (const [index, point] of loop.entries()) {
       const next = loop[(index + 1) % loop.length]
       cut({ ...fromSection(point), z }, { ...fromSection(next), z }, radius)
     }
   }
 
+  const corners: CornerCut[][] = []
   for (const region of section.regions) {
     const scaled = { ...region, outer: region.outer.map(toSection), islands: region.islands.map((island) => island.map(toSection)) }
     const sampling = resolveMedialResolution(scaled)
@@ -275,18 +287,28 @@ function generateWallSection(
       return end
     }
     for (const chain of extractChains(graph)) {
+      let run: CornerCut[] | null = null
       for (let i = 1; i < chain.length; i += 1) {
         const first = nodes[chain[i - 1]]
         const last = nodes[chain[i]]
         if (Math.min(first.clearance, last.clearance) >= reach
-          || Math.max(first.clearance, last.clearance) <= CORNER_MARGIN) continue
+          || Math.max(first.clearance, last.clearance) <= CORNER_MARGIN) {
+          run = null
+          continue
+        }
         // Clip either endpoint without reversing the edge. Adjacent cuts keep
         // the same shared node and can be emitted as one continuous run.
         const from = clip(first, last)
         const to = clip(last, first)
         const raised = Math.max(excess[chain[i - 1]], excess[chain[i]])
-        cut(corner(from), corner(to), (from.clearance + to.clearance) / 2 + raised, true)
+        if (!run) corners.push(run = [])
+        run.push({ from: corner(from), to: corner(to), contact: (from.clearance + to.clearance) / 2 + raised })
       }
+    }
+  }
+  while (corners.length > 0) {
+    for (const { from, to, contact } of takeNearest(corners, ([first]) => [toSection(first.from)], here())) {
+      cut(from, to, contact, true)
     }
   }
   retractToSafe(moves, position, safeZ)

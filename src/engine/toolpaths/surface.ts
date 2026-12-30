@@ -65,9 +65,9 @@ import {
   executeDifference,
   generateStepLevels,
   hasFatalPocketTrochoidalWarning,
-  nextRoughSection,
+  nearestEntryIndex,
+  seededSections,
   offsetSectionEntryPoint,
-  offsetUnitEntryPoint,
   orderClosedContoursGreedy,
   orderClosedContoursGreedyPreservingRotation,
   orderNodesGreedy,
@@ -1025,18 +1025,14 @@ function generateRoughBandMoves(
       // byte-identical fallback seeded_offset must keep when no seed fits.
       const remainingOffsetSections = plan.regionTrees.map((node) => ({ node, parent: null, depth: 0 }))
       while (remainingOffsetSections.length > 0) {
-        const choice = nextRoughSection(
-          remainingSeedPlans,
+        const index = nearestEntryIndex(
           remainingOffsetSections,
-          (section, current, levelZ) => offsetSectionEntryPoint(
-            section, current, levelZ, direction, smoothRadius, wallCleanup, toolRadius,
+          (section, current) => offsetSectionEntryPoint(
+            section, current, z, direction, smoothRadius, wallCleanup, toolRadius,
           ),
           currentPosition,
-          z,
-          effectiveStepover,
-          direction,
         )
-        const [section] = remainingOffsetSections.splice(choice.index, 1)
+        const [section] = remainingOffsetSections.splice(index, 1)
         // A separately scheduled offset section never inherits a short
         // direct-cut link from the previous section. Its XY travel is
         // explicitly at safe Z before the configured entry resumes cutting.
@@ -1077,7 +1073,7 @@ function generateRoughBandMoves(
       // eligible for tangent S-curves); transitions from a seed stack or from
       // another tree travel at safe Z first — the same rule the legacy
       // section-to-section transitions used.
-      const { frontier, pendingChildren, unitByNode } = buildOffsetUnitFrontier(
+      const units = buildOffsetUnitFrontier(
         plan.regionTrees,
         direction,
         smoothRadius,
@@ -1085,24 +1081,13 @@ function generateRoughBandMoves(
         toolRadius,
       )
       let previousUnitRoot: OffsetRegionNode | null = null
-      while (remainingSeedPlans.length > 0 || frontier.length > 0) {
-        const choice = nextRoughSection(
-          remainingSeedPlans,
-          frontier,
-          offsetUnitEntryPoint,
-          currentPosition,
-          z,
-          effectiveStepover,
-          direction,
-        )
-        if (choice.kind === 'seed') {
-          const [seedPlan] = remainingSeedPlans.splice(choice.index, 1)
-          cutSeedStack(seedPlan)
+      for (const unit of seededSections(remainingSeedPlans, units, () => currentPosition, z, effectiveStepover, direction)) {
+        if (!('node' in unit)) {
+          cutSeedStack(unit)
           previousUnitRoot = null
           continue
         }
 
-        const [unit] = frontier.splice(choice.index, 1)
         if (previousUnitRoot !== unit.root) {
           currentPosition = retractToSafe(moves, currentPosition, safeZ)
         }
@@ -1130,17 +1115,6 @@ function generateRoughBandMoves(
           warnings,
         )
         previousUnitRoot = unit.root
-        const parentNode = unit.parent
-        if (parentNode !== null) {
-          const remaining = (pendingChildren.get(parentNode) ?? 0) - 1
-          pendingChildren.set(parentNode, remaining)
-          if (remaining <= 0) {
-            const promoted = unitByNode.get(parentNode)
-            if (promoted !== undefined) {
-              frontier.push(promoted)
-            }
-          }
-        }
       }
     }
 
@@ -1463,7 +1437,7 @@ function generateFinishBandMoves(
       // endpoint. A seed stack is an independent section — its links are only
       // safe inside the stack — so every cross-section transition retracts
       // before the nearest-entry choice moves in XY.
-      const { frontier, pendingChildren, unitByNode } = buildOffsetUnitFrontier(
+      const units = buildOffsetUnitFrontier(
         floorTrees,
         direction,
         floorSmoothRadius,
@@ -1507,24 +1481,13 @@ function generateFinishBandMoves(
           previousCircleEnd = currentPosition
         }
       }
-      while (remainingSeedPlans.length > 0 || frontier.length > 0) {
-        const choice = nextRoughSection(
-          remainingSeedPlans,
-          frontier,
-          offsetUnitEntryPoint,
-          currentPosition,
-          z,
-          floorStepover,
-          direction,
-        )
-        if (choice.kind === 'seed') {
-          const [seedPlan] = remainingSeedPlans.splice(choice.index, 1)
-          cutSeedStack(seedPlan)
+      for (const unit of seededSections(remainingSeedPlans, units, () => currentPosition, z, floorStepover, direction)) {
+        if (!('node' in unit)) {
+          cutSeedStack(unit)
           previousUnitRoot = null
           continue
         }
 
-        const [unit] = frontier.splice(choice.index, 1)
         if (previousUnitRoot !== unit.root) {
           currentPosition = retractToSafe(moves, currentPosition, safeZ)
         }
@@ -1550,17 +1513,6 @@ function generateFinishBandMoves(
           warnings,
         )
         previousUnitRoot = unit.root
-        const parentNode = unit.parent
-        if (parentNode !== null) {
-          const remaining = (pendingChildren.get(parentNode) ?? 0) - 1
-          pendingChildren.set(parentNode, remaining)
-          if (remaining <= 0) {
-            const promoted = unitByNode.get(parentNode)
-            if (promoted !== undefined) {
-              frontier.push(promoted)
-            }
-          }
-        }
       }
     }
 
