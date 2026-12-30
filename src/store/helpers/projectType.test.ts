@@ -307,8 +307,9 @@ const BASE_HASHES = {
   // their ends follows the real clearance, which adds six moves per operation.
   'v-carve-noise-test.camj': '5a33859fb60ee954',
   // Its four Bézier edges now carry sampling allowances, so runs of their
-  // short chords fit as arcs.
-  'another-pocket-test.camj': '176c43ea48b9bbea',
+  // short chords fit as arcs. #1591 recaptured it: the same pieces are cut in
+  // an order with less travel, and the stock left is the same.
+  'another-pocket-test.camj': '09f1b9de847aa9e6',
   // #1177 recaptured the `around` pair: the fixture's ball reads the exact
   // sphere drop, so the rough's layers are level and merge (1465 -> 407
   // moves, the same cut length). The non-rotary rows are untouched.
