@@ -37,7 +37,8 @@
  *     shape as gone.
  *   - **inner-first survives the frontier** — the first offset branch of the
  *     level reaches one stepover outside a seed island (a leaf ring), and the
- *     level's longest ring run is its last (the wall-side root), so parents
+ *     level's longest ring run is the wall-side root, with only the loops
+ *     around the islands of that same node after it, so parents
  *     only become eligible after their children complete. Leftover excursions
  *     (issue #576) trail the tree and are classified out of both claims.
  *   - **no coverage loss** — every seed stack still emits its full laps, and
@@ -60,7 +61,10 @@ import { cornerSmoothingRadius } from './offsetSmoothing'
 import { resolvePocketRegions } from './resolver'
 import { buildSweptCoverage } from './sweptCoverage'
 import { normalizeProject } from '../../store/helpers/projectFormat'
-import type { Operation, Point, Project } from '../../types/project'
+import { defaultOperationForTarget } from '../../store/helpers/operationDefaults'
+import { projectWithFeatures } from '../../test/projectFixtures'
+import { circleProfile, defaultTool, newProject, rectProfile } from '../../types/project'
+import type { Operation, Point, Project, SketchFeature } from '../../types/project'
 import type { ToolpathMove } from './types'
 
 function assert(condition: boolean, message: string): asserts condition {
@@ -254,10 +258,21 @@ function testFrontierInterleavesSeedStacksAndOffsetBranches(): void {
   const ringLengths = runs.map((run, index) => ({ index, kind: runKind(run, onCircle), length: runLength(run) }))
     .filter((entry) => entry.kind === 'ring')
   const longest = ringLengths.reduce((best, entry) => entry.length > best.length ? entry : best)
-  const lastRing = ringLengths[ringLengths.length - 1]
+  // The root node also carries the loops around the islands. Those are cut
+  // with the wall ring, before or after it.
+  const islands = resolvePocketRegions(project, operation).bands[0].regions.flatMap((region) => region.islands)
+  const isIslandLoop = (run: ToolpathMove[]): boolean => islands.some((island) => run.every((move) => (
+    island.some((point, i) => {
+      const next = island[(i + 1) % island.length]
+      const [dx, dy] = [next.x - point.x, next.y - point.y]
+      const t = Math.max(0, Math.min(1, ((move.to.x - point.x) * dx + (move.to.y - point.y) * dy) / (dx * dx + dy * dy || 1)))
+      return Math.hypot(move.to.x - point.x - dx * t, move.to.y - point.y - dy * t) <= toolRadius * 1.01
+    })
+  )))
+  const after = runs.slice(longest.index + 1)
   assert(
-    longest.index === lastRing.index,
-    `the longest (wall-side root) ring must be cut last, got run ${longest.index} of ${lastRing.index}`,
+    after.every(isIslandLoop),
+    `only island loops may follow the longest (wall-side root) ring, got ${after.length} runs after it`,
   )
 
   // No seed lap may go missing while the frontier reorders work.
@@ -319,7 +334,35 @@ function testFrontierKeepsOffsetCoverage(): void {
   console.log('frontier coverage: PASSED (nothing the offset pattern clears is lost)')
 }
 
+/**
+ * Always cutting the closest piece next skipped small corners, and the tool
+ * crossed the whole pocket for them at the end (#1591).
+ */
+function testCornersAreNotLeftForTheEnd(): void {
+  const base = newProject('corner-order', 'mm')
+  const tool = { ...defaultTool('mm', 1), type: 'flat_endmill' as const, diameter: 19 }
+  const part = (id: string, operation: SketchFeature['operation'], profile: SketchFeature['sketch']['profile']): SketchFeature => ({
+    id, name: id, kind: 'composite', folderId: null, operation, z_top: 20, z_bottom: 16, visible: true, locked: false,
+    sketch: { profile, origin: { x: 0, y: 0 }, orientationAngle: 90, dimensions: [], constraints: [] },
+  })
+  const project = projectWithFeatures({ ...base, tools: [tool] }, [
+    part('pocket', 'subtract', rectProfile(0, 0, 486, 228)),
+    part('right', 'add', circleProfile(419, 63, 38)),
+    part('left', 'add', circleProfile(63, 174, 35)),
+  ])
+  const operation: Operation = {
+    ...defaultOperationForTarget(project, 'pocket', 'rough', { source: 'features', featureIds: ['pocket'] }, 1),
+    toolRef: tool.id, pocketPattern: 'seeded_offset', stepover: 0.32, stepdown: 5,
+  }
+  const travel = generatePocketToolpath(project, operation).moves
+    .filter((move) => move.kind === 'rapid')
+    .reduce((sum, move) => sum + Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y), 0)
+  assert(travel < 2350, `the corners must be cut on the way past, not at the end: ${travel.toFixed(0)} mm of travel`)
+  console.log('corner order: PASSED (no long trips back for skipped corners)')
+}
+
 try {
+  testCornersAreNotLeftForTheEnd()
   testFrontierInterleavesSeedStacksAndOffsetBranches()
   testFrontierKeepsOffsetCoverage()
   console.log('\nAll seedScheduling tests PASSED.')

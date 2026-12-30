@@ -210,6 +210,11 @@ assert.ok(connectedCorners.moves.filter(({ kind }) => kind === 'plunge').length 
 assert.ok(connectedCorners.moves.some(({ kind, from, to }) => kind === 'cut' && from.z !== to.z),
   'connected cleanup still cuts the V ramps')
 
+// Outlines and corners are not listed in a useful cutting order (#1591).
+const wordTravel = pathFor(fixture('BOARD', 'pocket'), 1).moves.filter(({ kind }) => kind === 'rapid')
+  .reduce((sum, { from, to }) => sum + Math.hypot(to.x - from.x, to.y - from.y), 0)
+assert.ok(wordTravel < 300, `walls and corners are cut nearest first: ${wordTravel.toFixed(0)} mm of travel`)
+
 const clearance = pathFor(raised, 0)
 const finishing = pathFor(raised, 1)
 assert.ok(clearance.moves.some(({ kind, to }) => kind === 'cut' && to.z === 18), JSON.stringify(clearance.warnings))

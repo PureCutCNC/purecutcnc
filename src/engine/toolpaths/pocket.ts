@@ -2918,10 +2918,6 @@ interface OffsetRingSection {
   depth: number
 }
 
-type RoughSectionChoice =
-  | { kind: 'seed'; index: number }
-  | { kind: 'offset'; index: number }
-
 function nearestContourEntryPoint(
   contour: Point[],
   current: ToolpathPoint | null,
@@ -2942,17 +2938,6 @@ function nearestContourEntryPoint(
     }
   }
   return { x: nearest.x, y: nearest.y, z }
-}
-
-function seedPlanEntryPoint(
-  plan: SeedCirclePlan,
-  current: ToolpathPoint | null,
-  z: number,
-  stepover: number,
-  direction: CutDirection,
-): ToolpathPoint | null {
-  const firstCircle = applyContourDirection(seedCircleContours(plan, stepover), direction)[0]
-  return firstCircle ? nearestContourEntryPoint(firstCircle, current, z) : null
 }
 
 export function offsetSectionEntryPoint(
@@ -3020,6 +3005,12 @@ interface OffsetUnit {
   preserveRotation: boolean
 }
 
+interface OffsetUnitFrontier {
+  frontier: OffsetUnit[]
+  pendingChildren: Map<OffsetRegionNode, number>
+  unitByNode: Map<OffsetRegionNode, OffsetUnit>
+}
+
 /**
  * Flatten offset trees into a frontier of eligible ring units plus the
  * bookkeeping that keeps inner-first order: a unit is eligible immediately
@@ -3033,11 +3024,7 @@ export function buildOffsetUnitFrontier(
   smoothRadius: number | null | undefined,
   wallCleanup: WallCornerCleanupContext | undefined,
   toolRadius: number,
-): {
-  frontier: OffsetUnit[]
-  pendingChildren: Map<OffsetRegionNode, number>
-  unitByNode: Map<OffsetRegionNode, OffsetUnit>
-} {
+): OffsetUnitFrontier {
   const frontier: OffsetUnit[] = []
   const pendingChildren = new Map<OffsetRegionNode, number>()
   const unitByNode = new Map<OffsetRegionNode, OffsetUnit>()
@@ -3070,7 +3057,7 @@ export function buildOffsetUnitFrontier(
   return { frontier, pendingChildren, unitByNode }
 }
 
-export function offsetUnitEntryPoint(
+function offsetUnitEntryPoint(
   unit: OffsetUnit,
   current: ToolpathPoint | null,
   z: number,
@@ -3081,44 +3068,144 @@ export function offsetUnitEntryPoint(
     : nearestContourEntryPoint(unit.entryContour, current, z)
 }
 
-export function nextRoughSection<T>(
-  seedPlans: readonly SeedCirclePlan[],
-  offsetCandidates: readonly T[],
-  offsetEntryPoint: (candidate: T, current: ToolpathPoint | null, z: number) => ToolpathPoint | null,
+/** Index of the candidate whose entry is closest to the tool. */
+export function nearestEntryIndex<T>(
+  candidates: readonly T[],
+  entryPoint: (candidate: T, current: ToolpathPoint | null) => ToolpathPoint | null,
   current: ToolpathPoint | null,
+): number {
+  let best = 0
+  let bestDistance = Number.POSITIVE_INFINITY
+  if (current === null) return best
+  for (let index = 0; index < candidates.length; index += 1) {
+    const entry = entryPoint(candidates[index], current)
+    if (!entry) continue
+    const distance = xyDistanceSquared(current, entry)
+    if (distance < bestDistance) {
+      best = index
+      bestDistance = distance
+    }
+  }
+  return best
+}
+
+/** One part of a seeded level: a whole seed stack, or one offset unit. */
+type SeededSection = SeedCirclePlan | OffsetUnit
+
+/** Sections that stay together: a seed stack, or rings each inside the next. */
+interface SeededRun {
+  sections: SeededSection[]
+  entry: Point
+  exit: Point
+  /** Ring around the last one: null for the outermost, absent for a seed stack. */
+  parent?: OffsetRegionNode | null
+}
+
+/**
+ * Hand out the seed stacks and offset units of one level in cutting order.
+ * Nearest-first alone skips small corners and crosses the pocket for them at
+ * the end, so a skipped piece is cut early where that shortens the travel. The
+ * order is worked out again from where the tool really is after every run.
+ */
+export function* seededSections(
+  seedPlans: readonly SeedCirclePlan[],
+  { frontier, pendingChildren, unitByNode }: OffsetUnitFrontier,
+  position: () => ToolpathPoint | null,
   z: number,
   stepover: number,
   direction: CutDirection,
-): RoughSectionChoice {
-  if (current === null) {
-    return seedPlans.length > 0 ? { kind: 'seed', index: 0 } : { kind: 'offset', index: 0 }
+): Generator<SeededSection> {
+  const firstCircles = new Map(seedPlans.map((seed) => (
+    [seed, applyContourDirection(seedCircleContours(seed, stepover), direction)[0]]
+  )))
+  const entryPoint = (section: SeededSection, from: ToolpathPoint | null): ToolpathPoint | null => (
+    'node' in section
+      ? offsetUnitEntryPoint(section, from, z)
+      : nearestContourEntryPoint(firstCircles.get(section) ?? [], from, z)
+  )
+  /** Take a section out of `ready`, adding the ring its last child frees. */
+  const take = (section: SeededSection, ready: SeededSection[], pending: Map<OffsetRegionNode, number>): void => {
+    ready.splice(ready.indexOf(section), 1)
+    if (!('node' in section) || section.parent === null) return
+    const left = pending.get(section.parent)! - 1
+    pending.set(section.parent, left)
+    if (left === 0) ready.push(unitByNode.get(section.parent)!)
   }
-
-  let choice: RoughSectionChoice = seedPlans.length > 0
-    ? { kind: 'seed', index: 0 }
-    : { kind: 'offset', index: 0 }
-  let bestDistance = Number.POSITIVE_INFINITY
-
-  for (let index = 0; index < seedPlans.length; index += 1) {
-    const entry = seedPlanEntryPoint(seedPlans[index], current, z, stepover, direction)
-    if (!entry) continue
-    const distance = xyDistanceSquared(current, entry)
-    if (distance < bestDistance) {
-      choice = { kind: 'seed', index }
-      bestDistance = distance
+  const ready: SeededSection[] = [...seedPlans, ...frontier]
+  while (ready.length > 0) {
+    const start = position()
+    const runs = nearestFirstRuns(ready, pendingChildren, start, entryPoint, take)
+    for (const section of nextSeededRun(runs, start).sections) {
+      yield section
+      take(section, ready, pendingChildren)
     }
   }
-  for (let index = 0; index < offsetCandidates.length; index += 1) {
-    const entry = offsetEntryPoint(offsetCandidates[index], current, z)
-    if (!entry) continue
-    const distance = xyDistanceSquared(current, entry)
-    if (distance < bestDistance) {
-      choice = { kind: 'offset', index }
-      bestDistance = distance
-    }
-  }
+}
 
-  return choice
+/** Everything still to cut, always taking the closest next. */
+function nearestFirstRuns(
+  readyNow: readonly SeededSection[],
+  pendingNow: ReadonlyMap<OffsetRegionNode, number>,
+  start: ToolpathPoint | null,
+  entryPoint: (section: SeededSection, from: ToolpathPoint | null) => ToolpathPoint | null,
+  take: (section: SeededSection, ready: SeededSection[], pending: Map<OffsetRegionNode, number>) => void,
+): SeededRun[] {
+  const ready = [...readyNow]
+  const pending = new Map(pendingNow)
+  const runs: SeededRun[] = []
+  let position = start
+  while (ready.length > 0) {
+    const section = ready[nearestEntryIndex(ready, entryPoint, position)]
+    const entry = entryPoint(section, position) ?? position ?? { x: 0, y: 0, z: 0 }
+    const isUnit = 'node' in section
+    const last = runs.at(-1)
+    // Where the last lap of a stack ends is not known, so count from the middle.
+    position = isUnit ? entry : { ...section.centre, z: entry.z }
+    if (isUnit && last && last.parent === section.node) {
+      last.sections.push(section)
+      last.exit = position
+      last.parent = section.parent
+    } else {
+      runs.push({ sections: [section], entry, exit: position, ...(isUnit ? { parent: section.parent } : {}) })
+    }
+    take(section, ready, pending)
+  }
+  return runs
+}
+
+/** Move runs to where they shorten the travel, then return the first one. */
+function nextSeededRun(runs: SeededRun[], start: ToolpathPoint | null): SeededRun {
+  // Without a start, the first run is the largest seed stack: keep it.
+  if (start === null) return runs[0]
+  // A ring waits for the rings inside it, and the outermost for the seed stacks.
+  const goesBefore = (first: SeededRun, second: SeededRun): boolean => (
+    first.parent
+      ? second.sections.some((section) => 'node' in section && section.node === first.parent)
+      : first.parent === undefined && second.parent === null
+  )
+  const hop = (from: SeededRun | undefined, to: SeededRun | undefined): number => {
+    const a = from ? from.exit : start
+    return to ? Math.hypot(a.x - to.entry.x, a.y - to.entry.y) : 0
+  }
+  for (let count = 0; count < runs.length; count += 1) {
+    let best = { gain: 1e-6, from: 0, to: 0 }
+    runs.forEach((run, from) => {
+      const saved = hop(runs[from - 1], run) + hop(run, runs[from + 1]) - hop(runs[from - 1], runs[from + 1])
+      if (saved <= best.gain) return
+      for (const step of [-1, 1]) {
+        for (let to = from + step; to >= 0 && to < runs.length; to += step) {
+          const passed = runs[to]
+          if (step < 0 ? goesBefore(passed, run) : goesBefore(run, passed)) break
+          const [before, after] = step < 0 ? [runs[to - 1], passed] : [passed, runs[to + 1]]
+          const gain = saved - hop(before, run) - hop(run, after) + hop(before, after)
+          if (gain > best.gain) best = { gain, from, to }
+        }
+      }
+    })
+    if (best.from === best.to) break
+    runs.splice(best.to, 0, ...runs.splice(best.from, 1))
+  }
+  return runs[0]
 }
 
 /**
@@ -4368,18 +4455,14 @@ function planRoughBand(
       // byte-identical fallback seeded_offset must keep when no seed fits.
       const remainingOffsetSections = regionTrees.map((node) => ({ node, parent: null, depth: 0 }))
       while (remainingOffsetSections.length > 0) {
-        const choice = nextRoughSection(
-          remainingSeedPlans,
+        const index = nearestEntryIndex(
           remainingOffsetSections,
-          (section, current, levelZ) => offsetSectionEntryPoint(
-            section, current, levelZ, direction, smoothRadius, wallCleanup, floorReach,
+          (section, current) => offsetSectionEntryPoint(
+            section, current, z, direction, smoothRadius, wallCleanup, floorReach,
           ),
           currentPosition,
-          z,
-          effectiveStepover,
-          direction,
         )
-        const [section] = remainingOffsetSections.splice(choice.index, 1)
+        const [section] = remainingOffsetSections.splice(index, 1)
         // A separately scheduled offset section never inherits a short
         // direct-cut link from the previous section. Its XY travel is
         // explicitly at safe Z before the configured entry resumes cutting.
@@ -4417,7 +4500,7 @@ function planRoughBand(
       // eligible for tangent S-curves); transitions from a seed stack or from
       // another tree travel at safe Z first, the same rule the legacy
       // section-to-section transitions used.
-      const { frontier, pendingChildren, unitByNode } = buildOffsetUnitFrontier(
+      const units = buildOffsetUnitFrontier(
         regionTrees,
         direction,
         smoothRadius,
@@ -4425,24 +4508,13 @@ function planRoughBand(
         toolRadius,
       )
       let previousUnitRoot: OffsetRegionNode | null = null
-      while (remainingSeedPlans.length > 0 || frontier.length > 0) {
-        const choice = nextRoughSection(
-          remainingSeedPlans,
-          frontier,
-          offsetUnitEntryPoint,
-          currentPosition,
-          z,
-          effectiveStepover,
-          direction,
-        )
-        if (choice.kind === 'seed') {
-          const [seedPlan] = remainingSeedPlans.splice(choice.index, 1)
-          cutSeedStack(seedPlan)
+      for (const unit of seededSections(remainingSeedPlans, units, () => currentPosition, z, effectiveStepover, direction)) {
+        if (!('node' in unit)) {
+          cutSeedStack(unit)
           previousUnitRoot = null
           continue
         }
 
-        const [unit] = frontier.splice(choice.index, 1)
         if (previousUnitRoot !== unit.root) {
           currentPosition = retractToSafe(moves, currentPosition, safeZ)
         }
@@ -4470,17 +4542,6 @@ function planRoughBand(
           warnings,
         )
         previousUnitRoot = unit.root
-        const parentNode = unit.parent
-        if (parentNode !== null) {
-          const remaining = (pendingChildren.get(parentNode) ?? 0) - 1
-          pendingChildren.set(parentNode, remaining)
-          if (remaining <= 0) {
-            const promoted = unitByNode.get(parentNode)
-            if (promoted !== undefined) {
-              frontier.push(promoted)
-            }
-          }
-        }
       }
     }
 
@@ -5004,7 +5065,7 @@ function generateFinishBandMoves(
       // endpoint. A seed stack is an independent section — its links are only
       // safe inside the stack — so every cross-section transition retracts
       // before the nearest-entry choice moves in XY.
-      const { frontier, pendingChildren, unitByNode } = buildOffsetUnitFrontier(
+      const units = buildOffsetUnitFrontier(
         floorTrees,
         direction,
         floorSmoothRadius,
@@ -5048,24 +5109,13 @@ function generateFinishBandMoves(
           previousCircleEnd = currentPosition
         }
       }
-      while (remainingSeedPlans.length > 0 || frontier.length > 0) {
-        const choice = nextRoughSection(
-          remainingSeedPlans,
-          frontier,
-          offsetUnitEntryPoint,
-          currentPosition,
-          z,
-          floorStepover,
-          direction,
-        )
-        if (choice.kind === 'seed') {
-          const [seedPlan] = remainingSeedPlans.splice(choice.index, 1)
-          cutSeedStack(seedPlan)
+      for (const unit of seededSections(remainingSeedPlans, units, () => currentPosition, z, floorStepover, direction)) {
+        if (!('node' in unit)) {
+          cutSeedStack(unit)
           previousUnitRoot = null
           continue
         }
 
-        const [unit] = frontier.splice(choice.index, 1)
         if (previousUnitRoot !== unit.root) {
           currentPosition = retractToSafe(moves, currentPosition, safeZ)
         }
@@ -5091,17 +5141,6 @@ function generateFinishBandMoves(
           warnings,
         )
         previousUnitRoot = unit.root
-        const parentNode = unit.parent
-        if (parentNode !== null) {
-          const remaining = (pendingChildren.get(parentNode) ?? 0) - 1
-          pendingChildren.set(parentNode, remaining)
-          if (remaining <= 0) {
-            const promoted = unitByNode.get(parentNode)
-            if (promoted !== undefined) {
-              frontier.push(promoted)
-            }
-          }
-        }
       }
     }
 
