@@ -200,7 +200,10 @@ const finishOp = defaultOperationForTarget(
   0,
   { tool: fullTool, toolRef: fullTool.id },
 )
-strictEqual(supportsTaperedBall(baseProject, finishOp), true)
+for (const [projectType, supported] of [['milling', true], ['rotary', true], ['plasma', false]] as const) {
+  const typed = { ...baseProject, meta: { ...baseProject.meta, projectType } }
+  strictEqual(supportsTaperedBall(typed, finishOp), supported, `tapered ball finish in a ${projectType} project`)
+}
 near(toolDefaultStepover(fullTool), 0.12 * (0.0625 / 0.25))
 near(finishOp.stepover * fullTool.diameter, 0.12 * 0.0625)
 near(finishOp.waterlineMicroStepover ?? 0, 0.12 * 0.0625)
