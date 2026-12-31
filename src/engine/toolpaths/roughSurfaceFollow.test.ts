@@ -564,16 +564,30 @@ test('a region inside the island of another region keeps its area (#1555)', () =
   assert.equal(calculateClipperArea(regionAreas([ground, ledge])), 40 ** 2 - 30 ** 2 + 20 ** 2 - 10 ** 2)
 })
 
-test('a flat ledge on a model is cleared to its edges (#1555)', async () => {
+/**
+ * A tray: the ledge is its floor, and the ground around the model has the whole tray as an island.
+ * The floor rises by `tilt` from x = 10 to x = 70; a flat one gets a level of its own.
+ */
+function trayStl(floorZ: number, tilt = 0): string {
   const lines: string[] = []
-  // A tray: the ledge is its floor, and the ground around the model has the whole tray as an island.
-  addBoxTris(lines, 10, 10, 0, 70, 70, 6)
-  addBoxTris(lines, 10, 10, 6, 70, 13.3, 12)
-  addBoxTris(lines, 10, 66.7, 6, 70, 70, 12)
-  addBoxTris(lines, 10, 13.3, 6, 13.3, 66.7, 12)
-  addBoxTris(lines, 66.7, 13.3, 6, 70, 66.7, 12)
-  addBoxTris(lines, 28.3, 28.3, 6, 51.7, 51.7, 12)
-  const stl = `data:model/stl;base64,${Buffer.from(['solid ledge', ...lines, 'endsolid ledge'].join('\n'), 'utf8').toString('base64')}`
+  addBoxTris(lines, 10, 10, 0, 70, 70, floorZ)
+  if (tilt > 0) {
+    const [a, b, c, d]: Vertex[] = [
+      [10, 10, floorZ], [70, 10, floorZ + tilt], [70, 70, floorZ + tilt], [10, 70, floorZ],
+    ]
+    pushTri(lines, a, b, c)
+    pushTri(lines, a, c, d)
+  }
+  addBoxTris(lines, 10, 10, floorZ, 70, 13.3, 12)
+  addBoxTris(lines, 10, 66.7, floorZ, 70, 70, 12)
+  addBoxTris(lines, 10, 13.3, floorZ, 13.3, 66.7, 12)
+  addBoxTris(lines, 66.7, 13.3, floorZ, 70, 66.7, 12)
+  addBoxTris(lines, 28.3, 28.3, floorZ, 51.7, 51.7, 12)
+  return `data:model/stl;base64,${Buffer.from(['solid ledge', ...lines, 'endsolid ledge'].join('\n'), 'utf8').toString('base64')}`
+}
+
+test('a flat ledge on a model is cleared to its edges (#1555)', async () => {
+  const stl = trayStl(6)
   const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6.35 }
   const { project, modelId } = buildProject(stl, 80, 80, 12, [tool])
   for (const pocketPattern of ['offset', 'parallel'] as const) {
@@ -598,6 +612,36 @@ test('a flat ledge on a model is cleared to its edges (#1555)', async () => {
     assert.equal(ridges, 0, `${pocketPattern}: ${(ridges * 0.04).toFixed(1)} mm² of ridges`)
     const report = await verifyAgainstModel({
       project: on.withOp, setup: project.setups[0], items: [toReplayItem(on.withOp, on.op, on.result)], detailCells: 180,
+    })
+    assert.equal(report.summary?.gougeCells, 0, `${pocketPattern}: gouges`)
+  }
+})
+
+test('a ledge with its floor between two levels has no shelf along its walls (#1555)', async () => {
+  const floorZ = 4.7
+  const tilt = 0.2
+  const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 6.35 }
+  const { project, modelId } = buildProject(trayStl(floorZ, tilt), 80, 80, 12, [tool])
+  for (const pocketPattern of ['offset', 'parallel'] as const) {
+    const op = makeRoughOp(project, modelId, tool.id, {
+      pocketPattern, stepdown: 3, stepover: 0.4, stockToLeaveAxial: 0, stockToLeaveRadial: 0, followModelSurface: true,
+    })
+    const withOp = { ...project, operations: [op] }
+    const result = computeOperationToolpath(withOp, op)!.result
+    const stock = createSurfaceStockMap({ width: 400, height: 400, minX: 0, minY: 0, cellSize: 0.2, initialStockZ: 12 })
+    applyToolpathToSurfaceStockMap(stock, normalizeToolForProject(tool, project), result.moves, 0)
+    let shelf = 0
+    // The straight part of the four walls, clear of the corners the cutter cannot reach.
+    for (let along = 100; along < 300; along += 1) {
+      for (let off = 68; off < 80; off += 1) {
+        for (const cell of [along * 400 + off, along * 400 + 399 - off, off * 400 + along, (399 - off) * 400 + along]) {
+          if (stock.stockZ[cell] - (floorZ + tilt) >= 0.3) shelf += 1
+        }
+      }
+    }
+    assert.equal(shelf, 0, `${pocketPattern}: ${(shelf * 0.04).toFixed(1)} mm² of shelf`)
+    const report = await verifyAgainstModel({
+      project: withOp, setup: project.setups[0], items: [toReplayItem(withOp, op, result)], detailCells: 180,
     })
     assert.equal(report.summary?.gougeCells, 0, `${pocketPattern}: gouges`)
   }

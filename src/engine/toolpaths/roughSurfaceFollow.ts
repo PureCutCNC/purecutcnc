@@ -604,6 +604,20 @@ export function generateRoughSurfaceFollowToolpath(
     return { operationId: resolved.operationId, moves: [], warnings, bounds: null, stepLevels: [] }
   }
 
+  // The ledges of each level: regions inside the island of another region at that
+  // level or at one above it.
+  const islandsSoFar: { region: ResolvedPocketRegion; island: IndexedClipperPath }[] = []
+  const ledgesByLevel = levels.map(({ insetRegions }) => {
+    for (const region of insetRegions) {
+      for (const island of region.islands) islandsSoFar.push({ region, island: indexClipperPath(toClipperPath(island)) })
+    }
+    return insetRegions.filter((ledge) => {
+      const x = Math.round(ledge.outer[0].x * DEFAULT_CLIPPER_SCALE)
+      const y = Math.round(ledge.outer[0].y * DEFAULT_CLIPPER_SCALE)
+      return islandsSoFar.some(({ region, island }) => region !== ledge && insideIndexedPaths([island], x, y))
+    })
+  })
+
   // Mark cells inside the active layer's clearable material footprint so uncut
   // surrounding stock walls outside the tool-centre envelope never cap a
   // tangent perimeter pass upward.
@@ -1121,14 +1135,22 @@ export function generateRoughSurfaceFollowToolpath(
 
     // Second pass over active flat-floor wall-foot contours so any lane arc
     // merged into the 3D model region is cut after Step 1 clears open stock.
-    if (flatPaths.length > 0) {
+    // A ledge whose floor lies between this level and the one above has no region
+    // here, and the grid's rounded edge keeps the lanes off its walls. Trace its
+    // outline from the level above where stock is left along it (#1555).
+    const unfinishedLedges = (ledgesByLevel[levels.indexOf(level) - 1] ?? []).filter(
+      (ledge) => [ledge.outer, ...ledge.islands].some(loopHasUncutStock),
+    )
+    if (flatPaths.length > 0 || unfinishedLedges.length > 0) {
       const wallStartIndex = allMoves.length
       const flatRegions = orderRegionsGreedy(
         polyTreeToRegions(executeDifference(flatPaths, []), [], []),
         currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
       )
+      const ledgePaths = intersectClipperPaths(regionAreas(unfinishedLedges), envelopePaths)
+      const ledgeRegions = polyTreeToRegions(executeDifference(ledgePaths, []), [], [])
       const wallContours = orderClosedContoursGreedy(
-        applyContourDirection(buildContourLoops(flatRegions), resolved.direction),
+        applyContourDirection(buildContourLoops([...flatRegions, ...ledgeRegions]), resolved.direction),
         currentPosition ? { x: currentPosition.x, y: currentPosition.y } : null,
       )
       for (const contour of wallContours) {
