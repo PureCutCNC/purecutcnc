@@ -205,6 +205,34 @@ before. Block and square blanks have no descriptor, so their boundary floor
 stays the stock bottom, their walls keep the established normals and their
 scenes are unchanged; cutting, playback, reset and uploads stay the shared ones.
 
+## Sharp view
+
+The **Sharp view** button (issue #1600, off by default) redraws the visible stock
+in finer cells whenever the camera has rested for 120 ms.
+
+- The ordinary stock stays mounted. It is hidden only while a sharp window that
+  covers everything visible is shown, so there is always a complete picture of
+  the current cut. A new simulation, a lost graphics context or playback drops
+  the sharp window first.
+- The window is an ordinary flat grid over the visible part, about 3.5 screen
+  pixels per cell, whose textures are made on the graphics card. The surface,
+  wall and outline shaders are the same ones. At that size the surface shader
+  already draws the exact cutter surface inside a cell, so finer cells would
+  cost more and show less.
+- Every move of the move table is drawn over its reach with the replay's cutter
+  formula, and the depth test keeps the lowest. Cuts reaching a cell at the same
+  depth are told apart by reach, as in the replay, because the winner also places
+  the wall beside the cell.
+- Cells past the stock's sides count as empty, and the wall between is put
+  exactly on the side.
+- It covers a flat block cut from one side by the cutters the move table can
+  describe. Verify, Around, round bars, shaped stock, stock cut from both sides
+  and Play tool keep the ordinary grid. Statistics always come from that grid.
+- One window is spread over all visible stock. A low view that also takes in
+  distant stock can therefore be no finer than the ordinary grid, and then the
+  ordinary picture stays. A cut or wall narrower than a cell can be missed, as on
+  the ordinary grid. Both are later steps of #1600.
+
 ## Invariants
 
 - A stock shape never selects a different grid, cutting kernel or playback. A

@@ -50,6 +50,8 @@ export const viewportZhCN: Record<keyof typeof viewportEn, string> = {
   'viewport.sim.modeVisible': '可见',
   'viewport.sim.detailLabel': '细节',
   'viewport.sim.detailTitle': '仿真细节',
+  'viewport.sim.sharpView': '清晰视图',
+  'viewport.sim.sharpViewHint': '视图停止移动后，以完整细节重新绘制可见毛坯',
   'viewport.buttonTooltip': '{name}：{hint}',
   'viewport.lightLabel': '光照',
   'viewport.lightTitle': '3D 视图和仿真视图的场景亮度。双击重置。',

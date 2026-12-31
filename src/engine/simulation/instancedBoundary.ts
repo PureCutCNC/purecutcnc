@@ -539,7 +539,7 @@ function createFloorGeometry(grid: SimulationGrid): THREE.BufferGeometry {
 }
 
 function sharedUniforms(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
 ): Record<string, THREE.IUniform> {
@@ -557,7 +557,7 @@ function sharedUniforms(
 }
 
 export function createInstancedWallMaterial(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
   vertical: boolean,
@@ -603,7 +603,7 @@ export function createInstancedWallMaterial(
 }
 
 export function createFloorMaterial(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
   frame?: AroundFrame,
@@ -645,7 +645,7 @@ export function createFloorMaterial(
  * nothing.
  */
 export function createInstancedBoundaryGroup(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
   frame?: AroundFrame,

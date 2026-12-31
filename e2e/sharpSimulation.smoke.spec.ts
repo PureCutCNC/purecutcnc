@@ -1,0 +1,238 @@
+/**
+ * Copyright 2026 Franja (Frank) Povazanj
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * The sharp simulation view (issue #1600): what the graphics card cuts matches
+ * the replay, and the picture is always complete and current.
+ */
+
+import type { Page } from '@playwright/test'
+import { test, expect } from './fixtures'
+import { seedGcodeExportProject } from './gcodeExport.helpers'
+import type { SimulationGrid, SimulationReplayItem } from '../src/engine/simulation/types'
+
+const VIEW = '#workspace-panel-simulation .simulation-viewport__canvas'
+
+test('heights, through cuts and walls match the replay for every supported cutter', async ({ app }) => {
+  const results = await app.page.evaluate(async () => {
+    const load = (window as unknown as { __pcImport(path: string): Promise<unknown> }).__pcImport
+    const THREE = await load('three') as typeof import('three')
+    const { createSharpStockCutter } = await load('/src/engine/simulation/sharpStock.ts') as typeof import('../src/engine/simulation/sharpStock')
+    const { createWinnerShading } = await load('/src/engine/simulation/winnerShading.ts') as typeof import('../src/engine/simulation/winnerShading')
+    const { replayItemsIntoGrid } = await load('/src/engine/simulation/replay.ts') as typeof import('../src/engine/simulation/replay')
+    const { createMoveTable, WINNER_NONE } = await load('/src/engine/simulation/moveTable.ts') as typeof import('../src/engine/simulation/moveTable')
+    const renderer = new THREE.WebGLRenderer()
+    const gl = renderer.getContext() as WebGL2RenderingContext
+    const cutter = createSharpStockCutter()
+
+    const side = 0.5
+    const beta = (7 * Math.PI) / 180
+    const tip = 0.03125
+    const cot = 1 / Math.tan(beta)
+    const csc = 1 / Math.sin(beta)
+    const tan = tip * Math.cos(beta)
+    const apex = tip * (1 - csc)
+    const cutters: Array<Partial<SimulationReplayItem> & Pick<SimulationReplayItem, 'toolType' | 'toolRadius'>> = [
+      { toolType: 'flat_endmill', toolRadius: 0.125 },
+      { toolType: 'ball_endmill', toolRadius: 0.125 },
+      { toolType: 'v_bit', toolRadius: 0.25, vBitAngle: 60 },
+      {
+        toolType: 'tapered_ball_endmill', toolRadius: 0.125,
+        taperedBall: {
+          outerRadius: 0.125, tipRadius: tip, taperAngle: 7, cuttingLength: 1, cotBeta: cot, tanRadius: tan, tanHeight: tip * (1 - Math.sin(beta)),
+          apexOffset: apex, fluteTopRadius: Math.min(0.125, (1 - apex) / cot),
+        } as SimulationReplayItem['taperedBall'],
+      },
+    ]
+    const makeGrid = (window: Pick<SimulationGrid, 'originX' | 'originY' | 'cellSize' | 'cols' | 'rows'>): SimulationGrid => ({
+      ...window, stockBottomZ: 0, stockTopZ: side,
+      topZ: new Float32Array(window.cols * window.rows).fill(side),
+      winners: new Uint32Array(window.cols * window.rows).fill(WINNER_NONE),
+      edgeCrossings: new Uint8Array(window.cols * window.rows * 4),
+      moveTable: createMoveTable(),
+    })
+    const out: Array<{ tool: string; cut: number; through: number; worst: number; throughDiffers: number; walls: number; wallsOff: number }> = []
+    for (const tool of cutters) {
+      // Level passes, a ramp, a plunge, and a slot through the bottom.
+      const points: number[][] = [
+        [0.4, 0.4, 0.3], [1.6, 0.5, 0.3], [1.5, 1.2, 0.3], [0.5, 1.1, 0.12], [1.0, 0.8, 0.25],
+        [1.0, 0.8, 0.05], [2.2, 0.4, -0.03], [2.4, 1.4, -0.03], [2.0, 1.5, 0.2],
+      ]
+      const moves = points.slice(1).map((to, i) => ({
+        kind: 'cut' as const,
+        from: { x: points[i][0], y: points[i][1], z: points[i][2] },
+        to: { x: to[0], y: to[1], z: to[2] },
+      }))
+      const item = {
+        operationId: 'op', operationName: 'op', toolRef: null, vBitAngle: null, ...tool, toolpath: { moves, warnings: [] },
+      } as unknown as SimulationReplayItem
+      const coarse = makeGrid({ originX: 0, originY: 0, cellSize: 0.05, cols: 60, rows: 40 })
+      replayItemsIntoGrid(coarse, [item])
+      const window = { originX: 0.21, originY: 0.13, cellSize: 0.0071, cols: 350, rows: 220 }
+      const fine = makeGrid(window)
+      replayItemsIntoGrid(fine, [item])
+      const shading = createWinnerShading(coarse)!
+      const sharp = cutter.cut(renderer, coarse, shading, new THREE.Color(1, 1, 1), window)
+      const heights = new Float32Array(window.cols * window.rows)
+      renderer.setRenderTarget(sharp.heights)
+      gl.readPixels(0, 0, window.cols, window.rows, gl.RED, gl.FLOAT, heights)
+      const crossings = new Uint8Array(window.cols * window.rows * 4)
+      renderer.setRenderTarget(sharp.crossings)
+      gl.readPixels(0, 0, window.cols, window.rows, gl.RGBA, gl.UNSIGNED_BYTE, crossings)
+      renderer.setRenderTarget(null)
+      const row = { tool: tool.toolType as string, cut: 0, through: 0, worst: 0, throughDiffers: 0, walls: 0, wallsOff: 0 }
+      heights.forEach((height, i) => {
+        const expected = fine.topZ[i]
+        if (expected < side) row.cut += 1
+        if (expected <= 1e-6) row.through += 1
+        if ((expected <= 1e-6) !== (height <= 1e-6)) row.throughDiffers += 1
+        row.worst = Math.max(row.worst, Math.abs(height - expected))
+        for (const channel of [0, 2]) {
+          const wall = fine.edgeCrossings![i * 4 + channel]
+          if (wall === 0 && crossings[i * 4 + channel] === 0) continue
+          row.walls += 1
+          if (Math.abs(wall - crossings[i * 4 + channel]) > 13) row.wallsOff += 1
+        }
+      })
+      out.push(row)
+      sharp.dispose()
+      shading.dispose()
+    }
+    cutter.dispose()
+    renderer.dispose()
+    return out
+  })
+  expect(results).toHaveLength(4)
+  for (const result of results) {
+    expect(result.cut, result.tool).toBeGreaterThan(5000)
+    expect(result.through, result.tool).toBeGreaterThan(0)
+    expect(result.throughDiffers, result.tool).toBeLessThanOrEqual(2)
+    expect(result.worst, result.tool).toBeLessThan(0.0002)
+    expect(result.walls, result.tool).toBeGreaterThan(200)
+    expect(result.wallsOff / result.walls, result.tool).toBeLessThan(0.02)
+  }
+})
+
+const state = (page: Page) => page.locator(`${VIEW}[data-sharp-view]`).getAttribute('data-sharp-view')
+const expectState = (page: Page, value: string) => expect.poll(() => state(page), { timeout: 20_000 }).toBe(value)
+
+/** The view below its toolbar. */
+async function stockPicture(page: Page): Promise<Buffer> {
+  const box = (await page.locator(`${VIEW} canvas`).boundingBox())!
+  return page.screenshot({ clip: { x: box.x + 10, y: box.y + 80, width: box.width - 20, height: box.height - 100 } })
+}
+
+async function zoomIn(page: Page): Promise<void> {
+  const box = (await page.locator(`${VIEW} canvas`).boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  for (let step = 0; step < 6; step += 1) await page.mouse.wheel(0, -240)
+}
+
+/** Share of the picture that is not the plain background of its top-left corner. */
+async function filled(page: Page): Promise<number> {
+  const shot = await page.locator(`${VIEW} canvas`).screenshot()
+  return page.evaluate(async (source) => {
+    const image = new Image()
+    image.src = source
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0)
+    const middle = context.getImageData(image.width * 0.3, image.height * 0.3, image.width * 0.4, image.height * 0.4).data
+    const corner = context.getImageData(2, image.height - 3, 1, 1).data
+    let count = 0
+    for (let i = 0; i < middle.length; i += 4) {
+      if (Math.abs(middle[i] - corner[0]) + Math.abs(middle[i + 1] - corner[1]) + Math.abs(middle[i + 2] - corner[2]) > 12) count += 1
+    }
+    return count / (middle.length / 4)
+  }, `data:image/png;base64,${shot.toString('base64')}`)
+}
+
+test('the view sharpens when the camera rests, and is never blank', async ({ app, ui }) => {
+  const page = app.page
+  await seedGcodeExportProject(page)
+  await page.locator('.cam-operation-tree .tree-row--feature').first().click()
+  await ui.viewMenu.tabSimulation(page).click()
+  await expectState(page, 'off')
+  const toggle = page.getByTestId('simulation-sharp-view')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await toggle.click()
+  // The whole small stock is on screen: the ordinary grid is already fine enough.
+  await expectState(page, 'plain')
+  expect(await filled(page)).toBeGreaterThan(0.2)
+
+  const box = (await page.locator(`${VIEW} canvas`).boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  // Zoom in, then turn the view: a full picture at once, and sharp again at rest.
+  for (let step = 0; step < 6; step += 1) {
+    await page.mouse.wheel(0, -240)
+    expect(await filled(page)).toBeGreaterThan(0.2)
+  }
+  await expectState(page, 'sharp')
+  expect(await filled(page)).toBeGreaterThan(0.2)
+  await page.mouse.down()
+  for (let step = 1; step <= 5; step += 1) {
+    await page.mouse.move(box.x + box.width / 2 + step * 12, box.y + box.height / 2 - step * 8)
+    expect(await filled(page)).toBeGreaterThan(0.2)
+  }
+  await page.mouse.up()
+  await expectState(page, 'sharp')
+  expect(await filled(page)).toBeGreaterThan(0.2)
+
+  await toggle.click()
+  await expectState(page, 'off')
+  expect(await filled(page)).toBeGreaterThan(0.2)
+})
+
+test('a new cut replaces the sharp picture, and a lost context brings it back', async ({ app, ui }) => {
+  const page = app.page
+  await seedGcodeExportProject(page)
+  await page.locator('.cam-operation-tree .tree-row--feature').first().click()
+  await ui.viewMenu.tabSimulation(page).click()
+  await page.getByTestId('simulation-sharp-view').click()
+  await page.evaluate(async () => {
+    const load = (window as unknown as { __pcImport(path: string): Promise<unknown> }).__pcImport
+    const { useProjectStore } = await load('/src/store/projectStore.ts') as typeof import('../src/store/projectStore')
+    const store = useProjectStore.getState()
+    for (const operation of store.project.operations) store.updateOperation(operation.id, { enabled: false })
+  })
+  await zoomIn(page)
+  await expectState(page, 'sharp')
+  await page.mouse.move(0, 0)
+  const cut = await stockPicture(page)
+
+  // Visible cuts nothing once the only operation is hidden: the old cut must not stay.
+  const mode = (name: string) => page.locator(`[data-simulation-mode="${name}"]`).click()
+  await mode('visible')
+  await expect.poll(() => state(page), { timeout: 20_000 }).not.toBe('sharp')
+  await expect.poll(async () => (await stockPicture(page)).equals(cut), { timeout: 20_000 }).toBe(false)
+  await mode('selected')
+  await expectState(page, 'sharp')
+  await page.mouse.move(0, 0)
+  await expect.poll(async () => (await stockPicture(page)).equals(cut), { timeout: 20_000 }).toBe(true)
+
+  await page.evaluate((selector) => {
+    const extension = document.querySelector<HTMLCanvasElement>(selector)!.getContext('webgl2')!.getExtension('WEBGL_lose_context')!
+    Object.assign(window, { restoreLostContext: () => extension.restoreContext() })
+    extension.loseContext()
+  }, `${VIEW} canvas`)
+  await expect(page.locator('#workspace-panel-simulation').getByRole('status').filter({ hasText: 'context lost' })).toBeVisible()
+  await page.evaluate(() => (window as unknown as { restoreLostContext: () => void }).restoreLostContext())
+  await expectState(page, 'sharp')
+  await expect.poll(() => filled(page), { timeout: 20_000 }).toBeGreaterThan(0.2)
+})

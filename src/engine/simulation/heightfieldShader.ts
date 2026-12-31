@@ -850,14 +850,14 @@ ${winners ? '' : '    float wide = gradientWidening(vec3(vLocal, 0.0));\n'}    v
 `
 
 export function createHeightfieldMaterial(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
   frame?: AroundFrame,
   flatRoundBar?: FlatRoundBarDescriptor,
   squareBlankSide?: number,
   outlineCorners?: THREE.Texture,
-  winnerShading?: WinnerShading | null,
+  winnerShading?: Pick<WinnerShading, 'uniforms'> | null,
   cellTint?: THREE.Texture,
 ): THREE.ShaderMaterial {
   const roundBar = flatRoundBar !== undefined

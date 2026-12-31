@@ -175,6 +175,8 @@ function createCrossingTexture(grid: SimulationGrid): THREE.DataTexture {
 export function createOutlineCorners(
   heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
+  /** Crossings already on the graphics card, which the caller owns; the grid's own otherwise. */
+  crossings?: THREE.Texture,
 ): OutlineCorners {
   const width = grid.cols + 1
   const height = grid.rows + 1
@@ -188,12 +190,12 @@ export function createOutlineCorners(
     generateMipmaps: false,
   })
   cornerRT.texture.name = 'simulationOutlineCorners'
-  const crossingTexture = createCrossingTexture(grid)
+  const ownCrossings = crossings ? null : createCrossingTexture(grid)
 
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uHeightfield: { value: heightfieldTexture },
-      uEdgeCrossings: { value: crossingTexture },
+      uEdgeCrossings: { value: crossings ?? ownCrossings },
       uStockBottomZ: { value: grid.stockBottomZ },
       uCellSize: { value: grid.cellSize },
     },
@@ -228,14 +230,14 @@ export function createOutlineCorners(
     },
     update(renderer: THREE.WebGLRenderer) {
       if (!staleCorners) return
-      if (grid.edgeCrossings && (crossingsWhole || staleCrossings)) {
+      if (ownCrossings && grid.edgeCrossings && (crossingsWhole || staleCrossings)) {
         const gl = renderer.getContext()
         const uploaded = !crossingsWhole && staleCrossings !== null && uploadTextureRegion(
-          renderer, crossingTexture, grid.cols, grid.rows, staleCrossings,
+          renderer, ownCrossings, grid.cols, grid.rows, staleCrossings,
           gl.RGBA, gl.UNSIGNED_BYTE, grid.edgeCrossings,
         )
         // No GL texture yet, or a whole-grid change: three uploads it all on use.
-        if (!uploaded) crossingTexture.needsUpdate = true
+        if (!uploaded) ownCrossings.needsUpdate = true
         staleCrossings = null
         crossingsWhole = false
       }
@@ -254,7 +256,7 @@ export function createOutlineCorners(
     },
     dispose() {
       cornerRT.dispose()
-      crossingTexture.dispose()
+      ownCrossings?.dispose()
       material.dispose()
       quad.geometry.dispose()
     },

@@ -1702,7 +1702,10 @@ function reserveReplayMoves(grid: SimulationGrid, items: readonly SimulationRepl
  * no winners (or the table has no slot left, which leaves its cells unknown).
  */
 function replayToolSlot(grid: SimulationGrid, item: SimulationReplayItem): number {
-  return grid.moveTable ? moveTableToolSlot(grid.moveTable, item) : -1
+  if (!grid.moveTable) return -1
+  const slot = moveTableToolSlot(grid.moveTable, item)
+  if (slot < 0) grid.moveTable.incomplete = true
+  return slot
 }
 
 /** Add a replayed move to the grid's table: its winner index, or undefined. */

@@ -56,6 +56,8 @@ import { createSceneLightRig } from '../../engine/sceneLighting'
 import { Icon } from '../Icon'
 import { LightButton } from '../viewport3d/LightControl'
 import { useLightExposure } from '../viewport3d/lightExposure'
+import { useLocalStorageState } from '../../hooks/useLocalStorageState'
+import { createSharpView, type SharpView } from './sharpView'
 import { useVerifySceneObjects, verifyFindingBox, verifyKindColours, verifyTintColours } from './verifyScene'
 
 const EMPTY_PLAYBACK_POSE: PlaybackPose = { x: 0, y: 0, z: 0, moveKind: null, feedScale: undefined }
@@ -536,11 +538,21 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   const clampObjectsRef = useRef<THREE.Mesh[]>([])
   const originObjectRef = useRef<THREE.Object3D | null>(null)
   const hasAutoFramedRef = useRef(false)
+  // The visible stock cut again at screen resolution (issue #1600), off by default.
+  const sharpViewRef = useRef<SharpView | null>(null)
+  const [sharpViewEnabled, setSharpViewEnabled] = useLocalStorageState('purecut.simulation.sharpView', false)
+  const sharpViewEnabledRef = useRef(sharpViewEnabled)
+  useEffect(() => {
+    sharpViewEnabledRef.current = sharpViewEnabled
+    sharpViewRef.current?.setEnabled(sharpViewEnabled)
+    needsRenderRef.current = true
+  }, [sharpViewEnabled])
   const zoomWindowActiveRef = useRef(zoomWindowActive)
   zoomWindowActiveRef.current = zoomWindowActive
   zoomWindowBoxRef.current = zoomWindowBox
 
   const disposeCurrentMesh = useCallback(() => {
+    sharpViewRef.current?.setStock(null)
     if (staticSceneGroupRef.current) {
       staticSceneGroupRef.current.removeFromParent()
       disposeSceneObject(staticSceneGroupRef.current)
@@ -695,6 +707,11 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
     })
     controlsRef.current = controls
 
+    const sharpView = createSharpView((state) => { mount.dataset.sharpView = state })
+    mount.dataset.sharpView = sharpView.state
+    sharpView.setEnabled(sharpViewEnabledRef.current)
+    sharpViewRef.current = sharpView
+
     const detachContextGuard = attachWebglContextGuard(renderer.domElement, {
       onLost: () => {
         // Left running, playback would keep simulating invisibly: the tick
@@ -715,6 +732,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
         playbackOutlineRef.current?.invalidate()
         staticWinnersRef.current?.invalidate()
         playbackWinnersRef.current?.invalidate()
+        sharpView.reset()
         needsRenderRef.current = true
         setWebglStatus('ok')
       },
@@ -726,6 +744,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       // would otherwise have to wait for the current frame's heavy render to
       // finish before React could commit the new layout.
       if (!isActiveRef.current) return
+      if (sharpView.frame(renderer, camera, performance.now())) needsRenderRef.current = true
       // Draw only when something changed (or playback animates every frame).
       if (!needsRenderRef.current && !isPlayingRef.current) return
       needsRenderRef.current = false
@@ -746,6 +765,8 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       cancelAnimationFrame(frameRef.current)
       detachContextGuard()
       disposeCurrentMesh()
+      sharpView.dispose()
+      sharpViewRef.current = null
       disposeClampMeshes()
       controls.dispose()
       resizeObserver.disconnect()
@@ -833,6 +854,8 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
     staticSceneGroupRef.current = built.group
     staticOutlineRef.current = built.outline
     staticWinnersRef.current = built.winners
+    // Verify colours the ordinary grid's own cells, so it keeps that grid.
+    if (!tint) sharpViewRef.current?.setStock({ grid, winners: built.winners, group: built.group, color })
     objectRef.current = built.surface
     boundaryMeshRef.current = built.boundary
     flatRoundBarLowerHalfRef.current = built.lowerHalf
@@ -1570,6 +1593,17 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
           />
           <span className="simulation-detail-control__value">{detailCells}</span>
         </label>
+        <button
+          className="simulation-toolbar-toggle"
+          type="button"
+          data-testid="simulation-sharp-view"
+          aria-pressed={sharpViewEnabled}
+          aria-label={t('viewport.sim.sharpView')}
+          title={t('viewport.buttonTooltip', { name: t('viewport.sim.sharpView'), hint: t('viewport.sim.sharpViewHint') })}
+          onClick={() => setSharpViewEnabled((previous) => !previous)}
+        >
+          <Icon id="sharp-view" size={20} />
+        </button>
         <button
           className="simulation-toolbar-toggle"
           aria-pressed={playbackEnabled}
