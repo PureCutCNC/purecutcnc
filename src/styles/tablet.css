@@ -924,6 +924,13 @@
   height: 20px;
 }
 
+/* Matches .panel-handle; the margin fills the slot of the tools' icons. */
+.tool-rail__expand-btn .icon-sprite {
+  width: 18px;
+  height: 18px;
+  margin: 0 1px;
+}
+
 .tool-rail__tooltip {
   position: absolute;
   left: 100%;

@@ -30,7 +30,7 @@ export function ToolbarExpandButton({ variant }: { variant: 'toolbar' | 'rail' }
   const label = state.expanded ? t('appShell.toolRail.collapseToolbar') : t('appShell.toolRail.expandToolbar')
   const button = (
     <button
-      className={variant === 'rail' ? 'tool-rail__btn' : 'toolbar-icon-btn toolbar-expand-btn'}
+      className={variant === 'rail' ? 'tool-rail__btn tool-rail__expand-btn' : 'toolbar-icon-btn toolbar-expand-btn'}
       type="button"
       aria-label={label}
       aria-expanded={state.expanded}

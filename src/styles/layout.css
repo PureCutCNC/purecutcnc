@@ -397,6 +397,19 @@
   background: transparent;
   box-shadow: none;
   border-radius: 6px;
+  color: var(--text-dim);
+}
+
+/* Same chevrons, size and colour as .panel-handle. The margin fills the slot
+   of the tools' 24px icons, so the names stay in line. */
+.toolbar-expand-btn .icon-sprite {
+  width: 18px;
+  height: 18px;
+  margin: 0 3px;
+}
+
+.toolbar-expand-btn .toolbar-name {
+  color: var(--text);
 }
 
 .app-body--toolbar-expanded .toolbar--creation.toolbar--vertical .toolbar-creation-block,
