@@ -18,6 +18,7 @@ import { bowlTrayGeometry } from '../../bowlTrayGeometry'
 import { invalidCutterProfileField } from '../../pointRoundoverGeometry'
 import { taperedBallGeometry } from '../../taperedBallGeometry'
 import ClipperLib from 'clipper-lib'
+import '../clipperQueues'
 import { copyCurveChords, markCurveChord, offsetPathsWithCurves } from './curveChordEvidence'
 import type { ToolpathWarning } from './warningCodes'
 import type {

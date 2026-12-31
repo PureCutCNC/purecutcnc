@@ -42,6 +42,7 @@ import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { safeToolTipZAt, smoothToolTipZAt, type HeightMap } from './finishSurfaceParallel'
 import { createSurfaceDomainLinkCheck } from './finishSurfaceSlope'
 import { applyContourDirection, DEFAULT_CLIPPER_SCALE, getOperationClearance, oppositeDirection, toClipperPath } from './geometry'
+import { createFlatFootprintMax, windowOfCells } from './flatFootprintMax'
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 import { differenceClipperPaths, intersectClipperPaths, offsetClipperPaths, safeSubtractBottomZAtPoint, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
 import { sliceDecimationTolerance } from './modelSection'
@@ -72,6 +73,7 @@ import {
 import { areaCoverage, effectivePocketPattern } from './pocketPatterns'
 import { earlierInsets, roughRestLevels } from './roughRest'
 import { refineSurfacePathAtCliffs, runsBelowStockTop } from './surfacePathCliffs'
+import { toPyramidCutterProfile } from './surfacePyramid'
 import { resolve3DSurfaceStepdown } from './surfaceStepdown3d'
 import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap } from './surfaceStockMap'
 import type {
@@ -571,13 +573,18 @@ export function generateRoughSurfaceFollowToolpath(
     negTargetData[i] = Number.isFinite(targetZGrid[i]) ? -targetZGrid[i] : Number.NEGATIVE_INFINITY
   }
   const negTargetMap: HeightMap = { data: negTargetData, width, height, originX, originY, cellSize }
+  const isFlatProbe = stockProbeTool.radius > 0 && toPyramidCutterProfile(stockProbeTool).kind === 'flat'
+  const negTargetMax = isFlatProbe
+    ? createFlatFootprintMax(width, { minCol: 0, maxCol: width - 1, minRow: 0, maxRow: height - 1 }, stockProbeTool.radius / cellSize)
+    : null
+  negTargetMax?.update(negTargetData)
   const minReachableZGrid = new Float32Array(width * height)
   for (const i of stockCells) {
     const { x, y } = cellCenter(i)
     const mz = heightMap.data[i]
     const modelMin = Number.isFinite(mz) ? mz + axialLeave : Number.NEGATIVE_INFINITY
     const dual = stockProbeTool.radius > 0
-      ? safeToolTipZAt(x, y, negTargetMap, stockProbeTool)
+      ? negTargetMax?.atCell(i % width, Math.floor(i / width)) ?? safeToolTipZAt(x, y, negTargetMap, stockProbeTool)
       : negTargetData[i]
     const sweptMin = Number.isFinite(dual) ? -dual : targetZGrid[i]
     minReachableZGrid[i] = Number.isFinite(sweptMin) ? Math.max(modelMin, sweptMin) : modelMin
@@ -636,12 +643,15 @@ export function generateRoughSurfaceFollowToolpath(
   }
   let pendingCappedPoints: Point[] = []
   const capStockData = new Float32Array(width * height).fill(Number.NEGATIVE_INFINITY)
+  const stockWindow = isFlatProbe ? windowOfCells(stockCells, width) : null
+  const capStockMax = stockWindow && createFlatFootprintMax(width, stockWindow, stockProbeTool.radius / cellSize)
   const buildCapStockGrid = (): HeightMap => {
     for (const i of stockCells) {
       const minReachZ = minReachableZGrid[i]
       const finishedCell = Number.isFinite(minReachZ) && stockMap.stockZ[i] <= minReachZ + minResidual
       capStockData[i] = insideClearable[i] && !finishedCell ? stockMap.stockZ[i] : Number.NEGATIVE_INFINITY
     }
+    capStockMax?.update(capStockData)
     // Fresh wrapper object so `tileMaxCache` (WeakMap<HeightMap>) never serves
     // stale max-Z summaries after in-place `stockZ` updates.
     return { data: capStockData, width, height, originX, originY, cellSize }
@@ -654,7 +664,7 @@ export function generateRoughSurfaceFollowToolpath(
       ? grid.data[row * width + col]
       : Number.NEGATIVE_INFINITY
     if (!(stockProbeTool.radius > 0)) return centerCap
-    const footprintMax = safeToolTipZAt(x, y, grid, stockProbeTool)
+    const footprintMax = capStockMax?.anywhereInCell(col, row) ?? safeToolTipZAt(x, y, grid, stockProbeTool)
     return Math.max(centerCap, footprintMax)
   }
 
@@ -689,8 +699,12 @@ export function generateRoughSurfaceFollowToolpath(
     for (const i of searchCells) {
       const tZ = targetZGrid[i]
       if (!Number.isFinite(tZ)) continue
-      const { x, y } = cellCenter(i)
-      const r = stockCapTipZ(x, y) - Math.max(level.z, tZ)
+      let capZ = capStockMax?.atCell(i % width, Math.floor(i / width))
+      if (capZ === undefined) {
+        const { x, y } = cellCenter(i)
+        capZ = stockCapTipZ(x, y)
+      }
+      const r = capZ - Math.max(level.z, tZ)
       residualField[i] = r
       if (r > maxResid) maxResid = r
     }
