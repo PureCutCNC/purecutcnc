@@ -55,6 +55,12 @@ const STEEP_RISE_PER_CELL = Math.sqrt(3)
  */
 const CREST_BEND_DEGREES = 10
 
+/** Buckets are at least this fraction of the cutter radius. */
+const SMALLEST_BUCKET = 6
+/** How many buckets the triangles may be listed in before the buckets are made larger. */
+const MAX_ENTRIES_PER_TRIANGLE = 12
+const MAX_ENTRIES_SPARE = 200_000
+
 export interface ExactCutterSupport {
   /**
    * The lowest tip Z at (x, y) that touches no triangle, but never below
@@ -111,7 +117,6 @@ export function buildExactCutterSupport(
   const triangleMaxZ = new Float64Array(triangleCount)
   // Each triangle's plan box, for a bound on its contact before the exact test.
   const box = new Float64Array(triangleCount * 4)
-  // Triangles bucketed by plan box on a grid of one cutter radius.
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (let i = 0; i < positions.length; i += 3) {
     if (positions[i] < minX) minX = positions[i]
@@ -119,13 +124,7 @@ export function buildExactCutterSupport(
     if (positions[i + 1] < minY) minY = positions[i + 1]
     if (positions[i + 1] > maxY) maxY = positions[i + 1]
   }
-  const bucket = radius
-  const cols = Math.max(1, Math.ceil((maxX - minX) / bucket) + 1)
-  const rows = Math.max(1, Math.ceil((maxY - minY) / bucket) + 1)
-  const counts = new Int32Array(cols * rows + 1)
-  // Each triangle's bucket span (first column, last column, first row, last
-  // row), kept from the counting pass for the filling pass.
-  const spans = new Int32Array(triangleCount * 4)
+  let extents = 0
   for (let t = 0; t < triangleCount; t += 1) {
     const a = index[t * 3] * 3, b = index[t * 3 + 1] * 3, c = index[t * 3 + 2] * 3
     const x0 = Math.min(positions[a], positions[b], positions[c])
@@ -137,10 +136,23 @@ export function buildExactCutterSupport(
     box[t * 4 + 1] = y0
     box[t * 4 + 2] = x1
     box[t * 4 + 3] = y1
-    const c0 = Math.floor((x0 - minX) / bucket)
-    const c1 = Math.floor((x1 - minX) / bucket)
-    const r0 = Math.floor((y0 - minY) / bucket)
-    const r1 = Math.floor((y1 - minY) / bucket)
+    extents += Math.max(x1 - x0, y1 - y0)
+  }
+  // Triangles bucketed by plan box. Small buckets let a query pass over most of
+  // what lies under the cutter (#1599), but a wide triangle is then in many.
+  let bucket = Math.min(radius, Math.max(radius / SMALLEST_BUCKET, (2 * extents) / Math.max(1, triangleCount)))
+  while (bucket < radius && bucketEntries(box, bucket) > MAX_ENTRIES_PER_TRIANGLE * triangleCount + MAX_ENTRIES_SPARE) bucket = Math.min(radius, bucket * 2)
+  const cols = Math.max(1, Math.ceil((maxX - minX) / bucket) + 1)
+  const rows = Math.max(1, Math.ceil((maxY - minY) / bucket) + 1)
+  const counts = new Int32Array(cols * rows + 1)
+  // Each triangle's bucket span (first column, last column, first row, last
+  // row), kept from the counting pass for the filling pass.
+  const spans = new Int32Array(triangleCount * 4)
+  for (let t = 0; t < triangleCount; t += 1) {
+    const c0 = Math.floor((box[t * 4] - minX) / bucket)
+    const c1 = Math.floor((box[t * 4 + 2] - minX) / bucket)
+    const r0 = Math.floor((box[t * 4 + 1] - minY) / bucket)
+    const r1 = Math.floor((box[t * 4 + 3] - minY) / bucket)
     spans[t * 4] = c0
     spans[t * 4 + 1] = c1
     spans[t * 4 + 2] = r0
@@ -162,6 +174,33 @@ export function buildExactCutterSupport(
 
   const seen = new Int32Array(triangleCount).fill(-1)
   const radiusSq = radius * radius
+  const topZ = triangleCount > 0 ? triangleMaxZ[byHeight[0]] : Number.NEGATIVE_INFINITY
+  /** How far the cutter's surface stands above its tip at a distance from the axis, at least. */
+  const rise = (distance: number): number => {
+    // Short by a hair, so rounding never drops a bucket the cutter just reaches.
+    const d = Math.max(0, distance - bucket * 1e-9)
+    if (d > radius) return Number.POSITIVE_INFINITY
+    const z = isBall
+      ? radius - Math.sqrt(radiusSq - d * d)
+      : taperedBall
+        ? taperedBallSurfaceOffset(taperedBall, d)
+        : isVBit ? vBitInvSlope * d : 0
+    return z * (1 - 1e-9)
+  }
+  // The buckets in reach of a tip anywhere in the middle one, nearest first.
+  // The nearest triangles mostly settle the tip, and then the rest are out of reach.
+  const ring = Math.ceil(radius / bucket) + 1
+  const nearest: { col: number; row: number; distance: number }[] = []
+  for (let row = -ring; row <= ring; row += 1) {
+    for (let col = -ring; col <= ring; col += 1) {
+      const distance = Math.hypot(Math.max(0, Math.abs(col) - 1), Math.max(0, Math.abs(row) - 1)) * bucket
+      if (rise(distance) < Number.POSITIVE_INFINITY) nearest.push({ col, row, distance })
+    }
+  }
+  nearest.sort((p, q) => p.distance - q.distance || Math.hypot(p.col, p.row) - Math.hypot(q.col, q.row))
+  const nearestCols = Int32Array.from(nearest, ({ col }) => col)
+  const nearestRows = Int32Array.from(nearest, ({ row }) => row)
+  const nearestRise = Float64Array.from(nearest, ({ distance }) => rise(distance))
   let query = 0
   let lastQueryShankHit = false
 
@@ -174,48 +213,52 @@ export function buildExactCutterSupport(
       if (Number.isFinite(atLeast) && !near(x, y)) return atLeast
       query += 1
       let best = atLeast
-      const c0 = Math.max(0, Math.floor((x - radius - minX) / bucket))
-      const c1 = Math.min(cols - 1, Math.floor((x + radius - minX) / bucket))
-      const r0 = Math.max(0, Math.floor((y - radius - minY) / bucket))
-      const r1 = Math.min(rows - 1, Math.floor((y + radius - minY) / bucket))
-      for (let r = r0; r <= r1; r += 1) {
-        for (let col = c0; col <= c1; col += 1) {
-          const cell = r * cols + col
-          // How far below a top anywhere in this bucket a ball's tip may sit; a
-          // triangle reaching nearer than the bucket is in the nearer one too.
-          const drop = isBall ? ballBucketDrop(minX + col * bucket - x, minY + r * bucket - y, bucket, radius) : 0
-          for (let k = counts[cell]; k < counts[cell + 1]; k += 1) {
-            const t = members[k]
-            // A tip already at or above a triangle's top cannot be lifted by it,
-            // nor by any after it in this bucket.
-            if (triangleMaxZ[t] - drop <= best) break
-            if (seen[t] === query) continue
-            seen[t] = query
-            // Its top at the nearest point of its plan box bounds the contact.
-            const dx = Math.max(box[t * 4] - x, 0, x - box[t * 4 + 2])
-            const dy = Math.max(box[t * 4 + 1] - y, 0, y - box[t * 4 + 3])
-            const dSq = dx * dx + dy * dy
-            if (dSq > radiusSq) continue
-            const bound = isBall
-              ? triangleMaxZ[t] - radius + Math.sqrt(radiusSq - dSq)
-              : taperedBall
-                ? triangleMaxZ[t] - taperedBallSurfaceOffset(taperedBall, Math.sqrt(dSq))
-                : isVBit
-                  ? triangleMaxZ[t] - vBitInvSlope * Math.sqrt(dSq)
-                  : triangleMaxZ[t]
-            if (bound <= best) continue
-            if (isBall && ballClearsPlane(positions, index, t, x, y, best + radius, radiusSq)) continue
-            const z = isBall
-              ? ballContact(positions, index, t, x, y, radius)
-              : taperedBall
-                ? taperedBallContact(positions, index, t, x, y, taperedBall)
-                : isVBit
-                  ? vBitContact(positions, index, t, x, y, radius, vBitInvSlope)
-                  : flatContact(positions, index, t, x, y, radius)
-            if (z > best) {
-              best = z
-              if (taperedBall) lastQueryShankHit = lastTaperedBallShankHit
-            }
+      const midCol = Math.floor((x - minX) / bucket)
+      const midRow = Math.floor((y - minY) / bucket)
+      for (let n = 0; n < nearestCols.length; n += 1) {
+        if (topZ - nearestRise[n] <= best) break
+        const col = midCol + nearestCols[n]
+        const r = midRow + nearestRows[n]
+        if (col < 0 || r < 0 || col >= cols || r >= rows) continue
+        const cell = r * cols + col
+        const first = counts[cell]
+        if (first === counts[cell + 1] || triangleMaxZ[members[first]] - nearestRise[n] <= best) continue
+        // How far below a top anywhere in this bucket the tip may sit. A triangle
+        // reaching nearer than the bucket is in the nearer one too.
+        const nearX = Math.max(minX + col * bucket - x, x - minX - (col + 1) * bucket, 0)
+        const nearY = Math.max(minY + r * bucket - y, y - minY - (r + 1) * bucket, 0)
+        const drop = rise(Math.sqrt(nearX * nearX + nearY * nearY))
+        for (let k = counts[cell]; k < counts[cell + 1]; k += 1) {
+          const t = members[k]
+          // A tip already at or above a triangle's top cannot be lifted by it,
+          // nor by any after it in this bucket.
+          if (triangleMaxZ[t] - drop <= best) break
+          if (seen[t] === query) continue
+          seen[t] = query
+          // Its top at the nearest point of its plan box bounds the contact.
+          const dx = Math.max(box[t * 4] - x, 0, x - box[t * 4 + 2])
+          const dy = Math.max(box[t * 4 + 1] - y, 0, y - box[t * 4 + 3])
+          const dSq = dx * dx + dy * dy
+          if (dSq > radiusSq) continue
+          const bound = isBall
+            ? triangleMaxZ[t] - radius + Math.sqrt(radiusSq - dSq)
+            : taperedBall
+              ? triangleMaxZ[t] - taperedBallSurfaceOffset(taperedBall, Math.sqrt(dSq))
+              : isVBit
+                ? triangleMaxZ[t] - vBitInvSlope * Math.sqrt(dSq)
+                : triangleMaxZ[t]
+          if (bound <= best) continue
+          if (isBall && ballClearsPlane(positions, index, t, x, y, best + radius, radiusSq)) continue
+          const z = isBall
+            ? ballContact(positions, index, t, x, y, radius)
+            : taperedBall
+              ? taperedBallContact(positions, index, t, x, y, taperedBall)
+              : isVBit
+                ? vBitContact(positions, index, t, x, y, radius, vBitInvSlope)
+                : flatContact(positions, index, t, x, y, radius)
+          if (z > best) {
+            best = z
+            if (taperedBall) lastQueryShankHit = lastTaperedBallShankHit
           }
         }
       }
@@ -237,6 +280,15 @@ export function buildExactCutterSupport(
     },
     hasNear: near,
   }
+}
+
+/** How many buckets the triangles' plan boxes would take up in all. */
+function bucketEntries(box: Float64Array, bucket: number): number {
+  let entries = 0
+  for (let i = 0; i < box.length; i += 4) {
+    entries += (Math.floor((box[i + 2] - box[i]) / bucket) + 2) * (Math.floor((box[i + 3] - box[i + 1]) / bucket) + 2)
+  }
+  return entries
 }
 
 const MAX_PACKED_TRIANGLES = 2 ** 21
@@ -380,21 +432,6 @@ function cliffReach(heightMap: HeightMap, radius: number): ((x: number, y: numbe
     if (col < 0 || row < 0 || col >= width || row >= height) return true
     return nearCliff[row * width + col] === 1
   }
-}
-
-/**
- * How far a ball's tip may sit below a point of a square bucket, at least: the
- * ball's rise at the bucket's nearest point, `dx, dy` being the bucket's low
- * corner from the axis. Infinity where the ball cannot reach the bucket.
- */
-function ballBucketDrop(dx: number, dy: number, size: number, radius: number): number {
-  // Short by a hair, so rounding never drops a bucket the ball just reaches.
-  const slack = size * 1e-9
-  const nearX = Math.max(dx, -dx - size, 0) - slack
-  const nearY = Math.max(dy, -dy - size, 0) - slack
-  const distanceSq = (nearX > 0 ? nearX * nearX : 0) + (nearY > 0 ? nearY * nearY : 0)
-  if (distanceSq > radius * radius) return Number.POSITIVE_INFINITY
-  return (radius - Math.sqrt(radius * radius - distanceSq)) * (1 - 1e-9)
 }
 
 /**
