@@ -33,6 +33,8 @@ import type { CreationShape, PopoverOpenMode } from './shared'
 import { RotaryPatternActions } from './RotaryPatternActions'
 import { RotarySolidActions } from './RotarySolidActions'
 import { ToolbarAction, ToolbarActionButton } from './primitives'
+import { useToolbarExpanded } from './toolbarExpanded'
+import { ToolbarName } from './ToolbarName'
 
 const CREATION_TARGET_LABEL_KEYS: Record<CreationTarget, MessageKey> = {
   feature: 'sketch.target.createFeatures',
@@ -69,7 +71,7 @@ function RotaryCreationGroup({ tooltipSide }: { tooltipSide: 'bottom' | 'right' 
   return (
     <>
       <div aria-hidden style={{ height: '1px', background: 'currentColor', opacity: 0.15, margin: '2px 0' }} />
-      <div className="toolbar-creation-picker__rotary" style={{ display: 'flex' }}>
+      <div className="toolbar-creation-picker__row toolbar-creation-picker__rotary">
         <RotaryPatternActions variant="drawer" tooltipSide={tooltipSide} />
         <RotarySolidActions variant="drawer" tooltipSide={tooltipSide} />
       </div>
@@ -133,6 +135,7 @@ function CreationActions({
   const closeTimerRef = useRef<number | null>(null)
   const openModeRef = useRef<PopoverOpenMode | null>(null)
   const side = tooltipSide ?? 'bottom'
+  const expanded = useToolbarExpanded()
   /** Why this shape entry cannot be used here, or `undefined` when it can. */
   function shapeRefusal(shape: CreationShape): string | undefined {
     return sheetShapeRefusal ?? (FEATURE_ONLY_SHAPES.has(shape) ? featureTargetRefusal : undefined)
@@ -268,6 +271,7 @@ function CreationActions({
           disabled={blockedReason !== undefined}
         >
           <Icon id={icon} />
+          <ToolbarName name={t(CREATION_TARGET_NOUN_KEYS[target])} />
         </button>
       </ToolbarAction>
     )
@@ -324,10 +328,12 @@ function CreationActions({
                 aria-expanded={drawerOpen}
               >
                 <Icon id="feature-drawer" />
+                <ToolbarName name={t('appShell.toolRail.shapes')} />
               </button>
             </ToolbarAction>
             <ToolbarActionButton
               icon={lastShapeOption.icon}
+              name={t(lastShapeOption.nounKey)}
               label={pendingShape === lastShapeOption.value
                 ? t('sketch.creation.cancelTool', { shape: t(lastShapeOption.nounKey) })
                 : t('sketch.creation.addShape', { target: targetNoun, shape: t(lastShapeOption.nounKey) })}
@@ -341,7 +347,7 @@ function CreationActions({
               ? createPortal(
                   <div
                     ref={popoverRef}
-                    className="toolbar-popover toolbar-popover--floating toolbar-creation-picker__drawer"
+                    className={`toolbar-popover toolbar-popover--floating toolbar-creation-picker__drawer ${expanded ? 'toolbar-popover--named' : ''}`}
                     style={{
                       position: 'fixed',
                       top: drawerCoords?.top ?? -9999,
@@ -362,11 +368,12 @@ function CreationActions({
                       }
                     }}
                   >
-                    <div style={{ display: 'flex' }}>
+                    <div className="toolbar-creation-picker__row">
                       {primaryOptions.map((option) => (
                         <ToolbarActionButton
                           key={option.value}
                           icon={option.icon}
+                          name={t(option.nounKey)}
                           label={t('sketch.creation.addShape', { target: targetNoun, shape: t(option.nounKey) })}
                           active={lastShapeOption.value === option.value}
                           disabled={shapeRefusal(option.value) !== undefined}
@@ -379,11 +386,12 @@ function CreationActions({
                     {secondaryOptions.length > 0 && (
                       <>
                         <div aria-hidden style={{ height: '1px', background: 'currentColor', opacity: 0.15, margin: '2px 0' }} />
-                        <div style={{ display: 'flex' }}>
+                        <div className="toolbar-creation-picker__row">
                           {secondaryOptions.map((option) => (
                             <ToolbarActionButton
                               key={option.value}
                               icon={option.icon}
+                              name={t(option.nounKey)}
                               label={t('sketch.creation.addShape', { target: targetNoun, shape: t(option.nounKey) })}
                               active={lastShapeOption.value === option.value}
                               disabled={shapeRefusal(option.value) !== undefined}

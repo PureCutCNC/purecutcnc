@@ -19,10 +19,13 @@ import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import { Icon } from '../../Icon'
 import { usePortalPosition } from '../../../hooks/usePortalPosition'
+import { ToolbarName } from './ToolbarName'
 
 type ToolbarActionButtonProps = {
   icon: string
   label: string
+  /** Short name shown beside the icon while the left toolbar is expanded. */
+  name?: string
   active?: boolean
   emphasized?: boolean
   disabled?: boolean
@@ -105,6 +108,7 @@ function ToolbarAction({
 function ToolbarActionButton({
   icon,
   label,
+  name,
   active = false,
   emphasized = false,
   disabled = false,
@@ -129,6 +133,7 @@ function ToolbarActionButton({
         disabled={disabled}
       >
         <Icon id={icon} />
+        <ToolbarName name={name} />
       </button>
     </ToolbarAction>
   )

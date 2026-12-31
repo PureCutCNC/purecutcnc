@@ -19,6 +19,15 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from 'react'
 
 const DEFAULT_WORKFLOW_PANEL_MARGIN = 12
 
+/**
+ * How far the left toolbar lies over the container: on a compact tablet the
+ * expanded toolbar opens over the sketch (issue #1594). Zero everywhere else.
+ */
+function toolbarOverlap(containerLeft: number): number {
+  const toolbar = document.querySelector('.app-left-rail')?.getBoundingClientRect()
+  return toolbar ? Math.max(0, toolbar.right - containerLeft) : 0
+}
+
 export interface CanvasWorkflowPanelPosition {
   x: number
   y: number
@@ -100,6 +109,24 @@ export function useCanvasWorkflowPanel({
     }
     anchorToContainer()
   }, [pageLevel, open, containerRef, margin, openBelowRef])
+
+  // A panel opens clear of a toolbar that lies over the container, also when
+  // the toolbar was expanded after the panel got its position.
+  useLayoutEffect(() => {
+    if (!open) {
+      return
+    }
+    function moveClearOfToolbar() {
+      const rect = containerRef.current?.getBoundingClientRect()
+      const overlap = rect ? toolbarOverlap(rect.left) : 0
+      if (!rect || overlap === 0) {
+        return
+      }
+      const minX = (pageLevel ? rect.left : 0) + overlap + margin
+      setPosition((current) => (current.x < minX ? { ...current, x: minX } : current))
+    }
+    moveClearOfToolbar()
+  }, [pageLevel, open, containerRef, margin])
 
   function focusCanvasAfterAction() {
     callbacksRef.current.clearTransientCanvasState?.()

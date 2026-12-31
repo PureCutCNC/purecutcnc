@@ -160,6 +160,9 @@ export const appShellDe: Record<keyof typeof appShellEn, string> = {
   'appShell.toolpath.levelAll': 'Alle',
 
   // ── ToolRail ──
+  'appShell.toolRail.expandToolbar': 'Werkzeugleiste ausklappen',
+  'appShell.toolRail.collapseToolbar': 'Werkzeugleiste einklappen',
+  'appShell.toolRail.collapse': 'Einklappen',
   'appShell.toolRail.shapes': 'Formen',
   'appShell.toolRail.align': 'Ausrichten',
   'appShell.toolRail.distribute': 'Verteilen',

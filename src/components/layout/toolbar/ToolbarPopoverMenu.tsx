@@ -24,9 +24,11 @@ import {
 } from './shared'
 import type { PopoverMenuOption, PopoverOpenMode } from './shared'
 import { ToolbarActionButton } from './primitives'
+import { useToolbarExpanded } from './toolbarExpanded'
 
 export function ToolbarPopoverMenu<T extends string>({
   triggerIcon,
+  triggerName,
   triggerLabelOpen,
   triggerLabelClosed,
   enabled,
@@ -36,6 +38,8 @@ export function ToolbarPopoverMenu<T extends string>({
   onSelect,
 }: {
   triggerIcon: string
+  /** Short name shown on the trigger while the left toolbar is expanded. */
+  triggerName?: string
   triggerLabelOpen: string
   triggerLabelClosed: string
   enabled: boolean
@@ -52,6 +56,7 @@ export function ToolbarPopoverMenu<T extends string>({
   const openModeRef = useRef<PopoverOpenMode | null>(null)
   const effectiveOpen = open && enabled
   const side = tooltipSide ?? 'bottom'
+  const expanded = useToolbarExpanded()
 
   function clearHoverTimers() {
     if (openTimerRef.current !== null) {
@@ -139,6 +144,7 @@ export function ToolbarPopoverMenu<T extends string>({
     >
       <ToolbarActionButton
         icon={triggerIcon}
+        name={triggerName}
         label={effectiveOpen ? triggerLabelOpen : triggerLabelClosed}
         active={effectiveOpen}
         disabled={!enabled}
@@ -158,13 +164,13 @@ export function ToolbarPopoverMenu<T extends string>({
         ? createPortal(
             <div
               ref={popoverRef}
-              className="toolbar-popover toolbar-popover--floating"
+              className={`toolbar-popover toolbar-popover--floating ${expanded ? 'toolbar-popover--named' : ''}`}
               style={{
                 position: 'fixed',
                 top: coords?.top ?? -9999,
                 left: coords?.left ?? -9999,
                 visibility: coords ? 'visible' : 'hidden',
-                gridTemplateColumns: `repeat(${columns}, auto)`,
+                gridTemplateColumns: expanded ? 'auto' : `repeat(${columns}, auto)`,
               }}
               role="menu"
               onPointerEnter={(event) => {
@@ -183,8 +189,9 @@ export function ToolbarPopoverMenu<T extends string>({
                   key={option.value}
                   icon={option.icon}
                   label={option.label}
+                  name={option.name ?? option.label}
                   disabled={option.enabled === false}
-                  tooltipSide="bottom"
+                  tooltipSide={expanded ? 'right' : 'bottom'}
                   onClick={() => {
                     onSelect(option.value)
                     openModeRef.current = null

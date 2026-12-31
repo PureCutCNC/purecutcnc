@@ -27,6 +27,7 @@ interface AlignmentMenuOption extends PopoverMenuOption<FeatureAlignment> {
 
 interface DistributionMenuOption extends PopoverMenuOption<FeatureDistribution> {
   labelKey: MessageKey
+  nameKey: MessageKey
 }
 
 /**
@@ -50,10 +51,10 @@ const ALIGNMENT_OPTIONS: AlignmentMenuOption[] = [
 ]
 
 const DISTRIBUTION_OPTIONS: DistributionMenuOption[] = [
-  { value: 'horizontal_gaps', icon: 'distribute-horizontal-gaps', label: '', labelKey: 'sketch.distribute.horizontalGaps' },
-  { value: 'horizontal_centers', icon: 'distribute-horizontal-centers', label: '', labelKey: 'sketch.distribute.horizontalCenters' },
-  { value: 'vertical_gaps', icon: 'distribute-vertical-gaps', label: '', labelKey: 'sketch.distribute.verticalGaps' },
-  { value: 'vertical_centers', icon: 'distribute-vertical-centers', label: '', labelKey: 'sketch.distribute.verticalCenters' },
+  { value: 'horizontal_gaps', icon: 'distribute-horizontal-gaps', label: '', labelKey: 'sketch.distribute.horizontalGaps', nameKey: 'sketch.distribute.horizontalGapsShort' },
+  { value: 'horizontal_centers', icon: 'distribute-horizontal-centers', label: '', labelKey: 'sketch.distribute.horizontalCenters', nameKey: 'sketch.distribute.horizontalCentersShort' },
+  { value: 'vertical_gaps', icon: 'distribute-vertical-gaps', label: '', labelKey: 'sketch.distribute.verticalGaps', nameKey: 'sketch.distribute.verticalGapsShort' },
+  { value: 'vertical_centers', icon: 'distribute-vertical-centers', label: '', labelKey: 'sketch.distribute.verticalCenters', nameKey: 'sketch.distribute.verticalCentersShort' },
 ]
 
 function AlignmentActions({
@@ -78,6 +79,7 @@ function AlignmentActions({
   return (
     <ToolbarPopoverMenu
       triggerIcon="align"
+      triggerName={t('appShell.toolRail.align')}
       triggerLabelOpen={t('sketch.arrange.closeAlignMenu')}
       triggerLabelClosed={t('sketch.arrange.align')}
       enabled={enabled}
@@ -121,6 +123,7 @@ function DistributionActions({
       value: option.value,
       icon: option.icon,
       label: t(option.labelKey),
+      name: t(option.nameKey),
       enabled: canDistributeEvenly,
     })),
     { value: 'grid', icon: 'grid', label: t('canvas.featureDistribution.grid'), enabled: canCreatePattern },
@@ -151,6 +154,7 @@ function DistributionActions({
   return (
     <ToolbarPopoverMenu
       triggerIcon="distribute"
+      triggerName={t('appShell.toolRail.distribute')}
       triggerLabelOpen={t('sketch.arrange.closeDistributeMenu')}
       triggerLabelClosed={t('sketch.arrange.distribute')}
       enabled={enabled}

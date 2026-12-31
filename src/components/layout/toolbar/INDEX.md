@@ -6,6 +6,9 @@ Toolbar internals split out from `src/components/layout/Toolbar.tsx`. The parent
 
 - `shared.ts` — shared toolbar prop types, popover option types, creation shape constants, and hover delay constants.
 - `primitives.tsx` — low-level tooltip/action button primitives used by toolbar groups.
+- `toolbarExpanded.ts` — context and storage key for the expanded left toolbar (issue #1594). `AppShell` owns the device-local choice and provides it around the left toolbar only, so the same buttons elsewhere stay icon-only. The desktop toolbar and the tablet `ToolRail` both read it, and so do their portaled menus.
+- `ToolbarName.tsx` — the short name beside an icon while expanded. Hidden from assistive technology: a button keeps its longer accessible name and tooltip in both views.
+- `ToolbarExpandButton.tsx` — the expand/collapse button at the top of the desktop toolbar and the tablet rail.
 - `useToolbarState.ts` — state and command wiring consumed by the toolbar assemblies.
 - `ToolbarPopoverMenu.tsx` — portaled hover/click popover menu used by grouped commands.
 - `ToolbarDialog.tsx` — portaled new/import/text dialogs launched by toolbar commands.

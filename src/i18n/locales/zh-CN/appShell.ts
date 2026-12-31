@@ -166,6 +166,9 @@ export const appShellZhCN: Record<keyof typeof appShellEn, string> = {
   'appShell.toolpath.levelAll': '全部',
 
   // ── ToolRail ──
+  'appShell.toolRail.expandToolbar': '展开工具栏',
+  'appShell.toolRail.collapseToolbar': '收起工具栏',
+  'appShell.toolRail.collapse': '收起',
   'appShell.toolRail.shapes': '形状',
   'appShell.toolRail.align': '对齐',
   'appShell.toolRail.distribute': '分布',
