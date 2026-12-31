@@ -75,6 +75,7 @@ import { isFeatureFirst, mergePocketToolpathResults, perFeatureOperations } from
 import {
   cornerSmoothingRadius,
   planContourSmoothing,
+  type ContourSmoothingPlan,
   type ContourTurnTransition,
 } from './offsetSmoothing'
 import { coverageReachLoops, floorCoverage, regionAreaPaths, restrictFloorRoot } from './finishFloorCoverage'
@@ -2560,6 +2561,21 @@ export interface WallCornerCleanupContext {
 const directedSegmentKey = (from: Point, to: Point): string =>
   `${from.x},${from.y}->${to.x},${to.y}`
 
+const broadPlans = new WeakMap<Point[], Map<string, ContourSmoothingPlan>>()
+
+/** One ring's rounding. Each neighbouring ring asks for it again, so it is kept with the outline. */
+function planBroadCorners(outer: Point[], direction: CutDirection, smoothRadius: number): ContourSmoothingPlan {
+  let plans = broadPlans.get(outer)
+  if (!plans) broadPlans.set(outer, plans = new Map())
+  const key = `${direction}:${smoothRadius}`
+  let plan = plans.get(key)
+  if (!plan) {
+    plan = planContourSmoothing(applyContourDirection([outer], direction)[0], smoothRadius, { broadCorners: true })
+    plans.set(key, plan)
+  }
+  return plan
+}
+
 /**
  * Tool centrelines of the rings immediately either side of this one, as they
  * will actually be emitted.
@@ -2578,8 +2594,7 @@ function neighbourCentrelines(
   const lines: Point[][] = []
   const add = (region: ResolvedPocketRegion): void => {
     if (region.outer.length >= 3) {
-      const directed = applyContourDirection([region.outer], direction)[0]
-      lines.push(planContourSmoothing(directed, smoothRadius, { broadCorners: true }).points)
+      lines.push(planBroadCorners(region.outer, direction, smoothRadius).points)
     }
     // Island loops count as much as outer rings and are easy to forget. In a
     // sliver pinched between an island and a wall — which is precisely where
@@ -2619,7 +2634,7 @@ export function prepareOffsetOuterContour(
     // tip is already machined by a pass that happens anyway. Where it is not —
     // a stepover approaching the tool diameter — the corner keeps the
     // return-and-retrace loop, which costs motion but leaves nothing behind.
-    const plan = planContourSmoothing(directed, smoothRadius, { broadCorners: true })
+    const plan = planBroadCorners(node.region.outer, direction, smoothRadius)
     if (!plan.transitions.some((transition) => transition.cutsAcrossSource)) {
       return { points: plan.points, cleanupFallback: false, preserveRotation: false }
     }

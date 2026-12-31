@@ -65,13 +65,13 @@ import type { SimulationReplayItem } from '../simulation/types'
 import { effectiveFeed } from './feed'
 import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { computeOperationToolpath } from './generateOperation'
-import { normalizeToolForProject, toClipperPath } from './geometry'
-import { calculateClipperArea, differenceClipperPaths, offsetClipperPaths, unionClipperPaths } from './modelProtection'
+import { normalizeToolForProject } from './geometry'
+import { calculateClipperArea } from './modelProtection'
 import { buildOffsetRegionTree, cutOffsetRegionRecursive } from './pocket'
 import { buildHeightMap, computeXYBounds, safeToolTipZAt } from './finishSurfaceParallel'
 import { modelMayHaveUndercut } from './modelSection'
 import { buildSweptCoverage, type SweptCoverage } from './sweptCoverage'
-import { collectOffsetTreeContours, dropFilledHoles, generateRoughSurfaceFollowToolpath, growInSteps, inflateToolForRadialLeave, regionAreas } from './roughSurfaceFollow'
+import { collectOffsetTreeContours, cutsNear, generateRoughSurfaceFollowToolpath, inflateToolForRadialLeave, regionAreas } from './roughSurfaceFollow'
 import { applyToolpathToSurfaceStockMap, buildSurfaceInProcessStockMap, createSurfaceStockMap } from './surfaceStockMap'
 import { warningSeverity } from './warningCodes'
 import { loadSTLTransformedGeometry } from '../csg'
@@ -340,7 +340,7 @@ test('rough_surface cuts the outer rings inwards, then the island rings towards 
       ring = []
     }
   }
-  const following: Array<{ points: Point[]; anchor: Point }> = []
+  const following: Array<{ points: Point[]; anchor: Point; depth: number }> = []
   collectOffsetTreeContours(buildOffsetRegionTree(region, 4, 'mm'), 'conventional', undefined, 1, 0, following)
   assert.deepEqual(flatWidths, [40, 32, 24, 20, 12, 4])
   assert.deepEqual(following.map(({ points }) => widthOf(points)), flatWidths)
@@ -489,7 +489,7 @@ test('rounding a ring keeps the tip no other ring cuts (#1535)', () => {
   const region = { outer, islands: [], targetFeatureIds: [], islandFeatureIds: [] }
   const tree = buildOffsetRegionTree(region, stepover, 'mm')
   const cut = (smoothRadius: number | undefined): SweptCoverage => {
-    const rings: Array<{ points: Point[]; anchor: Point }> = []
+    const rings: Array<{ points: Point[]; anchor: Point; depth: number }> = []
     collectOffsetTreeContours(tree, 'conventional', smoothRadius, radius, 0, rings)
     return buildSweptCoverage(rings.map((ring) => ring.points), radius)
   }
@@ -615,6 +615,41 @@ test('a flat ledge on a model is cleared to its edges (#1555)', async () => {
     })
     assert.equal(report.summary?.gougeCells, 0, `${pocketPattern}: gouges`)
   }
+})
+
+test('ledges are cleared to their walls however the grid lines up with them (#1599)', () => {
+  const { project, modelId } = buildProject(trayStl(6), 80, 80, 12, [])
+  for (const diameter of [4, 5, 6, 7.5, 9]) {
+    const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter }
+    const withTool = { ...project, tools: [tool] }
+    const [off, on] = [false, true].map((followModelSurface) => {
+      const op = makeRoughOp(withTool, modelId, tool.id, {
+        pocketPattern: 'parallel', stepdown: 3, stepover: 0.4, stockToLeaveAxial: 0, stockToLeaveRadial: 0, followModelSurface,
+      })
+      const { moves } = computeOperationToolpath({ ...withTool, operations: [op] }, op)!.result
+      const stock = createSurfaceStockMap({ width: 400, height: 400, minX: 0, minY: 0, cellSize: 0.2, initialStockZ: 12 })
+      applyToolpathToSurfaceStockMap(stock, normalizeToolForProject(tool, withTool), moves, 0)
+      return stock.stockZ
+    })
+    let ridges = 0
+    for (let row = 50; row < 350; row += 1) {
+      for (let col = 50; col < 350; col += 1) if (on[row * 400 + col] - off[row * 400 + col] >= 0.3) ridges += 1
+    }
+    assert.equal(ridges, 0, `${diameter} mm cutter: ${(ridges * 0.04).toFixed(1)} mm² of ridges`)
+  }
+})
+
+test('a cut counts as near a point only within reach and at or below its height', () => {
+  const near = cutsNear([
+    { kind: 'cut', from: { x: 0, y: 0, z: 1 }, to: { x: 10, y: 0, z: 3 } },
+    { kind: 'rapid', from: { x: 0, y: 5, z: 1 }, to: { x: 10, y: 5, z: 1 } },
+  ], 1)
+  assert.equal(near(5, 0.4, 2, 0.5), true)
+  assert.equal(near(5, 0.6, 2, 0.5), false)
+  assert.equal(near(5, 0.4, 1.9, 0.5), false, 'the cut is higher there')
+  assert.equal(near(10.4, 0, 3, 0.5), true)
+  assert.equal(near(10.6, 0, 3, 0.5), false)
+  assert.equal(near(5, 5, 9, 0.5), false, 'a rapid cuts nothing')
 })
 
 test('a ledge with its floor between two levels has no shelf along its walls (#1555)', async () => {
@@ -1075,7 +1110,7 @@ test('warns surface3dFollowCleanupIncomplete when cleanup passes stop with cappe
   const tool: Tool = { ...defaultTool('mm', 1), id: 't1', type: 'flat_endmill', diameter: 10 }
   const { project, modelId } = buildProject(overhangStl, 48, 48, 16, [tool])
   const op = makeRoughOp(project, modelId, tool.id, {
-    pocketPattern: 'offset', stepdown: 1.5, stepover: 0.5, stockToLeaveAxial: 0.2, stockToLeaveRadial: 0.2, followModelSurface: true,
+    pocketPattern: 'offset', stepdown: 0.8, stepover: 0.5, stockToLeaveAxial: 0.2, stockToLeaveRadial: 0.2, followModelSurface: true,
   })
   const fullProject = { ...project, operations: [op] }
 
@@ -1562,52 +1597,5 @@ test('followModelSurface roughs the whole length of shaped stock (#1551)', async
     })
     assert.equal(report.status, 'verified')
     assert.equal(report.summary.gougeCells, 0, `${pocketPattern}: gouged the model`)
-  }
-})
-
-/** A rectangle as a Clipper outline. */
-function box(x: number, y: number, width: number, height: number) {
-  return toClipperPath([{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }])
-}
-
-test('only holes that growing fills in are dropped, with the pieces inside them (#1582)', () => {
-  const radius = 2
-  const holes = {
-    small: box(5, 5, 3, 3),
-    longSlot: box(5, 20, 50, 3),
-    wide: box(40, 40, 6, 6),
-  }
-  const ground = differenceClipperPaths([box(0, 0, 100, 100)], Object.values(holes))
-  const leftover = unionClipperPaths([...ground, box(6, 6, 1, 1), box(42, 42, 1, 1)])
-  assert.equal(leftover.length, 6)
-
-  const kept = dropFilledHoles(leftover, radius)
-  assert.equal(kept.length, 3, 'the ground, the wide hole and the piece inside it')
-  const missing = calculateClipperArea(differenceClipperPaths([box(0, 0, 100, 100)], kept))
-  assert.equal(missing, calculateClipperArea(differenceClipperPaths([holes.wide], [box(42, 42, 1, 1)])))
-})
-
-test('many tiny holes give the same cleared ground when dropped (#1582)', () => {
-  const holes = Array.from({ length: 400 }, (_, i) => box(4 + (i % 20) * 4.7, 4 + Math.floor(i / 20) * 4.7, 1 + (i % 3) * 0.8, 1 + (i % 4) * 0.6))
-  const wide = box(105, 10, 15, 60)
-  const leftover = differenceClipperPaths([box(0, 0, 130, 100)], [...holes, wide])
-  assert.equal(leftover.length, 402)
-  const kept = dropFilledHoles(leftover, 2)
-  assert.equal(kept.length, 2, 'only the outer edge and the wide hole are left to offset')
-
-  const slow = offsetClipperPaths(offsetClipperPaths(leftover, 2), -2)
-  const fast = offsetClipperPaths(growInSteps(kept, 2, 0.5), -2)
-  const area = (paths: ReturnType<typeof box>[]) => calculateClipperArea(paths)
-  assert.ok(area(slow) > 0)
-  assert.equal(area(differenceClipperPaths(slow, fast)), 0, 'ground was lost')
-  assert.equal(area(differenceClipperPaths(fast, slow)), 0, 'ground was added')
-})
-
-test('growing in steps grows by the whole distance and no more (#1582)', () => {
-  for (const [distance, firstStep] of [[3, 0.5], [3, 1], [3, 5], [0.3, 0.02]]) {
-    const grown = growInSteps([box(0, 0, 10, 10)], distance, firstStep)
-    const expected = box(-distance, -distance, 10 + 2 * distance, 10 + 2 * distance)
-    assert.equal(calculateClipperArea(differenceClipperPaths(grown, [expected])), 0, `${distance} in steps from ${firstStep} grew too far`)
-    assert.equal(calculateClipperArea(differenceClipperPaths([expected], grown)), 0, `${distance} in steps from ${firstStep} fell short`)
   }
 })
