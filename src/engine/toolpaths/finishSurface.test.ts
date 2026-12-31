@@ -34,6 +34,7 @@ import { chooseHeightMapCellSize, computeXYBounds, getCachedHeightMap, modelSilh
 import { getMeshSliceIndex, sliceMeshAtZ } from './meshSlicing'
 import { pointInClipperPaths } from './modelProtection'
 import { resolveRegionDomainCentre } from './regionDomain'
+import { offsetClipperPaths } from './modelProtection'
 import { buildRegionMask } from './regions'
 import type { Point } from '../../types/project'
 import type { ClipperPath, PocketToolpathResult, ToolpathMove } from './types'
@@ -574,7 +575,9 @@ function waterlineRegionAllowedDomain(
   regionFeatures: SketchFeature[],
   toolOffset: number,
 ): ClipperPath[] {
-  const domain = modelSilhouettePathsForFinishSurface(modelFeature)
+  // Rings are tool-centre paths, so the unmasked operation reaches toolOffset
+  // past the silhouette (issue #1590).
+  const domain = offsetClipperPaths(modelSilhouettePathsForFinishSurface(modelFeature), toolOffset + 1e-3)
   const mask = buildRegionMask(regionFeatures)
   return mask ? resolveRegionDomainCentre(domain, mask, toolOffset) : domain
 }
@@ -1301,6 +1304,112 @@ function testWaterlineRegionCanOnlyNarrowCuts(): void {
   const maskedMinX = Math.min(...maskedCuts.flatMap((move) => [move.from.x, move.to.x]))
   assert(maskedMinX >= 8.5 - 1e-3,
     `expected masked cuts to keep at least the include-inset bound x≥8.5, got min x ${maskedMinX.toFixed(4)}`)
+}
+
+function waterlineCutsWithRegions(
+  model: SketchFeature,
+  regions: SketchFeature[],
+  overrides: Partial<Operation> = {},
+): ToolpathMove[] {
+  const { project } = makeProject()
+  replaceProjectFeatures(project, [model, ...regions])
+  const operation: Operation = {
+    ...makeWaterlineOperation(),
+    ...overrides,
+    target: { source: 'features', featureIds: ['model1', ...regions.map((region) => region.id)] },
+  }
+  project.operations = [operation]
+  return cutMoves(generateFinishSurfaceToolpath(project, operation).moves)
+}
+
+function cutLength(moves: ToolpathMove[]): number {
+  return moves.reduce((sum, move) => sum
+    + Math.hypot(move.to.x - move.from.x, move.to.y - move.from.y, move.to.z - move.from.z), 0)
+}
+
+/** True when some cut runs through (x, y) at height z. */
+function hasCutAt(moves: ToolpathMove[], x: number, y: number, z: number, tolerance = 1e-2): boolean {
+  return moves.some((move) => Math.abs(move.from.z - z) <= tolerance
+    && Math.abs(move.to.z - z) <= tolerance
+    && distanceToSegment({ x, y }, move.from, move.to) <= tolerance)
+}
+
+function testWaterlineRegionCoveringModelKeepsEdgePasses(): void {
+  console.log('Testing waterline region covering the whole model matches no region (issue #1590)...')
+  // Adaptive refinement is off with any region, so compare the rings alone.
+  const rings = { waterlineAdaptiveRefinement: false }
+  const everything = makeRegionFeatureRect('region1', -20, -20, 60, 60)
+  // Imported outlines only approximate the mesh: this octagon sits up to 0.4
+  // inside the cone's base circle.
+  const coarseCone = makeConeModelFeature()
+  coarseCone.stl = {
+    ...coarseCone.stl!,
+    silhouettePaths: [Array.from({ length: 8 }, (_, i) => ({
+      x: 10 + 5 * Math.cos((i * Math.PI) / 4),
+      y: 5 + 5 * Math.sin((i * Math.PI) / 4),
+    }))],
+  }
+  for (const [name, model] of [
+    ['stepped', makeModelFeature()],
+    ['tapered', makeTaperedModelFeature()],
+    ['cone', makeConeModelFeature()],
+    ['cone with a coarse outline', coarseCone],
+  ] as const) {
+    for (const stockToLeaveRadial of [0, 0.3]) {
+      const unmasked = waterlineCutsWithRegions(model, [], { ...rings, stockToLeaveRadial })
+      const masked = waterlineCutsWithRegions(model, [everything], { ...rings, stockToLeaveRadial })
+      const label = `${name}, radial stock ${stockToLeaveRadial}`
+      const minZ = (moves: ToolpathMove[]): number => Math.min(...moves.map((move) => move.to.z))
+      assert(Math.abs(minZ(masked) - minZ(unmasked)) <= 1e-6,
+        `${label}: expected the lowest pass at z=${minZ(unmasked)}, got ${minZ(masked)}`)
+      assert(Math.abs(cutLength(masked) - cutLength(unmasked)) <= cutLength(unmasked) * 1e-3,
+        `${label}: expected cut length ${cutLength(unmasked).toFixed(3)}, got ${cutLength(masked).toFixed(3)}`)
+    }
+  }
+}
+
+function testWaterlinePartialRegionKeepsEdgePassesInside(): void {
+  console.log('Testing waterline partial region keeps the edge passes inside it...')
+  // The stepped model spans x 0..20, y 0..10; its bottom ring runs 0.5 outside.
+  const cuts = waterlineCutsWithRegions(makeModelFeature(), [makeRegionFeatureRect('region1', 9, -2, 4, 14)])
+  const unmasked = waterlineCutsWithRegions(makeModelFeature(), [])
+  assert(hasCutAt(unmasked, 11, -0.5, 0) && hasCutAt(unmasked, 11, 10.5, 0),
+    'expected the unmasked operation to cut the bottom ring outside the model edge')
+  assert(hasCutAt(cuts, 11, -0.5, 0) && hasCutAt(cuts, 11, 10.5, 0),
+    'expected the bottom ring outside the model edge to survive inside the region')
+  assert(!hasCutAt(cuts, 5, -0.5, 0) && !hasCutAt(cuts, 17, -0.5, 0),
+    'expected no bottom ring outside the region')
+  for (const move of cuts) {
+    const mid = { x: (move.from.x + move.to.x) / 2, y: (move.from.y + move.to.y) / 2 }
+    assert(mid.x >= 8.5 - 1e-3 && mid.x <= 13.5 + 1e-3
+      && mid.y >= -0.5 - 2e-3 && mid.y <= 10.5 + 2e-3,
+      `cut at (${mid.x.toFixed(4)}, ${mid.y.toFixed(4)}) leaves the region or the unmasked reach`)
+  }
+}
+
+function testWaterlineExcludeRegionHoldsPastModelEdge(): void {
+  console.log('Testing waterline exclude region keeps clearance outside the model edge...')
+  const cuts = waterlineCutsWithRegions(makeModelFeature(),
+    [makeRegionFeatureRect('region1', 9, -2, 4, 14, 'exclude')])
+  assert(hasCutAt(cuts, 5, -0.5, 0) && hasCutAt(cuts, 17, -0.5, 0),
+    'expected the bottom ring on both sides of the excluded area')
+  for (const move of cuts) {
+    for (const t of [0, 0.5, 1]) {
+      const x = move.from.x + (move.to.x - move.from.x) * t
+      assert(x <= 8.5 + 1e-3 || x >= 13.5 - 1e-3, `cut at x=${x.toFixed(4)} enters the exclude clearance`)
+    }
+  }
+}
+
+function testWaterlineRegionDoesNotWidenSlopeLimit(): void {
+  console.log('Testing waterline region adds no cuts under a slope limit...')
+  const slope = { waterlineAdaptiveRefinement: false, finishSlopeMin: 0, finishSlopeMax: 60 }
+  const unmasked = waterlineCutsWithRegions(makeConeModelFeature(), [], slope)
+  const masked = waterlineCutsWithRegions(makeConeModelFeature(),
+    [makeRegionFeatureRect('region1', -20, -20, 60, 60)], slope)
+  assert(unmasked.length > 0, 'expected cuts under the slope limit')
+  assert(Math.abs(cutLength(masked) - cutLength(unmasked)) <= cutLength(unmasked) * 1e-3,
+    `expected cut length ${cutLength(unmasked).toFixed(3)} under the slope limit, got ${cutLength(masked).toFixed(3)}`)
 }
 
 function testWaterlineAdaptivelyRefinesShallowSlope(): void {
@@ -2344,6 +2453,10 @@ testWaterlineIncludeRegionDilatesForCoverage()
 testWaterlineExcludeRegionKeepsToolCentreClearance()
 testWaterlineOrderedIncludeThenExcludeComposition()
 testWaterlineRegionCanOnlyNarrowCuts()
+testWaterlineRegionCoveringModelKeepsEdgePasses()
+testWaterlinePartialRegionKeepsEdgePassesInside()
+testWaterlineExcludeRegionHoldsPastModelEdge()
+testWaterlineRegionDoesNotWidenSlopeLimit()
 testWaterlineAdaptivelyRefinesShallowSlope()
 testWaterlineTipCapSmoothsConePeak()
 testWaterlineTipCapFillsCollapsedBranch()

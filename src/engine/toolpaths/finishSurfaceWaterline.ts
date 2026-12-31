@@ -490,6 +490,17 @@ function clipContourBoundariesByRegion(
   return { paths: normalized, closed }
 }
 
+/** The mesh's XY bounds grown by `margin`, as one rectangle. */
+function meshFramePath(positions: Float32Array, margin: number): ClipperPath[] {
+  const { minX, minY, maxX, maxY } = computeXYBounds(positions)
+  return [toClipperPath([
+    { x: minX - margin, y: minY - margin },
+    { x: maxX + margin, y: minY - margin },
+    { x: maxX + margin, y: maxY + margin },
+    { x: minX - margin, y: maxY + margin },
+  ], DEFAULT_CLIPPER_SCALE)]
+}
+
 function clipContourBoundariesToRegion(
   closedContourPaths: ClipperPath[],
   clipPaths: ClipperPath[],
@@ -2097,11 +2108,17 @@ export function generateFinishSurfaceWaterline(
   // from the mesh surface), so both polarities dilate the region mask entries
   // by toolOffset = tool.radius + stockToLeaveRadial — exactly the
   // `resolveRegionDomainCentre` contract: the resolver supplies the clearance
-  // itself and constrains the result to the model silhouette, so coverage
-  // over-reach can never introduce a cut the unmasked operation would not
-  // have made (see planning/REGION_FEATURE_SEMANTICS.md).
+  // itself (see planning/REGION_FEATURE_SEMANTICS.md).
+  //
+  // The domain is only a frame around every ring, not the model silhouette:
+  // the lowest rings run toolOffset outside the model, and the silhouette is an
+  // approximate outline, so growing it by toolOffset still chops them (issue
+  // #1590). Masking clips rings that already exist, so a roomy frame cannot add
+  // a cut the unmasked operation would not have made. Twice toolOffset covers
+  // mitred ring corners.
+  const regionFrame = regionMask ? meshFramePath(surface.mesh.positions, toolOffset * 2) : []
   const compositeAllowedForRegion: ClipperPath[] | null = regionMask
-    ? resolveRegionDomainCentre(modelSilhouettePaths, regionMask, toolOffset)
+    ? resolveRegionDomainCentre(regionFrame, regionMask, toolOffset)
     : null
   // Every target model, as one surface (issue #934).
   const stlData = surface.mesh
@@ -2284,8 +2301,10 @@ export function generateFinishSurfaceWaterline(
   )
   const slopeMask = buildSurfaceCutLimit(operation, baseHeightMap,
     (x, y) => safeToolTipZAt(x, y, baseHeightMap, tool), warnings, rest)
-  const slopeDomain = slopeMask === null ? null
-    : intersectSurfaceSlopeDomain(compositeAllowedForRegion ?? modelSilhouettePaths, slopeMask)
+  // The slope and Rest limits stay on the model silhouette, as they do without
+  // a region: a region must not widen them.
+  const limitBase = resolveRegionDomainCentre(modelSilhouettePaths, regionMask, toolOffset)
+  const slopeDomain = slopeMask === null ? null : intersectSurfaceSlopeDomain(limitBase, slopeMask)
   if (slopeDomain !== null && slopeDomain.length === 0) {
     if (!warnings.some((warning) => warning.code === 'finishSlopeEmpty')) warnings.push({ code: 'finishSlopeEmpty' })
     return { moves: [], stepLevels: new Set() }
@@ -2297,7 +2316,7 @@ export function generateFinishSurfaceWaterline(
   const safetyHeightMap = heightMapWithIntersectingAddTops(baseHeightMap, intersectingAdds)
   const linkInSlopeDomain = slopeDomain === null ? null
     : createSurfaceDomainLinkCheck(rest === null ? slopeDomain
-      : restLinkDomain(compositeAllowedForRegion ?? modelSilhouettePaths, rest))
+      : restLinkDomain(limitBase, rest))
   const slopeSafeLink = linkInSlopeDomain === null ? undefined : (from: ToolpathPoint, to: ToolpathPoint): boolean => {
     if (!linkInSlopeDomain(from, to)) return false
     const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (heightMapCellSize / 2)))

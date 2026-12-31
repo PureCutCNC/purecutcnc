@@ -67,10 +67,14 @@ applies:
 | Point | `drilling` | filter candidate centres (unchanged) |
 
 Waterline finishing is the area case applied per ring: its rings are already
-tool-centre contours, so `resolveRegionDomainCentre(modelSilhouettePaths,
-mask, toolOffset)` builds the composite allowed area and each ring is clipped
-to it during generation — the rings differ per Z level, but the domain is an
-area, never a curve guide.
+tool-centre contours, so `resolveRegionDomainCentre(regionFrame, mask,
+toolOffset)` builds the composite allowed area and each ring is clipped to it
+during generation — the rings differ per Z level, but the domain is an area,
+never a curve guide. `regionFrame` is a rectangle around every ring, not the
+model silhouette: the lowest rings run `toolOffset` outside the model, and the
+silhouette is approximate, so clipping to it would drop them (issue #1590).
+Masked still means a subset of unmasked, because only existing rings are
+clipped.
 
 Applying an area intersection to a curve domain would turn the region's edge
 into a machined contour and is forbidden.
