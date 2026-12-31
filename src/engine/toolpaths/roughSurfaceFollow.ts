@@ -42,7 +42,7 @@ import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { safeToolTipZAt, smoothToolTipZAt, type HeightMap } from './finishSurfaceParallel'
 import { createSurfaceDomainLinkCheck } from './finishSurfaceSlope'
 import { applyContourDirection, DEFAULT_CLIPPER_SCALE, getOperationClearance, oppositeDirection, toClipperPath } from './geometry'
-import { createFlatFootprintMax, windowOfCells } from './flatFootprintMax'
+import { createFlatFootprintMax, areaOfCells } from './flatFootprintMax'
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 import { differenceClipperPaths, intersectClipperPaths, offsetClipperPaths, safeSubtractBottomZAtPoint, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
 import { sliceDecimationTolerance } from './modelSection'
@@ -643,8 +643,8 @@ export function generateRoughSurfaceFollowToolpath(
   }
   let pendingCappedPoints: Point[] = []
   const capStockData = new Float32Array(width * height).fill(Number.NEGATIVE_INFINITY)
-  const stockWindow = isFlatProbe ? windowOfCells(stockCells, width) : null
-  const capStockMax = stockWindow && createFlatFootprintMax(width, stockWindow, stockProbeTool.radius / cellSize)
+  const stockArea = isFlatProbe ? areaOfCells(stockCells, width) : null
+  const capStockMax = stockArea && createFlatFootprintMax(width, stockArea, stockProbeTool.radius / cellSize)
   const buildCapStockGrid = (): HeightMap => {
     for (const i of stockCells) {
       const minReachZ = minReachableZGrid[i]

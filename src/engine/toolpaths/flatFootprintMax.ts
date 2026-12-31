@@ -20,26 +20,26 @@
  * those of `safeToolTipZAt` for a flat cutter.
  */
 
-export interface GridWindow {
+export interface GridArea {
   minCol: number
   maxCol: number
   minRow: number
   maxRow: number
 }
 
-/** The smallest window holding `cells`, or null when there are none. */
-export function windowOfCells(cells: Uint32Array, width: number): GridWindow | null {
+/** The smallest area holding `cells`, or null when there are none. */
+export function areaOfCells(cells: Uint32Array, width: number): GridArea | null {
   if (cells.length === 0) return null
-  const window = { minCol: Infinity, maxCol: -1, minRow: Infinity, maxRow: -1 }
+  const area = { minCol: Infinity, maxCol: -1, minRow: Infinity, maxRow: -1 }
   for (const i of cells) {
     const col = i % width
     const row = (i - col) / width
-    if (col < window.minCol) window.minCol = col
-    if (col > window.maxCol) window.maxCol = col
-    if (row < window.minRow) window.minRow = row
-    if (row > window.maxRow) window.maxRow = row
+    if (col < area.minCol) area.minCol = col
+    if (col > area.maxCol) area.maxCol = col
+    if (row < area.minRow) area.minRow = row
+    if (row > area.maxRow) area.maxRow = row
   }
-  return window
+  return area
 }
 
 /** For each row offset, how many columns to each side lie within `radius` cells. Empty for a negative radius. */
@@ -50,11 +50,11 @@ function discChords(radius: number): number[] {
   return chords
 }
 
-/** Write the highest value within the disc of `chords` around each window cell to `out` (window-sized). */
-function slideDisc(data: Float32Array, width: number, window: GridWindow, chords: number[], out: Float32Array): void {
+/** Write the highest value within the disc of `chords` around each area cell to `out` (area-sized). */
+function slideDisc(data: Float32Array, width: number, area: GridArea, chords: number[], out: Float32Array): void {
   out.fill(Number.NEGATIVE_INFINITY)
-  const cols = window.maxCol - window.minCol + 1
-  const rows = window.maxRow - window.minRow + 1
+  const cols = area.maxCol - area.minCol + 1
+  const rows = area.maxRow - area.minRow + 1
   // Rows with the same chord share one pass over the data.
   const offsetsByChord = new Map<number, number[]>()
   chords.forEach((chord, dr) => {
@@ -66,7 +66,7 @@ function slideDisc(data: Float32Array, width: number, window: GridWindow, chords
   const highest = new Float32Array(cols)
   const queue = new Int32Array(cols)
   for (let row = 0; row < rows; row += 1) {
-    const base = (window.minRow + row) * width + window.minCol
+    const base = (area.minRow + row) * width + area.minCol
     let hasValue = false
     for (let col = 0; col < cols && !hasValue; col += 1) hasValue = data[base + col] > Number.NEGATIVE_INFINITY
     if (!hasValue) continue
@@ -99,7 +99,7 @@ function slideDisc(data: Float32Array, width: number, window: GridWindow, chords
 }
 
 export interface FlatFootprintMax {
-  /** Read `data` again. Every value outside the window must be `-Infinity`. */
+  /** Read `data` again. Every value outside the area must be `-Infinity`. */
   update(data: Float32Array): void
   /** The highest value under a cutter centred on cell (`col`, `row`), or undefined when only a search can tell. */
   atCell(col: number, row: number): number | undefined
@@ -108,9 +108,9 @@ export interface FlatFootprintMax {
 }
 
 /** `radius` is in cells. */
-export function createFlatFootprintMax(width: number, window: GridWindow, radius: number): FlatFootprintMax {
-  const cols = window.maxCol - window.minCol + 1
-  const size = cols * (window.maxRow - window.minRow + 1)
+export function createFlatFootprintMax(width: number, area: GridArea, radius: number): FlatFootprintMax {
+  const cols = area.maxCol - area.minCol + 1
+  const size = cols * (area.maxRow - area.minRow + 1)
   // A cell centre right on the rim could round either way. Leave those radii to the search.
   const inside = discChords(radius * (1 - 1e-9))
   const outside = discChords(radius * (1 + 1e-9))
@@ -124,15 +124,15 @@ export function createFlatFootprintMax(width: number, window: GridWindow, radius
   const smallerChords = discChords(radius - slack)
   const largerChords = discChords(radius + slack)
   const indexOf = (col: number, row: number): number => (
-    col < window.minCol || col > window.maxCol || row < window.minRow || row > window.maxRow
+    col < area.minCol || col > area.maxCol || row < area.minRow || row > area.maxRow
       ? -1
-      : (row - window.minRow) * cols + col - window.minCol
+      : (row - area.minRow) * cols + col - area.minCol
   )
   return {
     update(data) {
-      if (centred) slideDisc(data, width, window, inside, centred)
-      slideDisc(data, width, window, smallerChords, smaller)
-      slideDisc(data, width, window, largerChords, larger)
+      if (centred) slideDisc(data, width, area, inside, centred)
+      slideDisc(data, width, area, smallerChords, smaller)
+      slideDisc(data, width, area, largerChords, larger)
     },
     atCell(col, row) {
       const i = indexOf(col, row)

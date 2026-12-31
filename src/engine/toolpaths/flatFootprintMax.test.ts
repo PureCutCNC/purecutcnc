@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { HeightMap } from './finishSurfaceParallel'
 import { safeToolTipZAt } from './finishSurfaceParallel'
-import { createFlatFootprintMax, windowOfCells } from './flatFootprintMax'
+import { createFlatFootprintMax, areaOfCells } from './flatFootprintMax'
 import type { NormalizedTool } from './types'
 
 function random(seed: number): () => number {
@@ -84,16 +84,16 @@ test('the sliding pass gives the same heights as searching under a flat cutter',
   }
 })
 
-test('a window covers only its own cells and leaves the rest to the search', () => {
+test('a area covers only its own cells and leaves the rest to the search', () => {
   const width = 40
   const cells = Uint32Array.from([5 * width + 12, 9 * width + 20, 7 * width + 15])
-  const window = windowOfCells(cells, width)
-  assert.deepEqual(window, { minCol: 12, maxCol: 20, minRow: 5, maxRow: 9 })
-  assert.equal(windowOfCells(new Uint32Array(0), width), null)
+  const area = areaOfCells(cells, width)
+  assert.deepEqual(area, { minCol: 12, maxCol: 20, minRow: 5, maxRow: 9 })
+  assert.equal(areaOfCells(new Uint32Array(0), width), null)
   const data = new Float32Array(width * 30).fill(Number.NEGATIVE_INFINITY)
   for (const i of cells) data[i] = 0.5
-  assert.ok(window)
-  const max = createFlatFootprintMax(width, window, 2.3)
+  assert.ok(area)
+  const max = createFlatFootprintMax(width, area, 2.3)
   max.update(data)
   assert.equal(max.atCell(12, 5), 0.5)
   assert.equal(max.atCell(18, 5), Number.NEGATIVE_INFINITY)
@@ -102,8 +102,8 @@ test('a window covers only its own cells and leaves the rest to the search', () 
 })
 
 test('a second update forgets the first', () => {
-  const window = { minCol: 0, maxCol: 9, minRow: 0, maxRow: 9 }
-  const max = createFlatFootprintMax(10, window, 2.3)
+  const area = { minCol: 0, maxCol: 9, minRow: 0, maxRow: 9 }
+  const max = createFlatFootprintMax(10, area, 2.3)
   const data = new Float32Array(100).fill(1)
   max.update(data)
   data.fill(Number.NEGATIVE_INFINITY)
