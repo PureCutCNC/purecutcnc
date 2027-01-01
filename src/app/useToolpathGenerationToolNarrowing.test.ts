@@ -27,6 +27,8 @@ import { type ToolpathResult } from '../engine/toolpaths'
 import type { Operation, Project, SketchFeature, Tool } from '../types/project'
 import { defaultTool, newProject, rectProfile } from '../types/project'
 import { projectWithFeatures } from '../test/projectFixtures'
+import { flatBottomVerificationProject } from '../test/flatBottomVerificationFixture'
+import { useProjectStore } from '../store/projectStore'
 import {
   buildDisplayToolpathMap,
   buildToolpathCacheEntry,
@@ -226,12 +228,42 @@ async function testPipelineUnrelatedToolImport() {
   console.log('pipeline unrelated-tool import: PASSED')
 }
 
+/** Linked passes read each other's cutters, but never one no operation uses (issue #1605). */
+function testImportKeepsLinkedPasses() {
+  console.log('Testing a tool import keeps a flat-bottom V-carve and its linked passes...')
+  const store = () => useProjectStore.getState()
+  store().loadProject(flatBottomVerificationProject())
+  const original = store().project
+  const entries = original.operations.map((row) => buildToolpathCacheEntry(original, row, makeResult(row.id)))
+  const hits = () => entries.filter((entry) => {
+    const { project } = store()
+    return isCacheHit(entry, project.operations.find((row) => row.id === entry.operation.id)!, project)
+  }).length
+  assert(original.operations.some((row) => row.flatBottomVCarve) && original.operations.some((row) => row.chainLink), 'fixture: linked passes')
+  assert(hits() === entries.length, 'fixture: every entry starts valid')
+
+  const [id] = store().importTools([{ ...defaultTool('mm'), name: 'Imported', diameter: 1.234 }])
+  assert(id && store().project.tools.length === original.tools.length + 1, 'fixture: the tool was imported')
+  assert(hits() === entries.length, `importing a tool keeps every toolpath (${hits()} of ${entries.length})`)
+  store().undo()
+  assert(store().project.tools.length === original.tools.length && hits() === entries.length, 'and so does undoing it')
+  store().redo()
+  store().deleteTool(id)
+  assert(hits() === entries.length, 'and so does deleting it')
+
+  const root = original.operations.find((row) => row.flatBottomVCarve)!
+  store().updateTool(root.toolRef!, { diameter: original.tools.find((tool) => tool.id === root.toolRef)!.diameter * 1.1 })
+  const chain = entries.filter(({ operation }) => operation.id === root.id || operation.chainLink?.rootId === root.id)
+  assert(hits() <= entries.length - chain.length, "changing the Pocket's cutter recalculates the whole chain")
+}
+
 async function main(): Promise<void> {
   // Awaited, not fired and forgotten: the pipeline case became async when it
   // moved onto the service, and an unawaited rejection would leave this file
   // exiting 0 on a real failure.
   try {
     testIsCacheHitToolNarrowing()
+    testImportKeepsLinkedPasses()
     await testPipelineUnrelatedToolImport()
     console.log('\nAll useToolpathGeneration S5 tool-narrowing tests PASSED.')
   } catch (e) {

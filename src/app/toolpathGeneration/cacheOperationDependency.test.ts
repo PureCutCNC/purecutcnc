@@ -315,6 +315,10 @@ for (const kind of ['rough_surface', 'finish_surface'] as const) {
     !valid({ operations: [first, last, farOwner] }), 'the removed pass no longer cuts anything')
   check(kind + ': changing the first cutter invalidates the rest pass', !valid({ tools: resized('big') }), 'the first cutter fits elsewhere now')
   check(kind + ': changing an earlier rest cutter invalidates the next pass', !valid({ tools: resized('medium') }), 'that cutter fits elsewhere now')
+  check(kind + ': importing a tool no operation uses does NOT invalidate the rest pass',
+    valid({ tools: [...before.tools, cutter('imported', 1)] }), 'nothing can read that tool')
+  check(kind + ': removing the first cutter invalidates the rest pass',
+    !valid({ tools: before.tools.slice(1) }), 'the first pass cannot cut any more')
   check(kind + ': changing the model invalidates the rest pass',
     !valid({ modelAssets: { ...before.modelAssets } }), 'the spots come from the model')
   check(kind + ': an unrelated operation does NOT invalidate the rest pass',
