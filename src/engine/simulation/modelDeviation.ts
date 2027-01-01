@@ -57,6 +57,7 @@ import { toolpathInSetupFrame } from '../setupFrameProject'
 import { isRotaryOperationKind, isRoundStock, type MachiningSetup, type Operation, type Project, type RoundStock, type Tab } from '../../types/project'
 import { barCentre, barInscribedRadius, barLength, barPivotZ } from '../../types/barStock'
 import { applyFlatBottomModelTarget } from './flatBottomModelTarget'
+import { applyVCarveModelTargetChunked } from './vcarveModelTarget'
 import { createSimulationGrid } from './grid'
 import { HeavyCutRecorder, heavyCutLimit, type HeavyCutResult, type RemovalObserver } from './heavyCut'
 import { modelSetupView, modelTessellationTolerances, rasterModelTargetHeightsChunked, yieldToHostMacrotask, type ModelTargetYieldOptions } from './modelTarget'
@@ -1741,6 +1742,10 @@ export async function verifyAgainstModelChunked(
 
   const budget = createYieldBudget(options)
   const flatBottomPasses = applyFlatBottomModelTarget(grid, target, view.localProject, view.face, operationIds)
+  const vcarveTarget = await applyVCarveModelTargetChunked(
+    module, grid, target, view.localProject, view.face, operationIds, flatBottomPasses, budget, options?.signal,
+  )
+  if (!vcarveTarget) return null
   if (!(await budget.yieldNow())) return null
 
   const localItems = items.map((item) => ({ ...item, toolpath: translatePathZ(toolpathInSetupFrame(item.toolpath, view.frame), -view.base) }))
@@ -1760,10 +1765,15 @@ export async function verifyAgainstModelChunked(
   const count = grid.cols * grid.rows
   const allowances: ModelCellAllowances = { radial: new Float32Array(count), axial: new Float32Array(count) }
   const itemRadial = items.map(({ operationId }) => (
-    flatBottomPasses.has(operationId) ? 0 : Math.max(0, operations.get(operationId)?.stockToLeaveRadial ?? 0)
+    flatBottomPasses.has(operationId) || vcarveTarget.plainVCarveOps.has(operationId)
+      ? 0
+      : Math.max(0, operations.get(operationId)?.stockToLeaveRadial ?? 0)
   ))
   const itemAxial = items.map((item) => {
     if (flatBottomPasses.has(item.operationId)) return 0
+    if (vcarveTarget.plainVCarveOps.has(item.operationId)) {
+      return vcarveTarget.ridgeAllowanceByOp.get(item.operationId) ?? 0
+    }
     const operation = operations.get(item.operationId)
     return Math.max(0, operation?.stockToLeaveAxial ?? 0) + expectedScallopHeight(operation, item)
   })

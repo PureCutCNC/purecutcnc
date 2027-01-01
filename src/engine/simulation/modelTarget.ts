@@ -358,24 +358,21 @@ export function rasterModelTargetHeights(
 }
 
 /**
- * Yielding, cancellable counterpart to {@link rasterModelTargetHeights}
- * (issue #1355). `buildCombinedModelSolid` stays a single Manifold boolean
- * call; yielding occurs around it and in the rasterization and clamping loops.
- * Returns `null` when the project has no model or when `options.signal` aborts.
+ * Yielding, cancellable rasterization of an already setup-local, reachability-
+ * filtered project (`withoutUnreachableSubtracts(view.localProject, view.face)`).
+ * Shared by {@link rasterModelTargetHeightsChunked} and plain V-carve ceiling
+ * queries (issue #1566).
  */
-export async function rasterModelTargetHeightsChunked(
+export async function rasterModelProjectHeightsChunked(
   module: ManifoldToplevel,
   grid: SimulationGrid,
-  project: Project,
-  setup?: Pick<MachiningSetup, 'orientation' | 'kind'>,
+  modelProject: Project,
   options: ModelTargetYieldOptions = {},
 ): Promise<Float32Array | null> {
   const yieldNow = options.yieldNow ?? yieldToHostMacrotask
   const signal = options.signal
   if (signal?.aborted) return null
 
-  const view = modelSetupView(project, setup)
-  const modelProject = withoutUnreachableSubtracts(view.localProject, view.face)
   const heights = new Float32Array(grid.cols * grid.rows).fill(Number.NEGATIVE_INFINITY)
   let rastered = false
 
@@ -421,10 +418,29 @@ export async function rasterModelTargetHeightsChunked(
       await yieldNow()
       if (signal?.aborted) return null
     }
-    if (project.bands?.layerTabs && heights[cell] > grid.stockTopZ) heights[cell] = grid.stockTopZ
+    if (modelProject.bands?.layerTabs && heights[cell] > grid.stockTopZ) heights[cell] = grid.stockTopZ
     if (heights[cell] < grid.stockBottomZ) heights[cell] = grid.stockBottomZ
   }
   return heights
+}
+
+/**
+ * Yielding, cancellable counterpart to {@link rasterModelTargetHeights}
+ * (issue #1355). `buildCombinedModelSolid` stays a single Manifold boolean
+ * call; yielding occurs around it and in the rasterization and clamping loops.
+ * Returns `null` when the project has no model or when `options.signal` aborts.
+ */
+export async function rasterModelTargetHeightsChunked(
+  module: ManifoldToplevel,
+  grid: SimulationGrid,
+  project: Project,
+  setup?: Pick<MachiningSetup, 'orientation' | 'kind'>,
+  options: ModelTargetYieldOptions = {},
+): Promise<Float32Array | null> {
+  if (options.signal?.aborted) return null
+  const view = modelSetupView(project, setup)
+  const modelProject = withoutUnreachableSubtracts(view.localProject, view.face)
+  return rasterModelProjectHeightsChunked(module, grid, modelProject, options)
 }
 
 /**
