@@ -168,8 +168,8 @@ function testRingJustInsideItsWallStaysAtItsLevel(): void {
   const mesh = verticalWall(edge)
   const map = buildHeightMap(mesh.positions, mesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
   const tool = flatTool(1.5)
-  const support = buildWaterlineCutterSupport(mesh, map, tool, LENGTH_EPSILON, true)
-  assert(support !== null, 'a flat end mill at zero stock has an exact support')
+  const support = buildWaterlineCutterSupport(mesh, map, tool, LENGTH_EPSILON)
+  assert(support !== null, 'a flat end mill has an exact support')
   const y = 2
 
   // A few microns inside the wall, as rounding leaves a tangent ring: it stays
@@ -198,8 +198,8 @@ function testVBitWallAndOverhangSupport(): void {
   const mesh = verticalWall(edge)
   const map = buildHeightMap(mesh.positions, mesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
   const tool = vBitTool(1.5, 90)
-  const support = buildWaterlineCutterSupport(mesh, map, tool, LENGTH_EPSILON, true)
-  assert(support !== null, 'a 90-degree V-bit at zero stock has an exact support')
+  const support = buildWaterlineCutterSupport(mesh, map, tool, LENGTH_EPSILON)
+  assert(support !== null, 'a 90-degree V-bit has an exact support')
   const y = 2
 
   // 0.005 mm inside the wall (within lengthEpsilon = 0.01): stays on the floor (Z = 0).
@@ -239,7 +239,7 @@ function testVBitWallAndOverhangSupport(): void {
   }
   const wallOnlyMesh = { positions: new Float32Array(wallPositions), index: new Uint32Array(wallIndex) }
   const wallOnlyMap = buildHeightMap(wallOnlyMesh.positions, wallOnlyMesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
-  const overhangVBitSupport = buildWaterlineCutterSupport(wallOnlyMesh, wallOnlyMap, tool, LENGTH_EPSILON, true)
+  const overhangVBitSupport = buildWaterlineCutterSupport(wallOnlyMesh, wallOnlyMap, tool, LENGTH_EPSILON)
   assert(overhangVBitSupport !== null, 'wall-only V-bit support must be built')
   const overhangMapped = safeToolTipZAt(insideX, y, wallOnlyMap, tool)
   assert(overhangMapped === Number.NEGATIVE_INFINITY, `expected -Infinity from height map on overhang, got ${overhangMapped}`)
@@ -249,26 +249,20 @@ function testVBitWallAndOverhangSupport(): void {
     `expected -Infinity overhang query to drop onto wall at 1.53, got ${overhangZ.toFixed(3)}`)
 }
 
-function testSupportIsBuiltOnlyWhenRead(): void {
-  console.log('Testing the exact support is built only at zero stock and for a cutter it can drop...')
+function testSupportIsBuiltForCuttersItCanDrop(): void {
+  console.log('Testing the exact support is built only for a cutter it can drop...')
   const mesh = verticalWall(5.09)
   const map = buildHeightMap(mesh.positions, mesh.index, { minX: 0, maxX: 10, minY: 0, maxY: 4 }, 0.2)
-  assert(buildWaterlineCutterSupport(mesh, map, flatTool(1.5), LENGTH_EPSILON, false) === null,
-    'with stock to leave no ring reads the support, so it is not built')
-  assert(buildWaterlineCutterSupport(mesh, map, vBitTool(1.5, 90), LENGTH_EPSILON, false) === null,
-    'with stock to leave no V-bit ring reads the support, so it is not built')
-  assert(buildWaterlineCutterSupport(mesh, map, vBitTool(1.5, 0), LENGTH_EPSILON, true) === null,
+  assert(buildWaterlineCutterSupport(mesh, map, vBitTool(1.5, 0), LENGTH_EPSILON) === null,
     'an invalid V-bit angle gets no support')
   const ball = { ...flatTool(1.5), type: 'ball_endmill' } as NormalizedTool
-  assert(buildWaterlineCutterSupport(mesh, map, ball, LENGTH_EPSILON, false) === null,
-    'with stock to leave no ball ring reads the support, so it is not built')
-  assert(buildWaterlineCutterSupport(mesh, map, ball, LENGTH_EPSILON, true) !== null,
-    'a ball at zero stock has an exact support (#1526)')
+  assert(buildWaterlineCutterSupport(mesh, map, ball, LENGTH_EPSILON) !== null,
+    'a ball has an exact support (#1526)')
 }
 
 testFlatCutterStaysOutOfSteepWall()
 testRingJustInsideItsWallStaysAtItsLevel()
 testVBitWallAndOverhangSupport()
-testSupportIsBuiltOnlyWhenRead()
+testSupportIsBuiltForCuttersItCanDrop()
 
 console.log('finishSurfaceWaterlineFlatWall tests passed')

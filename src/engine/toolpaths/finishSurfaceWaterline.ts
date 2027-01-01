@@ -60,12 +60,13 @@ import {
   unionClipperPaths,
   unionClipperPathsEvenOdd,
 } from './modelProtection'
-import { retractToSafe, rotateContourToNearestEntry, toClosedCutMoves, toOpenCutMoves, transitionToCutEntry } from './pocket'
+import { retractToSafe, rotateContourToNearestEntry, transitionToCutEntry } from './pocket'
 import { resolveRegionDomainCentre } from './regionDomain'
 import { buildRegionMask } from './regions'
 import type { ClipperPath, FinishRestArea, NormalizedTool, ToolpathMove, ToolpathPoint } from './types'
 import { appendAll } from './appendAll'
 import { emitNearestFirst, type WaitingRun } from './nearestFirst'
+import { inflateToolForRadialLeave } from './radialLeaveTool'
 import { finishScallopSpacing, finishScallopWaterlineStepdown } from './scallopHeight'
 import {
   effectiveToolTipRadius,
@@ -102,18 +103,13 @@ const WATERLINE_LENGTH_EPSILON_MM = 0.01
  * made with the radius short by `lengthEpsilon`, the generator's length
  * tolerance: the cutter never stands further inside the model than that,
  * whatever the cell size.
- *
- * Only rings projected onto the target contact read the support, so with stock
- * to leave it is not built.
  */
 export function buildWaterlineCutterSupport(
   mesh: Parameters<typeof buildExactCutterSupport>[0],
   heightMap: HeightMap,
   tool: NormalizedTool,
   lengthEpsilon: number,
-  projectsToTargetContact: boolean,
 ): ExactCutterSupport | null {
-  if (!projectsToTargetContact) return null
   if (tool.type === 'tapered_ball_endmill' && tool.taperedBall) {
     const profile = tool.taperedBall
     if (profile.outerRadius <= lengthEpsilon) return null
@@ -608,7 +604,6 @@ interface WaterlineLevel {
   z: number
   contourPaths: ClipperPath[]
   projectZAtPoint?: (point: { x: number; y: number }) => number
-  projectZMax?: number
   source?: string
 }
 
@@ -1224,7 +1219,6 @@ function generateProjectedWaterlineLevels(
   tipStepdownDistance: number,
   sliceProjectedAtZ: (z: number) => ClipperPath[],
   isCriticalFloorZ: (z: number) => boolean,
-  projectTerminalCapsToTargetContact: boolean,
   budget: WaterlineSliceBudget,
   pass: WaterlineRefinementPass,
   taperedBall?: { profile: TaperedBallProfile; radialLeave: number; envelopeEvaluator?: TaperedBallEnvelopeEvaluator },
@@ -1331,7 +1325,7 @@ function generateProjectedWaterlineLevels(
     // The inward fill below sweeps the whole cap disc, so its cost is that
     // disc's area at whatever spacing the allocator picks (issue #698).
     if (pass.dryRun) {
-      if (projectTerminalCapsToTargetContact) pass.demandArea += clipperPathsArea(terminalCapPaths)
+      pass.demandArea += clipperPathsArea(terminalCapPaths)
       return true
     }
 
@@ -1340,35 +1334,31 @@ function generateProjectedWaterlineLevels(
     // micro-step before placing the cutter over the local maximum; otherwise
     // the last offset ring and the center pass are separated by roughly one
     // tool radius, leaving a flat crown on cone and nose tips.
-    if (projectTerminalCapsToTargetContact) {
+    if (!emitLevel({
+      z,
+      contourPaths: terminalCapPaths,
+      projectZAtPoint: () => z,
+      source: 'projectedCap',
+    })) return false
+
+    let stoppedByCollapse = false
+    for (let step = 1; step <= maxRingsPerBand; step += 1) {
+      const inward = clipRingsAgainstAdds(
+        offsetClipperPaths([path], -(step * stepoverDistance)),
+        z,
+      )
+      if (inward.length === 0) {
+        stoppedByCollapse = true
+        break
+      }
       if (!emitLevel({
         z,
-        contourPaths: terminalCapPaths,
+        contourPaths: inward,
         projectZAtPoint: () => z,
-        projectZMax: z,
         source: 'projectedCap',
       })) return false
-
-      let stoppedByCollapse = false
-      for (let step = 1; step <= maxRingsPerBand; step += 1) {
-        const inward = clipRingsAgainstAdds(
-          offsetClipperPaths([path], -(step * stepoverDistance)),
-          z,
-        )
-        if (inward.length === 0) {
-          stoppedByCollapse = true
-          break
-        }
-        if (!emitLevel({
-          z,
-          contourPaths: inward,
-          projectZAtPoint: () => z,
-          projectZMax: z,
-          source: 'projectedCap',
-        })) return false
-      }
-      if (!stoppedByCollapse) hitPassLimit = true
     }
+    if (!stoppedByCollapse) hitPassLimit = true
 
     // Keep the terminal move as a tiny closed pass rather than adding a
     // special single-point move to the shared toolpath model.
@@ -1393,7 +1383,6 @@ function generateProjectedWaterlineLevels(
       z,
       contourPaths: clippedTerminalPaths,
       projectZAtPoint: () => z,
-      projectZMax: z,
       source: 'projectedCap',
     })
   }
@@ -1422,7 +1411,6 @@ function generateProjectedWaterlineLevels(
       return true
     }
 
-    const bandMaxZ = Math.max(upper.z, lower.z)
     let stoppedByCollapse = false
     for (let step = 1; step <= maxRingsPerBand; step += 1) {
       const distance = step * stepoverDistance
@@ -1452,7 +1440,6 @@ function generateProjectedWaterlineLevels(
         z,
         contourPaths: clippedToBand,
         projectZAtPoint,
-        projectZMax: bandMaxZ,
         source,
       })) return false
     }
@@ -1938,31 +1925,6 @@ function toProjectedCutMoves(
   return moves
 }
 
-function splitContourByTargetMeshSafety(
-  contour: XYPoint[],
-  closed: boolean,
-  zAtPoint: (point: XYPoint) => number,
-  heightMap: HeightMap,
-  tool: NormalizedTool,
-  maxSegmentLength: number,
-  waterlineLengthEpsilon: number,
-  meshBoundaryPaths: ClipperPath[],
-  meshBoundaryDistance: number,
-  meshBoundaryTolerance: number,
-): Array<{ contour: XYPoint[]; closed: boolean }> {
-  const tolerance = Math.max(1e-5, effectiveToolTipRadius(tool) * 0.05)
-  const isNearMeshBoundary = (point: XYPoint): boolean => {
-    if (meshBoundaryPaths.length === 0) return false
-    const distance = distanceToClipperPathsBoundary(meshBoundaryPaths, point)
-    return Math.abs(distance - meshBoundaryDistance) <= meshBoundaryTolerance
-  }
-  const isSafe = (point: XYPoint): boolean => {
-    const safeZ = safeToolTipZAt(point.x, point.y, heightMap, tool)
-    return !Number.isFinite(safeZ) || safeZ <= zAtPoint(point) + tolerance || isNearMeshBoundary(point)
-  }
-  return splitContourWhereSafe(contour, closed, isSafe, maxSegmentLength, waterlineLengthEpsilon)
-}
-
 /** The runs of a contour that pass `isSafe`, sampled every `maxSegmentLength`; an all-safe contour is returned as is. */
 function splitContourWhereSafe(
   contour: XYPoint[],
@@ -2063,6 +2025,11 @@ export function generateFinishSurfaceWaterline(
   rest: FinishRestArea | null = null,
 ): { moves: ToolpathMove[]; stepLevels: Set<number> } {
   const radialLeave = Math.max(0, operation.stockToLeaveRadial)
+  const axialLeave = Math.max(0, operation.stockToLeaveAxial)
+  // What is dropped on the model: the cutter grown by the radial stock to
+  // leave, then raised by the axial. Full radial stock on an upright wall, less
+  // on a slope, none on a level floor, as 3D rough leaves it (#1592).
+  const surfaceTool = inflateToolForRadialLeave(tool, radialLeave)
   const tipRadius = effectiveToolTipRadius(tool)
   const toolOffset = tool.radius + radialLeave
   const direction: CutDirection = operation.cutDirection ?? 'conventional'
@@ -2322,26 +2289,20 @@ export function generateFinishSurfaceWaterline(
     const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (heightMapCellSize / 2)))
     for (let sample = 0; sample <= steps; sample += 1) {
       const t = sample / steps
-      const required = safeToolTipZAt(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, safetyHeightMap, tool)
+      const required = safeToolTipZAt(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, safetyHeightMap, surfaceTool) + axialLeave
       if (from.z + (to.z - from.z) * t + waterlineLengthEpsilon < required) return false
     }
     return true
   }
-  const shouldProjectToTargetContact = radialLeave <= 1e-9
-    && operation.stockToLeaveAxial <= 1e-9
-  const exactSupport = buildWaterlineCutterSupport(
-    stlData,
-    baseHeightMap,
-    tool,
-    waterlineLengthEpsilon,
-    shouldProjectToTargetContact,
-  )
+  const exactSupport = buildWaterlineCutterSupport(stlData, baseHeightMap, surfaceTool, waterlineLengthEpsilon)
   // What keeps a projected ring out of the intersecting adds. It binds only
   // where the cutter reaches one, so the rest of the model is finished as if
   // the add were not there (issue #1470).
-  const addClearance = shouldProjectToTargetContact
-    ? buildIntersectingAddClearance(intersectingAdds, tool, waterlineLengthEpsilon)
-    : null
+  const addClearance = buildIntersectingAddClearance(
+    intersectingAdds.map((add) => ({ paths: add.paths, topZ: add.topZ + axialLeave })),
+    surfaceTool,
+    waterlineLengthEpsilon,
+  )
   // By X, then Y, to a millionth. Every ring point asks, and keys made of text took longer than most answers (#1599).
   const targetToolTipZCache = new Map<number, Map<number, number>>()
   const shankTracker = tool.taperedBall ? { hit: false } : undefined
@@ -2353,24 +2314,14 @@ export function generateFinishSurfaceWaterline(
     const cached = column.get(keyY)
     if (cached !== undefined) return cached
     if (shankTracker) shankTracker.hit = false
-    const mapped = smoothToolTipZAt(point.x, point.y, baseHeightMap, tool, shankTracker)
-    const z = exactSupport ? exactSupport.tipZAt(point.x, point.y, mapped) : mapped
-    if (exactSupport?.lastTipHitShank?.() || (shankTracker?.hit && z === mapped)) {
+    const mapped = smoothToolTipZAt(point.x, point.y, baseHeightMap, surfaceTool, shankTracker)
+    const contact = exactSupport ? exactSupport.tipZAt(point.x, point.y, mapped) : mapped
+    if (exactSupport?.lastTipHitShank?.() || (shankTracker?.hit && contact === mapped)) {
       shankClearanceHit = true
     }
+    const z = contact + axialLeave
     column.set(keyY, z)
     return z
-  }
-  const surfaceZAtPoint = (point: XYPoint): number => {
-    const col = Math.floor((point.x - safetyHeightMap.originX) / safetyHeightMap.cellSize)
-    const row = Math.floor((point.y - safetyHeightMap.originY) / safetyHeightMap.cellSize)
-    if (
-      col < 0
-      || col >= safetyHeightMap.width
-      || row < 0
-      || row >= safetyHeightMap.height
-    ) return Number.NEGATIVE_INFINITY
-    return safetyHeightMap.data[row * safetyHeightMap.width + col]
   }
   // Adaptive refinement, priced then filled (issue #698). The first pass walks
   // the whole level list and charges every band and cap the area it would have
@@ -2417,7 +2368,6 @@ export function generateFinishSurfaceWaterline(
     tipStepdownDistance,
     projectedSliceAtZ,
     isCriticalFloorZ,
-    shouldProjectToTargetContact,
     sliceBudget,
     activePass,
     tool.taperedBall
@@ -2531,7 +2481,6 @@ export function generateFinishSurfaceWaterline(
     path: ClipperPath
     bbox: { minX: number; maxX: number; minY: number; maxY: number }
     projectZAtPoint?: (point: { x: number; y: number }) => number
-    projectZMax?: number
     source?: string
   }
   const allRingEntries: RingEntry[] = []
@@ -2551,7 +2500,6 @@ export function generateFinishSurfaceWaterline(
         path,
         bbox: { minX, maxX, minY, maxY },
         projectZAtPoint: level.projectZAtPoint,
-        projectZMax: level.projectZMax,
         source: level.source,
       })
     }
@@ -2728,19 +2676,17 @@ export function generateFinishSurfaceWaterline(
 
   // Follow the finished surface to a cut that starts nearby instead of lifting (#1519).
   const staysDown = (operation.movesBetweenCuts ?? project.meta.movesBetweenCuts) !== 'full_retract'
-  const leave = operation.stockToLeaveAxial + radialLeave
   const linkTipZ = (x: number, y: number): number => Math.max(
     stockFloor,
     effectiveBottom,
-    targetToolTipZAtPoint({ x, y }) + leave,
-    intersectingAdds.length > 0 ? safeToolTipZAt(x, y, safetyHeightMap, tool) + leave : -Infinity,
+    targetToolTipZAtPoint({ x, y }),
+    intersectingAdds.length > 0 ? safeToolTipZAt(x, y, safetyHeightMap, surfaceTool) + axialLeave : -Infinity,
     addClearance?.tipZAt(x, y) ?? -Infinity,
     retainedCheck?.requiredTipZ(x, y) ?? -Infinity,
   )
   // The short straight link between two rings of a column is a cut like any
   // other: past the model's rim it can fall a whole level through the edge (#1526).
   const columnLinkIsClear = (from: ToolpathPoint, to: ToolpathPoint): boolean => {
-    if (!shouldProjectToTargetContact) return true
     const steps = Math.max(2, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (heightMapCellSize / 2)))
     for (let step = 1; step < steps; step += 1) {
       const t = step / steps
@@ -2962,41 +2908,30 @@ export function generateFinishSurfaceWaterline(
           }
         }
 
-        const meshBoundaryPaths = intersectingAdds.length > 0 && !shouldProjectToTargetContact
-          ? sliceMeshOnlyAtZ(ringEntry.z)
-          : []
-        const meshBoundaryTolerance = Math.max(stepoverDistance * 1.5, tool.radius * 0.15, 1e-5)
-        const isNearMeshBoundary = (point: XYPoint): boolean => {
-          if (meshBoundaryPaths.length === 0) return false
-          const distance = distanceToClipperPathsBoundary(meshBoundaryPaths, point)
-          return Math.abs(distance - toolOffset) <= meshBoundaryTolerance
-        }
         const projectedZAtPoint = (point: XYPoint): number =>
           Math.max(stockFloor, ringEntry.projectZAtPoint?.(point) ?? ringEntry.z)
         // A ball endmill offset horizontally by its full radius must run below
-        // the original mesh-slice Z on a slope. Project zero-stock Waterline
-        // rings onto the same swept-cutter contact surface used by Parallel;
+        // the original mesh-slice Z on a slope. Project Waterline rings
+        // onto the same swept-cutter contact surface used by Parallel;
         // otherwise the remaining material equals the slope-induced height
         // change across one tool radius.
-        const contactZAtPoint = shouldProjectToTargetContact
-          ? (point: XYPoint): number => {
-              const contactZ = targetToolTipZAtPoint(point)
-              const projectedZ = Number.isFinite(contactZ) ? contactZ : projectedZAtPoint(point)
-              const pocketFloorZ = safeSubtractBottomZAtPoint(relatedSubtracts, point)
-                ?? effectiveBottom
-              // Height-map cells can miss a surface that is exactly tangent
-              // to the cutter footprint at a vertical wall. A ball cannot
-              // side-contact the nominal slice below sliceZ - radius, so keep
-              // that geometric lower bound as the boundary fallback.
-              const sideContactFloorZ = tool.type === 'ball_endmill'
-                ? ringEntry.z - tool.radius
-                : tool.taperedBall
-                  ? ringEntry.z
-                  : Number.NEGATIVE_INFINITY
-              const minimumZ = Math.max(stockFloor, pocketFloorZ, sideContactFloorZ)
-              return Math.max(projectedZ, minimumZ)
-            }
-          : projectedZAtPoint
+        const contactZAtPoint = (point: XYPoint): number => {
+          const contactZ = targetToolTipZAtPoint(point)
+          const projectedZ = Number.isFinite(contactZ) ? contactZ : projectedZAtPoint(point)
+          const pocketFloorZ = safeSubtractBottomZAtPoint(relatedSubtracts, point)
+            ?? effectiveBottom
+          // Height-map cells can miss a surface that is exactly tangent
+          // to the cutter footprint at a vertical wall. A ball cannot
+          // side-contact the nominal slice below sliceZ - radius, so keep
+          // that geometric lower bound as the boundary fallback.
+          const sideContactFloorZ = tool.type === 'ball_endmill'
+            ? ringEntry.z - surfaceTool.radius + axialLeave
+            : tool.taperedBall
+              ? ringEntry.z
+              : Number.NEGATIVE_INFINITY
+          const minimumZ = Math.max(stockFloor, pocketFloorZ, sideContactFloorZ)
+          return Math.max(projectedZ, minimumZ)
+        }
         const addLimitZAt = (x: number, y: number, baseZ: number): number => {
           if (addClearance === null) return Number.NEGATIVE_INFINITY
           const addTipZ = addClearance.tipZAt(x, y)
@@ -3012,30 +2947,7 @@ export function generateFinishSurfaceWaterline(
               const baseZ = contactZAtPoint(point)
               return Math.max(baseZ, addLimitZAt(point.x, point.y, baseZ))
             }
-        const shouldLiftForMeshSafety = !shouldProjectToTargetContact
-          && (intersectingAdds.length > 0 || Boolean(ringEntry.projectZAtPoint))
-        const liftedZAtPoint = shouldLiftForMeshSafety
-          ? (point: XYPoint): number => {
-              const baseZ = zAtPoint(point)
-              if (
-                intersectingAdds.length > 0
-                && !ringEntry.projectZAtPoint
-                && isNearMeshBoundary(point)
-              ) return baseZ
-              const safeMeshZ = intersectingAdds.length > 0
-                ? safeToolTipZAt(point.x, point.y, safetyHeightMap, tool)
-                : surfaceZAtPoint(point)
-              if (!Number.isFinite(safeMeshZ)) return baseZ
-              const intersectingAddClearance = intersectingAdds.length > 0 && !isNearMeshBoundary(point)
-                ? stepoverDistance * 0.5
-                : 0
-              return Math.max(baseZ, safeMeshZ + intersectingAddClearance)
-            }
-          : zAtPoint
         if (ringEntry.projectZAtPoint) {
-          if (!shouldProjectToTargetContact) {
-            contour = densifyContour(contour, stepoverDistance / 2, waterlineLengthEpsilon, isClosed)
-          }
           if (!isClosed && contourPolylineLength(contour, false) <= Math.max(toolOffset * 2, stepoverDistance * 2)) {
             continue
           }
@@ -3055,20 +2967,7 @@ export function generateFinishSurfaceWaterline(
                 waterlineLengthEpsilon,
               )
             : [{ contour, closed: isClosed }]
-          : intersectingAdds.length > 0
-            ? splitContourByTargetMeshSafety(
-                contour,
-                isClosed,
-                zAtPoint,
-                safetyHeightMap,
-                tool,
-                safeSampleLength,
-                waterlineLengthEpsilon,
-                meshBoundaryPaths,
-                toolOffset,
-                meshBoundaryTolerance,
-              )
-            : [{ contour, closed: isClosed }]
+          : [{ contour, closed: isClosed }]
         // Nothing upstream of here knows about retained 2.5D material: a
         // containing add is excluded from `intersectingAdds` and skipped by the
         // protected-footprint builder, so a ring runs straight through a plate
@@ -3076,15 +2975,11 @@ export function generateFinishSurfaceWaterline(
         // Z actually emitted, would enter retained material (issue #773) — the
         // projected Z, since a projected ring runs up to a tool radius below its
         // slice. A clear run is passed through as is.
-        const emitsProjectedZ = shouldProjectToTargetContact
-          || intersectingAdds.length > 0
-          || Boolean(ringEntry.projectZAtPoint)
-        const emittedZAtPoint = emitsProjectedZ ? liftedZAtPoint : (): number => ringEntry.z
         const check = retainedCheck
         const clearRuns = check === null
           ? safeRuns
           : safeRuns.flatMap((run) => check
-            .splitPolyline(run.contour, run.closed, emittedZAtPoint, (x, y) => ({ x, y }), emittedZAtPoint)
+            .splitPolyline(run.contour, run.closed, zAtPoint, (x, y) => ({ x, y }), zAtPoint)
             .map((piece) => ({ contour: piece.points, closed: piece.closed })))
 
         const minOpenRunLength = tool.taperedBall
@@ -3096,17 +2991,9 @@ export function generateFinishSurfaceWaterline(
           if (!safeRun.closed && contourPolylineLength(safeRun.contour, false) <= minOpenRunLength) {
             return
           }
-          if (
-            ringEntry.projectZAtPoint
-            && safeRun.contour.every((point) => (
-              liftedZAtPoint(point) > zAtPoint(point) + waterlineLengthEpsilon
-            ))
-          ) {
-            return
-          }
           const entry = safeRun.closed
-            ? projectedContourStartPoint(safeRun.contour, liftedZAtPoint)
-            : { ...safeRun.contour[0], z: liftedZAtPoint(safeRun.contour[0]) }
+            ? projectedContourStartPoint(safeRun.contour, zAtPoint)
+            : { ...safeRun.contour[0], z: zAtPoint(safeRun.contour[0]) }
           const linksAlready = canLinkFromPreviousRing && currentPosition !== null
             && Math.hypot(entry.x - currentPosition.x, entry.y - currentPosition.y) <= columnLinkDistance
             && columnLinkIsClear(currentPosition, entry)
@@ -3160,54 +3047,37 @@ export function generateFinishSurfaceWaterline(
           }
           canLinkFromPreviousRing = false
           const sideContactFloorZ = tool.type === 'ball_endmill'
-            ? ringEntry.z - tool.radius
+            ? ringEntry.z - surfaceTool.radius + axialLeave
             : tool.taperedBall
               ? ringEntry.z
               : Number.NEGATIVE_INFINITY
           const ringMinFloorCeil = Math.max(stockFloor, relatedSubtractsMaxBottom, sideContactFloorZ)
-          const waterlineProbeZ = shouldProjectToTargetContact
-            ? (x: number, y: number): number => {
-                const contactZ = targetToolTipZAtPoint({ x, y })
-                const projectedZ = Number.isFinite(contactZ) ? contactZ : projectedZAtPoint({ x, y })
-                const pocketFloorZ = safeSubtractBottomZAtPoint(relatedSubtracts, { x, y }) ?? effectiveBottom
-                const baseZ = Math.max(projectedZ, stockFloor, pocketFloorZ, sideContactFloorZ)
-                return Math.max(baseZ, addLimitZAt(x, y, baseZ))
-              }
-            : undefined
-          const waterlineCheckSegment = shouldProjectToTargetContact
-            ? (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number): SegmentCliffCheckResult => {
-                const threshold = (a.z < b.z ? a.z : b.z) + tolerance
-                if (ringMinFloorCeil > threshold) return 'fallback'
-                // The height map below holds the model alone; near an add the
-                // probe, which holds both, has to decide.
-                if (addClearance?.mayConstrainSegment(a.x, a.y, b.x, b.y, threshold)) return 'fallback'
-                const needsOffMeshFallback = Boolean(ringEntry.projectZAtPoint) || Math.max(stockFloor, ringEntry.z) > threshold
-                const checked = checkHeightMapSegment(
-                  baseHeightMap, a, b, tool, tolerance, sampleSpacing, 0, false, true,
-                  exactSupport, needsOffMeshFallback ? waterlineProbeZ : undefined,
-                )
-                if (typeof checked === 'string' || !waterlineProbeZ) return checked
-                // Found on the raw map; the vertex added there takes the ring's own reading.
-                const z = waterlineProbeZ(a.x + (b.x - a.x) * checked.t, a.y + (b.y - a.y) * checked.t)
-                return z > checked.z ? { t: checked.t, z } : checked
-              }
-            : shouldLiftForMeshSafety && intersectingAdds.length > 0
-              ? (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number): SegmentCliffCheckResult => {
-                  const baseZMax = Math.max(stockFloor, ringEntry.projectZMax ?? ringEntry.z)
-                  if (baseZMax > (a.z < b.z ? a.z : b.z) + tolerance) return 'fallback'
-                  return checkHeightMapSegment(
-                    safetyHeightMap, a, b, tool, tolerance, sampleSpacing,
-                    stepoverDistance * 0.5, false, false, null, undefined, false,
-                  )
-                }
-              : undefined
-          const cutMovesForContour = shouldProjectToTargetContact
-            || intersectingAdds.length > 0
-            || ringEntry.projectZAtPoint
-            ? toProjectedCutMoves(safeRun.contour, safeRun.closed, liftedZAtPoint, heightMapCellSize, ringEntry.source, waterlineCheckSegment, waterlineProbeZ)
-            : safeRun.closed
-              ? toClosedCutMoves(safeRun.contour, ringEntry.z)
-              : toOpenCutMoves(safeRun.contour, ringEntry.z)
+          const waterlineProbeZ = (x: number, y: number): number => {
+            const contactZ = targetToolTipZAtPoint({ x, y })
+            const projectedZ = Number.isFinite(contactZ) ? contactZ : projectedZAtPoint({ x, y })
+            const pocketFloorZ = safeSubtractBottomZAtPoint(relatedSubtracts, { x, y }) ?? effectiveBottom
+            const baseZ = Math.max(projectedZ, stockFloor, pocketFloorZ, sideContactFloorZ)
+            return Math.max(baseZ, addLimitZAt(x, y, baseZ))
+          }
+          const waterlineCheckSegment = (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number): SegmentCliffCheckResult => {
+            const threshold = (a.z < b.z ? a.z : b.z) + tolerance
+            if (ringMinFloorCeil > threshold) return 'fallback'
+            // The height map below holds the model alone; near an add the
+            // probe, which holds both, has to decide.
+            if (addClearance?.mayConstrainSegment(a.x, a.y, b.x, b.y, threshold)) return 'fallback'
+            const needsOffMeshFallback = Boolean(ringEntry.projectZAtPoint) || Math.max(stockFloor, ringEntry.z) > threshold
+            const checked = checkHeightMapSegment(
+              baseHeightMap, a, b, surfaceTool, tolerance, sampleSpacing, axialLeave, false, true,
+              exactSupport, needsOffMeshFallback ? waterlineProbeZ : undefined,
+            )
+            if (typeof checked === 'string') return checked
+            // Found on the raw map; the vertex added there takes the ring's own reading.
+            const z = waterlineProbeZ(a.x + (b.x - a.x) * checked.t, a.y + (b.y - a.y) * checked.t)
+            return z > checked.z ? { t: checked.t, z } : checked
+          }
+          const cutMovesForContour = toProjectedCutMoves(
+            safeRun.contour, safeRun.closed, zAtPoint, heightMapCellSize, ringEntry.source, waterlineCheckSegment, waterlineProbeZ,
+          )
           // Approximate simplification could shortcut across a slope-mask corner.
           const simplified = slopeDomain === null ? simplifyContiguousCutMoves(cutMovesForContour) : cutMovesForContour
           appendAll(allMoves, simplified)
