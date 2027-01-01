@@ -34,6 +34,9 @@
  * dismiss. A structured clone of a project has all-new identities, so a cloned
  * object can never be the baseline a later comparison is made against. The
  * worker returns moves; it never returns the thing the cache remembers.
+ *
+ * The stock is the exception: a changed reference is then compared field by
+ * field without its colour and visibility (issue #1605), which no path reads.
  */
 
 import { validBandProject } from '../../engine/zBands'
@@ -210,6 +213,21 @@ export function operationComputationEquals(a: Operation, b: Operation): boolean 
   )
 }
 
+/**
+ * Whether two stocks are the same material to cut (issue #1605): every field
+ * except the two that only change how it looks. The exclusion is the list, so a
+ * field added to the stock later counts as a change until someone says it does
+ * not. Each field compares by identity first; an undo restores a stock whose
+ * fields are equal copies, so a changed reference alone proves nothing.
+ */
+export function sameStockExceptAppearance(a: Stock, b: Stock): boolean {
+  if (a === b) return true
+  const before: Partial<Record<string, unknown>> = { ...a, color: undefined, visible: undefined }
+  const after: Partial<Record<string, unknown>> = { ...b, color: undefined, visible: undefined }
+  return Object.keys({ ...before, ...after }).every((key) =>
+    before[key] === after[key] || projectsEqual(before[key], after[key]))
+}
+
 /** The turn of the setup an operation belongs to; null when it names none that exists. */
 function operationSetupOrientation(project: Project, operation: Operation): (SetupOrientation & { kind?: 'around' | 'band' }) | null {
   if (operation.setupId === undefined) return null
@@ -354,7 +372,7 @@ export function cacheInputsValid(
   if (
     !sameBlank(inputs, operation, project)
     || !operationComputationEquals(inputs.operation, operation)
-    || inputs.stock !== project.stock
+    || !sameStockExceptAppearance(inputs.stock, project.stock)
     || (project.stock.shaped && inputs.project.origin.z !== project.origin.z)
     || inputs.clamps !== project.clamps
     // The same setup id, turned another way, is another frame (issue #946).

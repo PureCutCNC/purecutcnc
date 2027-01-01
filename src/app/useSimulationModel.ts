@@ -41,6 +41,7 @@ import {
 } from './simulationBuild'
 import {
   rememberedReplay,
+  sameProjectExceptStockAppearance,
   simulationReplayEntries,
   SimulationReplayCache,
   type SimulationPathEntry,
@@ -104,7 +105,7 @@ interface UseSimulationModelArgs {
 }
 
 export function useSimulationModel({
-  project,
+  project: liveProject,
   centerTab,
   simulationMode,
   simulationDetailCells,
@@ -141,6 +142,13 @@ export function useSimulationModel({
    */
   simulationFlatRoundBar?: FlatRoundBarDescriptor
 } {
+  // Everything below keys on the project's identity, so a new stock colour would
+  // replay every cut. Keep the earlier project while only the stock's look
+  // differs (issue #1605); the viewport takes the live colour separately.
+  const [keptProject, setKeptProject] = useState(liveProject)
+  const project = sameProjectExceptStockAppearance(keptProject, liveProject) ? keptProject : liveProject
+  if (project !== keptProject) setKeptProject(project)
+
   /**
    * The simulated setup (issue #1112 F3) is the setup the workspace face
    * control is on, and nothing else: the panel has no picker of its own, so

@@ -289,7 +289,7 @@ function testIsCacheHit() {
 
   assert(isCacheHit(entry, operation, project), 'identical object references hit')
   assert(!isCacheHit(entry, { ...operation, stepdown: operation.stepdown + 1 }, project), 'operation computation change misses')
-  assert(!isCacheHit(entry, operation, { ...project, stock: { ...project.stock } }), 'stock reference change misses')
+  assert(!isCacheHit(entry, operation, { ...project, stock: { ...project.stock, thickness: project.stock.thickness + 1 } }), 'stock size change misses')
   // Tools are narrowed to the operation's own tool (S5): a fresh array of
   // identical rows no longer invalidates. Tabs and clamps stay whole-array
   // identity checks.
