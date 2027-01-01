@@ -49,15 +49,19 @@ export interface SweptCoverage {
   segmentCount: number
 }
 
-function distanceToSegment(x: number, y: number, segment: Segment): number {
+function squaredDistanceToSegment(x: number, y: number, segment: Segment): number {
   const dx = segment.bx - segment.ax
   const dy = segment.by - segment.ay
   const lengthSquared = dx * dx + dy * dy
-  if (lengthSquared <= EPS) return Math.hypot(x - segment.ax, y - segment.ay)
-  const t = Math.max(0, Math.min(1,
+  const t = lengthSquared <= EPS ? 0 : Math.max(0, Math.min(1,
     ((x - segment.ax) * dx + (y - segment.ay) * dy) / lengthSquared))
-  return Math.hypot(x - (segment.ax + dx * t), y - (segment.ay + dy * t))
+  const offX = x - (segment.ax + dx * t)
+  const offY = y - (segment.ay + dy * t)
+  return offX * offX + offY * offY
 }
+
+/** One number per cell of the grid, for cells up to 2^25 from its origin. */
+const cellKey = (col: number, row: number): number => col * 2 ** 26 + row
 
 /**
  * Index closed centreline polylines as a swept envelope of the given radius.
@@ -65,8 +69,12 @@ function distanceToSegment(x: number, y: number, segment: Segment): number {
  * An empty centreline set covers nothing, which is the safe answer: a caller
  * asking "has anything else already been here?" with nothing to compare
  * against must be told no.
+ *
+ * `askedAbout` are paths around which the coverage will be queried, no further
+ * than one radius away. Nothing is indexed elsewhere, which saves most of the
+ * work when a few corners are compared with whole rings (#1599).
  */
-export function buildSweptCoverage(centrelines: Point[][], toolRadius: number): SweptCoverage {
+export function buildSweptCoverage(centrelines: Point[][], toolRadius: number, askedAbout?: readonly Point[][]): SweptCoverage {
   const segments: Segment[] = []
   if (toolRadius > 0 && Number.isFinite(toolRadius)) {
     for (const line of centrelines) {
@@ -86,8 +94,22 @@ export function buildSweptCoverage(centrelines: Point[][], toolRadius: number): 
   }
 
   const cell = toolRadius
-  const cells = new Map<string, Segment[]>()
-  const key = (col: number, row: number): string => `${col},${row}`
+  const radiusSquared = toolRadius * toolRadius
+  const cells = new Map<number, Segment[]>()
+  const wanted = askedAbout ? new Set<number>() : null
+  for (const path of askedAbout ?? []) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+    for (const { x, y } of path) {
+      minX = Math.min(minX, x)
+      minY = Math.min(minY, y)
+      maxX = Math.max(maxX, x)
+      maxY = Math.max(maxY, y)
+    }
+    // One cell more than the radius, so rounding never leaves out a cell that is asked about.
+    for (let col = Math.floor(minX / cell) - 2; col <= Math.floor(maxX / cell) + 2; col += 1) {
+      for (let row = Math.floor(minY / cell) - 2; row <= Math.floor(maxY / cell) + 2; row += 1) wanted?.add(cellKey(col, row))
+    }
+  }
   for (const segment of segments) {
     // Expanding by the radius here is what lets a query read a single cell:
     // any point within the radius of the segment falls inside the expanded box.
@@ -97,7 +119,8 @@ export function buildSweptCoverage(centrelines: Point[][], toolRadius: number): 
     const maxRow = Math.floor((Math.max(segment.ay, segment.by) + toolRadius) / cell)
     for (let col = minCol; col <= maxCol; col += 1) {
       for (let row = minRow; row <= maxRow; row += 1) {
-        const id = key(col, row)
+        const id = cellKey(col, row)
+        if (wanted && !wanted.has(id)) continue
         const bucket = cells.get(id)
         if (bucket) bucket.push(segment)
         else cells.set(id, [segment])
@@ -108,10 +131,10 @@ export function buildSweptCoverage(centrelines: Point[][], toolRadius: number): 
   return {
     segmentCount: segments.length,
     covers: (x: number, y: number): boolean => {
-      const bucket = cells.get(key(Math.floor(x / cell), Math.floor(y / cell)))
+      const bucket = cells.get(cellKey(Math.floor(x / cell), Math.floor(y / cell)))
       if (!bucket) return false
       for (const segment of bucket) {
-        if (distanceToSegment(x, y, segment) <= toolRadius) return true
+        if (squaredDistanceToSegment(x, y, segment) <= radiusSquared) return true
       }
       return false
     },

@@ -50,6 +50,7 @@ import {
   type SeedCirclePlan,
 } from './seedClearing'
 import { planSeedLeftovers, type SeedLeftoverExcursion } from './seedLeftover'
+import { createSurfaceDomainCheck } from './finishSurfaceSlope'
 import { areaCoverage, effectivePocketPattern, usesTangentLinks } from './pocketPatterns'
 import { pocketTangentLinkOptions } from './tangentLink'
 import { EngagementTelemetryAccumulator, nominalEngagement } from './engagement'
@@ -58,7 +59,6 @@ import {
   differenceClipperPaths,
   featureFootprintPaths,
   intersectClipperPaths,
-  pointInClipperPaths,
   relatedSubtractFeatures,
   relatedIntersectingAddFeatures,
   unionClipperPaths,
@@ -284,13 +284,13 @@ function extractPathsFromMask(trimmed: Point[], selected: boolean[]): Array<{ po
 function classifyTargetSide(
   from: Point,
   to: Point,
-  targetFootprintPaths: ClipperPath[],
+  insideTarget: (point: Point) => boolean,
   probeDistance: number,
 ): 'left' | 'right' | 'none' | 'both' {
   const dx = to.x - from.x
   const dy = to.y - from.y
   const length = Math.hypot(dx, dy)
-  if (length <= 1e-9 || targetFootprintPaths.length === 0) {
+  if (length <= 1e-9) {
     return 'none'
   }
 
@@ -308,8 +308,8 @@ function classifyTargetSide(
     x: midpoint.x + rightNormal.x * probeDistance,
     y: midpoint.y + rightNormal.y * probeDistance,
   }
-  const leftInside = pointInClipperPaths(targetFootprintPaths, leftProbe)
-  const rightInside = pointInClipperPaths(targetFootprintPaths, rightProbe)
+  const leftInside = insideTarget(leftProbe)
+  const rightInside = insideTarget(rightProbe)
 
   if (leftInside && rightInside) return 'both'
   if (leftInside) return 'left'
@@ -319,7 +319,7 @@ function classifyTargetSide(
 
 function extractTargetFacingPaths(
   contour: Point[],
-  targetFootprintPaths: ClipperPath[],
+  insideTarget: (point: Point) => boolean,
   probeDistance: number,
 ): Array<{ points: Point[]; closed: boolean }> {
   const trimmed = trimClosedLoop(contour)
@@ -329,7 +329,7 @@ function extractTargetFacingPaths(
 
   const segmentSides = trimmed.map((point, index) => {
     const next = trimmed[(index + 1) % trimmed.length]
-    return classifyTargetSide(point, next, targetFootprintPaths, probeDistance)
+    return classifyTargetSide(point, next, insideTarget, probeDistance)
   })
 
   const leftCount = segmentSides.filter((side) => side === 'left').length
@@ -522,14 +522,15 @@ function collectCleanupWallPaths(
 
   for (const level of descendingLevels) {
     const levelContext = levelContexts.get(level.z)
-    const targetFootprintPaths = levelContext?.targetFootprintPaths ?? []
+    // Asked twice for every wall segment, and a carved model's outline has thousands of edges (#1599).
+    const insideTarget = createSurfaceDomainCheck(levelContext?.targetFootprintPaths ?? []).containsPoint
     const uniqueContours = new Map<string, CleanupWallPath>()
     for (const region of level.insetRegions) {
       for (const rawContour of buildContourLoops([region])) {
         const contour = applyContourDirection([rawContour], direction ?? 'conventional')[0]
         const extractedPaths = extractTargetFacingPaths(
           contour,
-          targetFootprintPaths,
+          insideTarget,
           probeDistance,
         )
         for (const extractedPath of extractedPaths) {
