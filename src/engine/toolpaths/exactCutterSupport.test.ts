@@ -530,3 +530,40 @@ test('tapered ball endmill matches independent drop-cutter oracle across cliffs,
   assert.equal(scanlineCheck({ x: 11.95, y: 1.8, z: overhangExpected + 0.1 }, { x: 11.95, y: 2.2, z: overhangExpected + 0.1 }), true)
   assert.equal(scallopCheck({ x: 11.95, y: 1.8, z: overhangExpected + 0.1 }, { x: 11.95, y: 2.2, z: overhangExpected + 0.1 }), true)
 })
+
+test('the height over a mesh is the highest over its triangles taken one by one (#1599)', () => {
+  // Rough ground of small triangles with one wide triangle and a wall across it.
+  let state = 7
+  const random = (): number => (state = (state * 48271) % 2147483647) / 2147483647
+  const size = 16
+  const positions: number[] = []
+  const index: number[] = []
+  for (let row = 0; row <= size; row += 1) {
+    for (let col = 0; col <= size; col += 1) positions.push(col * 0.5 + random() * 0.2, row * 0.5 + random() * 0.2, random() * 2)
+  }
+  for (let row = 0; row < size; row += 1) {
+    for (let col = 0; col < size; col += 1) {
+      const a = row * (size + 1) + col
+      index.push(a, a + 1, a + size + 2, a, a + size + 2, a + size + 1)
+    }
+  }
+  const more = positions.length / 3
+  positions.push(-4, -4, 0.5, 12, -4, 1.5, 4, 12, 1, 3, 3, 0, 5, 4, 0, 5, 4, 4)
+  index.push(more, more + 1, more + 2, more + 3, more + 4, more + 5)
+  const mesh = { positions: Float32Array.from(positions), index: Uint32Array.from(index) }
+  const heightMap = buildHeightMap(mesh.positions, mesh.index, { minX: -4, minY: -4, maxX: 12, maxY: 12 }, 0.5)
+
+  for (const tool of [ball(1.5), flat(1.5), vBit(1.5, 60), taperedBall(1.5, 0.25, 8, 3), ball(0.2), flat(6)]) {
+    const whole = buildExactCutterSupport(mesh, heightMap, tool, true)!
+    const single = Array.from({ length: index.length / 3 }, (_, t) => (
+      buildExactCutterSupport({ positions: mesh.positions, index: mesh.index.slice(t * 3, t * 3 + 3) }, heightMap, tool, true)!
+    ))
+    for (let n = 0; n < 200; n += 1) {
+      const x = -7 + random() * 22
+      const y = -7 + random() * 22
+      const expected = Math.max(...single.map((support) => support.tipZAt(x, y, Number.NEGATIVE_INFINITY)))
+      const actual = whole.tipZAt(x, y, Number.NEGATIVE_INFINITY)
+      assert(actual === expected || Math.abs(actual - expected) < 1e-9, `${tool.type} ${tool.radius} at ${x}, ${y}: ${actual}, not ${expected}`)
+    }
+  }
+})

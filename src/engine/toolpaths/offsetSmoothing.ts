@@ -65,7 +65,7 @@
 
 import { markCurveChord } from './curveChordEvidence'
 import type { Point } from '../../types/project'
-import { findBroadCornerArc, type BroadCornerArc } from './broadCornerArc'
+import { findBroadCornerArc, ringEdges, type BroadCornerArc } from './broadCornerArc'
 import { DEFAULT_FLATTEN_ARC_STEP } from './geometry'
 import { appendAll } from './appendAll'
 
@@ -785,6 +785,7 @@ function applyBroadCorners(
     .sort((a, b) => a.start - b.start)
   if (starved.length === 0) return standard
 
+  const edges = ringEdges(ring)
   const claimed = new Array<boolean>(count).fill(false)
   const result = [...standard]
   const absorbed = new Set<PlannedTransition>()
@@ -795,6 +796,7 @@ function applyBroadCorners(
       apexLast: run.end,
       turnSign: run.signedTurn >= 0 ? 1 : -1,
       radius,
+      edges,
     })
     if (!arc) continue
     const first = (arc.entryEdge + 1) % count

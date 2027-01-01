@@ -367,6 +367,26 @@ test('a clear pass comes back as its own only run, and a pass into a wall stops 
   assert(start.x >= 3 + RADIUS - TOLERANCE && start.x <= 3 + RADIUS + RADIUS / 16, `run starts at x ${start.x}`)
 })
 
+test('the real height along a broken pass is only asked for where it can matter', () => {
+  const { project, material } = pocketMaterial()
+  // Only the wall: the pocket's floor is under the cutter everywhere.
+  const wall = { bands: material.bands.filter((band) => band.topZ > 0) }
+  const check = buildRetainedMaterialCheck(wall, normalizeToolForProject(project.tools[0], project), 0)
+  const make = (x: number, y: number, z: number) => ({ x, y, z })
+  const split = (sampleZ: (point: { x: number; y: number }) => number) => (
+    check.splitPolyline([make(-2, 12, 5), make(20, 12, 5)], false, (point) => point.z, make, sampleZ)
+  )
+  // The pass is high enough for the ball to clear the wall's edge, but the surface dips under it there.
+  const asked: number[] = []
+  const dipped = split((point) => {
+    asked.push(point.x)
+    return 0
+  })
+  const level = split(() => 5)
+  assert(dipped[0].points[0].x > level[0].points[0].x + 0.1, 'the dip keeps the pass further from the wall')
+  assert(asked.length > 0 && asked.every((x) => x > 3 && x < 3 + RADIUS), `asked beyond the cutter's reach of the wall: ${asked}`)
+})
+
 test('a closed ring broken by a wall rejoins across its seam into one open run', () => {
   const { project, material } = pocketMaterial()
   const check = buildRetainedMaterialCheck(material, normalizeToolForProject(project.tools[0], project), 0)

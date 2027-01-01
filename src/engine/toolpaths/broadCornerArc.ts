@@ -61,6 +61,8 @@ export interface BroadCornerArcRequest {
   radius: number
   /** Arc-length window either side of the corner. Default 6 radii. */
   reach?: number
+  /** `ringEdges(points)`, when several corners of one ring are tried. */
+  edges?: readonly RingEdge[] | null
 }
 
 export interface BroadCornerArc {
@@ -80,7 +82,7 @@ export interface BroadCornerArc {
   span: number
 }
 
-interface Edge {
+export interface RingEdge {
   from: Point
   to: Point
   ux: number
@@ -95,7 +97,7 @@ function normalizeSignedAngle(angle: number): number {
   return value
 }
 
-function pointSegmentDistance(px: number, py: number, edge: Edge): number {
+function pointSegmentDistance(px: number, py: number, edge: RingEdge): number {
   const dx = edge.to.x - edge.from.x
   const dy = edge.to.y - edge.from.y
   const lengthSquared = dx * dx + dy * dy
@@ -103,6 +105,16 @@ function pointSegmentDistance(px: number, py: number, edge: Edge): number {
   const t = Math.max(0, Math.min(1,
     ((px - edge.from.x) * dx + (py - edge.from.y) * dy) / lengthSquared))
   return Math.hypot(px - (edge.from.x + dx * t), py - (edge.from.y + dy * t))
+}
+
+/** The edges of a closed ring, or null when one has no length. */
+export function ringEdges(points: readonly Point[]): RingEdge[] | null {
+  const edges: RingEdge[] = points.map((from, index) => {
+    const to = points[(index + 1) % points.length]
+    const length = Math.hypot(to.x - from.x, to.y - from.y)
+    return { from, to, ux: length > EPS ? (to.x - from.x) / length : 0, uy: length > EPS ? (to.y - from.y) / length : 0, length }
+  })
+  return edges.some((edge) => !(edge.length > EPS)) ? null : edges
 }
 
 /**
@@ -120,12 +132,8 @@ export function findBroadCornerArc(request: BroadCornerArcRequest): BroadCornerA
   if (turnSign !== 1 && turnSign !== -1) return null
   if (apexFirst < 0 || apexFirst >= count || apexLast < 0 || apexLast >= count) return null
 
-  const edges: Edge[] = points.map((from, index) => {
-    const to = points[(index + 1) % count]
-    const length = Math.hypot(to.x - from.x, to.y - from.y)
-    return { from, to, ux: length > EPS ? (to.x - from.x) / length : 0, uy: length > EPS ? (to.y - from.y) / length : 0, length }
-  })
-  if (edges.some((edge) => !(edge.length > EPS))) return null
+  const edges = request.edges === undefined ? ringEdges(points) : request.edges
+  if (!edges) return null
 
   const reach = request.reach ?? DEFAULT_REACH_RADII * radius
   const apexSpan = ((apexLast - apexFirst) + count) % count

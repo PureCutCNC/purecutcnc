@@ -358,6 +358,9 @@ export interface RetainedMaterialCheck {
   ): Array<RetainedPolylineRun<T>>
 }
 
+/** Far below any project: a point that is clear here has no material within reach at all. */
+const CLEAR_AT_ANY_Z = -1e9
+
 /**
  * The cutter-body check every surface finish runs its passes and links through.
  *
@@ -497,8 +500,14 @@ export function buildRetainedMaterialCheck(
         const x = from.x + (to.x - from.x) * t
         const y = from.y + (to.y - from.y) * t
         const z = from.z + (to.z - from.z) * t
-        const emittedZ = step === 0 || step === steps || !sampleZ ? z : Math.min(z, sampleZ({ x, y }))
-        if (!pointIsClear(x, y, emittedZ)) {
+        // Going lower never clears anything, so the real height is only worth
+        // knowing where it can change the answer (#1599).
+        const lower = step > 0 && step < steps ? sampleZ : undefined
+        const isClear = lower && contact
+          ? pointIsClear(x, y, Math.min(z, lower({ x, y })))
+          : pointIsClear(x, y, z)
+            && (!lower || pointIsClear(x, y, CLEAR_AT_ANY_Z) || pointIsClear(x, y, Math.min(z, lower({ x, y }))))
+        if (!isClear) {
           flush()
           continue
         }

@@ -64,6 +64,9 @@ export const STEP_GAP_MM = 0.25
 /** A move, with the radius it swept when an earlier pass's cutter made it. */
 interface Span { a: ToolpathPoint; b: ToolpathPoint; radius?: number }
 
+/** One number per cell of the grid, for cells up to 2^25 from its origin. */
+const cellKey = (ix: number, iy: number): number => ix * 2 ** 26 + iy
+
 /** What an earlier pass of a Rest chain cut, and with which cutter. */
 export interface EarlierCuts { moves: readonly ToolpathMove[]; tool: NormalizedTool }
 
@@ -74,9 +77,10 @@ const between = (a: ToolpathPoint, b: ToolpathPoint, t: number): ToolpathPoint =
 )
 
 /** The part of a move at or below `z`. */
-function partBelow({ a, b, radius }: Span, z: number): Span | null {
+function partBelow(span: Span, z: number): Span | null {
+  const { a, b, radius } = span
   const limit = z + Z_EPS
-  if (a.z <= limit && b.z <= limit) return { a, b, radius }
+  if (a.z <= limit && b.z <= limit) return span
   if (a.z > limit && b.z > limit) return null
   const cross = between(a, b, (limit - a.z) / (b.z - a.z))
   return a.z > limit ? { a: cross, b, radius } : { a, b: cross, radius }
@@ -88,7 +92,9 @@ function distanceTo({ a, b }: Span, x: number, y: number): number {
   const dy = b.y - a.y
   const lengthSq = dx * dx + dy * dy
   const t = lengthSq > 0 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / lengthSq)) : 0
-  return Math.hypot(x - a.x - dx * t, y - a.y - dy * t)
+  const offX = x - a.x - dx * t
+  const offY = y - a.y - dy * t
+  return Math.sqrt(offX * offX + offY * offY)
 }
 
 /** Closest place on the span to `p`, at the height of `p`. */
@@ -152,7 +158,7 @@ interface Step { at: ToolpathPoint; length: number; before: Step | null; done: b
 
 /** The ground a flat cutter has swept, as the moves that swept it. */
 export class SweptGround {
-  private readonly cells = new Map<string, Span[]>()
+  private readonly cells = new Map<number, Span[]>()
   /** Spans by the places they start and end, for walking along them. */
   private readonly ends = new Map<string, Span[]>()
   /** Heights the cutter worked at, lowest first. */
@@ -168,23 +174,25 @@ export class SweptGround {
     this.tolerance = Math.min(tolerance, radius / 20)
   }
 
-  private *cellsNear(a: ToolpathPoint, b: ToolpathPoint, margin: number): Generator<string> {
+  private cellsNear(a: ToolpathPoint, b: ToolpathPoint, margin: number): number[] {
     const size = this.radius
     const steps = Math.max(1, Math.ceil(xyLength(a, b) / size))
     // Long moves are walked, so a diagonal does not claim its whole box.
-    const seen = new Set<string>()
+    const near: number[] = []
+    const seen = steps > 1 ? new Set<number>() : null
     for (let step = 0; step < steps; step += 1) {
       const p = between(a, b, step / steps)
       const q = between(a, b, (step + 1) / steps)
       for (let ix = Math.floor((Math.min(p.x, q.x) - margin) / size); ix <= Math.floor((Math.max(p.x, q.x) + margin) / size); ix += 1) {
         for (let iy = Math.floor((Math.min(p.y, q.y) - margin) / size); iy <= Math.floor((Math.max(p.y, q.y) + margin) / size); iy += 1) {
-          const key = `${ix},${iy}`
-          if (seen.has(key)) continue
-          seen.add(key)
-          yield key
+          const key = cellKey(ix, iy)
+          if (seen?.has(key)) continue
+          seen?.add(key)
+          near.push(key)
         }
       }
     }
+    return near
   }
 
   /** Add what a cutter swept. Its radius is never less than this cutter's. */
@@ -243,12 +251,14 @@ export class SweptGround {
     // The latest cuts nearby are mostly enough to show that the path is clear.
     return [LATEST_CUTS, Infinity].some((latest) => {
       const nearby = new Set(path.flatMap(({ a, b }) => this.near(a, b, radius + widest, latest)))
-      // Every level repeats the same moves, and one copy of each is enough.
-      const known = new Map<string, Span>()
+      const below: Span[] = []
       for (const span of [...spans, ...nearby]) {
-        const below = partBelow(span, z)
-        if (below) known.set(`${placeKey(below.a)};${placeKey(below.b)};${below.radius ?? radius}`, below)
+        const part = partBelow(span, z)
+        if (part) below.push(part)
       }
+      if (latest !== Infinity) return this.pathInside(path, below)
+      // Every level repeats the same moves, and one copy of each is enough.
+      const known = new Map(below.map((span) => [`${placeKey(span.a)};${placeKey(span.b)};${span.radius ?? radius}`, span]))
       return this.pathInside(path, [...known.values()])
     })
   }
@@ -386,9 +396,14 @@ export class SweptGround {
       }
       if (inPath && !swept) return false
       if (half <= tolerance / 4) return true
-      if (swept && spansHere.some((span) => [-half, half].every((dx) => [-half, half].every((dy) => distanceTo(span, x + dx, y + dy) <= (span.radius ?? radius))))) return true
+      if (swept && spansHere.some((span) => {
+        const own = span.radius ?? radius
+        return distanceTo(span, x - half, y - half) <= own && distanceTo(span, x - half, y + half) <= own
+          && distanceTo(span, x + half, y - half) <= own && distanceTo(span, x + half, y + half) <= own
+      })) return true
       const next = half / 2
-      return [-next, next].every((dx) => [-next, next].every((dy) => clear(x + dx, y + dy, next, pathHere, spansHere)))
+      return clear(x - next, y - next, next, pathHere, spansHere) && clear(x - next, y + next, next, pathHere, spansHere)
+        && clear(x + next, y - next, next, pathHere, spansHere) && clear(x + next, y + next, next, pathHere, spansHere)
     }
     return path.every((move) => {
       // One earlier sweep, being convex, often holds the whole move.

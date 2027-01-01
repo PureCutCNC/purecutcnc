@@ -174,7 +174,26 @@ function testDeterminism(): void {
   console.log('determinism: PASSED')
 }
 
+function testIndexingOnlyWhereItIsAsked(): void {
+  // Same answers as the whole index everywhere within a radius of the paths.
+  const loop: Point[] = [{ x: 9.2, y: 8.7 }, { x: 10.4, y: 9.9 }, { x: 8.9, y: 10.3 }]
+  const rings = [square, square.map(({ x, y }) => ({ x: x * 0.8 + 1, y: y * 0.8 + 1 }))]
+  for (const radius of [0.3, 1, 2.7]) {
+    const whole = buildSweptCoverage(rings, radius)
+    const part = buildSweptCoverage(rings, radius, [loop])
+    for (let x = 8.9 - radius; x <= 10.4 + radius; x += radius / 9) {
+      for (let y = 8.7 - radius; y <= 10.3 + radius; y += radius / 9) {
+        assert(whole.covers(x, y) === part.covers(x, y), `same answer at ${x}, ${y} for radius ${radius}`)
+      }
+    }
+    assert(sweptRegionIsCovered(loop, whole, radius, radius / 12) === sweptRegionIsCovered(loop, part, radius, radius / 12),
+      `same answer for the loop, radius ${radius}`)
+  }
+  console.log('indexing only where it is asked: PASSED')
+}
+
 try {
+  testIndexingOnlyWhereItIsAsked()
   testCoversExactlyTheSweptBand()
   testGridPlacesFarGeometryCorrectly()
   testPathCoverageNeedsEveryPoint()
