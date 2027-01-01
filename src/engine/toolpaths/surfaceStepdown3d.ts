@@ -1032,14 +1032,17 @@ export function resolve3DSurfaceStepdown(
       warnings.push({ code: 'debug', params: { text: `Debug: Z=${z.toFixed(4)} fully protected — no clearance area` } })
     }
 
-    const sliceArea = calculateClipperArea(slicePaths)
-    const isSolidFloor = sliceArea > 0.95 * silhouetteArea
-    if (isSolidFloor || (modelSection.openChainCount > 0 && slicePaths.length === 0)) {
-      // A solid-floor level is where the stored silhouette — an import-time
-      // outline — diverges most from what the mesh actually occupies, so the
-      // mesh's own cumulative keep-out stands in for it whenever there is one.
-      // An open slice with nothing closed is the one case with no mesh section
-      // to read a boundary from, and keeps the conservative fallback.
+    // An open slice means the mesh has gaps here, so its closed part may not be
+    // all of the model. Once that part fills nearly the whole outline, or there
+    // is none, the whole outline is protected from here down. A slice without
+    // gaps is trusted as it is: holes still open in it stay open below, however
+    // much of the outline the model fills.
+    const isSolidFloor = calculateClipperArea(slicePaths) > 0.95 * silhouetteArea
+    if (modelSection.openChainCount > 0 && (isSolidFloor || slicePaths.length === 0)) {
+      // The stored silhouette is an import-time outline and can diverge from
+      // what the mesh occupies, so the mesh's own cumulative keep-out stands in
+      // for it whenever there is one. With nothing closed there is no mesh
+      // section to read a boundary from, which keeps the conservative fallback.
       const solidFloorPaths = useModelFloorEnvelope && slicePaths.length > 0 && modelKeepOutPaths.length > 0
         ? modelKeepOutPaths
         : modelFootprintPaths
