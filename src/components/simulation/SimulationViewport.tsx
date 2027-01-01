@@ -23,6 +23,7 @@ import * as THREE from 'three'
 import { buildClampMesh, buildOriginTriad } from '../../engine/csg'
 import { updateHeightfieldTexture, uploadHeightfieldRegion } from '../../engine/simulation/gpuMesh'
 import type { OutlineCorners } from '../../engine/simulation/outlineCorners'
+import type { ReliefShade } from '../../engine/simulation/reliefShade'
 import type { WinnerShading } from '../../engine/simulation/winnerShading'
 import { buildSimulationStockScene } from '../../engine/simulation/simulationScene'
 import type { SimulationMode } from '../../app/simulationCompute'
@@ -182,7 +183,7 @@ const SIMULATION_DETAIL_MIN = 240
  */
 function updateSimulationOutlines(
   renderer: THREE.WebGLRenderer,
-  ...outlines: Array<{ current: Pick<OutlineCorners | WinnerShading, 'update'> | null }>
+  ...outlines: Array<{ current: Pick<OutlineCorners | ReliefShade | WinnerShading, 'update'> | null }>
 ): void {
   for (const outline of outlines) outline.current?.update(renderer)
 }
@@ -456,7 +457,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       const scene = sceneRef.current
       const camera = cameraRef.current
       if (renderer && scene && camera) {
-        updateSimulationOutlines(renderer, staticOutlineRef, playbackOutlineRef, staticWinnersRef, playbackWinnersRef)
+        updateSimulationOutlines(renderer, staticOutlineRef, playbackOutlineRef, staticReliefRef, playbackReliefRef, staticWinnersRef, playbackWinnersRef)
         renderer.render(scene, camera)
       }
     }
@@ -486,6 +487,9 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
   // #973): refreshed before a draw whenever their heightfield changed.
   const staticOutlineRef = useRef<OutlineCorners | null>(null)
   const playbackOutlineRef = useRef<OutlineCorners | null>(null)
+  // The hollows and rims of the same two scenes (issue #1600).
+  const staticReliefRef = useRef<ReliefShade | null>(null)
+  const playbackReliefRef = useRef<ReliefShade | null>(null)
   // The winner-move shading data of the same two scenes (issue #1209).
   const staticWinnersRef = useRef<WinnerShading | null>(null)
   const playbackWinnersRef = useRef<WinnerShading | null>(null)
@@ -560,6 +564,8 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
     }
     staticOutlineRef.current?.dispose()
     staticOutlineRef.current = null
+    staticReliefRef.current?.dispose()
+    staticReliefRef.current = null
     staticWinnersRef.current?.dispose()
     staticWinnersRef.current = null
     objectRef.current = null
@@ -578,6 +584,8 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
     }
     playbackOutlineRef.current?.dispose()
     playbackOutlineRef.current = null
+    playbackReliefRef.current?.dispose()
+    playbackReliefRef.current = null
     playbackWinnersRef.current?.dispose()
     playbackWinnersRef.current = null
     playbackMaterialMeshRef.current = null
@@ -729,7 +737,9 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
         // The outline corner textures are render targets, which three cannot
         // re-upload from CPU data: recompute them from the restored heights.
         staticOutlineRef.current?.invalidate()
+        staticReliefRef.current?.invalidate()
         playbackOutlineRef.current?.invalidate()
+        playbackReliefRef.current?.invalidate()
         staticWinnersRef.current?.invalidate()
         playbackWinnersRef.current?.invalidate()
         sharpView.reset()
@@ -748,7 +758,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       // Draw only when something changed (or playback animates every frame).
       if (!needsRenderRef.current && !isPlayingRef.current) return
       needsRenderRef.current = false
-      updateSimulationOutlines(renderer, staticOutlineRef, playbackOutlineRef, staticWinnersRef, playbackWinnersRef)
+      updateSimulationOutlines(renderer, staticOutlineRef, playbackOutlineRef, staticReliefRef, playbackReliefRef, staticWinnersRef, playbackWinnersRef)
       renderer.render(scene, camera)
     }
     animate()
@@ -853,6 +863,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
     const sceneMounted = built.group.parent === parent
     staticSceneGroupRef.current = built.group
     staticOutlineRef.current = built.outline
+    staticReliefRef.current = built.relief
     staticWinnersRef.current = built.winners
     // Verify colours the ordinary grid's own cells, so it keeps that grid.
     if (!tint) sharpViewRef.current?.setStock({ grid, winners: built.winners, group: built.group, color })
@@ -959,6 +970,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
     // The wall outline follows the new heights: the corners near the cells
     // that changed, or every corner after a full re-upload (issue #973).
     playbackOutlineRef.current?.invalidate(uploaded ? region : undefined)
+    playbackReliefRef.current?.invalidate(uploaded ? region : undefined)
     playbackWinnersRef.current?.invalidate(uploaded ? region : undefined)
     controller.clearDirtyRegion()
     needsRenderRef.current = true
@@ -1092,6 +1104,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
       playbackSceneGroupRef.current = built.group
       playbackHeightfieldTextureRef.current = built.heightfieldTexture
       playbackOutlineRef.current = built.outline
+      playbackReliefRef.current = built.relief
       playbackWinnersRef.current = built.winners
       const progress = controller.getWinnerProgress()
       built.winners?.setProgress(progress.index, progress.fraction)

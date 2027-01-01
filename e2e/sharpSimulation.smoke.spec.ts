@@ -163,6 +163,65 @@ async function filled(page: Page): Promise<number> {
   }, `data:image/png;base64,${shot.toString('base64')}`)
 }
 
+test('hollows are darkened and rims lightened, level and sloping stock is not', async ({ app }) => {
+  const result = await app.page.evaluate(async () => {
+    const load = (window as unknown as { __pcImport(path: string): Promise<unknown> }).__pcImport
+    const THREE = await load('three') as typeof import('three')
+    const { buildSimulationStockScene } = await load('/src/engine/simulation/simulationScene.ts') as typeof import('../src/engine/simulation/simulationScene')
+    const { uploadHeightfieldRegion } = await load('/src/engine/simulation/gpuMesh.ts') as typeof import('../src/engine/simulation/gpuMesh')
+    const renderer = new THREE.WebGLRenderer()
+    const size = 120
+    const build = (height: (col: number, row: number) => number) => {
+      const grid: SimulationGrid = {
+        originX: 0, originY: 0, cellSize: 0.5, cols: size, rows: size, stockBottomZ: 0, stockTopZ: 30,
+        topZ: Float32Array.from({ length: size * size }, (_, i) => height(i % size, Math.floor(i / size))),
+      }
+      const built = buildSimulationStockScene(grid, new THREE.Color('#c8c8c8'))
+      const read = (): Uint8Array => {
+        built.relief!.update(renderer)
+        const bytes = new Uint8Array(size * size * 2)
+        renderer.readRenderTargetPixels(built.relief!.target, 0, 0, size, size, bytes)
+        return bytes
+      }
+      return { grid, built, read }
+    }
+    const slope = build((col, row) => 10 + col * 0.1 + row * 0.05).read()
+    let slopeWorst = 0
+    for (let row = 30; row < 90; row += 1) for (let col = 30; col < 90; col += 1) {
+      const at = (row * size + col) * 2
+      slopeWorst = Math.max(slopeWorst, slope[at], slope[at + 1])
+    }
+    // A step of one cell, then a deeper pocket cut beside it.
+    const step = build((col) => (col < 60 ? 20 : 19.5))
+    const before = step.read()
+    const at = (bytes: Uint8Array, col: number, row: number) => ({ hollow: bytes[(row * size + col) * 2], rim: bytes[(row * size + col) * 2 + 1] })
+    const region = { colMin: 20, colMax: 40, rowMin: 50, rowMax: 70 }
+    for (let row = region.rowMin; row <= region.rowMax; row += 1) for (let col = region.colMin; col <= region.colMax; col += 1) step.grid.topZ[row * size + col] = 12
+    const uploaded = uploadHeightfieldRegion(renderer, step.built.heightfieldTexture, step.grid, region)
+    step.built.relief!.invalidate(region)
+    const partial = step.read()
+    step.built.relief!.invalidate()
+    const whole = step.read()
+    return {
+      slopeWorst,
+      level: at(before, 20, 20), foot: at(before, 60, 20), rim: at(before, 59, 20),
+      pocketFoot: at(partial, 21, 60), uploaded,
+      partialDiffers: partial.filter((byte, i) => byte !== whole[i]).length,
+      error: renderer.getContext().getError(),
+    }
+  })
+  expect(result.error).toBe(0)
+  expect(result.uploaded).toBe(true)
+  expect(result.slopeWorst).toBeLessThanOrEqual(1)
+  expect(result.level).toEqual({ hollow: 0, rim: 0 })
+  expect(result.foot.hollow).toBeGreaterThan(25)
+  expect(result.foot.rim).toBe(0)
+  expect(result.rim.rim).toBeGreaterThan(25)
+  expect(result.rim.hollow).toBe(0)
+  expect(result.pocketFoot.hollow).toBeGreaterThan(result.foot.hollow)
+  expect(result.partialDiffers).toBe(0)
+})
+
 test('the view sharpens when the camera rests, and is never blank', async ({ app, ui }) => {
   const page = app.page
   await seedGcodeExportProject(page)

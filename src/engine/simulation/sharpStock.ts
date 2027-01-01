@@ -32,6 +32,7 @@ import { createHeightfieldMaterial, SHALLOW_SLOPE_CELLS } from './heightfieldSha
 import { createInstancedBoundaryGroup } from './instancedBoundary'
 import { WINNER_UNKNOWN } from './moveTable'
 import { createOutlineCorners } from './outlineCorners'
+import { applyReliefShade, createReliefShade } from './reliefShade'
 import { stockRect, type SharpWindow } from './sharpWindow'
 import type { SimulationGrid } from './types'
 import { WINNER_CUT_GLSL, WINNER_NO_CUT, WINNER_SURFACE_GLSL } from './winnerShader'
@@ -373,6 +374,9 @@ export function createSharpStockCutter(): SharpStockCutter {
       const group = new THREE.Group()
       group.name = 'sharpStock'
       group.add(surface, boundary)
+      const relief = createReliefShade(heights.texture, windowGrid, Math.max(grid.cols, grid.rows) * grid.cellSize)
+      relief.update(renderer)
+      applyReliefShade(group, relief)
       return {
         group,
         window,
@@ -387,6 +391,7 @@ export function createSharpStockCutter(): SharpStockCutter {
             object.material.dispose()
           })
           outline.dispose()
+          relief.dispose()
           for (const target of [winners, heights, crossings]) {
             target.depthTexture?.dispose()
             target.dispose()

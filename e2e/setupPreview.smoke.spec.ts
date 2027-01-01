@@ -24,7 +24,7 @@
 
 import type { Locator, Page } from '@playwright/test'
 import { Color, Vector3 } from 'three'
-import { sceneLighting } from '../src/engine/sceneLighting'
+import { stockLighting } from '../src/engine/sceneLighting'
 import { test, expect } from './fixtures'
 import { seedGcodeExportProject } from './gcodeExport.helpers'
 import { getProject, seedProject, allowSoftwareToolpathWebgl } from './helpers'
@@ -519,7 +519,7 @@ for (const swatch of ['#bd7f16', '#35779e']) {
 
     // The light rides with the camera (issue #1331). Each preset looks square
     // at the face it samples, so every one of them has the view-space normal +Z.
-    const faceOnLighting = sceneLighting(new Vector3(0, 0, 1))
+    const faceOnLighting = stockLighting(new Vector3(0, 0, 1))
     const checkFace = async (face: 'Top' | 'Front' | 'Bottom', mode: string, lighting: Color) => {
       await ui.viewMenu.triggerSim(page).click()
       await ui.viewMenu.optionSim(page, `${face} view`).click()

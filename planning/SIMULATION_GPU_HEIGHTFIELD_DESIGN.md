@@ -205,6 +205,24 @@ before. Block and square blanks have no descriptor, so their boundary floor
 stays the stock bottom, their walls keep the established normals and their
 scenes are unchanged; cutting, playback, reset and uploads stay the shared ones.
 
+## Shading that shows the shape
+
+Simulated stock has its own light (issue #1600), apart from the 3D view's. It
+rides with the camera but comes from the left and high up, so a small change of
+slope changes the brightness, and a block's top and sides differ from every
+usual view.
+
+- A graphics-card pass compares each cell with the stock within about 1.2 % of
+  the longer stock side (6 to 24 cells) and stores how hollow or raised it lies.
+  Hollows and the foot of steps are drawn darker, rims slightly lighter. Opposite
+  cells cancel out, so level or evenly sloping stock is unchanged.
+- It runs when the heights change, over the changed cells plus the reach, never
+  per frame.
+- A step is lit as surface at half a cell tall and as a wall from three cells,
+  with a gradual change between. A fixed limit showed shallow ledges as broken
+  dashes.
+- Wrapped bars have the light but not the other two.
+
 ## Sharp view
 
 The **Sharp view** button (issue #1600, off by default) redraws the visible stock

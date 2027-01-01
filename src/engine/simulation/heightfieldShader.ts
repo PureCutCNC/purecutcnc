@@ -22,6 +22,7 @@ import { SHALLOW_SLOPE_CELLS } from './stepThreshold'
 import { WINNER_CUT_GLSL, WINNER_SURFACE_GLSL } from './winnerShader'
 import type { WinnerShading } from './winnerShading'
 import { LIGHTING_GLSL, sceneLightUniforms } from '../sceneLighting'
+import { RELIEF_SHADE_GLSL } from './reliefShade'
 
 // The lighting is the camera-relative rig shared with the 3D view (issue #1331).
 export { LIGHTING_GLSL }
@@ -666,6 +667,7 @@ export const SURFACE_NORMAL_GLSL = /* glsl */ `
     return smoothstep(0.5, 1.0, cellsPerPixel);
   }
 
+${RELIEF_SHADE_GLSL}
 ${DEPTH_DARKEN_GLSL}`
 
 const vertexShader = (flatRoundBar: boolean, squareBlank: boolean, outline: boolean, winners: boolean): string => /* glsl */ `
@@ -778,6 +780,8 @@ ${flatRoundBar ? `  ${ROUND_BAR_SILHOUETTE_GLSL}
 ` : ''}
   void main() {
     float threshold = uStockBottomZ + 0.000001;
+    // Hollows darker, rims lighter (issue #1600).
+    float relief = reliefShade(vec2(vCell) + vLocal);
 ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surface is the
     // exact cutter surface of the moves that won the cells around this point,
     // not the cell's sampled height. Blend smoothly across [0.30, 0.50]
@@ -812,7 +816,7 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
         } else if (winnerBlend >= 0.999) {
           if (exactHeight <= threshold) discard;
           vec3 exactLighting = calcLighting(normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y)));
-          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ))' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ)'}, 1.0));
+          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ) * relief)' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ) * relief'}, 1.0));
           return;
         } else {
           if (mix(vHeight, exactHeight, winnerBlend) <= threshold) discard;
@@ -821,7 +825,7 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
           vec3 blendedNormal = normalize(mix(gridNormal, exactNormal, winnerBlend));
           float blendedHeight = mix(vHeight, exactHeight, winnerBlend);
           vec3 blendedLighting = calcLighting(blendedNormal);
-          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(blendedLighting * depthDarken(blendedHeight, uStockTopZ))' : 'uColor * blendedLighting * depthDarken(blendedHeight, uStockTopZ)'}, 1.0));
+          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(blendedLighting * depthDarken(blendedHeight, uStockTopZ) * relief)' : 'uColor * blendedLighting * depthDarken(blendedHeight, uStockTopZ) * relief'}, 1.0));
           return;
         }
       }
@@ -845,7 +849,7 @@ ${winners ? '' : '    float wide = gradientWidening(vec3(vLocal, 0.0));\n'}    v
 #endif
 
     // Stock colours and lighting are linear. Encode the lit result for the renderer's output.
-    fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(lighting * depthDarken(vHeight, uStockTopZ))' : 'uColor * lighting * depthDarken(vHeight, uStockTopZ)'}, 1.0));
+    fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(lighting * depthDarken(vHeight, uStockTopZ) * relief)' : 'uColor * lighting * depthDarken(vHeight, uStockTopZ) * relief'}, 1.0));
   }
 `
 

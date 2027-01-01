@@ -26,7 +26,6 @@ import * as THREE from 'three'
 import {
   clampLightExposure,
   createSceneLightRig,
-  FILL_LIGHT_VIEW_DIR,
   KEY_LIGHT_VIEW_DIR,
   LIGHT_EXPOSURE_DEFAULT,
   LIGHT_EXPOSURE_MAX,
@@ -35,6 +34,9 @@ import {
   sceneLighting,
   sceneLightUniforms,
   setSceneLightExposure,
+  STOCK_FRONT_INTENSITY,
+  STOCK_KEY_LIGHT_VIEW_DIR,
+  stockLighting,
 } from './sceneLighting'
 import { createHeightfieldMaterial } from './simulation/heightfieldShader'
 import { createFloorMaterial, createInstancedWallMaterial } from './simulation/instancedBoundary'
@@ -81,12 +83,36 @@ const maxChannel = (c: THREE.Color) => Math.max(c.r, c.g, c.b)
   assert(clampLightExposure(Number.NaN) === LIGHT_EXPOSURE_DEFAULT, 'an unreadable exposure is the default')
 }
 
-// The shader rig is the CPU rig: same directions, view-space normal, exposure uniform.
+// Simulated stock's own light (issue #1600): nothing clips, and seen from the
+// usual tilted views the top, the left side and the right side all differ.
+{
+  let brightest = 0
+  for (let i = 0; i < 2000; i += 1) {
+    const n = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+    if (n.lengthSq() > 1e-6) brightest = Math.max(brightest, maxChannel(stockLighting(n)))
+  }
+  assert(brightest <= 1.05, `the brightest face stays at about 1.0, got ${brightest.toFixed(3)}`)
+  for (const degrees of [20, 35, 50]) {
+    const up = degrees * Math.PI / 180
+    const side = Math.SQRT1_2
+    const top = maxChannel(stockLighting(new THREE.Vector3(0, Math.cos(up), Math.sin(up))))
+    const left = maxChannel(stockLighting(new THREE.Vector3(-side, -side * Math.sin(up), side * Math.cos(up))))
+    const right = maxChannel(stockLighting(new THREE.Vector3(side, -side * Math.sin(up), side * Math.cos(up))))
+    assert(left < 0.9 * top && right < 0.85 * left, `from ${degrees}° up, the faces read apart: ${[top, left, right].map((v) => v.toFixed(2)).join(', ')}`)
+  }
+  // A slope of five degrees on a top seen from above is brighter on one side than on the other.
+  const tilt = Math.sin(5 * Math.PI / 180)
+  const lit = maxChannel(stockLighting(new THREE.Vector3(-tilt, 0, 1)))
+  const away = maxChannel(stockLighting(new THREE.Vector3(tilt, 0, 1)))
+  assert(lit > 1.05 * away, `a gentle slope shows, got ${lit.toFixed(3)} and ${away.toFixed(3)}`)
+}
+
+// The shader light is the CPU light: same directions, view-space normal, exposure uniform.
 {
   assert(LIGHTING_GLSL.includes('mat3(viewMatrix) * normal'), 'the shader lights in view space, so the light follows the camera')
   assert(LIGHTING_GLSL.includes('uniform float uLightExposure'), 'the shader reads the shared exposure')
-  assert(LIGHTING_GLSL.includes(KEY_LIGHT_VIEW_DIR.x.toFixed(6)), 'the shader uses the key direction')
-  assert(LIGHTING_GLSL.includes(FILL_LIGHT_VIEW_DIR.z.toFixed(6)), 'the shader uses the fill direction')
+  assert(LIGHTING_GLSL.includes(STOCK_KEY_LIGHT_VIEW_DIR.x.toFixed(6)), 'the shader uses the key direction')
+  assert(LIGHTING_GLSL.includes(STOCK_FRONT_INTENSITY.toFixed(6)), 'the shader uses the light from the camera')
 }
 
 // Every stock material carries the one shared exposure uniform, so the slider

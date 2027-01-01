@@ -49,6 +49,7 @@ import {
   OUTLINE_NORMAL_GLSL,
   RISER_CELL_GLSL,
   ROUND_BAR_SILHOUETTE_GLSL,
+  SHALLOW_SLOPE_CELLS,
   SLOPE_GRADIENT_GLSL,
   SQUARE_BLANK_SILHOUETTE_GLSL,
   STEP_GLSL,
@@ -56,6 +57,9 @@ import {
 } from './heightfieldShader'
 import { createHeightfieldTexture } from './gpuMesh'
 import type { FlatRoundBarDescriptor, SimulationGrid } from './types'
+
+/** How tall a step is, in cells, when it is lit entirely as a wall (issue #1600). */
+const FULL_WALL_CELLS = 3
 
 /**
  * The outline texture the boundary reads (issue #973): its R and G place the
@@ -340,14 +344,15 @@ const wallFragmentShader = (flatRoundBar: boolean): string => /* glsl */ `
   ${SURFACE_NORMAL_GLSL}
 
   void main() {
+    float wide = gradientWidening(vPositionInCells);
+    float relief = reliefShade(vec2(vCell) + vLocal);
     if (vSlope > 0.5) {
       // A riser inside a slope is a piece of the surface, not a wall.
-      float wide = gradientWidening(vPositionInCells);
       vec3 lighting = calcLighting(surfaceNormal(vCell, vLocal, wide));
 #ifdef AROUND_WRAP
       lighting = calcLighting(normalize(mat3(modelMatrix) * aroundSurfaceNormal(surfaceNormal(vCell, vLocal, wide), vAcross)));
 #endif
-      fragColor = linearToOutputTexel(vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ), 1.0));
+      fragColor = linearToOutputTexel(vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ) * relief, 1.0));
       return;
     }
     if (vWallHeight < 0.0001) {
@@ -355,6 +360,13 @@ const wallFragmentShader = (flatRoundBar: boolean): string => /* glsl */ `
       discard;
     }
     vec3 lighting = calcLighting(normalize(vNormal));
+#ifdef RELIEF_SHADE
+    // A step just tall enough to count as a wall is not much more than a tool
+    // mark. Lit as a wall at once, a shallow ledge shows as broken dashes where
+    // its height wavers around that limit, so it turns into one gradually.
+    float wall = smoothstep(${SHALLOW_SLOPE_CELLS.toFixed(4)}, ${FULL_WALL_CELLS.toFixed(4)}, vWallHeight / uCellSize);
+    lighting = mix(calcLighting(surfaceNormal(vCell, vLocal, wide)) * relief, lighting, wall);
+#endif
 ${flatRoundBar ? `    // A flat round bar's step wall takes the same depth darkening as the lower
     // half it meets, so the equator join has no brightness step either (#1049).
 ` : ''}    fragColor = linearToOutputTexel(vec4(uColor * lighting${flatRoundBar ? ' * depthDarken(vHeight, uStockTopZ)' : ''}, 1.0));

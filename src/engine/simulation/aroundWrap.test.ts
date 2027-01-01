@@ -35,12 +35,13 @@ import { createHeightfieldTexture, createStockPlaneGeometry } from './gpuMesh'
 // The fragment stages include the stock output colour conversion from #1309,
 // every lit stage the camera-relative light rig from #1331 (world-space
 // normals into the walls and underside, the shared exposure uniform), and the
-// steep-slope crease masking and slope-riser cell selection from #1393.
+// steep-slope crease masking and slope-riser cell selection from #1393. The
+// stock's own light and the hollow and rim shading are from #1600.
 const flatShaderHashes = [
-  ['303fe7c8aefe844b80ee688b2d0556e50d1f5e3ca134c87f1d104bb4ba0c2f72', '17a011225b5657ce60f7fb27e844b91b26ef8a81c762778947be245d3ee1480c'],
-  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', '31045c6a8edf31ba80a08d471a570e1bf17b6a638dab09885a10977537468368'],
-  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', '31045c6a8edf31ba80a08d471a570e1bf17b6a638dab09885a10977537468368'],
-  ['2b3b1773a10eb87249ac639f356a873c8dceba6664e64497a4c214252ab52818', '6cf89a803b136d4ef018652e4f2a34ac2439d4f94734d69e74e088798ea511a7'],
+  ['303fe7c8aefe844b80ee688b2d0556e50d1f5e3ca134c87f1d104bb4ba0c2f72', 'b7c710142a8a151abd986af6fed49e3ebb8c50f9a6a578e7bb7673bc72075188'],
+  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', '7aa7f61f4328e8f0ced9712fa15e22b6494705d0d939daa337e4d73ab89c6470'],
+  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', '7aa7f61f4328e8f0ced9712fa15e22b6494705d0d939daa337e4d73ab89c6470'],
+  ['2b3b1773a10eb87249ac639f356a873c8dceba6664e64497a4c214252ab52818', '3d399c0ac80eb4a1d11c43cc91e078ce583d11a293b715835e616d67885b41c3'],
 ]
 const shader = compileScalarGlsl(AROUND_WRAP_GLSL)
 const close = (actual: number, expected: number, label: string): void => assert(Math.abs(actual - expected) < 1e-8, `${label}: ${actual} != ${expected}`)
