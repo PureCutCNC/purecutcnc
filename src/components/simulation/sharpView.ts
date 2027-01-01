@@ -21,8 +21,9 @@
  * anything outside that part, the ordinary stock is back, so there is always a
  * complete picture of the current cut.
  *
- * Cells of `SHARP_CELL_PIXELS` come first. The time those take decides whether
- * this stock gets cells of `FINE_CELL_PIXELS` from then on.
+ * Cells of `SHARP_CELL_PIXELS` come first. Unless those are very slow, cells of
+ * `FINE_CELL_PIXELS` follow, and the time these take decides whether the stock
+ * keeps them. A slow time is always taken again before it counts.
  */
 
 import * as THREE from 'three'
@@ -36,8 +37,10 @@ import type { WinnerShading } from '../../engine/simulation/winnerShading'
 
 /** How long the camera must rest before the view sharpens. */
 export const SHARP_SETTLE_MS = 120
-/** Fine cells follow only when the first cells were cut and drawn within this time. */
-export const FINE_CELLS_WITHIN_MS = 150
+/** Fine cells are tried only when the first cells were cut and drawn within this time. */
+export const TRY_FINE_WITHIN_MS = 400
+/** A stock keeps fine cells only when those were cut and drawn within this time. */
+export const KEEP_FINE_WITHIN_MS = 300
 
 /** The ordinary stock scene the sharp one stands in for. */
 export interface SharpViewStock {
@@ -84,10 +87,13 @@ export function createSharpView(
   let state: SharpViewState = 'off'
   let movedAt = -Infinity
   let settled = false
-  /** Whether this graphics card is quick enough for fine cells on this stock; null until timed. */
-  let quick: boolean | null = null
-  /** The first cells of a stock, until the graphics card has drawn them. */
-  let timing: { startedAt: number; fence: WebGLSync | null; compiled: boolean; hidden: boolean } | null = null
+  /** The cells this stock gets next, and whether that is settled. */
+  let cells: 'first' | 'fine' = 'first'
+  let decided = false
+  /** The last time taken was too slow. One slow time can be shader preparation or a busy moment. */
+  let slowBefore = false
+  /** The cells being timed, until the graphics card has drawn them. */
+  let timing: { startedAt: number; fence: WebGLSync | null; hidden: boolean } | null = null
   const lastCamera = { world: new THREE.Matrix4(), projection: new THREE.Matrix4() }
   const size = new THREE.Vector2()
   const lastSize = new THREE.Vector2()
@@ -127,7 +133,7 @@ export function createSharpView(
     sharp?.dispose()
     sharp = null
   }
-  /** Sets `quick` once the graphics card has drawn the first cells. True when it has. */
+  /** Once the graphics card has drawn the cells being timed, decide what comes next. True when it has. */
   const timed = (gl: WebGL2RenderingContext, now: number): boolean => {
     if (!timing) return false
     // The frame that drew them has been sent by now.
@@ -135,10 +141,18 @@ export function createSharpView(
     gl.flush()
     if (!timing.fence || gl.getSyncParameter(timing.fence, gl.SYNC_STATUS) !== gl.SIGNALED) return false
     gl.deleteSync(timing.fence)
-    const within = now - timing.startedAt <= FINE_CELLS_WITHIN_MS
-    // Preparing the shaders can take most of the first time: then time it again.
-    if (within || timing.compiled) quick = within
+    const slow = now - timing.startedAt > (cells === 'fine' ? KEEP_FINE_WITHIN_MS : TRY_FINE_WITHIN_MS)
+    // What is on screen stays when it is also what this stock will keep.
+    settled = !timing.hidden && (slow ? slowBefore && cells === 'first' : cells === 'fine')
     timing = null
+    if (slow && !slowBefore) {
+      slowBefore = true
+      return true
+    }
+    decided = slow || cells === 'fine'
+    // A card too slow for the first cells needs only one more slow time on the next stock.
+    slowBefore = slow && cells === 'first'
+    cells = slow ? 'first' : 'fine'
     return true
   }
 
@@ -153,7 +167,9 @@ export function createSharpView(
     },
     setStock(next) {
       drop()
-      quick = null
+      if (cells === 'fine') slowBefore = false
+      cells = 'first'
+      decided = false
       stock = next
       supported = next !== null && next.winners !== null && next.relief !== null && sharpStockSupported(next.grid)
       restart()
@@ -181,32 +197,26 @@ export function createSharpView(
       }
       if (timing) {
         if (!timed(renderer.getContext() as WebGL2RenderingContext, now)) return changed
-        settled = false
+        if (settled) setState('sharp')
       }
       if (settled || now - movedAt < SHARP_SETTLE_MS) return changed
       settled = true
       const screen = { width: size.x, height: size.y }
       const able = renderer.extensions.has('EXT_color_buffer_float')
       const fine = able ? sharpWindowsFor(camera, stock.grid, screen, FINE_CELL_PIXELS) : null
-      if (fine && quick) {
-        cut(renderer, fine, FINE_CELL_PIXELS)
-        setState('sharp')
-        return true
-      }
       const first = able ? sharpWindowsFor(camera, stock.grid, screen) : null
-      if (first) {
-        const compiled = cutter !== null
+      if (fine && cells === 'fine') {
+        cut(renderer, fine, FINE_CELL_PIXELS)
+      } else if (first) {
         cut(renderer, first, SHARP_CELL_PIXELS)
-        if (fine && quick === null) timing = { startedAt: now, fence: null, compiled, hidden: false }
-      } else if (fine && quick === null) {
+      } else if (fine && !decided) {
         // The ordinary grid is finer than the first cells would be: cut those only to time them.
-        const compiled = cutter !== null
         cut(renderer, enlarged(fine, SHARP_CELL_PIXELS / FINE_CELL_PIXELS), SHARP_CELL_PIXELS)
         show(false)
-        timing = { startedAt: now, fence: null, compiled, hidden: true }
       } else {
         keepPlain()
       }
+      if (fine && !decided) timing = { startedAt: now, fence: null, hidden: cells === 'first' && !first }
       setState(timing ? 'waiting' : sharp ? 'sharp' : 'plain')
       return true
     },

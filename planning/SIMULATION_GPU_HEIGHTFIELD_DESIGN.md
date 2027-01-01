@@ -237,9 +237,11 @@ in finer cells whenever the camera has rested for 120 ms.
   the same ones. At that size the surface shader draws the exact cutter surface
   inside a cell, which shows everything wider than a cell.
 - Thin walls, engraved lines and walls made of many small steps need cells of
-  about 1.5 pixels. A stock gets them once its first cells were cut and drawn
-  within 150 ms, so a slow graphics card keeps the larger ones. The first time
-  includes preparing the shaders; if it was too slow, it is taken again.
+  about 1.5 pixels. They are tried once the first cells were cut and drawn within
+  400 ms, and a stock keeps them when they took under 300 ms themselves. The time
+  of the first cells alone says little: a card that was idle needs as long for
+  those as for fine ones. Each slow time is taken again before it counts, as it
+  can be shader preparation or a busy moment.
 - Seen from above, one window covers the visible part. A tilted view uses up to
   three inside each other: the first holds everything visible, each next one the
   visible stock up to a shorter distance, in smaller cells. Their number and

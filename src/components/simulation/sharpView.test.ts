@@ -26,7 +26,7 @@ import type { SharpStockCutter } from '../../engine/simulation/sharpStock'
 import { FINE_CELL_PIXELS, SHARP_CELL_PIXELS } from '../../engine/simulation/sharpWindow'
 import { createMoveTable, WINNER_NONE } from '../../engine/simulation/moveTable'
 import type { SimulationGrid } from '../../engine/simulation/types'
-import { createSharpView, FINE_CELLS_WITHIN_MS, SHARP_SETTLE_MS, type SharpViewStock } from './sharpView'
+import { createSharpView, KEEP_FINE_WITHIN_MS, SHARP_SETTLE_MS, TRY_FINE_WITHIN_MS, type SharpViewStock } from './sharpView'
 
 function setUp(cellSize = 0.1) {
   const cuts: number[] = []
@@ -92,98 +92,163 @@ function setUp(cellSize = 0.1) {
     view, cuts, shown, card, frame, moveTo,
     get stock() { return stock },
     newStock() { view.setStock(stock = makeStock()) },
-    /** Rest until the first cells are cut, and let the card take `ms` to draw them. */
-    cutAndDraw(ms: number) {
+    /** Rest until something is cut. */
+    rest() {
       card.done = false
       frame(0)
       frame(SHARP_SETTLE_MS)
+    },
+    /** Let the card take `ms` to draw the last cut. What follows from that is cut in the same frame. */
+    draw(ms: number) {
+      card.done = false
       frame(1)
       card.done = true
       frame(ms - 1)
+      card.done = false
     },
   }
 }
 
-test('fine cells follow when the first ones were quick, and come at once from then on', () => {
+const FIRST = SHARP_CELL_PIXELS
+const FINE = FINE_CELL_PIXELS
+
+test('fine cells follow the first ones, are timed themselves, and come at once from then on', () => {
   const s = setUp()
-  s.frame(0)
-  s.frame(SHARP_SETTLE_MS)
-  assert.deepEqual(s.cuts, [SHARP_CELL_PIXELS])
+  s.rest()
+  assert.deepEqual(s.cuts, [FIRST])
   assert.equal(s.view.state, 'waiting')
   assert.equal(s.stock.group.visible, false, 'the first cells are on screen meanwhile')
   s.frame(16)
-  assert.deepEqual(s.cuts, [SHARP_CELL_PIXELS], 'nothing more until they are drawn')
-  s.card.done = true
-  assert.equal(s.frame(16), true)
-  assert.deepEqual(s.cuts, [SHARP_CELL_PIXELS, FINE_CELL_PIXELS])
-  assert.equal(s.view.state, 'sharp')
+  assert.deepEqual(s.cuts, [FIRST], 'nothing more until they are drawn')
+  s.draw(TRY_FINE_WITHIN_MS - 50)
+  assert.deepEqual(s.cuts, [FIRST, FINE], 'tried even when the first ones took longer than fine ones may')
+  assert.equal(s.view.state, 'waiting')
   assert.equal(s.shown.size, 1, 'the first cells are gone')
+  assert.equal(s.stock.group.visible, false)
+  s.draw(KEEP_FINE_WITHIN_MS)
+  assert.equal(s.view.state, 'sharp')
+  assert.deepEqual(s.cuts, [FIRST, FINE], 'what is on screen stays')
 
   s.moveTo(4)
-  s.frame(16)
-  s.frame(SHARP_SETTLE_MS)
-  assert.deepEqual(s.cuts.slice(2), [FINE_CELL_PIXELS])
+  s.rest()
+  assert.deepEqual(s.cuts, [FIRST, FINE, FINE])
   assert.equal(s.view.state, 'sharp')
 })
 
-test('a slow graphics card keeps the first cells', () => {
+test('very slow first cells: timed once more, and fine ones are never tried', () => {
   const s = setUp()
-  // The first time includes preparing the shaders, so it is taken again.
-  s.cutAndDraw(FINE_CELLS_WITHIN_MS + 500)
-  assert.deepEqual(s.cuts, [SHARP_CELL_PIXELS, SHARP_CELL_PIXELS])
-  s.card.done = false
-  s.frame(1)
-  s.card.done = true
-  s.frame(FINE_CELLS_WITHIN_MS)
-  s.frame(16)
+  s.rest()
+  s.draw(TRY_FINE_WITHIN_MS + 1)
+  assert.deepEqual(s.cuts, [FIRST, FIRST])
+  s.draw(TRY_FINE_WITHIN_MS + 1)
+  assert.deepEqual(s.cuts, [FIRST, FIRST], 'what is on screen stays')
   assert.equal(s.view.state, 'sharp')
   s.moveTo(4)
-  s.frame(16)
-  s.frame(SHARP_SETTLE_MS)
-  s.frame(16)
-  assert.ok(s.cuts.every((pixels) => pixels === SHARP_CELL_PIXELS), 'never fine cells')
+  s.rest()
+  s.draw(10)
+  assert.deepEqual(s.cuts, [FIRST, FIRST, FIRST])
   assert.equal(s.view.state, 'sharp')
   assert.equal(s.shown.size, 1)
+
+  s.newStock()
+  s.moveTo(4.1)
+  s.rest()
+  s.draw(TRY_FINE_WITHIN_MS + 1)
+  assert.deepEqual(s.cuts.slice(3), [FIRST], 'once is enough for the next stock')
+  assert.equal(s.view.state, 'sharp')
+  s.newStock()
+  s.moveTo(4.2)
+  s.rest()
+  s.draw(50)
+  s.draw(50)
+  assert.deepEqual(s.cuts.slice(4), [FIRST, FINE], 'but a quick time still counts')
 })
 
 test('only the preparation was slow: fine cells after the second timing', () => {
   const s = setUp()
-  s.cutAndDraw(FINE_CELLS_WITHIN_MS + 500)
-  s.frame(16)
-  assert.deepEqual(s.cuts, [SHARP_CELL_PIXELS, SHARP_CELL_PIXELS, FINE_CELL_PIXELS])
+  s.rest()
+  s.draw(TRY_FINE_WITHIN_MS + 500)
+  s.draw(50)
+  s.draw(50)
+  assert.deepEqual(s.cuts, [FIRST, FIRST, FINE])
   assert.equal(s.view.state, 'sharp')
+})
+
+test('fine cells that are slow twice give way to the first ones, with a picture all the time', () => {
+  const s = setUp()
+  s.rest()
+  for (const ms of [50, KEEP_FINE_WITHIN_MS + 1, KEEP_FINE_WITHIN_MS + 1]) {
+    s.draw(ms)
+    assert.equal(s.shown.size, 1)
+    assert.equal(s.stock.group.visible, false)
+  }
+  assert.deepEqual(s.cuts, [FIRST, FINE, FINE, FIRST])
+  assert.equal(s.view.state, 'sharp')
+  s.moveTo(4)
+  s.rest()
+  assert.equal(s.cuts.at(-1), FIRST)
+})
+
+test('one slow moment does not cost a stock its fine cells', () => {
+  const s = setUp()
+  s.rest()
+  s.draw(50)
+  s.draw(KEEP_FINE_WITHIN_MS + 500)
+  s.draw(50)
+  assert.deepEqual(s.cuts, [FIRST, FINE, FINE])
+  assert.equal(s.view.state, 'sharp')
+  s.moveTo(4)
+  s.rest()
+  assert.equal(s.cuts.at(-1), FINE)
 })
 
 test('moving the camera stops the timing, and another stock is timed anew', () => {
   const s = setUp()
-  s.frame(0)
-  s.frame(SHARP_SETTLE_MS)
+  s.rest()
   s.card.done = true
   s.moveTo(4.9)
   s.frame(16)
-  assert.deepEqual(s.cuts, [SHARP_CELL_PIXELS])
-  s.cutAndDraw(50)
-  assert.deepEqual(s.cuts.slice(1), [SHARP_CELL_PIXELS, FINE_CELL_PIXELS])
-  s.newStock()
+  assert.deepEqual(s.cuts, [FIRST])
+  s.rest()
+  s.draw(50)
   s.moveTo(4.8)
-  s.cutAndDraw(50)
-  assert.deepEqual(s.cuts.slice(3), [SHARP_CELL_PIXELS, FINE_CELL_PIXELS])
+  s.rest()
+  assert.deepEqual(s.cuts.slice(1), [FIRST, FINE, FINE], 'the first cells need no second time')
+  s.draw(50)
+  assert.equal(s.view.state, 'sharp')
+  s.newStock()
+  s.moveTo(4.7)
+  s.rest()
+  s.draw(50)
+  assert.deepEqual(s.cuts.slice(4), [FIRST, FINE])
 })
 
 test('a grid between the two cell sizes keeps its own picture until fine cells are ready', () => {
   // A screen pixel is about 0.004 here, so the first cells would be 0.014.
   const s = setUp(0.01)
-  s.card.done = false
-  s.frame(0)
-  s.frame(SHARP_SETTLE_MS)
-  assert.deepEqual(s.cuts, [SHARP_CELL_PIXELS], 'cut only to time it')
+  s.rest()
+  assert.deepEqual(s.cuts, [FIRST], 'cut only to time it')
   assert.equal(s.stock.group.visible, true)
   s.moveTo(4.9)
   s.frame(16)
   assert.equal(s.stock.group.visible, true, 'and never shown')
   assert.equal(s.shown.size, 0)
-  s.cutAndDraw(50)
-  assert.equal(s.cuts.at(-1), FINE_CELL_PIXELS)
+  s.rest()
+  s.draw(50)
+  assert.equal(s.cuts.at(-1), FINE)
   assert.equal(s.stock.group.visible, false)
+  s.draw(50)
   assert.equal(s.view.state, 'sharp')
+})
+
+test('a grid between the two cell sizes gets its own picture back when fine cells are slow', () => {
+  const s = setUp(0.01)
+  s.rest()
+  s.draw(50)
+  s.draw(KEEP_FINE_WITHIN_MS + 1)
+  s.draw(KEEP_FINE_WITHIN_MS + 1)
+  assert.deepEqual(s.cuts, [FIRST, FINE, FINE])
+  assert.equal(s.view.state, 'plain')
+  assert.equal(s.stock.group.visible, true)
+  assert.equal(s.shown.size, 0)
 })
