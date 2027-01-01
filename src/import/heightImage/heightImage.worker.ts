@@ -14,29 +14,37 @@
  * limitations under the License.
  */
 
-/** Module worker: meshes one height image and ends (issue #1506). */
+/** Module worker: reads one picture or meshes one height image, and ends (issues #1506, #1606). */
 
 import { HeightImageError } from './errors'
+import { readHeightImage } from './heightImage'
 import { meshHeightImage } from './heightImageMesh'
-import type { HeightImageRequest, HeightImageResponse } from './heightImageClient'
+import type { HeightImageResponse, HeightImageWorkerRequest } from './heightImageClient'
 
 interface DedicatedWorkerGlobal {
-  onmessage: ((event: MessageEvent<HeightImageRequest>) => void) | null
+  onmessage: ((event: MessageEvent<HeightImageWorkerRequest>) => void) | null
   postMessage: (message: HeightImageResponse, transfer?: Transferable[]) => void
 }
 
 const workerScope = self as unknown as DedicatedWorkerGlobal
 
+async function run(request: HeightImageWorkerRequest): Promise<void> {
+  if (request.kind === 'read') {
+    const image = await readHeightImage(request.bytes)
+    workerScope.postMessage({ kind: 'image', image }, [image.gray.buffer, ...(image.alpha ? [image.alpha.buffer] : [])])
+    return
+  }
+  const mesh = meshHeightImage(request.image, request.settings, request.units)
+  workerScope.postMessage({ kind: 'mesh', mesh }, [mesh.positions.buffer, mesh.index.buffer])
+}
+
 workerScope.onmessage = ({ data }) => {
-  try {
-    const mesh = meshHeightImage(data.image, data.settings, data.units)
-    workerScope.postMessage({ kind: 'mesh', mesh }, [mesh.positions.buffer, mesh.index.buffer])
-  } catch (error: unknown) {
+  run(data).catch((error: unknown) => {
     workerScope.postMessage({
       kind: 'failed',
       error: error instanceof HeightImageError
         ? error.toPayload()
         : { code: 'worker-failed', detail: error instanceof Error ? error.message : String(error) },
     })
-  }
+  })
 }

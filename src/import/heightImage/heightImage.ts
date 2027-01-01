@@ -102,6 +102,17 @@ function assertSize(width: number, height: number): void {
   if (width * height > MAX_IMAGE_PIXELS) throw new HeightImageError({ code: 'too-large', limit: MAX_IMAGE_PIXELS / 1e6 })
 }
 
+/** A page has a canvas element; a worker only has `OffscreenCanvas`. */
+function readableCanvas(width: number, height: number): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') {
+    return new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  return canvas.getContext('2d', { willReadFrequently: true })
+}
+
 /** JPG, through the browser: 8 bits is all the format holds. */
 async function decodeWithBrowser(bytes: Uint8Array): Promise<HeightImage> {
   let bitmap: ImageBitmap
@@ -116,10 +127,7 @@ async function decodeWithBrowser(bytes: Uint8Array): Promise<HeightImage> {
     const sampler = createSampler(width, height)
     // Read in strips, so a large photo never needs a canvas of its own size.
     const strip = Math.min(height, 512)
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = strip
-    const context = canvas.getContext('2d', { willReadFrequently: true })
+    const context = readableCanvas(width, strip)
     if (!context) throw new HeightImageError({ code: 'unreadable' })
     for (let top = 0; top < height; top += strip) {
       const lines = Math.min(strip, height - top)

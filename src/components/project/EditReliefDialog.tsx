@@ -17,7 +17,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { HeightImageError } from '../../import/heightImage/errors'
-import { readHeightImage, type HeightImage } from '../../import/heightImage/heightImage'
+import type { HeightImage } from '../../import/heightImage/heightImage'
+import { readHeightImageInWorker } from '../../import/heightImage/heightImageClient'
 import { savedHeightImageBytes } from '../../import/heightImage/savedHeightImage'
 import { useI18n } from '../../i18n/i18nContext'
 import { useProjectStore } from '../../store/projectStore'
@@ -62,21 +63,22 @@ function EditReliefDialog({ featureId, onClose }: { featureId: string; onClose: 
   const rebuild = useRef<AbortController | null>(null)
 
   useEffect(() => {
-    let closed = false
+    const controller = new AbortController()
+    const { signal } = controller
     let previewUrl: string | null = null
     async function load() {
       const bytes = saved ? savedHeightImageBytes(saved) : null
       if (!bytes) throw new HeightImageError({ code: 'unreadable' })
-      const image = await readHeightImage(bytes)
-      if (closed) return
+      const image = await readHeightImageInWorker(bytes, signal)
+      if (signal.aborted) return
       previewUrl = URL.createObjectURL(new Blob([bytes]))
       setRelief({ image, previewUrl })
     }
     load().catch(() => {
-      if (!closed) setMessage(t('dialogs.importGeometry.error.imageUnreadable'))
+      if (!signal.aborted) setMessage(t('dialogs.importGeometry.error.imageUnreadable'))
     })
     return () => {
-      closed = true
+      controller.abort()
       if (previewUrl) URL.revokeObjectURL(previewUrl)
     }
   }, [saved, t])
@@ -123,6 +125,9 @@ function EditReliefDialog({ featureId, onClose }: { featureId: string; onClose: 
         <div className="dialog-body dialog-body--import">
           <div className="dialog-section">
             {message ? <div className="cam-field-message" role="alert">{message}</div> : null}
+            {!relief && !message ? (
+              <div className="import-progress-label" role="status">{t('dialogs.importGeometry.readingImage')}</div>
+            ) : null}
             {relief && form ? (
               <div className="dialog-section-group">
                 <HeightImageSection
