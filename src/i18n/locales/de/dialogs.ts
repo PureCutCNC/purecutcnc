@@ -654,6 +654,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importGeometry.imageSmoothing': 'Glättung ({unit})',
   'dialogs.importGeometry.imageSteps': 'Ein {bits}-Bit-Bild hat Höhenstufen von etwa {step} {unit}. Etwas Glättung verdeckt sie.',
   'dialogs.importGeometry.imageInvert': 'Umkehren (Schwarz ist hoch)',
+  'dialogs.importGeometry.readingImage': 'Bild wird gelesen…',
   'dialogs.importGeometry.meshingImage': 'Relief wird erstellt',
   'dialogs.importGeometry.error.imageUnreadable': 'Das Bild konnte nicht gelesen werden. Verwenden Sie eine PNG- oder JPG-Datei.',
   'dialogs.importGeometry.error.imageTooLarge': 'Bilder mit mehr als {limit} Megapixeln können nicht importiert werden.',

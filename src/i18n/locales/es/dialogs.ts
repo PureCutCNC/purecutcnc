@@ -610,6 +610,7 @@ export const dialogsEs: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importGeometry.imageSmoothing': 'Suavizado ({unit})',
   'dialogs.importGeometry.imageSteps': 'Una imagen de {bits} bits tiene escalones de altura de unos {step} {unit}. Un poco de suavizado los oculta.',
   'dialogs.importGeometry.imageInvert': 'Invertir (el negro es alto)',
+  'dialogs.importGeometry.readingImage': 'Leyendo la imagen…',
   'dialogs.importGeometry.meshingImage': 'Creando el relieve',
   'dialogs.importGeometry.error.imageUnreadable': 'No se pudo leer la imagen. Utilice un archivo PNG o JPG.',
   'dialogs.importGeometry.error.imageTooLarge': 'No se pueden importar imágenes de más de {limit} megapíxeles.',

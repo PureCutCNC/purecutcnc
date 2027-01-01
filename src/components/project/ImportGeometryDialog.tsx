@@ -42,7 +42,8 @@ import type { Units } from '../../utils/units'
 import { useImportGeometryAnalysis } from './useImportGeometryAnalysis'
 import { ImportGeometryModeSection } from './ImportGeometryModeSection'
 import { HeightImageError } from '../../import/heightImage/errors'
-import { readHeightImage, type HeightImage } from '../../import/heightImage/heightImage'
+import type { HeightImage } from '../../import/heightImage/heightImage'
+import { readHeightImageInWorker } from '../../import/heightImage/heightImageClient'
 import { MAX_SAVED_PICTURE_BYTES } from '../../import/heightImage/savedHeightImage'
 import { HeightImageSection } from './HeightImageSection'
 import { EMPTY_HEIGHT_IMAGE_FORM, defaultHeightImageForm, heightImageErrorMessage, parseHeightImageForm } from './heightImageForm'
@@ -171,8 +172,10 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
   const [geometryMode, setGeometryMode] = useState<ImportGeometryMode>('auto')
   const [stepTolerance, setStepTolerance] = useState(() => defaultStepTolerance(project.meta.units))
   const [heightImageForm, setHeightImageForm] = useState(EMPTY_HEIGHT_IMAGE_FORM)
-  // The newest file choice: a picture is read asynchronously and must not replace a later one.
-  const loadIdRef = useRef(0)
+  /** Name of the picture being read, which happens in a worker. */
+  const [readingPicture, setReadingPicture] = useState<string | null>(null)
+  // The newest file choice. A later one, or closing the dialog, aborts it.
+  const fileLoadRef = useRef<AbortController | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   // Narrows the file picker only: any supported file still imports (issue #1513).
   const [tickedFileTypes, setTickedFileTypes] = useState<readonly string[]>([])
@@ -191,7 +194,11 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
 
   useEffect(() => {
     const importAbort = importAbortRef
-    return () => importAbort.current?.abort()
+    const fileLoad = fileLoadRef
+    return () => {
+      importAbort.current?.abort()
+      fileLoad.current?.abort()
+    }
   }, [])
 
   const previewUrl = loadedFile?.heightImage?.previewUrl
@@ -255,12 +262,16 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
     setStepTolerance(defaultStepTolerance(project.meta.units))
   }
 
-  async function loadHeightImage(file: File, loadId: number): Promise<void> {
+  async function loadHeightImage(file: File, signal: AbortSignal): Promise<void> {
+    // The file chosen before goes at once, so it cannot be imported in place of this one.
+    setLoadedFile(null)
+    resetDialogState()
+    setDialogError(null)
+    setReadingPicture(file.name)
     try {
       const bytes = await file.arrayBuffer()
-      const image = await readHeightImage(bytes)
-      if (loadId !== loadIdRef.current) return
-      resetDialogState()
+      const image = await readHeightImageInWorker(bytes, signal)
+      if (signal.aborted) return
       setLoadedFile({
         fileName: file.name,
         text: '',
@@ -272,20 +283,21 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
       })
       setHeightImageForm(defaultHeightImageForm(image, project.stock, project.meta.units))
       setSourceUnits(project.meta.units)
-      setDialogError(null)
     } catch (error) {
-      if (loadId !== loadIdRef.current) return
-      setLoadedFile(null)
-      resetDialogState()
-      setDialogError(error instanceof HeightImageError
+      if (signal.aborted) return
+      setDialogError(error instanceof HeightImageError && error.code !== 'worker-failed'
         ? heightImageErrorMessage(error, td, languageTag)
         : td('dialogs.importGeometry.error.inspectFailed'))
     }
+    setReadingPicture(null)
   }
 
   function loadSelectedFile(file: File): void {
-    loadIdRef.current += 1
-    const loadId = loadIdRef.current
+    fileLoadRef.current?.abort()
+    const controller = new AbortController()
+    fileLoadRef.current = controller
+    const { signal } = controller
+    setReadingPicture(null)
     const nextSourceType = detectImportSourceType(file.name)
     if (!nextSourceType) {
       setLoadedFile(null)
@@ -294,13 +306,13 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
       return
     }
     if (nextSourceType === 'image') {
-      void loadHeightImage(file, loadId)
+      void loadHeightImage(file, signal)
       return
     }
 
     const reader = new FileReader()
     reader.onload = (readerEvent) => {
-      if (loadId !== loadIdRef.current) return
+      if (signal.aborted) return
       try {
         if (isModelSourceType(nextSourceType)) {
           const modelBuffer = readerEvent.target?.result
@@ -630,8 +642,11 @@ export function ImportGeometryDialog({ onClose, onImportComplete }: ImportGeomet
               </button>
               <input ref={fileInputRef} type="file" accept={importAccept(pickerExtensions)} onChange={handleFileChange} style={{ display: 'none' }} />
               <div className="import-dialog__file-name">
-                {loadedFile ? loadedFile.fileName : td('dialogs.importGeometry.noFileSelected')}
+                {readingPicture ?? loadedFile?.fileName ?? td('dialogs.importGeometry.noFileSelected')}
               </div>
+              {readingPicture !== null ? (
+                <div className="import-progress-label" role="status">{td('dialogs.importGeometry.readingImage')}</div>
+              ) : null}
             </div>
 
             {/* File info + settings — only shown once a file is loaded */}
