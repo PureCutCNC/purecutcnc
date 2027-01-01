@@ -221,6 +221,7 @@ test('switching the workspace face waits for the new setup\'s acquisition before
 })
 
 test('Through selected includes a hidden prior pocket, skips disabled cuts and stops before later work', async ({ app, ui }) => {
+  test.setTimeout(120_000)
   const { page } = app
   const project = await seedTwoSetups(page, false)
   const first = project.operations[0]

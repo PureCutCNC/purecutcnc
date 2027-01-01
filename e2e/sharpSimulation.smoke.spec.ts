@@ -32,6 +32,7 @@ test('heights, through cuts and walls match the replay for every supported cutte
     const THREE = await load('three') as typeof import('three')
     const { createSharpStockCutter } = await load('/src/engine/simulation/sharpStock.ts') as typeof import('../src/engine/simulation/sharpStock')
     const { createWinnerShading } = await load('/src/engine/simulation/winnerShading.ts') as typeof import('../src/engine/simulation/winnerShading')
+    const plainRelief = { target: new THREE.WebGLRenderTarget(1, 1) }
     const { replayItemsIntoGrid } = await load('/src/engine/simulation/replay.ts') as typeof import('../src/engine/simulation/replay')
     const { createMoveTable, WINNER_NONE } = await load('/src/engine/simulation/moveTable.ts') as typeof import('../src/engine/simulation/moveTable')
     const renderer = new THREE.WebGLRenderer()
@@ -85,12 +86,12 @@ test('heights, through cuts and walls match the replay for every supported cutte
       const fine = makeGrid(window)
       replayItemsIntoGrid(fine, [item])
       const shading = createWinnerShading(coarse)!
-      const sharp = cutter.cut(renderer, coarse, shading, new THREE.Color(1, 1, 1), window)
+      const sharp = cutter.cut(renderer, coarse, shading, plainRelief, new THREE.Color(1, 1, 1), [window])
       const heights = new Float32Array(window.cols * window.rows)
-      renderer.setRenderTarget(sharp.heights)
+      renderer.setRenderTarget(sharp.parts[0].heights)
       gl.readPixels(0, 0, window.cols, window.rows, gl.RED, gl.FLOAT, heights)
       const crossings = new Uint8Array(window.cols * window.rows * 4)
-      renderer.setRenderTarget(sharp.crossings)
+      renderer.setRenderTarget(sharp.parts[0].crossings)
       gl.readPixels(0, 0, window.cols, window.rows, gl.RGBA, gl.UNSIGNED_BYTE, crossings)
       renderer.setRenderTarget(null)
       const row = { tool: tool.toolType as string, cut: 0, through: 0, worst: 0, throughDiffers: 0, walls: 0, wallsOff: 0 }
@@ -129,6 +130,9 @@ test('heights, through cuts and walls match the replay for every supported cutte
 const state = (page: Page) => page.locator(`${VIEW}[data-sharp-view]`).getAttribute('data-sharp-view')
 const expectState = (page: Page, value: string) => expect.poll(() => state(page), { timeout: 20_000 }).toBe(value)
 
+/** These tests draw many pictures, which is slow where the processor does the drawing. */
+const SMALL_VIEW = { width: 1100, height: 700 }
+
 /** The view below its toolbar. */
 async function stockPicture(page: Page): Promise<Buffer> {
   const box = (await page.locator(`${VIEW} canvas`).boundingBox())!
@@ -162,6 +166,90 @@ async function filled(page: Page): Promise<number> {
     return count / (middle.length / 4)
   }, `data:image/png;base64,${shot.toString('base64')}`)
 }
+
+test('a tilted view is cut in windows that meet without gaps or jumps in brightness', async ({ app }) => {
+  const result = await app.page.evaluate(async () => {
+    const load = (window as unknown as { __pcImport(path: string): Promise<unknown> }).__pcImport
+    const THREE = await load('three') as typeof import('three')
+    const { createSharpStockCutter } = await load('/src/engine/simulation/sharpStock.ts') as typeof import('../src/engine/simulation/sharpStock')
+    const { buildSimulationStockScene } = await load('/src/engine/simulation/simulationScene.ts') as typeof import('../src/engine/simulation/simulationScene')
+    const { replayItemsIntoGrid } = await load('/src/engine/simulation/replay.ts') as typeof import('../src/engine/simulation/replay')
+    const { createMoveTable, WINNER_NONE } = await load('/src/engine/simulation/moveTable.ts') as typeof import('../src/engine/simulation/moveTable')
+    const renderer = new THREE.WebGLRenderer()
+    const size = 400
+    renderer.setSize(size, size, false)
+    const cols = 300
+    const grid: SimulationGrid = {
+      originX: 0, originY: 0, cellSize: 0.02, cols, rows: cols, stockBottomZ: 0, stockTopZ: 1,
+      topZ: new Float32Array(cols * cols).fill(1), winners: new Uint32Array(cols * cols).fill(WINNER_NONE),
+      edgeCrossings: new Uint8Array(cols * cols * 4), moveTable: createMoveTable(),
+    }
+    // A sloping ball-cut surface, with a deeper slot across it.
+    const moves: SimulationReplayItem['toolpath']['moves'] = []
+    for (let y = -0.2; y <= 6.2; y += 0.05) moves.push({ kind: 'cut', from: { x: -0.3, y, z: 0.8 }, to: { x: 6.3, y, z: 0.4 } })
+    moves.push({ kind: 'cut', from: { x: -0.3, y: 3.1, z: 0.3 }, to: { x: 6.3, y: 2.7, z: 0.2 } })
+    replayItemsIntoGrid(grid, [{
+      operationId: 'op', operationName: 'op', toolRef: null, toolType: 'ball_endmill', toolRadius: 0.15, vBitAngle: null, toolpath: { moves, warnings: [] },
+    } as unknown as SimulationReplayItem])
+    const built = buildSimulationStockScene(grid, new THREE.Color('#9a9a9a'))
+    built.outline!.update(renderer)
+    built.relief!.update(renderer)
+    built.winners!.update(renderer)
+
+    const around = (x: number, y: number, half: number, cellSize: number) => ({
+      originX: x - half, originY: y - half, cellSize, cols: Math.round(2 * half / cellSize), rows: Math.round(2 * half / cellSize),
+    })
+    const windows = [around(3, 3, 3.1, 0.02), around(3, 3.3, 1, 0.01), around(3, 3.6, 0.5, 0.005)]
+    const cutter = createSharpStockCutter()
+    const target = new THREE.WebGLRenderTarget(size, size)
+    const scene = new THREE.Scene()
+    // A colour the stock never has: any of it inside the stock is a gap.
+    scene.background = new THREE.Color(0, 0, 1)
+    const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50)
+    const draw = (object: THREE.Object3D, height: number): Uint8Array => {
+      camera.position.set(3.4, height, 6.4)
+      camera.lookAt(3, 0.4, 3.4)
+      camera.updateMatrixWorld()
+      scene.clear()
+      scene.add(object)
+      renderer.setRenderTarget(target)
+      renderer.render(scene, camera)
+      const pixels = new Uint8Array(size * size * 4)
+      renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels)
+      renderer.setRenderTarget(null)
+      return pixels
+    }
+    const blue = (pixels: Uint8Array): number => {
+      let count = 0
+      for (let i = 0; i < pixels.length; i += 4) if (pixels[i] === 0 && pixels[i + 2] === 255) count += 1
+      return count
+    }
+    const nested = cutter.cut(renderer, grid, built.winners!, built.relief!, new THREE.Color('#9a9a9a'), windows)
+    const single = cutter.cut(renderer, grid, built.winners!, built.relief!, new THREE.Color('#9a9a9a'), [around(3, 3, 3.1, 0.008)])
+    const views = [1.6, 2.5, 4].map((height) => {
+      const a = draw(nested.group, height)
+      const b = draw(single.group, height)
+      let off = 0
+      let total = 0
+      for (let i = 0; i < a.length; i += 4) {
+        const difference = Math.abs(a[i] - b[i])
+        total += difference
+        if (difference > 40) off += 1
+      }
+      return { nestedBlue: blue(a), singleBlue: blue(b), off: off / (size * size), mean: total / (size * size) }
+    })
+    nested.dispose()
+    single.dispose()
+    cutter.dispose()
+    return { views, error: renderer.getContext().getError() }
+  })
+  expect(result.error).toBe(0)
+  for (const view of result.views) {
+    expect(Math.abs(view.nestedBlue - view.singleBlue)).toBeLessThan(40)
+    expect(view.off).toBeLessThan(0.01)
+    expect(view.mean).toBeLessThan(3)
+  }
+})
 
 test('hollows are darkened and rims lightened, level and sloping stock is not', async ({ app }) => {
   const result = await app.page.evaluate(async () => {
@@ -223,7 +311,9 @@ test('hollows are darkened and rims lightened, level and sloping stock is not', 
 })
 
 test('the view sharpens when the camera rests, and is never blank', async ({ app, ui }) => {
+  test.setTimeout(180_000)
   const page = app.page
+  await page.setViewportSize(SMALL_VIEW)
   await seedGcodeExportProject(page)
   await page.locator('.cam-operation-tree .tree-row--feature').first().click()
   await ui.viewMenu.tabSimulation(page).click()
@@ -259,7 +349,9 @@ test('the view sharpens when the camera rests, and is never blank', async ({ app
 })
 
 test('a new cut replaces the sharp picture, and a lost context brings it back', async ({ app, ui }) => {
+  test.setTimeout(180_000)
   const page = app.page
+  await page.setViewportSize(SMALL_VIEW)
   await seedGcodeExportProject(page)
   await page.locator('.cam-operation-tree .tree-row--feature').first().click()
   await ui.viewMenu.tabSimulation(page).click()

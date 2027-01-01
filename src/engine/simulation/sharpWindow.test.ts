@@ -18,8 +18,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as THREE from 'three'
 import { createMoveTable, moveTableToolSlot, WINNER_NONE, WINNER_UNKNOWN } from './moveTable'
-import { sharpStockSupported } from './sharpStock'
-import { SHARP_CELL_PIXELS, sharpWindowFor, stockRect, visibleStockRect, windowCovers } from './sharpWindow'
+import { sharpStockSupported, solidStockRect } from './sharpStock'
+import { cellsLeftTo, drawnCells, SHARP_CELL_PIXELS, sharpWindowsFor, stockRect, visibleStockRect, windowCovers } from './sharpWindow'
 import type { SimulationGrid } from './types'
 
 function stock(overrides: Partial<SimulationGrid> = {}): SimulationGrid {
@@ -86,22 +86,93 @@ test('a view that misses the stock has no rectangle', () => {
   assert.equal(visibleStockRect(camera([7, 5, 5.5], [7, 50, 5.5]), stock()), null)
 })
 
-test('the window is as fine as the screen, and only where the grid is not', () => {
-  const grid = stock()
-  const rect = { minX: 6, maxX: 7.5, minY: 5, maxY: 6 }
-  const pixels = 1500 * 1000
-  const window = sharpWindowFor(rect, grid, pixels)
-  assert.ok(window)
-  assert.ok(Math.abs(window.cellSize - SHARP_CELL_PIXELS / 1000) < 1e-9)
+const SCREEN = { width: 1500, height: 1000 }
+
+/** The size of a screen pixel at a point of the stock. */
+function pixelAt(view: THREE.PerspectiveCamera, point: THREE.Vector3): number {
+  const depth = -point.clone().applyMatrix4(view.matrixWorldInverse).z
+  return 2 * depth * Math.tan(THREE.MathUtils.degToRad(view.fov / 2)) / SCREEN.height
+}
+
+test('from above one window is enough, as fine as the screen', () => {
+  const view = camera([7, 2, 5.5], [7, 0, 5.5])
+  const windows = sharpWindowsFor(view, { ...stock(), stockTopZ: 0.1 }, SCREEN)
+  assert.equal(windows?.length, 1)
+  const [window] = windows
+  const pixel = pixelAt(view, new THREE.Vector3(7, 0.1, 5.5))
+  assert.ok(Math.abs(window.cellSize - SHARP_CELL_PIXELS * pixel) < 1e-9)
+  const rect = visibleStockRect(view, { ...stock(), stockTopZ: 0.1 })!
   assert.ok(windowCovers(window, rect))
-  assert.ok(!windowCovers(window, { ...rect, maxX: 7.6 }))
-  assert.equal(sharpWindowFor(stockRect(grid), { ...grid, cellSize: 0.01, cols: 1000, rows: 500 }, 300 * 200), null)
+  assert.ok(!windowCovers(window, { ...rect, maxX: rect.maxX + 0.1 }))
 })
 
-test('a sliver of stock at the screen edge does not make an endless window', () => {
-  const window = sharpWindowFor({ minX: 2, maxX: 2.0001, minY: 3, maxY: 8 }, stock(), 2800 * 1800)
-  assert.ok(window)
-  assert.ok(window.rows <= 4096 && window.cols <= 4096)
+test('there is no window where the grid is already as fine', () => {
+  const fine = stock({ cellSize: 0.005, cols: 2000, rows: 1000, topZ: new Float32Array(0) })
+  assert.equal(sharpWindowsFor(camera([7, 40, 5.5], [7, 0, 5.5]), fine, SCREEN), null)
+})
+
+test('a tilted view gets windows inside each other, finer towards the camera', () => {
+  const grid = stock({ stockTopZ: 0.2 })
+  const view = camera([2.5, 1, 9], [6, 0, 6.5], [0, 1, 0])
+  const windows = sharpWindowsFor(view, grid, SCREEN)!
+  assert.ok(windows.length > 1)
+  assert.ok(windowCovers(windows[0], visibleStockRect(view, grid)!), 'the first holds everything visible')
+  for (let i = 1; i < windows.length; i += 1) {
+    assert.ok(windows[i].cellSize < windows[i - 1].cellSize)
+    const left = cellsLeftTo(windows[i], windows[i - 1])
+    assert.ok(left[0] < left[2] && left[1] < left[3], 'the finer window takes a part of the one around it')
+    // The coarser window reaches under what the finer one draws, on every side.
+    const drawn = drawnCells(windows[i])
+    const outer = windows[i - 1]
+    const inner = windows[i]
+    assert.ok(outer.originX + left[0] * outer.cellSize > inner.originX + drawn[0] * inner.cellSize)
+    assert.ok(outer.originY + left[3] * outer.cellSize < inner.originY + drawn[3] * inner.cellSize)
+  }
+
+  // Everywhere on screen the finest window there has cells of a similar size in pixels.
+  let worst = 0
+  let seen = 0
+  const wide = Math.max(...windows.map((window) => window.cellSize))
+  for (let x = 2.05; x < 12; x += 0.1) for (let z = 3.05; z < 8; z += 0.1) {
+    const point = new THREE.Vector3(x, 0.2, z)
+    const ndc = point.clone().project(view)
+    if (point.clone().applyMatrix4(view.matrixWorldInverse).z > 0 || Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1) continue
+    seen += 1
+    const at = windows.findLast((window) => {
+      const drawn = drawnCells(window)
+      const cx = (x - window.originX) / window.cellSize
+      const cy = (z - window.originY) / window.cellSize
+      return cx >= drawn[0] && cy >= drawn[1] && cx <= drawn[2] && cy <= drawn[3]
+    })
+    assert.ok(at, `a window draws ${x}, ${z}`)
+    worst = Math.max(worst, at.cellSize / pixelAt(view, point))
+  }
+  assert.ok(seen > 200)
+  assert.ok(worst < wide / pixelAt(view, new THREE.Vector3(3, 0.2, 8)), 'better than one window of the widest cells')
+  assert.ok(worst < 4 * SHARP_CELL_PIXELS, `cells of ${worst.toFixed(1)} pixels at most`)
+})
+
+test('the windows together stay within the cell limit, from any view', () => {
+  const grid = stock({ cellSize: 0.5, cols: 20, rows: 10, topZ: new Float32Array(200) })
+  const limit = 2 * SCREEN.width * SCREEN.height / SHARP_CELL_PIXELS ** 2
+  for (let turn = 0; turn < 8; turn += 1) for (const height of [1.05, 1.5, 3, 8]) for (const away of [0.5, 3, 7]) {
+    const angle = turn * Math.PI / 4
+    const view = camera([7 + away * Math.cos(angle), height, 5.5 + away * Math.sin(angle)], [7, 0.5, 5.5], [0, 1, 0])
+    const windows = sharpWindowsFor(view, grid, SCREEN)
+    assert.ok(windows)
+    const cells = windows.reduce((sum, { cols, rows }) => sum + cols * rows, 0)
+    assert.ok(cells < 1.1 * limit, `${cells} cells at turn ${turn}, height ${height}, ${away} away`)
+    assert.ok(windows.every(({ cols, rows }) => cols <= 4096 && rows <= 4096))
+  }
+})
+
+test('an orthographic view needs one window', () => {
+  const view = new THREE.OrthographicCamera(-1.5, 1.5, 1, -1, 0.01, 100)
+  view.position.set(3, 8, 12)
+  view.lookAt(7, 0, 5.5)
+  view.updateMatrixWorld()
+  const windows = sharpWindowsFor(view, stock(), SCREEN)
+  assert.equal(windows?.length, 1)
 })
 
 test('only stock the move table describes on its own is supported', () => {
@@ -120,4 +191,16 @@ test('only stock the move table describes on its own is supported', () => {
   incomplete.count = 1
   incomplete.incomplete = true
   assert.equal(sharpStockSupported(stock({ moveTable: incomplete })), false)
+})
+
+test('rectangular stock is supported when the grid reaches past its side, other shapes are not', () => {
+  const grid = stock()
+  assert.deepEqual(solidStockRect(grid), stockRect(grid))
+  for (let row = 0; row < grid.rows; row += 1) grid.winners![row * grid.cols + grid.cols - 1] = WINNER_UNKNOWN
+  assert.equal(sharpStockSupported(grid), true)
+  assert.ok(Math.abs(solidStockRect(grid)!.maxX - (stockRect(grid).maxX - grid.cellSize)) < 1e-9)
+  grid.winners![0] = WINNER_UNKNOWN
+  assert.equal(sharpStockSupported(grid), false, 'a corner is missing')
+  grid.winners!.fill(WINNER_UNKNOWN)
+  assert.equal(sharpStockSupported(grid), false, 'nothing left')
 })

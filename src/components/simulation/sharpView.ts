@@ -24,8 +24,9 @@
 
 import * as THREE from 'three'
 import { createSharpStockCutter, sharpStockSupported, type SharpStock, type SharpStockCutter } from '../../engine/simulation/sharpStock'
-import { sharpWindowFor, visibleStockRect, windowCovers } from '../../engine/simulation/sharpWindow'
+import { sharpWindowsFor, visibleStockRect, windowCovers } from '../../engine/simulation/sharpWindow'
 import type { SimulationGrid } from '../../engine/simulation/types'
+import type { ReliefShade } from '../../engine/simulation/reliefShade'
 import type { WinnerShading } from '../../engine/simulation/winnerShading'
 
 /** How long the camera must rest before the view sharpens. */
@@ -35,6 +36,7 @@ export const SHARP_SETTLE_MS = 120
 export interface SharpViewStock {
   grid: SimulationGrid
   winners: WinnerShading | null
+  relief: ReliefShade | null
   group: THREE.Group
   color: THREE.Color
 }
@@ -102,12 +104,12 @@ export function createSharpView(onState: (state: SharpViewState) => void = () =>
     setStock(next) {
       drop()
       stock = next
-      supported = next !== null && next.winners !== null && sharpStockSupported(next.grid)
+      supported = next !== null && next.winners !== null && next.relief !== null && sharpStockSupported(next.grid)
       restart()
     },
     reset: restart,
     frame(renderer, camera, now) {
-      if (!enabled || !stock?.winners || !supported || renderer.getContext().isContextLost()) return false
+      if (!enabled || !stock?.winners || !stock.relief || !supported || renderer.getContext().isContextLost()) return false
       renderer.getDrawingBufferSize(size)
       let changed = false
       if (!lastCamera.world.equals(camera.matrixWorld) || !lastCamera.projection.equals(camera.projectionMatrix) || !size.equals(lastSize)) {
@@ -117,7 +119,7 @@ export function createSharpView(onState: (state: SharpViewState) => void = () =>
         movedAt = now
         settled = false
         const rect = visibleStockRect(camera, stock.grid)
-        const covered = sharp !== null && rect !== null && windowCovers(sharp.window, rect)
+        const covered = sharp !== null && rect !== null && windowCovers(sharp.parts[0].window, rect)
         if (sharp && sharp.group.visible !== covered) {
           show(covered)
           changed = true
@@ -126,13 +128,12 @@ export function createSharpView(onState: (state: SharpViewState) => void = () =>
       }
       if (settled || now - movedAt < SHARP_SETTLE_MS) return changed
       settled = true
-      const rect = visibleStockRect(camera, stock.grid)
-      const window = rect && size.x > 0 && size.y > 0 ? sharpWindowFor(rect, stock.grid, size.x * size.y) : null
+      const windows = sharpWindowsFor(camera, stock.grid, { width: size.x, height: size.y })
       const previous = sharp
       sharp = null
-      if (window && renderer.extensions.has('EXT_color_buffer_float')) {
+      if (windows && renderer.extensions.has('EXT_color_buffer_float')) {
         cutter ??= createSharpStockCutter()
-        sharp = cutter.cut(renderer, stock.grid, stock.winners, stock.color, window)
+        sharp = cutter.cut(renderer, stock.grid, stock.winners, stock.relief, stock.color, windows)
         stock.group.parent?.add(sharp.group)
       }
       previous?.dispose()

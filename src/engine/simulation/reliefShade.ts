@@ -28,6 +28,8 @@
  */
 
 import * as THREE from 'three'
+import { SHARP_PART_GLSL } from './sharpPart'
+import { stockRect, type StockRect } from './sharpWindow'
 import type { DirtyRegion, SimulationGrid } from './types'
 
 /** How far the comparison reaches, as a share of the stock's longer side. */
@@ -63,42 +65,54 @@ export function reliefOffsets(reach: number): Array<{ x: number; y: number; weig
 }
 
 /** `vec2 relief(cell)`: how hollow and how raised a cell lies, each 0 to 1. */
-const reliefGlsl = (reach: number): string => {
-  const offsets = reliefOffsets(reach)
-  const total = offsets.reduce((sum, { weight }) => sum + 2 * weight, 0)
-  return /* glsl */ `
-  const vec3 OFFSETS[${PAIRS}] = vec3[${PAIRS}](${offsets.map(({ x, y, weight }) => `vec3(${x}.0, ${y}.0, ${(weight / total).toFixed(6)})`).join(', ')});
+const RELIEF_GLSL = /* glsl */ `
+  // Offset in cells, and its share of the whole.
+  uniform vec3 uOffsets[${PAIRS}];
+  // The first and last cell of the stock. Past its sides there is nothing to compare with.
+  uniform ivec4 uStockCells;
 
   // The sine of the angle up to a cell, negative for one further down.
-  float riseTo(ivec2 cell, ivec2 last, float height, float distance) {
-    float rise = (texelFetch(uHeightfield, clamp(cell, ivec2(0), last), 0).r - height) / distance;
+  float riseTo(ivec2 cell, float height, float distance) {
+    float rise = (texelFetch(uHeightfield, clamp(cell, uStockCells.xy, uStockCells.zw), 0).r - height) / distance;
     return rise / sqrt(1.0 + rise * rise);
   }
 
   vec2 relief(ivec2 cell) {
-    ivec2 last = textureSize(uHeightfield, 0) - ivec2(1);
     float height = texelFetch(uHeightfield, cell, 0).r;
     float total = 0.0;
     for (int i = 0; i < ${PAIRS}; i += 1) {
-      ivec2 offset = ivec2(OFFSETS[i].xy);
-      float distance = length(OFFSETS[i].xy) * uCellSize;
-      total += OFFSETS[i].z * (riseTo(cell + offset, last, height, distance) + riseTo(cell - offset, last, height, distance));
+      ivec2 offset = ivec2(uOffsets[i].xy);
+      float distance = length(uOffsets[i].xy) * uCellSize;
+      total += uOffsets[i].z * (riseTo(cell + offset, height, distance) + riseTo(cell - offset, height, distance));
     }
     float effect = total / (abs(total) + ${HALF_EFFECT.toFixed(4)});
     return vec2(max(effect, 0.0), max(-effect, 0.0));
   }
 `
-}
 
 /**
  * `reliefShade(positionInCells)`: the brightness factor, 1 on level stock. It is
  * also 1 in a material without the texture, and before the first `update`.
  */
 export const RELIEF_SHADE_GLSL = /* glsl */ `
+${SHARP_PART_GLSL}
 #ifdef RELIEF_SHADE
   uniform sampler2D uRelief;
+#ifdef SHARP_PART
+  // Near its edge a sharp window misses the stock beside it, and its smaller
+  // cells reach less far than those of the window around it. Change over to
+  // that one's shading there, so the edge does not show.
+  uniform sampler2D uReliefAround;
+  // Cells of this window to texture position: scale, then offset.
+  uniform vec4 uToReliefAround;
+#endif
   float reliefShade(vec2 positionInCells) {
     vec2 relief = texture(uRelief, positionInCells / vec2(textureSize(uRelief, 0))).rg;
+#ifdef SHARP_PART
+    vec2 toEdge = min(positionInCells - uDrawnCells.xy, uDrawnCells.zw - positionInCells);
+    vec2 around = texture(uReliefAround, positionInCells * uToReliefAround.xy + uToReliefAround.zw).rg;
+    relief = mix(around, relief, smoothstep(0.0, ${REACH_CELLS_MAX}.0, min(toEdge.x, toEdge.y)));
+#endif
     return 1.0 - ${HOLLOW_DARKEN.toFixed(4)} * relief.r + ${RIM_LIGHTEN.toFixed(4)} * relief.g;
   }
 #else
@@ -127,14 +141,23 @@ export function applyReliefShade(object: THREE.Object3D, relief: ReliefShade): v
   })
 }
 
-/** `stockSide` is the longer side of the whole stock, which `grid` may be only a part of. */
+/** `stock` is the whole stock, which `grid` may show only a part of, or reach past. */
 export function createReliefShade(
   heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
-  stockSide = Math.max(grid.cols, grid.rows) * grid.cellSize,
+  stock: StockRect = stockRect(grid),
 ): ReliefShade {
   const { cols, rows } = grid
-  const reach = reliefReach(grid, stockSide)
+  const reach = reliefReach(grid, Math.max(stock.maxX - stock.minX, stock.maxY - stock.minY))
+  // Cells whose centre is in the stock.
+  const firstCell = (side: number, origin: number, count: number): number => (
+    THREE.MathUtils.clamp(Math.ceil((side - origin) / grid.cellSize - 0.5), 0, count - 1)
+  )
+  const lastCell = (side: number, origin: number, count: number): number => (
+    THREE.MathUtils.clamp(Math.floor((side - origin) / grid.cellSize - 0.5), 0, count - 1)
+  )
+  const offsets = reliefOffsets(reach)
+  const total = offsets.reduce((sum, { weight }) => sum + 2 * weight, 0)
   const target = new THREE.WebGLRenderTarget(cols, rows, {
     format: THREE.RGFormat,
     type: THREE.UnsignedByteType,
@@ -146,13 +169,23 @@ export function createReliefShade(
   })
   target.texture.name = 'simulationReliefShade'
   const material = new THREE.ShaderMaterial({
-    uniforms: { uHeightfield: { value: heightfieldTexture }, uCellSize: { value: grid.cellSize } },
+    uniforms: {
+      uHeightfield: { value: heightfieldTexture },
+      uCellSize: { value: grid.cellSize },
+      uStockCells: {
+        value: new THREE.Vector4(
+          firstCell(stock.minX, grid.originX, cols), firstCell(stock.minY, grid.originY, rows),
+          lastCell(stock.maxX, grid.originX, cols), lastCell(stock.maxY, grid.originY, rows),
+        ),
+      },
+      uOffsets: { value: offsets.map(({ x, y, weight }) => new THREE.Vector3(x, y, weight / total)) },
+    },
     vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: /* glsl */ `
   uniform sampler2D uHeightfield;
   uniform float uCellSize;
   out vec4 fragColor;
-${reliefGlsl(reach)}
+${RELIEF_GLSL}
   void main() {
     fragColor = vec4(relief(ivec2(gl_FragCoord.xy)), 0.0, 1.0);
   }

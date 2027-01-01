@@ -232,11 +232,20 @@ in finer cells whenever the camera has rested for 120 ms.
   covers everything visible is shown, so there is always a complete picture of
   the current cut. A new simulation, a lost graphics context or playback drops
   the sharp window first.
-- The window is an ordinary flat grid over the visible part, about 3.5 screen
-  pixels per cell, whose textures are made on the graphics card. The surface,
-  wall and outline shaders are the same ones. At that size the surface shader
-  already draws the exact cutter surface inside a cell, so finer cells would
-  cost more and show less.
+- A window is an ordinary flat grid whose textures are made on the graphics card,
+  with cells of about 3.5 screen pixels. The surface, wall and outline shaders are
+  the same ones. At that size the surface shader already draws the exact cutter
+  surface inside a cell, so finer cells would cost more and show less.
+- Seen from above, one window covers the visible part. A tilted view uses up to
+  three inside each other: the first holds everything visible, each next one the
+  visible stock up to a shorter distance, in smaller cells. Their number and
+  distances are those needing the fewest cells. All windows together get at most
+  twice the cells that would fill the screen; beyond that, all cells grow alike.
+  No window is coarser than the ordinary grid.
+- Each window leaves the middle to the finer one inside it, but reaches two cells
+  under it, a fixed small step further back. Their heights differ slightly at the
+  join, and the overlap leaves no gap. Hollow and rim shading changes over to that
+  of the window around it near the edge, so the brightness does not jump.
 - Every move of the move table is drawn over its reach with the replay's cutter
   formula, and the depth test keeps the lowest. Cuts reaching a cell at the same
   depth are told apart by reach, as in the replay, because the winner also places
@@ -246,10 +255,10 @@ in finer cells whenever the camera has rested for 120 ms.
 - It covers a flat block cut from one side by the cutters the move table can
   describe. Verify, Around, round bars, shaped stock, stock cut from both sides
   and Play tool keep the ordinary grid. Statistics always come from that grid.
-- One window is spread over all visible stock. A low view that also takes in
-  distant stock can therefore be no finer than the ordinary grid, and then the
-  ordinary picture stays. A cut or wall narrower than a cell can be missed, as on
-  the ordinary grid. Both are later steps of #1600.
+- The stock must fill a rectangle. A drawn rectangular outline may leave out the
+  grid's last column or row, whose cell centres lie just past its side.
+- A cut or wall narrower than a cell can be missed, as on the ordinary grid. That
+  is a later step of #1600.
 
 ## Invariants
 

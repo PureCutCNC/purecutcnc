@@ -38,10 +38,10 @@ import { createHeightfieldTexture, createStockPlaneGeometry } from './gpuMesh'
 // steep-slope crease masking and slope-riser cell selection from #1393. The
 // stock's own light and the hollow and rim shading are from #1600.
 const flatShaderHashes = [
-  ['303fe7c8aefe844b80ee688b2d0556e50d1f5e3ca134c87f1d104bb4ba0c2f72', 'b7c710142a8a151abd986af6fed49e3ebb8c50f9a6a578e7bb7673bc72075188'],
-  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', '7aa7f61f4328e8f0ced9712fa15e22b6494705d0d939daa337e4d73ab89c6470'],
-  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', '7aa7f61f4328e8f0ced9712fa15e22b6494705d0d939daa337e4d73ab89c6470'],
-  ['2b3b1773a10eb87249ac639f356a873c8dceba6664e64497a4c214252ab52818', '3d399c0ac80eb4a1d11c43cc91e078ce583d11a293b715835e616d67885b41c3'],
+  ['303fe7c8aefe844b80ee688b2d0556e50d1f5e3ca134c87f1d104bb4ba0c2f72', 'eb26bcc21afd6a4aee11b2d9f9e647fb7eb41df2124bf37aa95661943d04ed14'],
+  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', 'd57933f7229f8c20fc9934f9b676ba1dd063b542e2b2605f4485574d744be35c'],
+  ['23e295205dda95282c43cc7fc889b82e2961283748a33b4fcf3e570a87880b63', 'd57933f7229f8c20fc9934f9b676ba1dd063b542e2b2605f4485574d744be35c'],
+  ['2b3b1773a10eb87249ac639f356a873c8dceba6664e64497a4c214252ab52818', '95787e482645fd7cbdc70b115a8af0a146c8afb57eb0396db1db7d87b4881c0d'],
 ]
 const shader = compileScalarGlsl(AROUND_WRAP_GLSL)
 const close = (actual: number, expected: number, label: string): void => assert(Math.abs(actual - expected) < 1e-8, `${label}: ${actual} != ${expected}`)

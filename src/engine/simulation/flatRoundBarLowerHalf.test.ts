@@ -92,8 +92,8 @@ const REPORTED_DETAIL = 240
 // Re-pinned for steep-slope crease masking and slope-riser cell selection (#1393):
 // both wall strips include RISER_CELL_GLSL and horizontal screen-space widening.
 // Re-pinned for the stock's own light and the hollow and rim shading (#1600).
-const BLOCK_SCENE_HASH = '2ffc1b951f4a4f9392810348ba2451c4f590b0aaec4e75f8a63a53e49130e0c6'
-const SQUARE_SCENE_HASH = '30b13cef4e72255b5282b5d373344075d6bb5f5f73fd8c8302c0f9388b5d3124'
+const BLOCK_SCENE_HASH = '0f5c21267b67660b70814c7b1f8b8fb062c6820df431163b45e5165539054bcd'
+const SQUARE_SCENE_HASH = 'aa535a40d628fd816bad6fe9a27d88d761c72572c44ff7a95dec94ca6b81e526'
 
 
 function approx(actual: number, expected: number, label: string, epsilon = EPSILON): void {

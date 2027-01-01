@@ -56,6 +56,7 @@ import {
   SURFACE_NORMAL_GLSL,
 } from './heightfieldShader'
 import { createHeightfieldTexture } from './gpuMesh'
+import { SHARP_PART_GLSL } from './sharpPart'
 import type { FlatRoundBarDescriptor, SimulationGrid } from './types'
 
 /** How tall a step is, in cells, when it is lit entirely as a wall (issue #1600). */
@@ -344,6 +345,7 @@ const wallFragmentShader = (flatRoundBar: boolean): string => /* glsl */ `
   ${SURFACE_NORMAL_GLSL}
 
   void main() {
+    if (outsideSharpPart(vec2(vCell) + vLocal)) discard;
     float wide = gradientWidening(vPositionInCells);
     float relief = reliefShade(vec2(vCell) + vLocal);
     if (vSlope > 0.5) {
@@ -446,8 +448,10 @@ ${OUTLINE_CELL_GLSL}` : ''}  uniform float uStockBottomZ;
   out vec4 fragColor;
 
   ${LIGHTING_GLSL}
+  ${SHARP_PART_GLSL}
 
   void main() {
+    if (outsideSharpPart(vUv * vec2(float(uCols), float(uRows)))) discard;
 ${outline ? `    // The cell whose top covers this point: a hole in the underside ends on
     // the same outline as the walls that come down to it (issue #973).
     ivec2 cell = outlineCellAt(vUv * vec2(float(uCols), float(uRows)), ivec2(uCols - 1, uRows - 1));

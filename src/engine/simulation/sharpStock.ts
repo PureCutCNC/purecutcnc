@@ -32,8 +32,9 @@ import { createHeightfieldMaterial, SHALLOW_SLOPE_CELLS } from './heightfieldSha
 import { createInstancedBoundaryGroup } from './instancedBoundary'
 import { WINNER_UNKNOWN } from './moveTable'
 import { createOutlineCorners } from './outlineCorners'
-import { applyReliefShade, createReliefShade } from './reliefShade'
-import { stockRect, type SharpWindow } from './sharpWindow'
+import { applyReliefShade, createReliefShade, type ReliefShade } from './reliefShade'
+import { applySharpPart, type SharpSurroundings } from './sharpPart'
+import { cellsLeftTo, drawnCells, stockRect, type SharpWindow, type StockRect } from './sharpWindow'
 import type { SimulationGrid } from './types'
 import { WINNER_CUT_GLSL, WINNER_NO_CUT, WINNER_SURFACE_GLSL } from './winnerShader'
 import type { WinnerShading } from './winnerShading'
@@ -45,7 +46,39 @@ import type { WinnerShading } from './winnerShading'
 export function sharpStockSupported(grid: SimulationGrid): boolean {
   if (!grid.winners || !grid.moveTable || grid.moveTable.count === 0 || grid.moveTable.incomplete) return false
   if (grid.wrap || grid.bottomZ || grid.initialTopZ || grid.profiledCutterReplay) return false
-  return !grid.winners.includes(WINNER_UNKNOWN)
+  return solidStockRect(grid) !== null
+}
+
+/**
+ * The rectangle the stock fills, or null when it is another shape. A cell whose
+ * centre lies outside the stock's outline is marked unknown. The grid is a whole
+ * number of cells, so even a rectangular outline can leave out its last column
+ * or row; those are all that may be missing.
+ */
+export function solidStockRect(grid: SimulationGrid): StockRect | null {
+  const { winners, cols, rows, originX, originY, cellSize } = grid
+  if (!winners) return null
+  const known = (col: number, row: number): boolean => winners[row * cols + col] !== WINNER_UNKNOWN
+  const first = winners.findIndex((winner) => winner !== WINNER_UNKNOWN)
+  if (first < 0) return null
+  const colMin = first % cols
+  const rowMin = Math.floor(first / cols)
+  let colEnd = colMin
+  let rowEnd = rowMin
+  while (colEnd < cols && known(colEnd, rowMin)) colEnd += 1
+  while (rowEnd < rows && known(colMin, rowEnd)) rowEnd += 1
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const inside = col >= colMin && col < colEnd && row >= rowMin && row < rowEnd
+      if (known(col, row) !== inside) return null
+    }
+  }
+  return {
+    minX: originX + colMin * cellSize,
+    maxX: originX + colEnd * cellSize,
+    minY: originY + rowMin * cellSize,
+    maxY: originY + rowEnd * cellSize,
+  }
 }
 
 /**
@@ -251,20 +284,32 @@ function cellTarget(
   })
 }
 
-export interface SharpStock {
-  readonly group: THREE.Group
+/** One window of a sharp stock. */
+export interface SharpPart {
   readonly window: SharpWindow
   /** R32F heights, R32UI winners and RGBA8 crossings, one texel per cell. */
   readonly heights: THREE.WebGLRenderTarget
   readonly winners: THREE.WebGLRenderTarget
   readonly crossings: THREE.WebGLRenderTarget
+}
+
+export interface SharpStock {
+  readonly group: THREE.Group
+  /** Coarsest first; the first holds everything visible. */
+  readonly parts: readonly SharpPart[]
   dispose(): void
 }
 
 /** Holds the compiled passes, so a new window costs no shader work. */
 export interface SharpStockCutter {
-  /** `shading` is the ordinary scene's: it owns the move table, and must outlive the result. */
-  cut(renderer: THREE.WebGLRenderer, grid: SimulationGrid, shading: Pick<WinnerShading, 'uniforms'>, stockColor: THREE.Color, window: SharpWindow): SharpStock
+  /**
+   * `shading` and `relief` are the ordinary scene's and must outlive the result.
+   * `windows` lie inside each other, coarsest first.
+   */
+  cut(
+    renderer: THREE.WebGLRenderer, grid: SimulationGrid, shading: Pick<WinnerShading, 'uniforms'>, relief: Pick<ReliefShade, 'target'>,
+    stockColor: THREE.Color, windows: readonly SharpWindow[],
+  ): SharpStock
   dispose(): void
 }
 
@@ -320,82 +365,109 @@ export function createSharpStockCutter(): SharpStockCutter {
   const heightScene = sceneOf(new THREE.Mesh(quad, pass(FULL_VERTEX, HEIGHT_FRAGMENT)))
   const crossingScene = sceneOf(new THREE.Mesh(quad, pass(FULL_VERTEX, CROSSING_FRAGMENT)))
 
+  const cutPart = (
+    renderer: THREE.WebGLRenderer, grid: SimulationGrid, shading: Pick<WinnerShading, 'uniforms'>, stockColor: THREE.Color,
+    sides: StockRect, window: SharpWindow,
+  ): SharpPart & { group: THREE.Group; relief: ReliefShade; dispose(): void } => {
+    const table = grid.moveTable
+    if (!table) throw new Error('sharp stock: the grid has no move table')
+    const winners = cellTarget(window, THREE.RedIntegerFormat, THREE.UnsignedIntType, 'R32UI', true)
+    const heights = cellTarget(window, THREE.RedFormat, THREE.FloatType, 'R32F')
+    const crossings = cellTarget(window, THREE.RGBAFormat, THREE.UnsignedByteType, 'RGBA8')
+    for (const name of ['uMoveTable', 'uMoveTools', 'uMoveToolCutLengths', 'uMoveCount', 'uMoveCurrent', 'uMoveElapsed']) {
+      uniforms[name].value = shading.uniforms[name].value
+    }
+    uniforms.uOrigin.value.set(window.originX, window.originY)
+    uniforms.uSize.value.set(window.cols * window.cellSize, window.rows * window.cellSize)
+    uniforms.uCellSize.value = window.cellSize
+    uniforms.uStockTopZ.value = grid.stockTopZ
+    uniforms.uStockBottomZ.value = grid.stockBottomZ
+    uniforms.uStockSides.value.set(sides.minX, sides.minY, sides.maxX, sides.maxY)
+    uniforms.uLargestRadius.value = Math.max(...table.tools.map((tool) => tool.toolRadius))
+    moves.instanceCount = table.count
+
+    const previousTarget = renderer.getRenderTarget()
+    const previousAutoClear = renderer.autoClear
+    // Every pass writes every cell, so nothing needs clearing.
+    renderer.autoClear = false
+    // A pass must not have the texture it writes bound for reading.
+    uniforms.uWinners.value = null
+    uniforms.uHeights.value = null
+    renderer.setRenderTarget(winners)
+    renderer.render(cutScene, camera)
+    uniforms.uWinners.value = winners.texture
+    renderer.setRenderTarget(heights)
+    renderer.render(heightScene, camera)
+    uniforms.uHeights.value = heights.texture
+    renderer.setRenderTarget(crossings)
+    renderer.render(crossingScene, camera)
+    renderer.setRenderTarget(previousTarget)
+    renderer.autoClear = previousAutoClear
+
+    const windowGrid: SimulationGrid = {
+      ...window, stockBottomZ: grid.stockBottomZ, stockTopZ: grid.stockTopZ, topZ: new Float32Array(0),
+    }
+    const outline = createOutlineCorners(heights.texture, windowGrid, crossings.texture)
+    outline.update(renderer)
+    const material = createHeightfieldMaterial(
+      heights.texture, windowGrid, stockColor, undefined, undefined, undefined, outline.texture,
+      { uniforms: { ...shading.uniforms, uWinners: { value: winners.texture } } },
+    )
+    const surface = new THREE.Mesh(createStockPlaneGeometry(windowGrid), material)
+    const boundary = createInstancedBoundaryGroup(
+      heights.texture, windowGrid, stockColor, undefined, undefined, undefined, undefined, outline,
+    )
+    const group = new THREE.Group()
+    group.add(surface, boundary)
+    const relief = createReliefShade(heights.texture, windowGrid, sides)
+    relief.update(renderer)
+    applyReliefShade(group, relief)
+    return {
+      group,
+      relief,
+      window,
+      heights,
+      winners,
+      crossings,
+      dispose() {
+        group.removeFromParent()
+        group.traverse((object) => {
+          if (!(object instanceof THREE.Mesh)) return
+          object.geometry.dispose()
+          object.material.dispose()
+        })
+        outline.dispose()
+        relief.dispose()
+        for (const target of [winners, heights, crossings]) {
+          target.depthTexture?.dispose()
+          target.dispose()
+        }
+      },
+    }
+  }
+
   return {
-    cut(renderer, grid, shading, stockColor, window) {
-      const table = grid.moveTable
-      if (!table) throw new Error('sharp stock: the grid has no move table')
-      const winners = cellTarget(window, THREE.RedIntegerFormat, THREE.UnsignedIntType, 'R32UI', true)
-      const heights = cellTarget(window, THREE.RedFormat, THREE.FloatType, 'R32F')
-      const crossings = cellTarget(window, THREE.RGBAFormat, THREE.UnsignedByteType, 'RGBA8')
-      const sides = stockRect(grid)
-      for (const name of ['uMoveTable', 'uMoveTools', 'uMoveToolCutLengths', 'uMoveCount', 'uMoveCurrent', 'uMoveElapsed']) {
-        uniforms[name].value = shading.uniforms[name].value
-      }
-      uniforms.uOrigin.value.set(window.originX, window.originY)
-      uniforms.uSize.value.set(window.cols * window.cellSize, window.rows * window.cellSize)
-      uniforms.uCellSize.value = window.cellSize
-      uniforms.uStockTopZ.value = grid.stockTopZ
-      uniforms.uStockBottomZ.value = grid.stockBottomZ
-      uniforms.uStockSides.value.set(sides.minX, sides.minY, sides.maxX, sides.maxY)
-      uniforms.uLargestRadius.value = Math.max(...table.tools.map((tool) => tool.toolRadius))
-      moves.instanceCount = table.count
-
-      const previousTarget = renderer.getRenderTarget()
-      const previousAutoClear = renderer.autoClear
-      // Every pass writes every cell, so nothing needs clearing.
-      renderer.autoClear = false
-      // A pass must not have the texture it writes bound for reading.
-      uniforms.uWinners.value = null
-      uniforms.uHeights.value = null
-      renderer.setRenderTarget(winners)
-      renderer.render(cutScene, camera)
-      uniforms.uWinners.value = winners.texture
-      renderer.setRenderTarget(heights)
-      renderer.render(heightScene, camera)
-      uniforms.uHeights.value = heights.texture
-      renderer.setRenderTarget(crossings)
-      renderer.render(crossingScene, camera)
-      renderer.setRenderTarget(previousTarget)
-      renderer.autoClear = previousAutoClear
-
-      const windowGrid: SimulationGrid = {
-        ...window, stockBottomZ: grid.stockBottomZ, stockTopZ: grid.stockTopZ, topZ: new Float32Array(0),
-      }
-      const outline = createOutlineCorners(heights.texture, windowGrid, crossings.texture)
-      outline.update(renderer)
-      const material = createHeightfieldMaterial(
-        heights.texture, windowGrid, stockColor, undefined, undefined, undefined, outline.texture,
-        { uniforms: { ...shading.uniforms, uWinners: { value: winners.texture } } },
-      )
-      const surface = new THREE.Mesh(createStockPlaneGeometry(windowGrid), material)
-      const boundary = createInstancedBoundaryGroup(
-        heights.texture, windowGrid, stockColor, undefined, undefined, undefined, undefined, outline,
-      )
+    cut(renderer, grid, shading, relief, stockColor, windows) {
+      const sides = solidStockRect(grid) ?? stockRect(grid)
+      const parts = windows.map((window) => cutPart(renderer, grid, shading, stockColor, sides, window))
       const group = new THREE.Group()
       group.name = 'sharpStock'
-      group.add(surface, boundary)
-      const relief = createReliefShade(heights.texture, windowGrid, Math.max(grid.cols, grid.rows) * grid.cellSize)
-      relief.update(renderer)
-      applyReliefShade(group, relief)
+      let around: SharpSurroundings = { window: grid, relief: relief.target.texture }
+      parts.forEach((part, i) => {
+        const inner = windows[i + 1]
+        applySharpPart(
+          part.group, part.window, drawnCells(part.window), inner ? cellsLeftTo(inner, part.window) : null,
+          around, parts.length - 1 - i,
+        )
+        around = { window: part.window, relief: part.relief.target.texture }
+        group.add(part.group)
+      })
       return {
         group,
-        window,
-        heights,
-        winners,
-        crossings,
+        parts,
         dispose() {
           group.removeFromParent()
-          group.traverse((object) => {
-            if (!(object instanceof THREE.Mesh)) return
-            object.geometry.dispose()
-            object.material.dispose()
-          })
-          outline.dispose()
-          relief.dispose()
-          for (const target of [winners, heights, crossings]) {
-            target.depthTexture?.dispose()
-            target.dispose()
-          }
+          for (const part of parts) part.dispose()
         },
       }
     },

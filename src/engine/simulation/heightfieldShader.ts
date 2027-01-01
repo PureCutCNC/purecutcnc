@@ -779,6 +779,7 @@ ${flatRoundBar ? `  ${ROUND_BAR_SILHOUETTE_GLSL}
   }
 ` : ''}
   void main() {
+    if (outsideSharpPart(vec2(vCell) + vLocal)) discard;
     float threshold = uStockBottomZ + 0.000001;
     // Hollows darker, rims lighter (issue #1600).
     float relief = reliefShade(vec2(vCell) + vLocal);

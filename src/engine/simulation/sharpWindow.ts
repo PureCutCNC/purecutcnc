@@ -47,6 +47,15 @@ const BORDER_CELLS = 2
 /** Only worth showing when its cells are at least this much smaller than the grid's. */
 const MIN_GAIN = 0.8
 const MAX_AXIS_CELLS = 4096
+const MAX_WINDOWS = 3
+/** The cells of all windows together, as a multiple of the cells one would need to fill the screen. */
+const CELL_BUDGET = 2
+/** Stock nearer to the camera than this share of the farthest gets no smaller cells. */
+const MAX_DEPTH_RATIO = 64
+/** Another window is only worth it when the stock in it is at least this much nearer. */
+const MIN_DEPTH_STEP = 1.15
+/** How far a window reaches under the finer one inside it, in its own cells. */
+const OVERLAP_CELLS = 2
 /** Shader positions are 32-bit floats: stay well above their spacing across the stock. */
 const FLOAT_CELLS = 2 ** 17
 
@@ -73,12 +82,23 @@ const FRUSTUM_PLANES: Array<(v: THREE.Vector4) => number> = [
   (v) => v.w + v.x, (v) => v.w - v.x, (v) => v.w + v.y, (v) => v.w - v.y, (v) => v.w + v.z,
 ]
 
-/** The rectangle around every part of the stock block the camera can see, or null when it sees none. */
-export function visibleStockRect(camera: THREE.Camera, grid: StockBox): StockRect | null {
+interface VisibleStock {
+  rect: StockRect
+  /** Distance along the line of sight to the nearest and farthest visible part of the block. */
+  nearDepth: number
+  farDepth: number
+}
+
+/** The part of the stock block the camera can see, up to `maxDepth` away, or null when it sees none. */
+function visibleStock(camera: THREE.Camera, grid: StockBox, maxDepth = Infinity): VisibleStock | null {
   const stock = stockRect(grid)
   const toClip = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
   const rect: StockRect = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity }
-  const add = (x: number, y: number): void => {
+  let nearDepth = Infinity
+  let farDepth = 0
+  const add = (x: number, y: number, depth: number): void => {
+    nearDepth = Math.min(nearDepth, depth)
+    farDepth = Math.max(farDepth, depth)
     rect.minX = Math.min(rect.minX, x)
     rect.maxX = Math.max(rect.maxX, x)
     rect.minY = Math.min(rect.minY, y)
@@ -90,9 +110,10 @@ export function visibleStockRect(camera: THREE.Camera, grid: StockBox): StockRec
     const z = i & 4 ? grid.stockTopZ : grid.stockBottomZ
     return { x, y, clip: new THREE.Vector4(x, z, y, 1).applyMatrix4(toClip) }
   })
+  const planes = Number.isFinite(maxDepth) ? [...FRUSTUM_PLANES, (v: THREE.Vector4) => maxDepth - v.w] : FRUSTUM_PLANES
   for (const face of BOX_FACES) {
     let polygon = face.map((i) => corners[i])
-    for (const plane of FRUSTUM_PLANES) {
+    for (const plane of planes) {
       const kept: ClipVertex[] = []
       polygon.forEach((from, i) => {
         const to = polygon[(i + 1) % polygon.length]
@@ -110,35 +131,107 @@ export function visibleStockRect(camera: THREE.Camera, grid: StockBox): StockRec
       })
       polygon = kept
     }
-    for (const vertex of polygon) add(vertex.x, vertex.y)
+    for (const vertex of polygon) add(vertex.x, vertex.y, vertex.clip.w)
   }
   // Down inside a pocket the camera itself is in the block.
   const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld)
   if (eye.x >= stock.minX && eye.x <= stock.maxX && eye.z >= stock.minY && eye.z <= stock.maxY
-    && eye.y >= grid.stockBottomZ && eye.y <= grid.stockTopZ) add(eye.x, eye.z)
-  return rect.minX <= rect.maxX ? rect : null
+    && eye.y >= grid.stockBottomZ && eye.y <= grid.stockTopZ) add(eye.x, eye.z, 0)
+  return rect.minX <= rect.maxX ? { rect, nearDepth, farDepth } : null
 }
 
-/** The window for a visible rectangle on a screen of `pixels`, or null when the grid is already as fine. */
-export function sharpWindowFor(rect: StockRect, grid: SharpWindow, pixels: number): SharpWindow | null {
-  const width = rect.maxX - rect.minX
-  const height = rect.maxY - rect.minY
-  const cells = Math.max(1, pixels / (SHARP_CELL_PIXELS * SHARP_CELL_PIXELS))
-  const stock = stockRect(grid)
-  const reach = Math.max(Math.abs(stock.minX), Math.abs(stock.maxX), Math.abs(stock.minY), Math.abs(stock.maxY))
-  const cellSize = Math.max(
-    Math.sqrt((width * height) / cells),
-    Math.max(width, height) / (MAX_AXIS_CELLS - 2 * BORDER_CELLS - 1),
-    reach / FLOAT_CELLS,
-  )
-  if (!(cellSize > 0) || cellSize > grid.cellSize * MIN_GAIN) return null
+/** The rectangle around every part of the stock block the camera can see, or null when it sees none. */
+export function visibleStockRect(camera: THREE.Camera, grid: StockBox): StockRect | null {
+  return visibleStock(camera, grid)?.rect ?? null
+}
+
+/** The screen: drawing buffer pixels. */
+export interface ScreenSize {
+  width: number
+  height: number
+}
+
+function windowOver(rect: StockRect, cellSize: number): SharpWindow {
   return {
     originX: rect.minX - BORDER_CELLS * cellSize,
     originY: rect.minY - BORDER_CELLS * cellSize,
     cellSize,
-    cols: Math.ceil(width / cellSize) + 2 * BORDER_CELLS,
-    rows: Math.ceil(height / cellSize) + 2 * BORDER_CELLS,
+    cols: Math.ceil((rect.maxX - rect.minX) / cellSize) + 2 * BORDER_CELLS,
+    rows: Math.ceil((rect.maxY - rect.minY) / cellSize) + 2 * BORDER_CELLS,
   }
+}
+
+/**
+ * The windows to cut for a view, coarsest first, or null when the grid is
+ * already as fine. The first holds all the visible stock. In a tilted view
+ * nearby stock needs smaller cells than distant stock, so each next one holds
+ * the visible stock up to a shorter distance, in smaller cells.
+ *
+ * One, two or three windows: whichever needs the fewest cells. Where even that
+ * is more than the screen warrants, all cells grow by the same factor.
+ */
+export function sharpWindowsFor(camera: THREE.Camera, grid: StockBox, screen: ScreenSize): SharpWindow[] | null {
+  const visible = visibleStock(camera, grid)
+  if (!visible || !(screen.width > 0 && screen.height > 0)) return null
+  const projection = camera.projectionMatrix.elements
+  const cellAt = (depth: number): number => SHARP_CELL_PIXELS * 2 * depth / (projection[5] * screen.height)
+  // Every point of an orthographic view has the same scale: clip w is 1.
+  const near = Math.max(visible.nearDepth, visible.farDepth / MAX_DEPTH_RATIO)
+  const stock = stockRect(grid)
+  const reach = Math.max(Math.abs(stock.minX), Math.abs(stock.maxX), Math.abs(stock.minY), Math.abs(stock.maxY))
+
+  let best: { cells: number; levels: Array<{ rect: StockRect; cellSize: number }> } | null = null
+  for (let count = 1; count <= MAX_WINDOWS; count += 1) {
+    const step = (visible.farDepth / near) ** (1 / count)
+    if (count > 1 && step < MIN_DEPTH_STEP) break
+    const levels: Array<{ rect: StockRect; cellSize: number }> = []
+    let cells = 0
+    for (let i = count; i >= 1; i -= 1) {
+      const rect = i === count ? visible.rect : visibleStock(camera, grid, near * step ** i)?.rect
+      if (!rect) continue
+      const cellSize = cellAt(near * step ** (i - 1))
+      cells += (rect.maxX - rect.minX) * (rect.maxY - rect.minY) / cellSize ** 2
+      levels.push({ rect, cellSize })
+    }
+    if (!best || cells < best.cells) best = { cells, levels }
+  }
+  if (!best) return null
+  const budget = CELL_BUDGET * screen.width * screen.height / SHARP_CELL_PIXELS ** 2
+  const grow = Math.max(1, Math.sqrt(best.cells / budget))
+  const windows: SharpWindow[] = []
+  for (const { rect, cellSize } of best.levels) {
+    const window = windowOver(rect, Math.max(
+      // Never coarser than the picture it replaces.
+      Math.min(cellSize * grow, grid.cellSize),
+      Math.max(rect.maxX - rect.minX, rect.maxY - rect.minY) / (MAX_AXIS_CELLS - 2 * BORDER_CELLS - 1),
+      reach / FLOAT_CELLS,
+    ))
+    // A window that is hardly finer than the one around it adds nothing.
+    const around = windows[windows.length - 1]
+    if (!around || window.cellSize <= around.cellSize * MIN_GAIN) windows.push(window)
+  }
+  return windows[windows.length - 1].cellSize <= grid.cellSize * MIN_GAIN ? windows : null
+}
+
+/** Cells as `min x, min y, max x, max y`, in a window's own cell positions. */
+export type CellRect = [number, number, number, number]
+
+/** The part of a window to draw: all but the outer cells, which lack neighbours and end in a wall. */
+export function drawnCells(window: SharpWindow): CellRect {
+  const edge = BORDER_CELLS - 0.5
+  return [edge, edge, window.cols - edge, window.rows - edge]
+}
+
+/**
+ * The part of `window` left to the finer window `inner`. The two overlap by a
+ * few cells: their heights differ slightly, and an overlap leaves no gap to see
+ * through.
+ */
+export function cellsLeftTo(inner: SharpWindow, window: SharpWindow): CellRect {
+  const drawn = drawnCells(inner)
+  const toX = (x: number): number => (inner.originX + x * inner.cellSize - window.originX) / window.cellSize
+  const toY = (y: number): number => (inner.originY + y * inner.cellSize - window.originY) / window.cellSize
+  return [toX(drawn[0]) + OVERLAP_CELLS, toY(drawn[1]) + OVERLAP_CELLS, toX(drawn[2]) - OVERLAP_CELLS, toY(drawn[3]) - OVERLAP_CELLS]
 }
 
 /** Whether the window still holds everything visible. */

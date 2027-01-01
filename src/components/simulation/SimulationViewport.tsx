@@ -866,7 +866,7 @@ export const SimulationViewport = forwardRef<SimulationViewportHandle, Simulatio
     staticReliefRef.current = built.relief
     staticWinnersRef.current = built.winners
     // Verify colours the ordinary grid's own cells, so it keeps that grid.
-    if (!tint) sharpViewRef.current?.setStock({ grid, winners: built.winners, group: built.group, color })
+    if (!tint) sharpViewRef.current?.setStock({ grid, winners: built.winners, relief: built.relief, group: built.group, color })
     objectRef.current = built.surface
     boundaryMeshRef.current = built.boundary
     flatRoundBarLowerHalfRef.current = built.lowerHalf
