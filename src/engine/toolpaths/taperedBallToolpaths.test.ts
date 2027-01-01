@@ -1110,3 +1110,59 @@ test('Ordinary ball endmill Waterline adaptive refinement keeps expanding narrow
     `expected adaptive refinement to expand narrow negative-area cavity hole beyond coarse levels, got Z levels: ${[...distinctZs].join(', ')}`,
   )
 })
+
+test('A tapered ball finish cuts the same in a rotary project as in a milling project (#1603)', () => {
+  const span = 20
+  const tool: Tool = {
+    ...defaultTool('mm', 1),
+    id: 't1',
+    type: 'tapered_ball_endmill',
+    diameter: 6.35,
+    tipRadius: 0.79375,
+    taperAngle: 5,
+    cuttingLength: 25,
+  }
+  const { project: base, modelId } = makeModelProject(steepWallMesaStl(span, 1, 6, 4, 0.0875), span, 7, tool)
+  const grbl = validateMachineDefinition(structuredClone(BUNDLED_DEFINITIONS.find(({ id }) => id === 'grbl')!))
+  const run = (projectType: Project['meta']['projectType'], pattern: PocketPattern, cutter: Tool = tool) => {
+    const typed: Project = { ...base, tools: [cutter], meta: { ...base.meta, projectType } }
+    const project = syncProjectSetups({ ...typed, operations: [makeFinishOp(typed, modelId, pattern)] })
+    const operation = project.operations[0]!
+    const toolpath = computeOperationToolpath(project, operation)!.result
+    const posted = runPostProcessor({
+      project,
+      operations: [{ operation, tool: normalizeToolForProject(cutter, project), toolpath }],
+      definition: grbl,
+      options: { emitToolChanges: true, emitCoolant: false },
+    })
+    return { project, operation, toolpath, posted }
+  }
+
+  for (const pattern of ['parallel', 'constant_scallop', 'waterline'] as const) {
+    const milling = run('milling', pattern)
+    const rotary = run('rotary', pattern)
+    assert(milling.toolpath.moves.some((move) => move.kind === 'cut'), `${pattern}: milling cuts`)
+    assert.deepEqual(rotary.toolpath.moves, milling.toolpath.moves, `${pattern}: same moves`)
+    assert.deepEqual(rotary.toolpath.warnings, milling.toolpath.warnings, `${pattern}: same warnings`)
+
+    const errors = rotary.posted.warnings.filter(({ code }) => warningSeverity(code) === 'error')
+    assert.deepEqual(errors, [], `${pattern}: the rotary project exports without errors`)
+    const cuts = (gcode: string) => gcode.split('\n').filter((line) => /\bG0?1\b/.test(line))
+    assert(cuts(rotary.posted.gcode).length > 0, `${pattern}: the rotary project exports cuts`)
+    assert.deepEqual(cuts(rotary.posted.gcode), cuts(milling.posted.gcode), `${pattern}: same exported cuts`)
+
+    const simulate = ({ project, operation, toolpath }: ReturnType<typeof run>) =>
+      simulateOperationHeightfield(project, operation, toolpath, { targetLongAxisCells: 80 })
+    const millingSim = simulate(milling)
+    assert(millingSim.stats.removedCellCount > 0, `${pattern}: the simulation removes stock`)
+    assert.deepEqual(simulate(rotary).grid.topZ, millingSim.grid.topZ, `${pattern}: same simulated surface`)
+  }
+
+  const plasma = run('plasma', 'parallel')
+  assert.equal(plasma.toolpath.moves.length, 0)
+  assert.equal(cutterProfileToolError(plasma.project, plasma.operation)?.code, 'noToolAssigned')
+
+  const broken = run('rotary', 'parallel', { ...tool, taperAngle: 0 })
+  assert.equal(broken.toolpath.moves.length, 0)
+  assert(broken.posted.warnings.some(({ code }) => code === 'taperedBallInvalidGeometry'))
+})
