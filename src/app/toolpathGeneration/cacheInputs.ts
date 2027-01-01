@@ -34,6 +34,9 @@
  * dismiss. A structured clone of a project has all-new identities, so a cloned
  * object can never be the baseline a later comparison is made against. The
  * worker returns moves; it never returns the thing the cache remembers.
+ *
+ * The stock is the exception: a changed reference is then compared field by
+ * field without its colour and visibility (issue #1605), which no path reads.
  */
 
 import { validBandProject } from '../../engine/zBands'
@@ -210,6 +213,38 @@ export function operationComputationEquals(a: Operation, b: Operation): boolean 
   )
 }
 
+/**
+ * Whether two stocks are the same material to cut (issue #1605): every field
+ * except the two that only change how it looks. The exclusion is the list, so a
+ * field added to the stock later counts as a change until someone says it does
+ * not. Each field compares by identity first; an undo restores a stock whose
+ * fields are equal copies, so a changed reference alone proves nothing.
+ */
+export function sameStockExceptAppearance(a: Stock, b: Stock): boolean {
+  if (a === b) return true
+  const before: Partial<Record<string, unknown>> = { ...a, color: undefined, visible: undefined }
+  const after: Partial<Record<string, unknown>> = { ...b, color: undefined, visible: undefined }
+  return Object.keys({ ...before, ...after }).every((key) =>
+    before[key] === after[key] || projectsEqual(before[key], after[key]))
+}
+
+/** Whether the tool an operation names is the same in both lists. Missing on one side is a change. */
+function sameTool(before: readonly Tool[], after: readonly Tool[], toolRef: string | null): boolean {
+  if (before === after) return true
+  const a = before.find((tool) => tool.id === toolRef) ?? null
+  const b = after.find((tool) => tool.id === toolRef) ?? null
+  return a === b || (a !== null && b !== null && projectsEqual(a, b))
+}
+
+/**
+ * Whether every tool some operation uses is the same in both projects (issue
+ * #1605). Nothing reads a tool no operation uses, so importing one is not a change.
+ */
+export function sameUsedTools(before: Project, after: Project): boolean {
+  return before.tools === after.tools || [...before.operations, ...after.operations]
+    .every((operation) => sameTool(before.tools, after.tools, operation.toolRef))
+}
+
 /** The turn of the setup an operation belongs to; null when it names none that exists. */
 function operationSetupOrientation(project: Project, operation: Operation): (SetupOrientation & { kind?: 'around' | 'band' }) | null {
   if (operation.setupId === undefined) return null
@@ -354,7 +389,7 @@ export function cacheInputsValid(
   if (
     !sameBlank(inputs, operation, project)
     || !operationComputationEquals(inputs.operation, operation)
-    || inputs.stock !== project.stock
+    || !sameStockExceptAppearance(inputs.stock, project.stock)
     || (project.stock.shaped && inputs.project.origin.z !== project.origin.z)
     || inputs.clamps !== project.clamps
     // The same setup id, turned another way, is another frame (issue #946).
@@ -375,7 +410,7 @@ export function cacheInputsValid(
       || current.some((pass, index) => pass.id !== previous[index].id
         || pass.name !== previous[index].name
         || !operationComputationEquals(pass, previous[index]))
-      || inputs.tools !== project.tools
+      || !sameUsedTools(inputs.project, project)
       || inputs.project.features !== project.features
       || inputs.project.featureDefinitions !== project.featureDefinitions
       || inputs.project.featureTree !== project.featureTree
@@ -397,11 +432,7 @@ export function cacheInputsValid(
   // not all spatially filtered (modelProtection.ts iterates every tab;
   // edge.ts passes `project.tabs` wholesale for trochoidal), so narrowing
   // them needs its own footprint argument and is out of scope here.
-  if (inputs.tools !== project.tools) {
-    const before = inputs.tools.find((tool) => tool.id === operation.toolRef) ?? null
-    const after = project.tools.find((tool) => tool.id === operation.toolRef) ?? null
-    if (before !== after && (!before || !after || !projectsEqual(before, after))) return false
-  }
+  if (!sameTool(inputs.tools, project.tools, operation.toolRef)) return false
 
   // The stamp holds the full project snapshot it was captured from. Holding one
   // `Project` reference per entry is bounded — at most one per operation — and

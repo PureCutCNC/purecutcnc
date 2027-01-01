@@ -303,7 +303,8 @@ async function main(): Promise<void> {
 
     // ── An edit is a new document state: every key must miss ──
     console.log('Testing an edit rebuilds instead of reusing the old replay...')
-    project = { ...project }
+    // A real change that cuts the same: a bare copy is no edit since #1605.
+    project = { ...project, meta: { ...project.meta, name: 'Renamed' } }
     await render()
     await waitForResult()
     await settle()
