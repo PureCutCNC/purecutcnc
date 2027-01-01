@@ -19,7 +19,9 @@ import { test } from 'node:test'
 import * as THREE from 'three'
 import { createMoveTable, moveTableToolSlot, WINNER_NONE, WINNER_UNKNOWN } from './moveTable'
 import { sharpStockSupported, solidStockRect } from './sharpStock'
-import { cellsLeftTo, drawnCells, SHARP_CELL_PIXELS, sharpWindowsFor, stockRect, visibleStockRect, windowCovers } from './sharpWindow'
+import {
+  cellsLeftTo, drawnCells, FINE_CELL_PIXELS, SHARP_CELL_PIXELS, sharpWindowsFor, stockRect, visibleStockRect, windowCovers,
+} from './sharpWindow'
 import type { SimulationGrid } from './types'
 
 function stock(overrides: Partial<SimulationGrid> = {}): SimulationGrid {
@@ -164,6 +166,17 @@ test('the windows together stay within the cell limit, from any view', () => {
     assert.ok(cells < 1.1 * limit, `${cells} cells at turn ${turn}, height ${height}, ${away} away`)
     assert.ok(windows.every(({ cols, rows }) => cols <= 4096 && rows <= 4096))
   }
+})
+
+test('fine cells are as much smaller as asked, within a limit of their own', () => {
+  const view = camera([7, 2, 5.5], [7, 0, 5.5])
+  const grid = { ...stock(), stockTopZ: 0.1 }
+  const [first] = sharpWindowsFor(view, grid, SCREEN)!
+  const [fine] = sharpWindowsFor(view, grid, SCREEN, FINE_CELL_PIXELS)!
+  assert.ok(Math.abs(fine.cellSize / first.cellSize - FINE_CELL_PIXELS / SHARP_CELL_PIXELS) < 1e-9)
+  const tilted = sharpWindowsFor(camera([2.5, 1, 9], [6, 0, 6.5], [0, 1, 0]), stock(), SCREEN, FINE_CELL_PIXELS)!
+  const cells = tilted.reduce((sum, { cols, rows }) => sum + cols * rows, 0)
+  assert.ok(cells < 1.1 * 2 * SCREEN.width * SCREEN.height / FINE_CELL_PIXELS ** 2, `${cells} cells`)
 })
 
 test('an orthographic view needs one window', () => {

@@ -28,15 +28,14 @@
  */
 
 import * as THREE from 'three'
-import { SHARP_PART_GLSL } from './sharpPart'
-import { stockRect, type StockRect } from './sharpWindow'
+import { stockRect, type CellRect, type SharpWindow, type StockRect } from './sharpWindow'
 import type { DirtyRegion, SimulationGrid } from './types'
 
 /** How far the comparison reaches, as a share of the stock's longer side. */
 const REACH_SHARE = 0.012
 /** The same in cells: enough to be smooth, few enough to stay local and cheap. */
 const REACH_CELLS_MIN = 6
-const REACH_CELLS_MAX = 24
+export const REACH_CELLS_MAX = 24
 /** Pairs of opposite cells compared with each cell. */
 const PAIRS = 32
 /** The average rise towards the surroundings, as a sine, that gives half the effect. */
@@ -45,8 +44,8 @@ const HALF_EFFECT = 0.12
 export const HOLLOW_DARKEN = 0.55
 export const RIM_LIGHTEN = 0.1
 
-export function reliefReach(grid: Pick<SimulationGrid, 'cellSize'>, stockSide: number): number {
-  return Math.max(REACH_CELLS_MIN, Math.min(REACH_CELLS_MAX, Math.round(REACH_SHARE * stockSide / grid.cellSize)))
+export function reliefReach(grid: Pick<SimulationGrid, 'cellSize'>, stockSide: number, maxCells = REACH_CELLS_MAX): number {
+  return Math.max(REACH_CELLS_MIN, Math.min(maxCells, Math.round(REACH_SHARE * stockSide / grid.cellSize)))
 }
 
 /**
@@ -95,24 +94,10 @@ const RELIEF_GLSL = /* glsl */ `
  * also 1 in a material without the texture, and before the first `update`.
  */
 export const RELIEF_SHADE_GLSL = /* glsl */ `
-${SHARP_PART_GLSL}
 #ifdef RELIEF_SHADE
   uniform sampler2D uRelief;
-#ifdef SHARP_PART
-  // Near its edge a sharp window misses the stock beside it, and its smaller
-  // cells reach less far than those of the window around it. Change over to
-  // that one's shading there, so the edge does not show.
-  uniform sampler2D uReliefAround;
-  // Cells of this window to texture position: scale, then offset.
-  uniform vec4 uToReliefAround;
-#endif
   float reliefShade(vec2 positionInCells) {
     vec2 relief = texture(uRelief, positionInCells / vec2(textureSize(uRelief, 0))).rg;
-#ifdef SHARP_PART
-    vec2 toEdge = min(positionInCells - uDrawnCells.xy, uDrawnCells.zw - positionInCells);
-    vec2 around = texture(uReliefAround, positionInCells * uToReliefAround.xy + uToReliefAround.zw).rg;
-    relief = mix(around, relief, smoothstep(0.0, ${REACH_CELLS_MAX}.0, min(toEdge.x, toEdge.y)));
-#endif
     return 1.0 - ${HOLLOW_DARKEN.toFixed(4)} * relief.r + ${RIM_LIGHTEN.toFixed(4)} * relief.g;
   }
 #else
@@ -121,6 +106,19 @@ ${SHARP_PART_GLSL}
   }
 #endif
 `
+
+/** For a sharp window (issue #1600), which shows only a part of the stock. */
+export interface ReliefWindow {
+  /** The whole stock. */
+  stock: StockRect
+  /** The farthest to compare, in cells. */
+  maxReach: number
+  /** The part that is drawn. */
+  drawn: CellRect
+  /** The next coarser window, or the ordinary stock, and how many cells from the edge its relief fades out. */
+  around: { window: SharpWindow; relief: THREE.Texture }
+  blendCells: number
+}
 
 export interface ReliefShade {
   /** RG8, one texel per cell: how hollow, how raised. */
@@ -141,14 +139,14 @@ export function applyReliefShade(object: THREE.Object3D, relief: ReliefShade): v
   })
 }
 
-/** `stock` is the whole stock, which `grid` may show only a part of, or reach past. */
 export function createReliefShade(
   heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
-  stock: StockRect = stockRect(grid),
+  part?: ReliefWindow,
 ): ReliefShade {
   const { cols, rows } = grid
-  const reach = reliefReach(grid, Math.max(stock.maxX - stock.minX, stock.maxY - stock.minY))
+  const stock = part?.stock ?? stockRect(grid)
+  const reach = reliefReach(grid, Math.max(stock.maxX - stock.minX, stock.maxY - stock.minY), part?.maxReach)
   // Cells whose centre is in the stock.
   const firstCell = (side: number, origin: number, count: number): number => (
     THREE.MathUtils.clamp(Math.ceil((side - origin) / grid.cellSize - 0.5), 0, count - 1)
@@ -168,8 +166,22 @@ export function createReliefShade(
     stencilBuffer: false,
   })
   target.texture.name = 'simulationReliefShade'
+  const aroundWidth = part ? part.around.window.cols * part.around.window.cellSize : 1
+  const aroundHeight = part ? part.around.window.rows * part.around.window.cellSize : 1
   const material = new THREE.ShaderMaterial({
+    defines: part ? { SHARP_PART: 1 } : {},
     uniforms: {
+      ...(part ? {
+        uDrawnCells: { value: new THREE.Vector4(...part.drawn) },
+        uBlendCells: { value: part.blendCells },
+        uReliefAround: { value: part.around.relief },
+        uToReliefAround: {
+          value: new THREE.Vector4(
+            grid.cellSize / aroundWidth, grid.cellSize / aroundHeight,
+            (grid.originX - part.around.window.originX) / aroundWidth, (grid.originY - part.around.window.originY) / aroundHeight,
+          ),
+        },
+      } : {}),
       uHeightfield: { value: heightfieldTexture },
       uCellSize: { value: grid.cellSize },
       uStockCells: {
@@ -186,8 +198,25 @@ export function createReliefShade(
   uniform float uCellSize;
   out vec4 fragColor;
 ${RELIEF_GLSL}
+#ifdef SHARP_PART
+  // Near its edge a sharp window misses the stock beside it, and its smaller
+  // cells reach less far than those of the window around it. Change over to that
+  // one's values there, so the edge does not show. They are final: that window
+  // has changed over to its own surroundings in the same way.
+  uniform vec4 uDrawnCells;
+  uniform float uBlendCells;
+  uniform sampler2D uReliefAround;
+  // Cells of this window to texture position: scale, then offset.
+  uniform vec4 uToReliefAround;
+#endif
   void main() {
-    fragColor = vec4(relief(ivec2(gl_FragCoord.xy)), 0.0, 1.0);
+    vec2 value = relief(ivec2(gl_FragCoord.xy));
+#ifdef SHARP_PART
+    vec2 toEdge = min(gl_FragCoord.xy - uDrawnCells.xy, uDrawnCells.zw - gl_FragCoord.xy);
+    vec2 around = textureLod(uReliefAround, gl_FragCoord.xy * uToReliefAround.xy + uToReliefAround.zw, 0.0).rg;
+    value = mix(around, value, smoothstep(0.0, uBlendCells, min(toEdge.x, toEdge.y)));
+#endif
+    fragColor = vec4(value, 0.0, 1.0);
   }
 `,
     glslVersion: THREE.GLSL3,

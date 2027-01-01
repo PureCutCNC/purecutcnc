@@ -240,8 +240,39 @@ test('a tilted view is cut in windows that meet without gaps or jumps in brightn
     })
     nested.dispose()
     single.dispose()
+
+    // Three areas so narrow that the middle one is still changing over to the
+    // outer one's hollow shading where the inner one begins.
+    const narrow = cutter.cut(renderer, grid, built.winners!, built.relief!, new THREE.Color('#9a9a9a'), [
+      around(3, 2.9, 1.2, 0.012), around(3, 2.9, 0.62, 0.009), around(3, 2.9, 0.5, 0.006),
+    ])
+    const [, middle, inner] = narrow.parts
+    const readRelief = (part: typeof inner): Uint8Array => {
+      const { cols, rows } = part.window
+      const pixels = new Uint8Array(cols * rows * 2)
+      const gl = renderer.getContext()
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1)
+      renderer.readRenderTargetPixels(part.relief.target, 0, 0, cols, rows, pixels)
+      return pixels
+    }
+    const middleRelief = readRelief(middle)
+    const innerRelief = readRelief(inner)
+    let jump = 0
+    let shaded = 0
+    // Down the first drawn column of the inner area, 2 cells in.
+    for (let row = 4; row < inner.window.rows - 4; row += 1) {
+      const x = (inner.window.originX + 2.5 * inner.window.cellSize - middle.window.originX) / middle.window.cellSize - 0.5
+      const y = (inner.window.originY + (row + 0.5) * inner.window.cellSize - middle.window.originY) / middle.window.cellSize - 0.5
+      const at = (col: number, line: number) => middleRelief[2 * (line * middle.window.cols + col)]
+      const [x0, y0] = [Math.floor(x), Math.floor(y)]
+      const expected = (at(x0, y0) * (x0 + 1 - x) + at(x0 + 1, y0) * (x - x0)) * (y0 + 1 - y)
+        + (at(x0, y0 + 1) * (x0 + 1 - x) + at(x0 + 1, y0 + 1) * (x - x0)) * (y - y0)
+      jump = Math.max(jump, Math.abs(expected - innerRelief[2 * (row * inner.window.cols + 2)]))
+      shaded = Math.max(shaded, expected)
+    }
+    narrow.dispose()
     cutter.dispose()
-    return { views, error: renderer.getContext().getError() }
+    return { views, jump, shaded, error: renderer.getContext().getError() }
   })
   expect(result.error).toBe(0)
   for (const view of result.views) {
@@ -249,6 +280,55 @@ test('a tilted view is cut in windows that meet without gaps or jumps in brightn
     expect(view.off).toBeLessThan(0.01)
     expect(view.mean).toBeLessThan(3)
   }
+  expect(result.shaded).toBeGreaterThan(60)
+  expect(result.jump).toBeLessThan(6)
+})
+
+test('no cracks between the surface and its many small walls', async ({ app }) => {
+  const result = await app.page.evaluate(async () => {
+    const load = (window as unknown as { __pcImport(path: string): Promise<unknown> }).__pcImport
+    const THREE = await load('three') as typeof import('three')
+    const { buildSimulationStockScene } = await load('/src/engine/simulation/simulationScene.ts') as typeof import('../src/engine/simulation/simulationScene')
+    const renderer = new THREE.WebGLRenderer()
+    const size = 800
+    const cols = 400
+    const grid: SimulationGrid = {
+      originX: 0, originY: 0, cellSize: 0.01, cols, rows: cols, stockBottomZ: 0, stockTopZ: 1, topZ: new Float32Array(cols * cols),
+    }
+    for (let i = 0; i < cols * cols; i += 1) {
+      const x = i % cols
+      const y = Math.floor(i / cols)
+      grid.topZ[i] = 0.5 + 0.1 * Math.sin(x / 9 + y / 23) + 0.08 * Math.cos(y / 7)
+    }
+    const built = buildSimulationStockScene(grid, new THREE.Color('#9a9a9a'))
+    built.outline?.update(renderer)
+    built.relief?.update(renderer)
+    built.winners?.update(renderer)
+    // Without the underside, a crack shows the blue background.
+    const underside = built.boundary.children[built.boundary.children.length - 1]
+    underside.visible = false
+    const scene = new THREE.Scene()
+    scene.background = new THREE.Color(0, 0, 1)
+    scene.add(built.group)
+    const target = new THREE.WebGLRenderTarget(size, size)
+    const pixels = new Uint8Array(size * size * 4)
+    const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50)
+    let cracks = 0
+    for (const [x, height] of [[2, 4], [2.3, 3.5], [1.6, 3], [2.1, 2.5]]) {
+      camera.position.set(x, height, 3.3)
+      camera.lookAt(2, 0.5, 2)
+      camera.updateMatrixWorld()
+      renderer.setRenderTarget(target)
+      renderer.render(scene, camera)
+      renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels)
+      for (let i = 0; i < pixels.length; i += 4) if (pixels[i] === 0 && pixels[i + 2] === 255) cracks += 1
+    }
+    return { cracks, error: renderer.getContext().getError() }
+  })
+  expect(result.error).toBe(0)
+  // Software drawing rounds positions so coarsely that a few remain: 85 of 2.6
+  // million pixels, against 994 without the overlap.
+  expect(result.cracks).toBeLessThan(250)
 })
 
 test('hollows are darkened and rims lightened, level and sloping stock is not', async ({ app }) => {

@@ -32,9 +32,9 @@ import { createHeightfieldMaterial, SHALLOW_SLOPE_CELLS } from './heightfieldSha
 import { createInstancedBoundaryGroup } from './instancedBoundary'
 import { WINNER_UNKNOWN } from './moveTable'
 import { createOutlineCorners } from './outlineCorners'
-import { applyReliefShade, createReliefShade, type ReliefShade } from './reliefShade'
-import { applySharpPart, type SharpSurroundings } from './sharpPart'
-import { cellsLeftTo, drawnCells, stockRect, type SharpWindow, type StockRect } from './sharpWindow'
+import { applyReliefShade, createReliefShade, REACH_CELLS_MAX, type ReliefShade, type ReliefWindow } from './reliefShade'
+import { applySharpPart } from './sharpPart'
+import { cellsLeftTo, drawnCells, SHARP_CELL_PIXELS, stockRect, type SharpWindow, type StockRect } from './sharpWindow'
 import type { SimulationGrid } from './types'
 import { WINNER_CUT_GLSL, WINNER_NO_CUT, WINNER_SURFACE_GLSL } from './winnerShader'
 import type { WinnerShading } from './winnerShading'
@@ -88,6 +88,8 @@ export function solidStockRect(grid: SimulationGrid): StockRect | null {
  * are worked out again from the winner, so none of this ends up in them.
  */
 const TIE_SHARE = 1e-6
+/** How much of a window its hollow shading takes to change over from the window around it. */
+const BLEND_SHARE = 0.25
 
 const COMMON_GLSL = /* glsl */ `
   uniform vec2 uOrigin;
@@ -291,6 +293,7 @@ export interface SharpPart {
   readonly heights: THREE.WebGLRenderTarget
   readonly winners: THREE.WebGLRenderTarget
   readonly crossings: THREE.WebGLRenderTarget
+  readonly relief: Pick<ReliefShade, 'target'>
 }
 
 export interface SharpStock {
@@ -304,11 +307,12 @@ export interface SharpStock {
 export interface SharpStockCutter {
   /**
    * `shading` and `relief` are the ordinary scene's and must outlive the result.
-   * `windows` lie inside each other, coarsest first.
+   * `windows` lie inside each other, coarsest first. `cellPixels` is the cell size
+   * they were chosen for: hollows keep their width on screen when it changes.
    */
   cut(
     renderer: THREE.WebGLRenderer, grid: SimulationGrid, shading: Pick<WinnerShading, 'uniforms'>, relief: Pick<ReliefShade, 'target'>,
-    stockColor: THREE.Color, windows: readonly SharpWindow[],
+    stockColor: THREE.Color, windows: readonly SharpWindow[], cellPixels?: number,
   ): SharpStock
   dispose(): void
 }
@@ -367,8 +371,9 @@ export function createSharpStockCutter(): SharpStockCutter {
 
   const cutPart = (
     renderer: THREE.WebGLRenderer, grid: SimulationGrid, shading: Pick<WinnerShading, 'uniforms'>, stockColor: THREE.Color,
-    sides: StockRect, window: SharpWindow,
+    window: SharpWindow, reliefWindow: ReliefWindow,
   ): SharpPart & { group: THREE.Group; relief: ReliefShade; dispose(): void } => {
+    const sides = reliefWindow.stock
     const table = grid.moveTable
     if (!table) throw new Error('sharp stock: the grid has no move table')
     const winners = cellTarget(window, THREE.RedIntegerFormat, THREE.UnsignedIntType, 'R32UI', true)
@@ -419,7 +424,7 @@ export function createSharpStockCutter(): SharpStockCutter {
     )
     const group = new THREE.Group()
     group.add(surface, boundary)
-    const relief = createReliefShade(heights.texture, windowGrid, sides)
+    const relief = createReliefShade(heights.texture, windowGrid, reliefWindow)
     relief.update(renderer)
     applyReliefShade(group, relief)
     return {
@@ -447,20 +452,23 @@ export function createSharpStockCutter(): SharpStockCutter {
   }
 
   return {
-    cut(renderer, grid, shading, relief, stockColor, windows) {
-      const sides = solidStockRect(grid) ?? stockRect(grid)
-      const parts = windows.map((window) => cutPart(renderer, grid, shading, stockColor, sides, window))
+    cut(renderer, grid, shading, relief, stockColor, windows, cellPixels = SHARP_CELL_PIXELS) {
+      const stock: StockRect = solidStockRect(grid) ?? stockRect(grid)
+      const maxReach = Math.round(REACH_CELLS_MAX * SHARP_CELL_PIXELS / cellPixels)
       const group = new THREE.Group()
       group.name = 'sharpStock'
-      let around: SharpSurroundings = { window: grid, relief: relief.target.texture }
-      parts.forEach((part, i) => {
+      let around: ReliefWindow['around'] = { window: grid, relief: relief.target.texture }
+      const parts = windows.map((window, i) => {
+        const drawn = drawnCells(window)
         const inner = windows[i + 1]
-        applySharpPart(
-          part.group, part.window, drawnCells(part.window), inner ? cellsLeftTo(inner, part.window) : null,
-          around, parts.length - 1 - i,
-        )
-        around = { window: part.window, relief: part.relief.target.texture }
+        // The edge of the first window is out of sight. The others meet in view, where
+        // hollows change width: gradually, so that it does not show.
+        const blendCells = i === 0 ? maxReach : Math.max(maxReach, BLEND_SHARE * Math.min(window.cols, window.rows))
+        const part = cutPart(renderer, grid, shading, stockColor, window, { stock, maxReach, drawn, around, blendCells })
+        applySharpPart(part.group, drawn, inner ? cellsLeftTo(inner, window) : null, windows.length - 1 - i)
+        around = { window, relief: part.relief.target.texture }
         group.add(part.group)
+        return part
       })
       return {
         group,

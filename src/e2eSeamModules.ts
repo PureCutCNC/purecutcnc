@@ -51,6 +51,7 @@ export const E2E_SEAM_MODULES: Record<string, () => Promise<unknown>> = {
   '/src/engine/simulation/moveTable.ts': () => import('./engine/simulation/moveTable'),
   '/src/engine/simulation/replay.ts': () => import('./engine/simulation/replay'),
   '/src/engine/simulation/sharpStock.ts': () => import('./engine/simulation/sharpStock'),
+  '/src/engine/simulation/sharpWindow.ts': () => import('./engine/simulation/sharpWindow'),
   '/src/engine/simulation/simulationScene.ts': () => import('./engine/simulation/simulationScene'),
   '/src/engine/simulation/winnerShading.ts': () => import('./engine/simulation/winnerShading'),
   '/src/engine/toolpaths/generateOperation.ts': () => import('./engine/toolpaths/generateOperation'),

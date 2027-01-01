@@ -54,6 +54,7 @@ import {
   SQUARE_BLANK_SILHOUETTE_GLSL,
   STEP_GLSL,
   SURFACE_NORMAL_GLSL,
+  CRACK_OVERLAP_GLSL,
 } from './heightfieldShader'
 import { createHeightfieldTexture } from './gpuMesh'
 import { SHARP_PART_GLSL } from './sharpPart'
@@ -161,6 +162,7 @@ ${flatRoundBar ? `  // Flat round-bar join (issue #1049): the lower half the wal
   ${RISER_CELL_GLSL}
 ${flatRoundBar ? ROUND_BAR_WALL_JOIN_GLSL : ''}
   ${CELL_HEIGHT_GLSL}
+  ${CRACK_OVERLAP_GLSL}
 
   void main() {
     int edgeCol = int(position.x + 0.5);
@@ -263,7 +265,14 @@ ${flatRoundBar ? `    // A flat round bar's heightfield carries only the machina
 
 ${flatRoundBar ? '' : `    vec3 pos = edgeStart + edgeAlong * position.y;
 `}    pos.y = mix(bottom, top, position.z);
-
+${flatRoundBar ? '' : `#ifndef AROUND_WRAP
+    if (!collapsed) {
+      float overlap = crackOverlap(pos);
+      pos += edgeAlong * ((2.0 * position.y - 1.0) * overlap / uCellSize);
+      pos.y = max(pos.y + (2.0 * position.z - 1.0) * overlap, uWallFloorZ);
+    }
+#endif
+`}
     // Light the face looking into the trough (away from the taller side).
     float direction = hNear >= hFar ? 1.0 : -1.0;
     // World space like the tops and the lower half, so every stock surface

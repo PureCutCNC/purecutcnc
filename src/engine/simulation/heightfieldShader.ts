@@ -23,6 +23,7 @@ import { WINNER_CUT_GLSL, WINNER_SURFACE_GLSL } from './winnerShader'
 import type { WinnerShading } from './winnerShading'
 import { LIGHTING_GLSL, sceneLightUniforms } from '../sceneLighting'
 import { RELIEF_SHADE_GLSL } from './reliefShade'
+import { SHARP_PART_GLSL } from './sharpPart'
 
 // The lighting is the camera-relative rig shared with the 3D view (issue #1331).
 export { LIGHTING_GLSL }
@@ -33,6 +34,19 @@ export { SHALLOW_SLOPE_CELLS }
 
 /** How much steeper than its neighbor an edge may be and still continue a slope. */
 export const SLOPE_CONTINUATION_RATIO = 4
+
+/**
+ * Tops and walls of different heights only touch along the grid lines, and
+ * rounding leaves hairline cracks there that show the underside as dark specks.
+ * Each reaches this much past its own edges to cover them: 0.05 pixels on a
+ * picture 1500 pixels high, so it never shows itself.
+ */
+export const CRACK_OVERLAP_GLSL = /* glsl */ `
+  float crackOverlap(vec3 p) {
+    float depth = (projectionMatrix * modelViewMatrix * vec4(p, 1.0)).w;
+    return min(0.03 * uCellSize, 0.00007 * depth / projectionMatrix[1][1]);
+  }
+`
 
 /**
  * One predicate decides whether a grid edge is a vertical step, shared by the
@@ -667,6 +681,7 @@ export const SURFACE_NORMAL_GLSL = /* glsl */ `
     return smoothstep(0.5, 1.0, cellsPerPixel);
   }
 
+${SHARP_PART_GLSL}
 ${RELIEF_SHADE_GLSL}
 ${DEPTH_DARKEN_GLSL}`
 
@@ -694,6 +709,7 @@ ${winners ? `  // Issue #1209: the fragment's sheet position, where its winners 
 ` : ''}${flatRoundBar ? `  // World coordinate across the bar, so the top can stop on its silhouette.
   out float vAcrossWorld;
 ` : ''}
+  ${CRACK_OVERLAP_GLSL}
   void main() {
     vCell = ivec2(int(position.x + 0.5), gl_InstanceID);
     vLocal = position.yz;
@@ -716,7 +732,10 @@ ${outline ? `    // The top stays flat at its own height; its corners follow the
     );
 `}
 ${winners ? `    vSheet = displaced.xz;
-` : ''}#ifdef AROUND_WRAP
+` : ''}${flatRoundBar ? '' : `#ifndef AROUND_WRAP
+    displaced.xz += (2.0 * position.yz - 1.0) * crackOverlap(displaced);
+#endif
+`}#ifdef AROUND_WRAP
     displaced = aroundClampSheet(displaced);
 ${squareBlank ? `    // A square blank's section is widest at its cell centres, so the drawn quad
     // can reach past the blank's flats near a corner: clamp it back onto the

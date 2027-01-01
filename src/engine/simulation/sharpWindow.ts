@@ -39,9 +39,11 @@ type StockBox = Pick<SimulationGrid, 'originX' | 'originY' | 'cellSize' | 'cols'
 /**
  * Screen pixels per cell. The surface shader draws the exact cutter surface
  * inside a cell once a cell spans more than 3.3 pixels (`heightfieldShader.ts`),
- * so smaller cells would cost more and show less.
+ * so cells of this size show everything that is wider than a cell.
  */
 export const SHARP_CELL_PIXELS = 3.5
+/** The same for graphics cards that are quick enough: thin walls, engraved lines and stepped walls need it. */
+export const FINE_CELL_PIXELS = 1.5
 /** Cells past the visible part, so its border walls and shading stay off screen. */
 const BORDER_CELLS = 2
 /** Only worth showing when its cells are at least this much smaller than the grid's. */
@@ -170,11 +172,13 @@ function windowOver(rect: StockRect, cellSize: number): SharpWindow {
  * One, two or three windows: whichever needs the fewest cells. Where even that
  * is more than the screen warrants, all cells grow by the same factor.
  */
-export function sharpWindowsFor(camera: THREE.Camera, grid: StockBox, screen: ScreenSize): SharpWindow[] | null {
+export function sharpWindowsFor(
+  camera: THREE.Camera, grid: StockBox, screen: ScreenSize, cellPixels = SHARP_CELL_PIXELS,
+): SharpWindow[] | null {
   const visible = visibleStock(camera, grid)
   if (!visible || !(screen.width > 0 && screen.height > 0)) return null
   const projection = camera.projectionMatrix.elements
-  const cellAt = (depth: number): number => SHARP_CELL_PIXELS * 2 * depth / (projection[5] * screen.height)
+  const cellAt = (depth: number): number => cellPixels * 2 * depth / (projection[5] * screen.height)
   // Every point of an orthographic view has the same scale: clip w is 1.
   const near = Math.max(visible.nearDepth, visible.farDepth / MAX_DEPTH_RATIO)
   const stock = stockRect(grid)
@@ -196,7 +200,7 @@ export function sharpWindowsFor(camera: THREE.Camera, grid: StockBox, screen: Sc
     if (!best || cells < best.cells) best = { cells, levels }
   }
   if (!best) return null
-  const budget = CELL_BUDGET * screen.width * screen.height / SHARP_CELL_PIXELS ** 2
+  const budget = CELL_BUDGET * screen.width * screen.height / cellPixels ** 2
   const grow = Math.max(1, Math.sqrt(best.cells / budget))
   const windows: SharpWindow[] = []
   for (const { rect, cellSize } of best.levels) {

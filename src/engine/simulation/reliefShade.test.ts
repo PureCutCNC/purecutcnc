@@ -37,6 +37,7 @@ import { buildSimulationStockScene } from './simulationScene'
   assert(Math.abs(distance(1000) - distance(2000)) < 0.1 * distance(1000), 'the reach does not follow the cell size')
   assert.equal(reliefReach({ cellSize: side / 100 }, side), 6, 'coarse stock still compares a few cells')
   assert.equal(reliefReach({ cellSize: side / 100000 }, side), 24, 'a sharp view does not reach past the tested cells')
+  assert.equal(reliefReach({ cellSize: side / 100000 }, side, 56), 56, 'fine cells reach as far on screen')
 }
 
 // Every compared cell is another cell within reach, and counts less further out.
