@@ -41,7 +41,7 @@ import {
 } from './simulationBuild'
 import {
   rememberedReplay,
-  sameProjectExceptStockAppearance,
+  sameSimulationProject,
   simulationReplayEntries,
   SimulationReplayCache,
   type SimulationPathEntry,
@@ -142,11 +142,12 @@ export function useSimulationModel({
    */
   simulationFlatRoundBar?: FlatRoundBarDescriptor
 } {
-  // Everything below keys on the project's identity, so a new stock colour would
-  // replay every cut. Keep the earlier project while only the stock's look
-  // differs (issue #1605); the viewport takes the live colour separately.
+  // Everything below keys on the project's identity, so a new stock colour or an
+  // imported tool would replay every cut. Keep the earlier project while nothing
+  // the simulation reads differs (issue #1605); the viewport takes the live
+  // colour separately.
   const [keptProject, setKeptProject] = useState(liveProject)
-  const project = sameProjectExceptStockAppearance(keptProject, liveProject) ? keptProject : liveProject
+  const project = sameSimulationProject(keptProject, liveProject) ? keptProject : liveProject
   if (project !== keptProject) setKeptProject(project)
 
   /**

@@ -15,7 +15,8 @@
  */
 
 /**
- * The stock's look is not a toolpath or simulation input (issue #1605).
+ * The stock's look is not a toolpath or simulation input (issue #1605), and a
+ * tool no operation uses is not a simulation input.
  *
  * The edits go through the real store, so undo and redo restore the copied
  * snapshots a user gets. Every operation of each document is checked: an
@@ -165,5 +166,17 @@ store().undo()
 assert(simulateAcross(recoloured, live()), 'undoing it keeps the simulation')
 store().setStock({ ...live().stock, thickness: 25 })
 assert(!simulateAcross(before, live()), 'a thickness change simulates again')
+
+// A tool no operation uses is not a simulation input either.
+store().loadProject(plainProject())
+const beforeImport = live()
+const [imported] = store().importTools([{ ...defaultTool('mm'), name: 'Imported', diameter: 1.234 }])
+assert(imported && live().tools.length === beforeImport.tools.length + 1, 'fixture: the tool was imported')
+const withImport = live()
+assert(simulateAcross(beforeImport, withImport), 'importing a tool keeps the simulation')
+store().undo()
+assert(simulateAcross(withImport, live()), 'undoing the import keeps the simulation')
+store().updateTool('t1', { diameter: 5 })
+assert(!simulateAcross(beforeImport, live()), "changing the operation's own cutter simulates again")
 
 console.log('stock appearance cache tests passed')

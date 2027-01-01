@@ -236,6 +236,15 @@ function sameTool(before: readonly Tool[], after: readonly Tool[], toolRef: stri
   return a === b || (a !== null && b !== null && projectsEqual(a, b))
 }
 
+/**
+ * Whether every tool some operation uses is the same in both projects (issue
+ * #1605). Nothing reads a tool no operation uses, so importing one is not a change.
+ */
+export function sameUsedTools(before: Project, after: Project): boolean {
+  return before.tools === after.tools || [...before.operations, ...after.operations]
+    .every((operation) => sameTool(before.tools, after.tools, operation.toolRef))
+}
+
 /** The turn of the setup an operation belongs to; null when it names none that exists. */
 function operationSetupOrientation(project: Project, operation: Operation): (SetupOrientation & { kind?: 'around' | 'band' }) | null {
   if (operation.setupId === undefined) return null
@@ -401,9 +410,7 @@ export function cacheInputsValid(
       || current.some((pass, index) => pass.id !== previous[index].id
         || pass.name !== previous[index].name
         || !operationComputationEquals(pass, previous[index]))
-      // Every tool any operation uses, so importing one nobody uses yet is not a change (#1605).
-      || ![...inputs.project.operations, ...project.operations]
-        .every((pass) => sameTool(inputs.tools, project.tools, pass.toolRef))
+      || !sameUsedTools(inputs.project, project)
       || inputs.project.features !== project.features
       || inputs.project.featureDefinitions !== project.featureDefinitions
       || inputs.project.featureTree !== project.featureTree
