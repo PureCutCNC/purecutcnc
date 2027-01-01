@@ -30,6 +30,7 @@
 
 import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature, type Tool } from '../../types/project'
 import { serializeImportedMesh } from '../importedMesh'
+import { pointInClipperPaths } from './modelProtection'
 import { generateStepLevels } from './pocket'
 import { resolve3DSurfaceStepdown, type Resolved3DSurfaceLevel } from './surfaceStepdown3d'
 import { projectWithFeatures } from '../../test/projectFixtures'
@@ -251,6 +252,48 @@ function makeRecessedFloorProject(
   )
 }
 
+const HOLE_SIDE = 6
+
+/**
+ * A block with a square through hole that fills under 5% of the outline, so the
+ * model fills more than 95% of it on every level. `withLooseWall` adds a single
+ * unconnected wall inside the solid, so every section also has an open chain
+ * while the hole itself still reads correctly.
+ */
+function makeThroughHoleProject(withLooseWall: boolean): { project: Project; operation: Operation } {
+  const vertices: number[] = []
+  const indices: number[] = []
+  const side = BLOCK_SIDE
+  const min = (side - HOLE_SIDE) / 2, max = (side + HOLE_SIDE) / 2
+
+  for (const z of [0, BLOCK_TOP_Z]) {
+    appendQuad(vertices, indices, [0, 0, z], [side, 0, z], [side, min, z], [0, min, z])
+    appendQuad(vertices, indices, [0, max, z], [side, max, z], [side, side, z], [0, side, z])
+    appendQuad(vertices, indices, [0, min, z], [min, min, z], [min, max, z], [0, max, z])
+    appendQuad(vertices, indices, [max, min, z], [side, min, z], [side, max, z], [max, max, z])
+  }
+  for (const [lo, hi] of [[0, side], [min, max]]) {
+    appendWall(vertices, indices, [lo, lo], [hi, lo], 0, BLOCK_TOP_Z)
+    appendWall(vertices, indices, [hi, lo], [hi, hi], 0, BLOCK_TOP_Z)
+    appendWall(vertices, indices, [hi, hi], [lo, hi], 0, BLOCK_TOP_Z)
+    appendWall(vertices, indices, [lo, hi], [lo, lo], 0, BLOCK_TOP_Z)
+  }
+  if (withLooseWall) appendWall(vertices, indices, [5, 5], [9, 5], 0, BLOCK_TOP_Z)
+
+  return meshProject(
+    `through-hole-${withLooseWall ? 'loose-wall' : 'closed'}`,
+    vertices, indices, side, side, BLOCK_TOP_Z, makeRoughOperation(BLOCK_STEPDOWN),
+  )
+}
+
+/** Zs of the levels that clear the middle of the block, where the hole is. */
+function zsClearingTheHole(levels: Resolved3DSurfaceLevel[]): number[] {
+  const centre = { x: BLOCK_SIDE / 2, y: BLOCK_SIDE / 2 }
+  return levels
+    .filter((level) => pointInClipperPaths(level.clearablePaths, centre))
+    .map((level) => level.z)
+}
+
 const GRID_CELLS = 12
 const GRID_CELL_SIZE = 2
 const GRID_SIDE = GRID_CELLS * GRID_CELL_SIZE
@@ -427,6 +470,26 @@ function test_quantized_depth_map_collapses_to_the_stepdown(): void {
   }
 }
 
+function test_an_open_hole_is_cleared_to_the_bottom_of_a_nearly_solid_model(): void {
+  assert(HOLE_SIDE * HOLE_SIDE < 0.05 * BLOCK_SIDE * BLOCK_SIDE, 'the model must fill over 95% of its outline')
+  const { project, operation } = makeThroughHoleProject(false)
+  const zs = zsClearingTheHole(resolveLevels(project, operation))
+  const expected = generateStepLevels(BLOCK_TOP_Z, 0, BLOCK_STEPDOWN)
+  for (const z of expected) {
+    assert(zs.some((cleared) => Math.abs(cleared - z) < 1e-6),
+      `the hole must be cleared at Z=${z.toFixed(3)}; cleared at [${zs.map((v) => v.toFixed(3)).join(', ')}]`)
+  }
+}
+
+function test_a_nearly_solid_slice_with_a_gap_keeps_the_outline_protected(): void {
+  const { project, operation } = makeThroughHoleProject(true)
+  const zs = zsClearingTheHole(resolveLevels(project, operation))
+  const [firstZ] = generateStepLevels(BLOCK_TOP_Z, 0, BLOCK_STEPDOWN)
+  // The protection starts below the first level whose section has the open chain.
+  assert(zs.includes(firstZ) && zs.every((z) => z >= firstZ),
+    `only the levels down to Z=${firstZ} may clear the hole; cleared at [${zs.map((v) => v.toFixed(3)).join(', ')}]`)
+}
+
 // ── run ─────────────────────────────────────────────────────────────────────
 
 let passed = 0
@@ -438,6 +501,8 @@ const tests: Array<{ name: string; fn: () => void }> = [
   { name: 'the bound tracks stockToLeaveRadial', fn: test_the_bound_tracks_stock_to_leave_radial },
   { name: 'a plateau split below Z_TOLERANCE counts once', fn: test_a_plateau_split_below_z_tolerance_counts_once },
   { name: 'a quantized depth map collapses to the stepdown', fn: test_quantized_depth_map_collapses_to_the_stepdown },
+  { name: 'an open hole is cleared to the bottom of a nearly solid model', fn: test_an_open_hole_is_cleared_to_the_bottom_of_a_nearly_solid_model },
+  { name: 'a nearly solid slice with a gap keeps the outline protected', fn: test_a_nearly_solid_slice_with_a_gap_keeps_the_outline_protected },
 ]
 
 for (const { name, fn } of tests) {
