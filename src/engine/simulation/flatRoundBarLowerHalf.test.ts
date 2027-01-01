@@ -91,8 +91,9 @@ const REPORTED_DETAIL = 240
 /** Block and square boundary scenes with the output colour conversion from #1309. */
 // Re-pinned for steep-slope crease masking and slope-riser cell selection (#1393):
 // both wall strips include RISER_CELL_GLSL and horizontal screen-space widening.
-const BLOCK_SCENE_HASH = '50b9ce1aca2d960324dd3d48ed68b50d48e2857ed4167f735c29736678183652'
-const SQUARE_SCENE_HASH = '5668b093383a39e0472bff6e949fa0d29f89c9d9c7f9ea6f71d535cb9e6486a0'
+// Re-pinned for the stock's own light and the hollow and rim shading (#1600).
+const BLOCK_SCENE_HASH = '133fe9718a5ad579f2fc13afeed4f961fe92432871616bb79c9002a2122707bc'
+const SQUARE_SCENE_HASH = '03a01943ca1f7b585b29594ca29eb0f6234c6ebbe0be948109560eb10c641244'
 
 
 function approx(actual: number, expected: number, label: string, epsilon = EPSILON): void {

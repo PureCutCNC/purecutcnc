@@ -44,6 +44,8 @@ export const viewportFr: Record<keyof typeof viewportEn, string> = {
   'viewport.sim.modeVisible': 'Visible',
   'viewport.sim.detailLabel': 'Détail',
   'viewport.sim.detailTitle': 'Détail de la simulation',
+  'viewport.sim.sharpView': 'Vue nette',
+  'viewport.sim.sharpViewHint': 'Redessiner le brut visible en détail complet dès que la vue s’arrête',
   'viewport.buttonTooltip': '{name} : {hint}',
   'viewport.lightLabel': 'Lumière',
   'viewport.lightTitle': 'Luminosité de la scène dans les vues 3D et Simulation. Double-cliquez pour réinitialiser.',

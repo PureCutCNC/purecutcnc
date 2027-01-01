@@ -205,6 +205,72 @@ before. Block and square blanks have no descriptor, so their boundary floor
 stays the stock bottom, their walls keep the established normals and their
 scenes are unchanged; cutting, playback, reset and uploads stay the shared ones.
 
+## Shading that shows the shape
+
+Simulated stock has its own light (issue #1600), apart from the 3D view's. It
+rides with the camera but comes from the left and high up, so a small change of
+slope changes the brightness, and a block's top and sides differ from every
+usual view.
+
+- A graphics-card pass compares each cell with the stock within about 1.2 % of
+  the longer stock side (6 to 24 cells) and stores how hollow or raised it lies.
+  Hollows and the foot of steps are drawn darker, rims slightly lighter. Opposite
+  cells cancel out, so level or evenly sloping stock is unchanged.
+- It runs when the heights change, over the changed cells plus the reach, never
+  per frame.
+- A step is lit as surface at half a cell tall and as a wall from three cells,
+  with a gradual change between. A fixed limit showed shallow ledges as broken
+  dashes.
+- Wrapped bars have the light but not the other two.
+
+## Sharp view
+
+The **Sharp view** button (issue #1600, off by default) redraws the visible stock
+in finer cells whenever the camera has rested for 120 ms.
+
+- The ordinary stock stays mounted. It is hidden only while a sharp window that
+  covers everything visible is shown, so there is always a complete picture of
+  the current cut. A new simulation, a lost graphics context or playback drops
+  the sharp window first.
+- A window is an ordinary flat grid whose textures are made on the graphics card,
+  with cells of about 3.5 screen pixels. The surface, wall and outline shaders are
+  the same ones. At that size the surface shader draws the exact cutter surface
+  inside a cell, which shows everything wider than a cell.
+- Thin walls, engraved lines and walls made of many small steps need cells of
+  about 1.5 pixels. They are tried once the first cells were cut and drawn within
+  400 ms, and a stock keeps them when they took under 300 ms themselves. The time
+  of the first cells alone says little: a card that was idle needs as long for
+  those as for fine ones. Each slow time is taken again before it counts, as it
+  can be shader preparation or a busy moment.
+- Seen from above, one window covers the visible part. A tilted view uses up to
+  three inside each other: the first holds everything visible, each next one the
+  visible stock up to a shorter distance, in smaller cells. Their number and
+  distances are those needing the fewest cells. All windows together get at most
+  twice the cells that would fill the screen; beyond that, all cells grow alike.
+  No window is coarser than the ordinary grid.
+- Each window leaves the middle to the finer one inside it, but reaches two cells
+  under it, a fixed small step further back. Their heights differ slightly at the
+  join, and the overlap leaves no gap. Hollow and rim shading changes over to that
+  of the window around it near the edge, so the brightness does not jump. That is
+  settled when the shading is worked out, coarsest window first: each window
+  changes over to values that are already final.
+- Every move of the move table is drawn over its reach with the replay's cutter
+  formula, and the depth test keeps the lowest. Cuts reaching a cell at the same
+  depth are told apart by reach, as in the replay, because the winner also places
+  the wall beside the cell.
+- Cells past the stock's sides count as empty, and the wall between is put
+  exactly on the side.
+- It covers a flat block cut from one side by the cutters the move table can
+  describe. Verify, Around, round bars, shaped stock, stock cut from both sides
+  and Play tool keep the ordinary grid. Statistics always come from that grid.
+- The stock must fill a rectangle. A drawn rectangular outline may leave out the
+  grid's last column or row, whose cell centres lie just past its side.
+- A cut or wall narrower than a cell still breaks up into dashes, as on the
+  ordinary grid. With fine cells that is less than about 1.5 pixels.
+- On every flat block, sharp or not, tops and walls reach a hair past their own
+  edges (`CRACK_OVERLAP_GLSL`). Without that, rounding leaves cracks along the grid
+  lines that show the underside as dark specks.
+
 ## Invariants
 
 - A stock shape never selects a different grid, cutting kernel or playback. A
