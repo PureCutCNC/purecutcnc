@@ -28,10 +28,9 @@
  * Run with: npx tsx src/engine/toolpaths/surfaceStepdown3dFloorLevels.test.ts
  */
 
-import ClipperLib from 'clipper-lib'
 import { defaultTool, newProject, rectProfile, type Operation, type Project, type SketchFeature, type Tool } from '../../types/project'
 import { serializeImportedMesh } from '../importedMesh'
-import { DEFAULT_CLIPPER_SCALE } from './geometry'
+import { pointInClipperPaths } from './modelProtection'
 import { generateStepLevels } from './pocket'
 import { resolve3DSurfaceStepdown, type Resolved3DSurfaceLevel } from './surfaceStepdown3d'
 import { projectWithFeatures } from '../../test/projectFixtures'
@@ -289,10 +288,9 @@ function makeThroughHoleProject(withLooseWall: boolean): { project: Project; ope
 
 /** Zs of the levels that clear the middle of the block, where the hole is. */
 function zsClearingTheHole(levels: Resolved3DSurfaceLevel[]): number[] {
-  const centre = { X: BLOCK_SIDE / 2 * DEFAULT_CLIPPER_SCALE, Y: BLOCK_SIDE / 2 * DEFAULT_CLIPPER_SCALE }
+  const centre = { x: BLOCK_SIDE / 2, y: BLOCK_SIDE / 2 }
   return levels
-    .filter((level) => level.clearablePaths
-      .filter((path) => ClipperLib.Clipper.PointInPolygon(centre, path) !== 0).length % 2 === 1)
+    .filter((level) => pointInClipperPaths(level.clearablePaths, centre))
     .map((level) => level.z)
 }
 
