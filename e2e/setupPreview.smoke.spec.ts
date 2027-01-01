@@ -127,7 +127,12 @@ async function selectOperation(page: Page, name: string, face: 'top' | 'bottom')
   await page.locator('.cam-operation-tree .tree-row--feature').filter({ hasText: name }).click()
 }
 
+// Software drawing on a slow GitHub machine takes the longest of these past the
+// usual 60 s, and the first statistics past 10 s.
+const SLOW_MACHINE_MS = 120_000
+
 test('simulation follows the face in view, cuts Bottom from the top of the flipped stock and explains shared stock', async ({ app, ui }, testInfo) => {
+  test.setTimeout(SLOW_MACHINE_MS)
   const { page } = app
   const project = await seedTwoSetups(page)
   const topId = project.setups[0].id
@@ -221,7 +226,7 @@ test('switching the workspace face waits for the new setup\'s acquisition before
 })
 
 test('Through selected includes a hidden prior pocket, skips disabled cuts and stops before later work', async ({ app, ui }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(SLOW_MACHINE_MS)
   const { page } = app
   const project = await seedTwoSetups(page, false)
   const first = project.operations[0]
@@ -242,7 +247,7 @@ test('Through selected includes a hidden prior pocket, skips disabled cuts and s
   await ui.viewMenu.tabSimulation(page).click()
   const viewport = ui.simSetup.viewport(page)
   await expect(ui.simSetup.modeSelected(page)).toHaveAttribute('aria-pressed', 'true')
-  await expect.poll(async () => (await simStats(page)).minZ).toBeCloseTo(1.5)
+  await expect.poll(async () => (await simStats(page)).minZ, { timeout: 30_000 }).toBeCloseTo(1.5)
   const finish = await simStats(page)
   await ui.simSetup.playTool(page).click()
   await expect(ui.simSetup.modeThrough(page)).toHaveAttribute('aria-pressed', 'true')
@@ -276,6 +281,7 @@ test('Through selected includes a hidden prior pocket, skips disabled cuts and s
 })
 
 test('Light opens on demand in Simulation and 3D and shares brightness both ways', async ({ app, ui }, testInfo) => {
+  test.setTimeout(SLOW_MACHINE_MS)
   const { page } = app
   await seedTwoSetups(page)
   await ui.viewMenu.tabSimulation(page).click()
@@ -511,6 +517,7 @@ test('a single-setup project simulates as before, with no info button and no not
 
 for (const swatch of ['#bd7f16', '#35779e']) {
   test(`simulation displays lit stock colour ${swatch} in static and Play tool views`, async ({ app, ui }) => {
+    test.setTimeout(SLOW_MACHINE_MS)
     const { page } = app
     await seedTwoSetups(page, false, swatch)
     await ui.operations.rowByName(page, 'Top pass').click()
