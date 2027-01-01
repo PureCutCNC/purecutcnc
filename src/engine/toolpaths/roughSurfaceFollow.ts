@@ -44,7 +44,7 @@ import { prepareSurfaceDomainAndSupport } from './finishSurface'
 import { safeToolTipZAt, smoothToolTipZAt, type HeightMap } from './finishSurfaceParallel'
 import { createSurfaceDomainLinkCheck } from './finishSurfaceSlope'
 import { applyContourDirection, DEFAULT_CLIPPER_SCALE, getOperationClearance, oppositeDirection, toClipperPath } from './geometry'
-import { createFlatFootprintMax, areaOfCells } from './flatFootprintMax'
+import { createFlatFootprintMax, highestInReach, areaOfCells } from './flatFootprintMax'
 import { buildLiftedLink, liftedLinkMoves } from './liftedLink'
 import { differenceClipperPaths, intersectClipperPaths, offsetClipperPaths, safeSubtractBottomZAtPoint, unionClipperPaths, unionClipperPathsEvenOdd } from './modelProtection'
 import { sliceDecimationTolerance } from './modelSection'
@@ -523,6 +523,22 @@ export function generateRoughSurfaceFollowToolpath(
   }
 
   const { width, height, originX, originY, cellSize } = heightMap
+  const reachTops = toPyramidCutterProfile(supportTool).kind === 'flat'
+    ? highestInReach(heightMap, prepared.data.surface.mesh, supportTool.radius)
+    : null
+  /**
+   * `targetAllowanceZ` where that is above `limit`, otherwise some height up to `limit`.
+   * Where nothing under the cutter stands that high, the exact height is not needed (#1599).
+   */
+  const targetZAbove = (x: number, y: number, limit: number): number => {
+    if (reachTops && limit <= cutCeiling) {
+      const col = Math.floor((x - originX) / cellSize)
+      const row = Math.floor((y - originY) / cellSize)
+      if (col >= 0 && row >= 0 && col < width && row < height
+        && reachTops[row * width + col] + axialLeave <= limit && roughFloorAtPoint({ x, y }) <= limit) return limit
+    }
+    return targetAllowanceZ(x, y)
+  }
   /** The grid cells a layer looks at: all, or on a rest pass only those within `reach` of the spots' cutter centres. */
   const cellsWithin = (reach: number): Uint32Array => {
     if (!restClipperPaths) return Uint32Array.from({ length: width * height }, (_, i) => i)
@@ -786,10 +802,9 @@ export function generateRoughSurfaceFollowToolpath(
     const levelSafeZ = resolved.safeZ
     const linkInside = createSurfaceDomainLinkCheck(envelopePaths)
     const layerCutZ = (x: number, y: number): number => {
-      const targetZ = targetAllowanceZ(x, y)
-      if (!Number.isFinite(targetZ)) return Number.NEGATIVE_INFINITY
-      const capZ = stockCapTipZ(x, y)
-      return Math.max(level.z, targetZ, capZ - operation.stepdown)
+      const lowest = Math.max(level.z, stockCapTipZ(x, y) - operation.stepdown)
+      const targetZ = targetZAbove(x, y, lowest)
+      return Number.isFinite(targetZ) ? Math.max(lowest, targetZ) : Number.NEGATIVE_INFINITY
     }
     const liftedLink = buildLiftedLink({
       surfaceTipZ: layerCutZ,
@@ -906,7 +921,7 @@ export function generateRoughSurfaceFollowToolpath(
           const t = i / steps
           const x = a.x + (b.x - a.x) * t
           const y = a.y + (b.y - a.y) * t
-          const tZ = targetAllowanceZ(x, y)
+          const tZ = targetZAbove(x, y, level.z)
           if (!Number.isFinite(tZ)) {
             samples.push({ pt: { x, y, z: levelSafeZ }, capZ: Number.NEGATIVE_INFINITY, floorZ: Number.NaN, targetZ: Number.NEGATIVE_INFINITY, canFollow: false, cuts: false })
             continue
@@ -1061,11 +1076,12 @@ export function generateRoughSurfaceFollowToolpath(
           }
           if (!engagesStock) continue
           for (const pt of piece.points) {
-            const tZ = targetAllowanceZ(pt.x, pt.y)
+            const capZ = stockCapTipZ(pt.x, pt.y)
+            if (!(pt.z < capZ - AIR_SKIP_EPS && pt.z > level.z + minResidual && pt.z <= capZ - operation.stepdown + minResidual)) continue
+            const tZ = targetZAbove(pt.x, pt.y, level.z)
             if (!Number.isFinite(tZ)) continue
             const floorTargetZ = Math.max(level.z, tZ)
-            const capZ = stockCapTipZ(pt.x, pt.y)
-            if (pt.z < capZ - AIR_SKIP_EPS && pt.z > floorTargetZ + minResidual && pt.z <= capZ - operation.stepdown + minResidual) {
+            if (pt.z > floorTargetZ + minResidual) {
               const col = Math.max(0, Math.min(width - 1, Math.floor((pt.x - originX) / cellSize)))
               const row = Math.max(0, Math.min(height - 1, Math.floor((pt.y - originY) / cellSize)))
               const cellIdx = row * width + col

@@ -18,7 +18,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { HeightMap } from './finishSurfaceParallel'
 import { safeToolTipZAt } from './finishSurfaceParallel'
-import { createFlatFootprintMax, areaOfCells } from './flatFootprintMax'
+import { createFlatFootprintMax, areaOfCells, highestInReach } from './flatFootprintMax'
+import { buildExactCutterSupport } from './exactCutterSupport'
 import type { NormalizedTool } from './types'
 
 function random(seed: number): () => number {
@@ -111,4 +112,36 @@ test('a second update forgets the first', () => {
   max.update(data)
   assert.equal(max.atCell(5, 5), 0.25)
   assert.equal(max.atCell(0, 0), Number.NEGATIVE_INFINITY)
+})
+
+test('nothing under a flat cutter stands above the highest point in its reach', () => {
+  const next = random(77)
+  const cellSize = 0.05
+  for (const radius of [0.03, 0.125, 0.31]) {
+    const map = terraces(next, 48, 40, cellSize)
+    // Small, steep triangles all over the map, and some across much of it.
+    const positions: number[] = []
+    for (let t = 0; t < 120; t += 1) {
+      const size = t % 15 === 0 ? 1.2 : 0.1
+      const x = map.originX + next() * map.width * cellSize
+      const y = map.originY + next() * map.height * cellSize
+      for (let corner = 0; corner < 3; corner += 1) positions.push(x + next() * size, y + next() * size, next() * 2)
+    }
+    const mesh = { positions: new Float32Array(positions), index: Uint32Array.from({ length: positions.length / 3 }, (_, i) => i) }
+    const tops = highestInReach(map, mesh, radius)
+    const support = buildExactCutterSupport(mesh, map, flat(radius), true)
+    assert.ok(support)
+    let below = 0
+    for (let n = 0; n < 4000; n += 1) {
+      const col = Math.floor(next() * map.width)
+      const row = Math.floor(next() * map.height)
+      const x = map.originX + (col + next()) * cellSize
+      const y = map.originY + (row + next()) * cellSize
+      const top = tops[row * map.width + col]
+      assert.ok(support.tipZAt(x, y, Number.NEGATIVE_INFINITY) <= top + 1e-6, `model at ${x}, ${y}, radius ${radius}`)
+      assert.ok(safeToolTipZAt(x, y, map, flat(radius)) <= top + 1e-6, `grid at ${x}, ${y}, radius ${radius}`)
+      if (top < 1.5) below += 1
+    }
+    assert.ok(radius > 0.2 || below > 0, 'the answer is not just the highest point of everything')
+  }
 })

@@ -2342,11 +2342,15 @@ export function generateFinishSurfaceWaterline(
   const addClearance = shouldProjectToTargetContact
     ? buildIntersectingAddClearance(intersectingAdds, tool, waterlineLengthEpsilon)
     : null
-  const targetToolTipZCache = new Map<string, number>()
+  // By X, then Y, to a millionth. Every ring point asks, and keys made of text took longer than most answers (#1599).
+  const targetToolTipZCache = new Map<number, Map<number, number>>()
   const shankTracker = tool.taperedBall ? { hit: false } : undefined
   const targetToolTipZAtPoint = (point: XYPoint): number => {
-    const key = `${point.x.toFixed(6)},${point.y.toFixed(6)}`
-    const cached = targetToolTipZCache.get(key)
+    const keyX = Math.round(point.x * 1e6)
+    const keyY = Math.round(point.y * 1e6)
+    let column = targetToolTipZCache.get(keyX)
+    if (!column) targetToolTipZCache.set(keyX, column = new Map())
+    const cached = column.get(keyY)
     if (cached !== undefined) return cached
     if (shankTracker) shankTracker.hit = false
     const mapped = smoothToolTipZAt(point.x, point.y, baseHeightMap, tool, shankTracker)
@@ -2354,7 +2358,7 @@ export function generateFinishSurfaceWaterline(
     if (exactSupport?.lastTipHitShank?.() || (shankTracker?.hit && z === mapped)) {
       shankClearanceHit = true
     }
-    targetToolTipZCache.set(key, z)
+    column.set(keyY, z)
     return z
   }
   const surfaceZAtPoint = (point: XYPoint): number => {
@@ -2623,20 +2627,24 @@ export function generateFinishSurfaceWaterline(
     return Number(aProjectedOnly) - Number(bProjectedOnly)
   })
 
-  // Every ring of every level in one union: about a third of the operation on
-  // LP-carved-top, and read only when a non-target add or model feature is
-  // active. Built on first use, at most once (issue #926).
-  let machiningEnvelopePaths: ClipperPath[] | null = null
-  const machiningEnvelope = (): ClipperPath[] => {
-    machiningEnvelopePaths ??= unionClipperPaths(
-      contourClipEnvelope
-        ? intersectClipperPaths(
-            waterlineLevels.flatMap((level) => level.contourPaths),
-            contourClipEnvelope,
-          )
-        : waterlineLevels.flatMap((level) => level.contourPaths),
-    )
-    return machiningEnvelopePaths
+  // Whether a feature's grown footprint holds every ring of every level. Read
+  // only when a non-target add or model feature is active (issue #926). Level by
+  // level, because one union of them all is slow: rings on a steep wall almost
+  // coincide. The footprint is the same each time, so one answer serves (#1599).
+  const envelopeAnswers = new Map<string, boolean>()
+  const containsMachiningEnvelope = (featureId: string, footprint: ClipperPath[]): boolean => {
+    let answer = envelopeAnswers.get(featureId)
+    if (answer === undefined) {
+      let machinesAnything = false
+      answer = waterlineLevels.every(({ contourPaths }) => {
+        const rings = unionClipperPaths(contourClipEnvelope ? intersectClipperPaths(contourPaths, contourClipEnvelope) : contourPaths)
+        if (rings.length === 0) return true
+        machinesAnything = true
+        return pathsContainEnvelope(footprint, rings)
+      }) && machinesAnything
+      envelopeAnswers.set(featureId, answer)
+    }
+    return answer
   }
   // Name the clamps that actually ate into this operation, the same way the 2D
   // generators do. Judged at the deepest level the rings reach, against the
@@ -2659,7 +2667,7 @@ export function generateFinishSurfaceWaterline(
       tabExpansion: tool.radius,
       clampExpansion: tool.radius,
       includeTabs: false,
-      machiningEnvelopePaths: machiningEnvelope,
+      containsMachiningEnvelope,
       // A neighbour stands in the way from its top down: only inside its own
       // span, a level below its bottom cut under it and the flutes cut up
       // into it (issue #934).
@@ -3222,7 +3230,7 @@ export function generateFinishSurfaceWaterline(
   emitNearestFirst(waiting, () => currentPosition)
 
   if (operation.debugToolpath) {
-    warnings.push({ code: 'debug', params: { text: `Debug: waterline machining envelope ${machiningEnvelopePaths === null ? 'not built' : 'built'}` } })
+    warnings.push({ code: 'debug', params: { text: `Debug: waterline machining envelope ${envelopeAnswers.size === 0 ? 'not built' : 'built'}` } })
   }
 
   const finalStepLevels = new Set<number>()

@@ -63,11 +63,16 @@ export interface ProtectedFootprintOptions {
   includeTabs?: boolean
   /**
    * Area the operation machines; a protected feature that contains all of it is
-   * the stock the part sits in, not an obstacle. Pass a function when the
-   * envelope is expensive: it is only called once a non-target add or model
-   * feature is active, which on most projects is never (issue #926).
+   * the stock the part sits in, not an obstacle.
    */
-  machiningEnvelopePaths?: ClipperPath[] | (() => ClipperPath[])
+  machiningEnvelopePaths?: ClipperPath[]
+  /**
+   * Used instead of `machiningEnvelopePaths` where that outline is expensive:
+   * does this grown footprint contain everything the operation machines? Only
+   * asked about an active non-target add or model feature, which most projects
+   * do not have (issues #926, #1599).
+   */
+  containsMachiningEnvelope?: (featureId: string, footprint: ClipperPath[]) => boolean
 }
 
 export function offsetClipperPaths(paths: ClipperPath[], delta: number): ClipperPath[] {
@@ -623,10 +628,9 @@ export function buildProtectedFootprintPaths(
     }
 
     const expandedFootprints = offsetClipperPaths(featureFootprintPaths(feature), featureExpansion)
-    const envelope = typeof options.machiningEnvelopePaths === 'function'
-      ? options.machiningEnvelopePaths()
-      : options.machiningEnvelopePaths
-    if (pathsContainEnvelope(expandedFootprints, envelope)) continue
+    const containsEnvelope = options.containsMachiningEnvelope?.(feature.id, expandedFootprints)
+      ?? pathsContainEnvelope(expandedFootprints, options.machiningEnvelopePaths)
+    if (containsEnvelope) continue
     appendAll(protectedPaths, expandedFootprints)
   }
 

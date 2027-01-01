@@ -174,7 +174,6 @@ export function buildExactCutterSupport(
 
   const seen = new Int32Array(triangleCount).fill(-1)
   const radiusSq = radius * radius
-  const topZ = triangleCount > 0 ? triangleMaxZ[byHeight[0]] : Number.NEGATIVE_INFINITY
   /** How far the cutter's surface stands above its tip at a distance from the axis, at least. */
   const rise = (distance: number): number => {
     // Short by a hair, so rounding never drops a bucket the cutter just reaches.
@@ -201,6 +200,12 @@ export function buildExactCutterSupport(
   const nearestCols = Int32Array.from(nearest, ({ col }) => col)
   const nearestRows = Int32Array.from(nearest, ({ row }) => row)
   const nearestRise = Float64Array.from(nearest, ({ distance }) => rise(distance))
+  const bucketTops = new Float64Array(cols * rows).fill(Number.NEGATIVE_INFINITY)
+  for (let cell = 0; cell < bucketTops.length; cell += 1) {
+    if (counts[cell] < counts[cell + 1]) bucketTops[cell] = triangleMaxZ[members[counts[cell]]]
+  }
+  // The highest top within reach of a tip in each bucket.
+  const reachTops = highestAround(bucketTops, cols, rows, ring)
   let query = 0
   let lastQueryShankHit = false
 
@@ -215,14 +220,16 @@ export function buildExactCutterSupport(
       let best = atLeast
       const midCol = Math.floor((x - minX) / bucket)
       const midRow = Math.floor((y - minY) / bucket)
+      const topZ = midCol < 0 || midRow < 0 || midCol >= cols || midRow >= rows
+        ? Number.POSITIVE_INFINITY
+        : reachTops[midRow * cols + midCol]
       for (let n = 0; n < nearestCols.length; n += 1) {
         if (topZ - nearestRise[n] <= best) break
         const col = midCol + nearestCols[n]
         const r = midRow + nearestRows[n]
         if (col < 0 || r < 0 || col >= cols || r >= rows) continue
         const cell = r * cols + col
-        const first = counts[cell]
-        if (first === counts[cell + 1] || triangleMaxZ[members[first]] - nearestRise[n] <= best) continue
+        if (bucketTops[cell] - nearestRise[n] <= best) continue
         // How far below a top anywhere in this bucket the tip may sit. A triangle
         // reaching nearer than the bucket is in the nearer one too.
         const nearX = Math.max(minX + col * bucket - x, x - minX - (col + 1) * bucket, 0)
@@ -280,6 +287,27 @@ export function buildExactCutterSupport(
     },
     hasNear: near,
   }
+}
+
+/** The highest value within `reach` cells of each cell, along both axes. */
+function highestAround(values: Float64Array, cols: number, rows: number, reach: number): Float64Array {
+  const across = new Float64Array(values.length)
+  const highest = new Float64Array(values.length)
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      let top = Number.NEGATIVE_INFINITY
+      for (let c = Math.max(0, col - reach); c <= Math.min(cols - 1, col + reach); c += 1) top = Math.max(top, values[row * cols + c])
+      across[row * cols + col] = top
+    }
+  }
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      let top = Number.NEGATIVE_INFINITY
+      for (let r = Math.max(0, row - reach); r <= Math.min(rows - 1, row + reach); r += 1) top = Math.max(top, across[r * cols + col])
+      highest[row * cols + col] = top
+    }
+  }
+  return highest
 }
 
 /** How many buckets the triangles' plan boxes would take up in all. */

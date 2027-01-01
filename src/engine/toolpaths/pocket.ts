@@ -2659,6 +2659,7 @@ export function prepareOffsetOuterContour(
       const elsewhere = buildSweptCoverage(
         [...neighbourCentrelines(node, parent, direction, smoothRadius), plan.points],
         toolRadius,
+        cleaned.loops.map((loop) => loop.path),
       )
       for (const loop of cleaned.loops) {
         if (sweptRegionIsCovered(loop.path, elsewhere, toolRadius, toolRadius / 12)) {

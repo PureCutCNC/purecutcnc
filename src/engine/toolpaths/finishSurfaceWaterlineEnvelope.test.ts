@@ -15,11 +15,11 @@
  */
 
 /**
- * The waterline machining envelope is built only when something reads it
+ * The waterline machining envelope is looked at only when something reads it
  * (issue #926).
  *
- * The envelope is the union of every ring of every level. On LP-carved-top that
- * union was about a third of the operation, and the only reader is the
+ * The envelope is every ring of every level. On LP-carved-top joining them was
+ * about a third of the operation, and the only reader is the
  * protected-footprint check for a non-target add or model feature, which that
  * project does not have. These tests count the work rather than time it.
  *
@@ -28,7 +28,6 @@
 
 import { generateFinishSurfaceToolpath } from './finishSurface'
 import { buildProtectedFootprintPaths } from './modelProtection'
-import type { ClipperPath } from './types'
 import { rectProfile, type SketchFeature } from '../../types/project'
 import { replaceProjectFeatures } from '../../test/projectFixtures'
 import { hillsModelFeature, hillsWaterlineProject, type HillsProjectOptions } from '../../test/waterlineHillsFixture'
@@ -86,18 +85,22 @@ function testEnvelopeIsBuiltForAProtectedFeature(): void {
 function testProtectedFootprintsCallTheEnvelopeOnlyForACandidate(): void {
   const { project } = hillsWaterlineProject(FIXTURE)
   let calls = 0
-  const envelope = (): ClipperPath[] => {
+  let contains = false
+  const containsMachiningEnvelope = (featureId: string): boolean => {
     calls += 1
-    return []
+    assert(featureId === 'standalone-block', `expected to be asked about the block, got ${featureId}`)
+    return contains
   }
-  const options = { targetFeatureIds: new Set(['hills-model']), z: 1, featureExpansion: 1, machiningEnvelopePaths: envelope }
+  const options = { targetFeatureIds: new Set(['hills-model']), z: 1, featureExpansion: 1, containsMachiningEnvelope }
   buildProtectedFootprintPaths(project, options)
   assert(calls === 0, `expected no envelope call without a protected feature, got ${calls}`)
 
   replaceProjectFeatures(project, [hillsModelFeature(FIXTURE), standaloneBlock()])
   const paths = buildProtectedFootprintPaths(project, options)
   assert(calls === 1, `expected one envelope call for one protected feature, got ${calls}`)
-  assert(paths.length > 0, 'expected the block to be protected against an empty envelope')
+  assert(paths.length > 0, 'expected a block beside the cuts to be protected')
+  contains = true
+  assert(buildProtectedFootprintPaths(project, options).length === 0, 'expected a block under all the cuts to be left out')
 }
 
 testEnvelopeIsNotBuiltWithoutAReader()

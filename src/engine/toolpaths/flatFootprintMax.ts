@@ -98,6 +98,38 @@ function slideDisc(data: Float32Array, width: number, area: GridArea, chords: nu
   }
 }
 
+/**
+ * For every cell, a height that nothing under a flat cutter centred in it stands above.
+ * It can be too high, never too low: a triangle counts with its top wherever its box is.
+ */
+export function highestInReach(
+  grid: { data: Float32Array; width: number; height: number; originX: number; originY: number; cellSize: number },
+  mesh: { positions: Float32Array; index: Uint32Array },
+  radius: number,
+): Float32Array {
+  const { width, height, originX, originY, cellSize } = grid
+  const { positions, index } = mesh
+  const tops = grid.data.map((z) => (Number.isFinite(z) ? z : Number.NEGATIVE_INFINITY))
+  const cellAt = (from: number, last: number): number => Math.max(0, Math.min(last, Math.floor(from / cellSize)))
+  for (let t = 0; t < index.length; t += 3) {
+    const a = index[t] * 3, b = index[t + 1] * 3, c = index[t + 2] * 3
+    const top = Math.max(positions[a + 2], positions[b + 2], positions[c + 2])
+    const c0 = cellAt(Math.min(positions[a], positions[b], positions[c]) - originX, width - 1)
+    const c1 = cellAt(Math.max(positions[a], positions[b], positions[c]) - originX, width - 1)
+    const r0 = cellAt(Math.min(positions[a + 1], positions[b + 1], positions[c + 1]) - originY, height - 1)
+    const r1 = cellAt(Math.max(positions[a + 1], positions[b + 1], positions[c + 1]) - originY, height - 1)
+    for (let row = r0; row <= r1; row += 1) {
+      for (let i = row * width + c0; i <= row * width + c1; i += 1) if (top > tops[i]) tops[i] = top
+    }
+  }
+  // From anywhere in one cell to anywhere in another is at most a diagonal more
+  // than between their centres. The extra cell is for heights read between centres.
+  const out = new Float32Array(width * height)
+  const area = { minCol: 0, maxCol: width - 1, minRow: 0, maxRow: height - 1 }
+  slideDisc(tops, width, area, discChords(radius / cellSize + Math.SQRT2 + 1), out)
+  return out
+}
+
 export interface FlatFootprintMax {
   /** Read `data` again. Every value outside the area must be `-Infinity`. */
   update(data: Float32Array): void
