@@ -48,6 +48,8 @@ export const viewportEn = {
   'viewport.sim.modeVisible': 'Visible',
   'viewport.sim.detailLabel': 'Detail',
   'viewport.sim.detailTitle': 'Simulation detail',
+  'viewport.sim.sharpView': 'Sharp view',
+  'viewport.sim.sharpViewHint': 'Redraw the visible stock in full detail when the view stops moving',
   'viewport.buttonTooltip': '{name}: {hint}',
   'viewport.lightLabel': 'Light',
   'viewport.lightTitle': 'Scene brightness in the 3D and simulation views. Double-click to reset.',

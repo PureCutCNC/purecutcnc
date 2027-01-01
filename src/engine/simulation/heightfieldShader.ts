@@ -22,6 +22,8 @@ import { SHALLOW_SLOPE_CELLS } from './stepThreshold'
 import { WINNER_CUT_GLSL, WINNER_SURFACE_GLSL } from './winnerShader'
 import type { WinnerShading } from './winnerShading'
 import { LIGHTING_GLSL, sceneLightUniforms } from '../sceneLighting'
+import { RELIEF_SHADE_GLSL } from './reliefShade'
+import { SHARP_PART_GLSL } from './sharpPart'
 
 // The lighting is the camera-relative rig shared with the 3D view (issue #1331).
 export { LIGHTING_GLSL }
@@ -32,6 +34,19 @@ export { SHALLOW_SLOPE_CELLS }
 
 /** How much steeper than its neighbor an edge may be and still continue a slope. */
 export const SLOPE_CONTINUATION_RATIO = 4
+
+/**
+ * Tops and walls of different heights only touch along the grid lines, and
+ * rounding leaves hairline cracks there that show the underside as dark specks.
+ * Each reaches this much past its own edges to cover them: 0.05 pixels on a
+ * picture 1500 pixels high, so it never shows itself.
+ */
+export const CRACK_OVERLAP_GLSL = /* glsl */ `
+  float crackOverlap(vec3 p) {
+    float depth = (projectionMatrix * modelViewMatrix * vec4(p, 1.0)).w;
+    return min(0.03 * uCellSize, 0.00007 * depth / projectionMatrix[1][1]);
+  }
+`
 
 /**
  * One predicate decides whether a grid edge is a vertical step, shared by the
@@ -666,6 +681,8 @@ export const SURFACE_NORMAL_GLSL = /* glsl */ `
     return smoothstep(0.5, 1.0, cellsPerPixel);
   }
 
+${SHARP_PART_GLSL}
+${RELIEF_SHADE_GLSL}
 ${DEPTH_DARKEN_GLSL}`
 
 const vertexShader = (flatRoundBar: boolean, squareBlank: boolean, outline: boolean, winners: boolean): string => /* glsl */ `
@@ -692,6 +709,7 @@ ${winners ? `  // Issue #1209: the fragment's sheet position, where its winners 
 ` : ''}${flatRoundBar ? `  // World coordinate across the bar, so the top can stop on its silhouette.
   out float vAcrossWorld;
 ` : ''}
+  ${CRACK_OVERLAP_GLSL}
   void main() {
     vCell = ivec2(int(position.x + 0.5), gl_InstanceID);
     vLocal = position.yz;
@@ -714,7 +732,10 @@ ${outline ? `    // The top stays flat at its own height; its corners follow the
     );
 `}
 ${winners ? `    vSheet = displaced.xz;
-` : ''}#ifdef AROUND_WRAP
+` : ''}${flatRoundBar ? '' : `#ifndef AROUND_WRAP
+    displaced.xz += (2.0 * position.yz - 1.0) * crackOverlap(displaced);
+#endif
+`}#ifdef AROUND_WRAP
     displaced = aroundClampSheet(displaced);
 ${squareBlank ? `    // A square blank's section is widest at its cell centres, so the drawn quad
     // can reach past the blank's flats near a corner: clamp it back onto the
@@ -777,7 +798,10 @@ ${flatRoundBar ? `  ${ROUND_BAR_SILHOUETTE_GLSL}
   }
 ` : ''}
   void main() {
+    if (outsideSharpPart(vec2(vCell) + vLocal)) discard;
     float threshold = uStockBottomZ + 0.000001;
+    // Hollows darker, rims lighter (issue #1600).
+    float relief = reliefShade(vec2(vCell) + vLocal);
 ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surface is the
     // exact cutter surface of the moves that won the cells around this point,
     // not the cell's sampled height. Blend smoothly across [0.30, 0.50]
@@ -812,7 +836,7 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
         } else if (winnerBlend >= 0.999) {
           if (exactHeight <= threshold) discard;
           vec3 exactLighting = calcLighting(normalize(vec3(-exactSlope.x, 1.0, -exactSlope.y)));
-          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ))' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ)'}, 1.0));
+          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(exactLighting * depthDarken(exactHeight, uStockTopZ) * relief)' : 'uColor * exactLighting * depthDarken(exactHeight, uStockTopZ) * relief'}, 1.0));
           return;
         } else {
           if (mix(vHeight, exactHeight, winnerBlend) <= threshold) discard;
@@ -821,7 +845,7 @@ ${winners ? `    // Issue #1209: once a cell spans two pixels or more, the surfa
           vec3 blendedNormal = normalize(mix(gridNormal, exactNormal, winnerBlend));
           float blendedHeight = mix(vHeight, exactHeight, winnerBlend);
           vec3 blendedLighting = calcLighting(blendedNormal);
-          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(blendedLighting * depthDarken(blendedHeight, uStockTopZ))' : 'uColor * blendedLighting * depthDarken(blendedHeight, uStockTopZ)'}, 1.0));
+          fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(blendedLighting * depthDarken(blendedHeight, uStockTopZ) * relief)' : 'uColor * blendedLighting * depthDarken(blendedHeight, uStockTopZ) * relief'}, 1.0));
           return;
         }
       }
@@ -845,19 +869,19 @@ ${winners ? '' : '    float wide = gradientWidening(vec3(vLocal, 0.0));\n'}    v
 #endif
 
     // Stock colours and lighting are linear. Encode the lit result for the renderer's output.
-    fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(lighting * depthDarken(vHeight, uStockTopZ))' : 'uColor * lighting * depthDarken(vHeight, uStockTopZ)'}, 1.0));
+    fragColor = linearToOutputTexel(vec4(${tint ? 'surfaceColor(lighting * depthDarken(vHeight, uStockTopZ) * relief)' : 'uColor * lighting * depthDarken(vHeight, uStockTopZ) * relief'}, 1.0));
   }
 `
 
 export function createHeightfieldMaterial(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
   frame?: AroundFrame,
   flatRoundBar?: FlatRoundBarDescriptor,
   squareBlankSide?: number,
   outlineCorners?: THREE.Texture,
-  winnerShading?: WinnerShading | null,
+  winnerShading?: Pick<WinnerShading, 'uniforms'> | null,
   cellTint?: THREE.Texture,
 ): THREE.ShaderMaterial {
   const roundBar = flatRoundBar !== undefined

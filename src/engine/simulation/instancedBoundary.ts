@@ -49,13 +49,19 @@ import {
   OUTLINE_NORMAL_GLSL,
   RISER_CELL_GLSL,
   ROUND_BAR_SILHOUETTE_GLSL,
+  SHALLOW_SLOPE_CELLS,
   SLOPE_GRADIENT_GLSL,
   SQUARE_BLANK_SILHOUETTE_GLSL,
   STEP_GLSL,
   SURFACE_NORMAL_GLSL,
+  CRACK_OVERLAP_GLSL,
 } from './heightfieldShader'
 import { createHeightfieldTexture } from './gpuMesh'
+import { SHARP_PART_GLSL } from './sharpPart'
 import type { FlatRoundBarDescriptor, SimulationGrid } from './types'
+
+/** How tall a step is, in cells, when it is lit entirely as a wall (issue #1600). */
+const FULL_WALL_CELLS = 3
 
 /**
  * The outline texture the boundary reads (issue #973): its R and G place the
@@ -156,6 +162,7 @@ ${flatRoundBar ? `  // Flat round-bar join (issue #1049): the lower half the wal
   ${RISER_CELL_GLSL}
 ${flatRoundBar ? ROUND_BAR_WALL_JOIN_GLSL : ''}
   ${CELL_HEIGHT_GLSL}
+  ${CRACK_OVERLAP_GLSL}
 
   void main() {
     int edgeCol = int(position.x + 0.5);
@@ -258,7 +265,14 @@ ${flatRoundBar ? `    // A flat round bar's heightfield carries only the machina
 
 ${flatRoundBar ? '' : `    vec3 pos = edgeStart + edgeAlong * position.y;
 `}    pos.y = mix(bottom, top, position.z);
-
+${flatRoundBar ? '' : `#ifndef AROUND_WRAP
+    if (!collapsed) {
+      float overlap = crackOverlap(pos);
+      pos += edgeAlong * ((2.0 * position.y - 1.0) * overlap / uCellSize);
+      pos.y = max(pos.y + (2.0 * position.z - 1.0) * overlap, uWallFloorZ);
+    }
+#endif
+`}
     // Light the face looking into the trough (away from the taller side).
     float direction = hNear >= hFar ? 1.0 : -1.0;
     // World space like the tops and the lower half, so every stock surface
@@ -340,14 +354,16 @@ const wallFragmentShader = (flatRoundBar: boolean): string => /* glsl */ `
   ${SURFACE_NORMAL_GLSL}
 
   void main() {
+    if (outsideSharpPart(vec2(vCell) + vLocal)) discard;
+    float wide = gradientWidening(vPositionInCells);
+    float relief = reliefShade(vec2(vCell) + vLocal);
     if (vSlope > 0.5) {
       // A riser inside a slope is a piece of the surface, not a wall.
-      float wide = gradientWidening(vPositionInCells);
       vec3 lighting = calcLighting(surfaceNormal(vCell, vLocal, wide));
 #ifdef AROUND_WRAP
       lighting = calcLighting(normalize(mat3(modelMatrix) * aroundSurfaceNormal(surfaceNormal(vCell, vLocal, wide), vAcross)));
 #endif
-      fragColor = linearToOutputTexel(vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ), 1.0));
+      fragColor = linearToOutputTexel(vec4(uColor * lighting * depthDarken(vHeight, uStockTopZ) * relief, 1.0));
       return;
     }
     if (vWallHeight < 0.0001) {
@@ -355,6 +371,13 @@ const wallFragmentShader = (flatRoundBar: boolean): string => /* glsl */ `
       discard;
     }
     vec3 lighting = calcLighting(normalize(vNormal));
+#ifdef RELIEF_SHADE
+    // A step just tall enough to count as a wall is not much more than a tool
+    // mark. Lit as a wall at once, a shallow ledge shows as broken dashes where
+    // its height wavers around that limit, so it turns into one gradually.
+    float wall = smoothstep(${SHALLOW_SLOPE_CELLS.toFixed(4)}, ${FULL_WALL_CELLS.toFixed(4)}, vWallHeight / uCellSize);
+    lighting = mix(calcLighting(surfaceNormal(vCell, vLocal, wide)) * relief, lighting, wall);
+#endif
 ${flatRoundBar ? `    // A flat round bar's step wall takes the same depth darkening as the lower
     // half it meets, so the equator join has no brightness step either (#1049).
 ` : ''}    fragColor = linearToOutputTexel(vec4(uColor * lighting${flatRoundBar ? ' * depthDarken(vHeight, uStockTopZ)' : ''}, 1.0));
@@ -434,8 +457,10 @@ ${OUTLINE_CELL_GLSL}` : ''}  uniform float uStockBottomZ;
   out vec4 fragColor;
 
   ${LIGHTING_GLSL}
+  ${SHARP_PART_GLSL}
 
   void main() {
+    if (outsideSharpPart(vUv * vec2(float(uCols), float(uRows)))) discard;
 ${outline ? `    // The cell whose top covers this point: a hole in the underside ends on
     // the same outline as the walls that come down to it (issue #973).
     ivec2 cell = outlineCellAt(vUv * vec2(float(uCols), float(uRows)), ivec2(uCols - 1, uRows - 1));
@@ -539,7 +564,7 @@ function createFloorGeometry(grid: SimulationGrid): THREE.BufferGeometry {
 }
 
 function sharedUniforms(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
 ): Record<string, THREE.IUniform> {
@@ -557,7 +582,7 @@ function sharedUniforms(
 }
 
 export function createInstancedWallMaterial(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
   vertical: boolean,
@@ -603,7 +628,7 @@ export function createInstancedWallMaterial(
 }
 
 export function createFloorMaterial(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
   frame?: AroundFrame,
@@ -645,7 +670,7 @@ export function createFloorMaterial(
  * nothing.
  */
 export function createInstancedBoundaryGroup(
-  heightfieldTexture: THREE.DataTexture,
+  heightfieldTexture: THREE.Texture,
   grid: SimulationGrid,
   stockColor: THREE.Color,
   frame?: AroundFrame,
