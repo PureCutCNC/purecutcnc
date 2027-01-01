@@ -57,6 +57,8 @@
 import type { SimulationResult } from '../engine/simulation'
 import type { ToolpathResult } from '../engine/toolpaths/types'
 import type { MachiningSetup, Operation, Project } from '../types/project'
+import { projectsEqual } from '../store/helpers/normalize'
+import { sameStockExceptAppearance, sameUsedTools } from './toolpathGeneration/cacheInputs'
 
 /** One operation's generated path, by the id the replay keys it under. */
 export interface SimulationPathEntry {
@@ -108,6 +110,24 @@ export function simulationReplayEntries(
     if (toolpath) entries.push({ operationId: operation.id, toolpath })
   }
   return entries
+}
+
+/**
+ * Whether two projects simulate the same (issue #1605): they differ at most in
+ * how the stock looks and in tools no operation uses.
+ *
+ * The simulation reads neither the stock's colour nor its visibility: the
+ * viewport is given the live colour on its own. Everything else must be the
+ * same reference, apart from the modified time every edit writes.
+ */
+export function sameSimulationProject(a: Project, b: Project): boolean {
+  if (a === b) return true
+  return (Object.keys({ ...a, ...b }) as (keyof Project)[]).every((key) => {
+    if (a[key] === b[key]) return true
+    if (key === 'stock') return sameStockExceptAppearance(a.stock, b.stock)
+    if (key === 'tools') return sameUsedTools(a, b)
+    return key === 'meta' && projectsEqual({ ...a.meta, modified: '' }, { ...b.meta, modified: '' })
+  })
 }
 
 // Selecting a layer creates a project wrapper and switches the tab list

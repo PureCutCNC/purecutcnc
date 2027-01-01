@@ -608,6 +608,7 @@ export const dialogsFr: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importGeometry.imageSmoothing': 'Lissage ({unit})',
   'dialogs.importGeometry.imageSteps': 'Une image de {bits} bits présente des paliers d’environ {step} {unit}. Un léger lissage les masque.',
   'dialogs.importGeometry.imageInvert': 'Inverser (le noir est haut)',
+  'dialogs.importGeometry.readingImage': 'Lecture de l’image…',
   'dialogs.importGeometry.meshingImage': 'Création du relief',
   'dialogs.importGeometry.error.imageUnreadable': 'L’image n’a pas pu être lue. Utilisez un fichier PNG ou JPG.',
   'dialogs.importGeometry.error.imageTooLarge': 'Les images de plus de {limit} mégapixels ne peuvent pas être importées.',

@@ -37,6 +37,7 @@ import { createHeightfieldTexture, createStockPlaneGeometries } from './gpuMesh'
 import { createHeightfieldMaterial } from './heightfieldShader'
 import { createInstancedBoundaryGroup } from './instancedBoundary'
 import { createOutlineCorners, type OutlineCorners } from './outlineCorners'
+import { applyReliefShade, createReliefShade, type ReliefShade } from './reliefShade'
 import type { FlatRoundBarDescriptor, SimulationGrid } from './types'
 import { createWinnerShading, type WinnerShading } from './winnerShading'
 
@@ -58,6 +59,8 @@ export interface SimulationStockScene {
    * upload, `update` it before each draw, and dispose it with the scene.
    */
   outline: OutlineCorners | null
+  /** Hollows and rims (issue #1600), or null for a wrapped grid. Used like `outline`. */
+  relief: ReliefShade | null
   /**
    * Winner-move shading data (issue #1209), or null where the surface stays
    * cell-sampled (anything but a flat block, or a table too large). Invalidate
@@ -122,11 +125,14 @@ export function buildSimulationStockScene(
   )
   const lowerHalf = createFlatRoundBarLowerHalf(grid, flatRoundBar, stockColor)
 
+  const relief = frame === undefined ? createReliefShade(heightfieldTexture, grid) : null
+  if (relief) [surface, boundary].forEach((object) => applyReliefShade(object, relief))
+
   const group = new THREE.Group()
   group.name = 'simulationStock'
   group.add(surface)
   group.add(boundary)
   if (lowerHalf) group.add(lowerHalf)
 
-  return { group, surface, boundary, lowerHalf, heightfieldTexture, outline, winners }
+  return { group, surface, boundary, lowerHalf, heightfieldTexture, outline, relief, winners }
 }

@@ -62,6 +62,8 @@ export interface SimulationMoveTable {
   data: Float32Array
   count: number
   tools: MoveTableTool[]
+  /** A cut was made without an entry here (no tool slot was left for its cutter). */
+  incomplete?: true
 }
 
 export function createMoveTable(capacity = 1024): SimulationMoveTable {
@@ -80,6 +82,7 @@ export function extendMoveTable(source: SimulationMoveTable | undefined, extra: 
     table.data.set(source.data.subarray(0, count * MOVE_TABLE_STRIDE))
     table.count = count
     table.tools = source.tools.slice()
+    if (source.incomplete) table.incomplete = true
   }
   return table
 }

@@ -660,6 +660,7 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importGeometry.imageSmoothing': '平滑（{unit}）',
   'dialogs.importGeometry.imageSteps': '{bits} 位图片的高度台阶约为 {step} {unit}。稍加平滑即可消除。',
   'dialogs.importGeometry.imageInvert': '反转（黑色为高）',
+  'dialogs.importGeometry.readingImage': '正在读取图片…',
   'dialogs.importGeometry.meshingImage': '正在生成浮雕',
   'dialogs.importGeometry.error.imageUnreadable': '无法读取图片。请使用 PNG 或 JPG 文件。',
   'dialogs.importGeometry.error.imageTooLarge': '无法导入超过 {limit} 百万像素的图片。',

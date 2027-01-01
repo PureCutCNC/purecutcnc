@@ -642,6 +642,82 @@ test.describe('height image import', () => {
     expect((project.features as Array<{ name: string }>).map((feature) => feature.name)).toEqual(['ramp'])
   })
 
+  test('a picture being read shows as such and a later choice replaces it (#1606)', async ({ app }) => {
+    const { page } = app
+    // Holds back read requests, so the loading state lasts as long as the test needs.
+    await page.evaluate(() => {
+      const scope = window as unknown as { heldReads: Array<() => void>; holdReads: boolean; endedReads: number }
+      scope.heldReads = []
+      scope.holdReads = true
+      scope.endedReads = 0
+      window.Worker = class extends Worker {
+        private reads = false
+        postMessage(message: { kind?: string }) {
+          this.reads = message.kind === 'read'
+          if (this.reads && scope.holdReads) scope.heldReads.push(() => super.postMessage(message))
+          else super.postMessage(message)
+        }
+        terminate() {
+          if (this.reads) scope.endedReads += 1
+          super.terminate()
+        }
+      }
+    })
+    const hold = (on: boolean) => page.evaluate((value) => {
+      const scope = window as unknown as { heldReads: Array<() => void>; holdReads: boolean }
+      scope.holdReads = value
+      if (!value) scope.heldReads.splice(0).forEach((send) => send())
+    }, on)
+    const endedReads = () => page.evaluate(() => (window as unknown as { endedReads: number }).endedReads)
+    const file = (name: string, width: number) => ({
+      name, mimeType: 'image/png', buffer: Buffer.from(pngFile({ width, height: 20, bitDepth: 16, colorType: 0, pixel: (x) => [x * 1000] })),
+    })
+
+    const dialog = await openImportDialog(page)
+    const input = dialog.locator('input[type="file"]')
+    const importButton = dialog.locator('.dialog-footer .btn-primary')
+    const reading = dialog.getByText('Reading picture…')
+    await input.setInputFiles({
+      name: 'square.svg',
+      mimeType: 'image/svg+xml',
+      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'),
+    })
+    await expect(importButton).toBeEnabled()
+
+    await input.setInputFiles(file('first.png', 30))
+    await expect(reading).toBeVisible()
+    await expect(dialog.locator('.import-dialog__file-name')).toHaveText('first.png')
+    await expect(importButton).toBeDisabled()
+
+    await input.setInputFiles(file('second.png', 40))
+    await expect(dialog.locator('.import-dialog__file-name')).toHaveText('second.png')
+    expect(await endedReads()).toBe(1)
+    await hold(false)
+    await expect(dialog.locator('[data-testid="import-image-summary"]')).toContainText('40 × 20 px')
+    await expect(reading).not.toBeAttached()
+    await importButton.click()
+    await expect(dialog).not.toBeVisible({ timeout: 30_000 })
+
+    await hold(true)
+    await page.locator('[data-testid="edit-relief-open"]').click()
+    const edit = page.locator('[data-testid="edit-relief-dialog"]')
+    await expect(edit.getByText('Reading picture…')).toBeVisible()
+    await expect(edit.locator('.dialog-footer .btn-primary')).toBeDisabled()
+    await hold(false)
+    await expect(edit.locator('[data-testid="relief-preview"]')).toBeVisible()
+    await expect(edit.getByText('Reading picture…')).not.toBeAttached()
+    await edit.locator('.dialog-footer .btn-secondary').click()
+
+    // Closing the dialog stops the read.
+    await hold(true)
+    const again = await openImportDialog(page)
+    const ended = await endedReads()
+    await again.locator('input[type="file"]').setInputFiles(file('third.png', 50))
+    await expect(again.getByText('Reading picture…')).toBeVisible()
+    await again.locator('.dialog-footer .btn-secondary').click()
+    await expect.poll(endedReads).toBe(ended + 1)
+  })
+
   test('a file that is not a picture is refused', async ({ app }) => {
     const dialog = await openImportDialog(app.page)
     await dialog.locator('input[type="file"]').setInputFiles({

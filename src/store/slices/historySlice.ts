@@ -37,6 +37,22 @@ export type HistorySlice = Pick<
   | 'cancelHistoryTransaction'
 >
 
+/**
+ * A restored snapshot is a copy, so every part of it is a new object even when
+ * the undone edit never touched it. Toolpaths and the simulation tell what
+ * changed by reference, so parts equal to the current ones keep the current
+ * reference; otherwise undoing a stock colour recalculates everything (#1605).
+ */
+function keepUnchangedParts(restored: Project, current: Project): Project {
+  // Meshes are large and shared with the snapshot, so they compare by reference.
+  const sameMeshes = Object.keys({ ...restored.modelAssets, ...current.modelAssets })
+    .every((id) => restored.modelAssets[id] === current.modelAssets[id])
+  const unchanged = (Object.keys(restored) as (keyof Project)[])
+    .filter((key) => key === 'modelAssets' ? sameMeshes : projectsEqual(restored[key], current[key]))
+    .map((key) => [key, current[key]])
+  return { ...restored, ...Object.fromEntries(unchanged) }
+}
+
 export function createHistorySlice(
   set: Parameters<StateCreator<ProjectStore>>[0],
   _get: Parameters<StateCreator<ProjectStore>>[1],
@@ -77,7 +93,7 @@ export function createHistorySlice(
     }
     const restored = normalizeProject(copy, info)
     return {
-      project: keepWorkspaceFace(restored, current),
+      project: keepWorkspaceFace(keepUnchangedParts(restored, current), current),
       diagnostics: info.machineDiagnostics,
     }
   }
