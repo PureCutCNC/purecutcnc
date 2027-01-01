@@ -166,6 +166,9 @@ let probeBestZ = new Float64Array(256)
  *    2D tool disc at every half-cell sample. When `resolveDirect` is true, also
  *    accumulates exact discrete violations (combining `exactSupport.tipZAt`
  *    when present, falling back to `fallbackZ` only on off-mesh points).
+ *
+ * `axialLeave` raises the surface. `fallbackZ` answers with it already added,
+ * and a returned `z` has it too.
  */
 export function checkHeightMapSegment(
   heightMap: HeightMap,
@@ -404,11 +407,11 @@ export function checkHeightMapSegment(
               const dy = cy - (a.y + segDy * t)
               const dSq = dx * dx + dy * dy
               if (dSq > radiusSq) continue
-              const z = isBall
+              const z = axialLeave + (isBall
                 ? cellZ - radius + Math.sqrt(radiusSq - dSq)
                 : isVBit
                   ? cellZ - cotHalf * Math.sqrt(dSq)
-                  : cellZ
+                  : cellZ)
               if (z > probeBestZ[i]) {
                 probeBestZ[i] = z
                 if (z - (a.z + (b.z - a.z) * t) > tolerance) anyDirectViolation = true
@@ -436,7 +439,7 @@ export function checkHeightMapSegment(
         if (Number.isFinite(fb) && fb > z) z = fb
       } else if (exactMayExceed && exactSupport !== null) {
         const minNeeded = z > chordZ + tolerance ? z : chordZ + tolerance
-        const exactZ = exactSupport.tipZAt(x, y, minNeeded)
+        const exactZ = exactSupport.tipZAt(x, y, minNeeded - axialLeave) + axialLeave
         if (exactZ > minNeeded) z = exactZ
       }
     }

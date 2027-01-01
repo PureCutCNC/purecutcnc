@@ -27,7 +27,7 @@
  */
 
 import ClipperLib from 'clipper-lib'
-import { effectiveToolTipRadius, taperedBallGeometry } from '../../taperedBallGeometry'
+import { effectiveToolTipRadius } from '../../taperedBallGeometry'
 import { shapedCellTops } from '../shapedStock'
 import { isBarStock } from '../../types/barStock'
 import type { Operation, Point, Project } from '../../types/project'
@@ -73,6 +73,7 @@ import {
   type OffsetRegionNode,
 } from './pocket'
 import { areaCoverage, effectivePocketPattern } from './pocketPatterns'
+import { inflateToolForRadialLeave } from './radialLeaveTool'
 import { earlierInsets, roughRestLevels } from './roughRest'
 import { refineSurfacePathAtCliffs, runsBelowStockTop } from './surfacePathCliffs'
 import { toPyramidCutterProfile } from './surfacePyramid'
@@ -113,30 +114,6 @@ export function supportsFollowSurfaceRough(
  */
 export function isFollowSurfaceRough(operation: Operation): boolean {
   return supportsFollowSurfaceRough(operation) && (operation.followModelSurface ?? false)
-}
-
-/**
- * Adjust a cutter horizontally by signed `radialDelta` for drop-cutter /
- * exact-support queries (positive inflates for `radialLeave`; negative shrinks
- * by decimation/chord tolerance along tangent walls). Keep the unadjusted
- * cutter for stock sweeps.
- */
-export function inflateToolForRadialLeave(tool: NormalizedTool, radialDelta: number): NormalizedTool {
-  if (Math.abs(radialDelta) <= 1e-9) return tool
-  const radius = Math.max(1e-6, tool.radius + radialDelta)
-  const diameter = 2 * radius
-  if (tool.type === 'tapered_ball_endmill' && tool.taperedBall) {
-    const tb = tool.taperedBall
-    const profile = taperedBallGeometry({
-      type: 'tapered_ball_endmill',
-      diameter,
-      tipRadius: Math.max(1e-6, tb.tipRadius + radialDelta),
-      taperAngle: tb.taperAngle,
-      cuttingLength: tb.cuttingLength,
-    })
-    if (profile) return { ...tool, diameter, radius, taperedBall: profile }
-  }
-  return { ...tool, diameter, radius }
 }
 
 /**

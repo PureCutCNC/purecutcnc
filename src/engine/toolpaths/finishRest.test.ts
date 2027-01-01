@@ -152,8 +152,7 @@ for (const pattern of PATTERNS) {
       const rest = generate(project)
       assert(cutsNear(rest, 20), codes(rest).join())
       assert(furthestFrom(cuts(rest.moves), 20) < 7)
-      // A Waterline finish clears level floors down to the model whatever its stock to leave.
-      assert(deepestGouge(project, rest, pattern === 'waterline' ? 0 : leave) <= 0.03)
+      assert(deepestGouge(project, rest, leave) <= 0.03)
     }
   })
 
