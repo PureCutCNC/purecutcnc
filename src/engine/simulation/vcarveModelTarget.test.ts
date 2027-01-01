@@ -708,6 +708,121 @@ async function testArcBulgeOverlapOnlyVCarve(): Promise<void> {
   assert(circleChecked > 10, `expected > 10 cells inside offset circle overlap, got ${circleChecked}`)
 }
 
+async function testUnrelatedPocketSkipsCeilingAndProfileStockMask(): Promise<void> {
+  console.log('Testing unrelated pocket skips ceiling rebuild (Copilot #2) and profile stock masking (Copilot #3)...')
+  const v90: Tool = { ...defaultTool('mm', 1), id: 'v90', type: 'v_bit', diameter: 16, vBitAngle: 90, maxCutDepth: 12 }
+  const flat: Tool = { ...defaultTool('mm', 2), id: 'flat', type: 'flat_endmill', diameter: 2, maxCutDepth: 12 }
+  const base = baseBlockProject('Unrelated pocket', 80, 30, 20, [v90, flat])
+  const board = rectFeature('board', 'add', 0, 0, 80, 30, 0, 20)
+  const vcarveRect = rectFeature('vcarveRect', 'subtract', 6, 8, 18, 14, 14, 20)
+  const farPocket = rectFeature('farPocket', 'subtract', 52, 8, 18, 14, 17, 20)
+  const p = projectWithFeatures(base, [board, vcarveRect, farPocket])
+  const opV: Operation = {
+    ...defaultOperationForTarget(p, 'v_carve', 'rough', { source: 'features', featureIds: ['vcarveRect'] }, 0),
+    id: 'opV', toolRef: 'v90', maxCarveDepth: 6, stepover: 0.25, arcFittingEnabled: false,
+  }
+  const opFar: Operation = {
+    ...defaultOperationForTarget(p, 'pocket', 'rough', { source: 'features', featureIds: ['farPocket'] }, 1),
+    id: 'opFar', toolRef: 'flat', stepdown: 1.5, stepover: 0.4, stockToLeaveAxial: 0, stockToLeaveRadial: 0, arcFittingEnabled: false,
+  }
+  p.operations = [opV, opFar]
+
+  const view = modelSetupView(p, undefined)
+  const grid = createSimulationGrid(view.localProject, { targetLongAxisCells: 120 })
+  const module = await getManifoldModule()
+  const measureYields = async (opIds: string[]): Promise<number> => {
+    const target = rasterModelTargetHeights(module, grid, p, undefined)!
+    let yields = 0
+    const budget = {
+      tick: () => false,
+      yieldNow: async () => { yields += 1; return true },
+      aborted: () => false,
+    }
+    const res = await applyVCarveModelTargetChunked(
+      module, grid, target, view.localProject, view.face, opIds, new Set(), budget,
+    )
+    assert(res !== null, 'expected non-null result')
+    return yields
+  }
+  const soloYields = await measureYields(['opV'])
+  const unrelatedYields = await measureYields(['opV', 'opFar'])
+  assert(unrelatedYields === soloYields,
+    `unrelated disjoint pocket must not rebuild CSG ceiling (soloYields=${soloYields}, unrelatedYields=${unrelatedYields})`)
+
+  // Control: when a non-V-carve pocket SHARES the same subtract target, ceiling rebuild MUST still run.
+  const opShared: Operation = {
+    ...defaultOperationForTarget(p, 'pocket', 'rough', { source: 'features', featureIds: ['vcarveRect'] }, 2),
+    id: 'opShared', toolRef: 'flat', stepdown: 1.5, stepover: 0.4, stockToLeaveAxial: 0, stockToLeaveRadial: 0, arcFittingEnabled: false,
+  }
+  const pShared = { ...p, operations: [opV, opShared] }
+  const sharedView = modelSetupView(pShared, undefined)
+  let sharedYields = 0
+  const sharedTarget = rasterModelTargetHeights(module, grid, pShared, undefined)!
+  const sharedRes = await applyVCarveModelTargetChunked(
+    module, grid, sharedTarget, sharedView.localProject, sharedView.face, ['opV', 'opShared'], new Set(),
+    { tick: () => false, yieldNow: async () => { sharedYields += 1; return true }, aborted: () => false },
+  )
+  assert(sharedRes !== null && sharedYields > soloYields,
+    `shared pocket target must still rebuild CSG ceiling (soloYields=${soloYields}, sharedYields=${sharedYields})`)
+
+  // Non-shaped profile stock (`stock.sourceFeatureId`): outside-profile cells are masked to 0 in grid.topZ
+  // without populating grid.initialTopZ. A subtract target extending beyond the stock outline must stay 0 there.
+  const outlineFeature = rectFeature('stockOutline', 'add', 0, 0, 30, 30, 0, 10)
+  // Cut a corner notch using an L-shaped polygon stock profile so bounding-box cells outside the polygon are masked to 0.
+  outlineFeature.sketch.profile = {
+    start: { x: 0, y: 0 },
+    segments: [
+      { type: 'line', to: { x: 30, y: 0 } },
+      { type: 'line', to: { x: 30, y: 15 } },
+      { type: 'line', to: { x: 15, y: 15 } },
+      { type: 'line', to: { x: 15, y: 30 } },
+      { type: 'line', to: { x: 0, y: 30 } },
+      { type: 'line', to: { x: 0, y: 0 } },
+    ],
+    closed: true,
+  }
+  const baseProfile = newProject('Profile stock mask', 'mm')
+  baseProfile.tools = [v90]
+  baseProfile.stock = {
+    ...baseProfile.stock,
+    profile: outlineFeature.sketch.profile,
+    thickness: 10,
+    sourceFeatureId: outlineFeature.id,
+  }
+  // Subtract target straddles the missing upper-right quadrant (x in [15..30], y in [15..30]).
+  const overhangSubtract = rectFeature('overhang', 'subtract', 5, 5, 22, 22, 4, 10)
+  const pProf = projectWithFeatures(baseProfile, [outlineFeature, overhangSubtract])
+  const opProf: Operation = {
+    ...defaultOperationForTarget(pProf, 'v_carve', 'rough', { source: 'features', featureIds: ['overhang'] }, 0),
+    id: 'opProf', toolRef: 'v90', maxCarveDepth: 6, stepover: 0.25, arcFittingEnabled: false,
+  }
+  pProf.operations = [opProf]
+  const resProf = verified(await verifyAgainstModel({ project: pProf, items: [replayItem(pProf, opProf)], detailCells: 120 }))
+  assert(resProf.grid.initialTopZ === undefined, 'expected non-shaped sourceFeatureId stock to leave initialTopZ undefined')
+  const { cols, rows, originX, originY, cellSize } = resProf.grid
+  let checkedOutside = 0
+  let raisedOutside = 0
+  let maxOutside = 0
+  for (let row = 0; row < rows; row += 1) {
+    const y = originY + (row + 0.5) * cellSize
+    if (y < 16 || y > 26.5) continue
+    for (let col = 0; col < cols; col += 1) {
+      const x = originX + (col + 0.5) * cellSize
+      if (x < 16 || x > 26.5) continue
+      const idx = row * cols + col
+      if (resProf.grid.topZ[idx] !== 0) continue
+      checkedOutside += 1
+      if (resProf.target[idx] > 1e-4) {
+        raisedOutside += 1
+        maxOutside = Math.max(maxOutside, resProf.target[idx])
+      }
+    }
+  }
+  assert(checkedOutside > 50, `expected > 50 masked outside-profile cells inside overhang subtract, got ${checkedOutside}`)
+  assert(raisedOutside === 0,
+    `outside-profile masked cells raised above 0 in ${raisedOutside} cells (maxZ=${maxOutside.toFixed(4)})`)
+}
+
 async function main(): Promise<void> {
   // Keep unused enum import references asserted for sanity.
   assert(MODEL_DEVIATION_GOUGE === 1 && MODEL_DEVIATION_INTENDED_LEFTOVER === 2 && MODEL_DEVIATION_UNINTENDED_LEFTOVER === 3, 'deviation constants')
@@ -717,6 +832,7 @@ async function main(): Promise<void> {
   await testClosedLineAndIsland()
   await testOverlappingOpsAndDifferentSubtract()
   await testArcBulgeOverlapOnlyVCarve()
+  await testUnrelatedPocketSkipsCeilingAndProfileStockMask()
   await testPureCutExampleOp0018AndOp0019()
   await testRegionLimitedVCarve()
   await testFlatBottomUnchangedAndCancellation()

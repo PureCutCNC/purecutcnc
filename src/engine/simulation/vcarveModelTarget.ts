@@ -476,8 +476,7 @@ export async function applyVCarveModelTargetChunked(
   // V-carve subtract features so target never rises above that surface.
   let ceiling: Float32Array | null = null
   if (anySubtract && subtractBounds) {
-    const needsCeiling = nonVCarveTargetIds.size > 0
-      || hasOverlappingModelSurface(project, exclusiveVCarveSubtractIds, subtractBounds, grid.stockTopZ)
+    const needsCeiling = hasOverlappingModelSurface(project, exclusiveVCarveSubtractIds, subtractBounds, grid.stockTopZ)
     if (needsCeiling) {
       const stripped = projectWithoutSubtracts(project, exclusiveVCarveSubtractIds)
       ceiling = await rasterModelProjectHeightsChunked(module, grid, stripped, {
@@ -495,7 +494,9 @@ export async function applyVCarveModelTargetChunked(
       const lZ = lineZ[i]
       if (sZ === Number.POSITIVE_INFINITY && lZ === Number.POSITIVE_INFINITY) continue
       const candidate = sZ < lZ ? sZ : lZ
-      const maxSurface = grid.initialTopZ?.[i] ?? grid.stockTopZ
+      // Use grid.topZ as the fallback: non-shaped sourceFeatureId profile stock
+      // masks outside-profile cells to 0 in grid.topZ without setting initialTopZ.
+      const maxSurface = grid.initialTopZ?.[i] ?? grid.topZ[i]
       if (sZ < Number.POSITIVE_INFINITY) {
         const cap = ceiling ? Math.min(maxSurface, ceiling[i]) : maxSurface
         target[i] = Math.max(grid.stockBottomZ, Math.min(cap, candidate))
