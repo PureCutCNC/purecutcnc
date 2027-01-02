@@ -15,7 +15,8 @@
  */
 
 /**
- * Download-manifest gate for the desktop deploy workflows (issue #1000).
+ * Version gate for what the deploy workflows publish to the pages repo: the
+ * desktop download manifests (issue #1000) and the web app (issue #1013).
  *
  * Each desktop deploy writes downloads/{channel}/{platform}.json to the pages
  * repo. The public downloads page and the desktop "Check for Updates" both read
@@ -29,6 +30,9 @@
  * platform and channel and is written, but anything that cannot be judged — no
  * pages checkout, a manifest that does not parse or carries no version — is an
  * error, never a silent "publish".
+ *
+ * The web app follows the same rule against the live `app/version.json`. It has
+ * one channel: release candidates go to the public web app on purpose.
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -61,6 +65,15 @@ export function channelForVersion(version: string): GateChannel {
   return version.includes('-') ? 'snapshot' : 'stable'
 }
 
+/** Without this, a wrong path would look exactly like "nothing published yet"
+ *  and every build, tester builds included, would publish. */
+function requirePagesCheckout(pagesDir: string): void {
+  const downloads = join(pagesDir, 'downloads')
+  if (!isDirectory(downloads)) {
+    throw new GateError(`${downloads} not found: the pages repo must be checked out to ${pagesDir} before the gate runs`)
+  }
+}
+
 function isDirectory(path: string): boolean {
   return existsSync(path) && statSync(path).isDirectory()
 }
@@ -89,18 +102,47 @@ export function decideManifestPublish(args: { pagesDir: string; platform: string
   if (version === '') {
     throw new GateError('no version given')
   }
-  // Without this, a wrong path would look exactly like "no manifest yet" and
-  // every build, tester builds included, would publish.
-  const downloads = join(pagesDir, 'downloads')
-  if (!isDirectory(downloads)) {
-    throw new GateError(`${downloads} not found: the pages repo must be checked out to ${pagesDir} before the gate runs`)
-  }
+  requirePagesCheckout(pagesDir)
 
   const channel = channelForVersion(version)
-  const file = join(downloads, channel, `${platform}.json`)
+  const file = join(pagesDir, 'downloads', channel, `${platform}.json`)
   if (!existsSync(file)) {
     return { publish: true, channel, file, published: null }
   }
   const published = publishedVersion(file)
   return { publish: compareVersions(version, published) >= 0, channel, file, published }
+}
+
+export interface WebGateDecision {
+  /** Whether the deploy replaces the live web app. */
+  publish: boolean
+  /** The live version file that was (or would have been) read. */
+  file: string
+  /** The live version, or null when no web app has been deployed yet. */
+  published: string | null
+}
+
+/**
+ * `compareVersions` reads anything malformed as 0.0.0. For the web app that
+ * would be a guess in either direction, so both sides must look like a version.
+ */
+function requireVersionShape(version: string, source: string): void {
+  if (!/^v?\d+\.\d+\.\d+(-.+)?$/i.test(version)) {
+    throw new GateError(`${source} "${version}" is not a version like v1.2.3 or v1.2.3-rc.1`)
+  }
+}
+
+/** Whether a release may replace the live web app: only the same version or a newer one. */
+export function decideWebPublish(args: { pagesDir: string; version: string }): WebGateDecision {
+  const version = args.version.trim()
+  requireVersionShape(version, 'release tag')
+  requirePagesCheckout(args.pagesDir)
+
+  const file = join(args.pagesDir, 'app', 'version.json')
+  if (!existsSync(file)) {
+    return { publish: true, file, published: null }
+  }
+  const published = publishedVersion(file).trim()
+  requireVersionShape(published, `${file} version`)
+  return { publish: compareVersions(version, published) >= 0, file, published }
 }

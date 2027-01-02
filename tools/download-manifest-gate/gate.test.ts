@@ -15,10 +15,10 @@
  */
 
 /**
- * Download-manifest gate tests (issue #1000).
+ * Version gate tests: download manifests (issue #1000) and web app (#1013).
  *
- * The gate decides whether a desktop deploy replaces the public download
- * manifest, so the cases that matter most are the ones where it must NOT say
+ * The gate decides whether a deploy replaces the public download manifest or
+ * the live web app, so the cases that matter most are the ones where it must NOT say
  * "publish": an older version, and every situation it cannot judge.
  *
  * Run with: npx tsx tools/download-manifest-gate/gate.test.ts
@@ -31,7 +31,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GateError, channelForVersion, decideManifestPublish } from './gate.ts'
+import { GateError, channelForVersion, decideManifestPublish, decideWebPublish } from './gate.ts'
 
 const TESTER = '0.0.0-release-0.6.0-preview.1'
 const scratch = mkdtempSync(join(tmpdir(), 'download-manifest-gate-test-'))
@@ -44,6 +44,16 @@ function pagesRepo(manifests: Record<string, string>): string {
     const [channel, platform] = name.split('/')
     mkdirSync(join(dir, 'downloads', channel), { recursive: true })
     writeFileSync(join(dir, 'downloads', channel, `${platform}.json`), text)
+  }
+  return dir
+}
+
+/** A pages checkout whose live web app has this `app/version.json`; null for none. */
+function pagesRepoWithWebApp(versionJson: string | null): string {
+  const dir = pagesRepo({})
+  if (versionJson !== null) {
+    mkdirSync(join(dir, 'app'), { recursive: true })
+    writeFileSync(join(dir, 'app', 'version.json'), versionJson)
   }
   return dir
 }
@@ -118,6 +128,41 @@ try {
   assert.throws(() => decide('windows', ''), GateError, 'empty version')
   assert.throws(() => decide('windows', '   '), GateError, 'blank version')
 
+  // ── Web app: same version or newer replaces the live one ───────────
+  const live = (version: string) => pagesRepoWithWebApp(JSON.stringify({ version, name: `PureCutCNC ${version}` }))
+  const decideWeb = (version: string, pagesDir: string) => decideWebPublish({ pagesDir, version }).publish
+  for (const [released, liveVersion] of [
+    ['v0.5.1-rc.2', 'v0.5.1-rc.1'],
+    ['v0.5.1', 'v0.5.1-rc.2'],
+    ['v0.6.0-rc.1', 'v0.5.1'],
+    ['v0.5.1', 'v0.5.1'],
+    ['0.5.2', 'v0.5.1'],
+  ]) {
+    assert.equal(decideWeb(released, live(liveVersion)), true, `${released} replaces ${liveVersion}`)
+  }
+  for (const [released, liveVersion] of [
+    [`v${TESTER}`, 'v0.5.1'],
+    ['0.0.0-release-0.6.0-preview.2', 'v0.5.1'],
+    ['v0.5.1-rc.2', 'v0.5.1'],
+    ['v0.5.0', 'v0.5.1-rc.1'],
+  ]) {
+    assert.equal(decideWeb(released, live(liveVersion)), false, `${released} must not replace ${liveVersion}`)
+  }
+  assert.deepEqual(
+    decideWebPublish({ pagesDir: pagesRepoWithWebApp(null), version: 'v0.5.1' }).published,
+    null,
+    'no live web app yet',
+  )
+  assert.equal(decideWeb('v0.5.1', pagesRepoWithWebApp(null)), true, 'the first web deploy is allowed')
+
+  assert.throws(() => decideWeb('v0.5.1', join(scratch, 'not-checked-out')), GateError, 'no pages checkout')
+  for (const text of ['', 'not json', '{}', 'null', '{"version":1}', '{"version":" "}', '{"version":"latest"}']) {
+    assert.throws(() => decideWeb('v0.5.1', pagesRepoWithWebApp(text)), GateError, `live version file ${text} must fail`)
+  }
+  for (const version of ['', 'tester-build', 'v1']) {
+    assert.throws(() => decideWeb(version, live('v0.5.1')), GateError, `release tag "${version}" must fail`)
+  }
+
   // ── The CLI the action calls ───────────────────────────────────────
   const here = dirname(fileURLToPath(import.meta.url))
   const tsxCli = createRequire(import.meta.url).resolve('tsx/cli')
@@ -153,6 +198,20 @@ try {
   assert.equal(unreadable.output, '')
 
   assert.equal(runCli([]).status, 1, 'no arguments fails')
+
+  const webRefused = runCli(['web', `v${TESTER}`, live('v0.5.1')])
+  assert.equal(webRefused.status, 0)
+  assert.equal(webRefused.output, 'publish=false\n')
+  assert.match(webRefused.stdout, /::warning::web app: live v0\.5\.1 is newer than released v0\.0\.0-release/)
+
+  const webReplaced = runCli(['web', 'v0.6.0-rc.1', live('v0.5.1')])
+  assert.equal(webReplaced.status, 0)
+  assert.equal(webReplaced.output, 'publish=true\n')
+
+  const webUnreadable = runCli(['web', 'v0.6.0', pagesRepoWithWebApp('not json')])
+  assert.equal(webUnreadable.status, 1, 'an unreadable live version fails the step')
+  assert.equal(webUnreadable.output, '')
+  assert.match(webUnreadable.stdout, /::error::web app gate: /)
 
   console.log('All download-manifest-gate tests passed.')
 } finally {

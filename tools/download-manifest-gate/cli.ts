@@ -15,23 +15,24 @@
  */
 
 /**
- * Entry point for the `download-manifest-gate` action (issue #1000), run by
- * the desktop deploy workflows after the pages repo is checked out.
+ * Entry point for the version gate, run after the pages repo is checked out:
+ * by the `download-manifest-gate` action in the desktop deploy workflows
+ * (issue #1000), and with `web` by `deploy.yml` (issue #1013).
  *
  * Prints the decision as a notice and writes `publish=true|false` to
  * $GITHUB_OUTPUT. Exits 1 when the gate cannot decide (see `gate.ts`), so a
- * broken path or manifest stops the manifest update instead of publishing.
+ * broken path or version file stops the update instead of publishing.
  *
- * Usage: npx tsx tools/download-manifest-gate/cli.ts <macos|windows|linux> <version> [pages-repo dir]
+ * Usage: npx tsx tools/download-manifest-gate/cli.ts <macos|windows|linux|web> <version> [pages-repo dir]
  */
 
 import { appendFileSync } from 'node:fs'
-import { GateError, decideManifestPublish } from './gate.ts'
+import { GateError, decideManifestPublish, decideWebPublish } from './gate.ts'
 
 const [platform = '', rawVersion = '', pagesDir = 'pages-repo'] = process.argv.slice(2)
 const version = rawVersion.trim()
 
-try {
+function gateManifest(): boolean {
   const decision = decideManifestPublish({ pagesDir, platform, version })
   const name = `${decision.channel}/${platform}.json`
   if (decision.publish) {
@@ -39,11 +40,26 @@ try {
   } else {
     console.log(`::notice::${name}: published ${decision.published} is newer than dispatched ${version} — the manifest is left as it is`)
   }
+  return decision.publish
+}
+
+function gateWebApp(): boolean {
+  const decision = decideWebPublish({ pagesDir, version })
+  if (decision.publish) {
+    console.log(`::notice::web app: live ${decision.published ?? 'nothing yet'}, released ${version} — the web app will be replaced`)
+  } else {
+    console.log(`::warning::web app: live ${decision.published} is newer than released ${version} — the live web app is left as it is`)
+  }
+  return decision.publish
+}
+
+try {
+  const publish = platform === 'web' ? gateWebApp() : gateManifest()
   if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `publish=${decision.publish}\n`)
+    appendFileSync(process.env.GITHUB_OUTPUT, `publish=${publish}\n`)
   }
 } catch (error) {
   if (!(error instanceof GateError)) throw error
-  console.log(`::error::download manifest gate: ${error.message}`)
+  console.log(`::error::${platform === 'web' ? 'web app' : 'download manifest'} gate: ${error.message}`)
   process.exit(1)
 }
