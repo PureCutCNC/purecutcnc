@@ -111,6 +111,7 @@ interface SegmentHit {
 export interface ClickPlacementCtx {
   suppressClickRef: MutableRefObject<boolean>
   didPanRef: MutableRefObject<boolean>
+  lastPointerTypeRef: MutableRefObject<string | null>
   isDraggingNodeRef: MutableRefObject<boolean>
   zoomWindowActive: boolean
   multiSelectMode: boolean
@@ -254,6 +255,7 @@ export function useClickPlacement(ctx: ClickPlacementCtx): UseClickPlacementRetu
   const {
     suppressClickRef,
     didPanRef,
+    lastPointerTypeRef,
     isDraggingNodeRef,
     zoomWindowActive,
     multiSelectMode,
@@ -911,22 +913,25 @@ export function useClickPlacement(ctx: ClickPlacementCtx): UseClickPlacementRetu
         move.placeModelFromCanvas(resolvedSnap.point)
         return
       }
+      if (pendingMove.fromPoint) {
+        // A canned rotary move only travels along the bar (issue #1112 rt6-d),
+        // so the target handed on is already the committed one: one direction,
+        // one distance, one stored result.
+        const target = pickedPoint && projectedMoveTarget(
+          project,
+          pendingMove,
+          pendingMove.fromPoint,
+          applyLock(pickedPoint, pendingMove.fromPoint),
+        )
+        move.handleTargetClick(target, lastPointerTypeRef.current)
+        return
+      }
       if (!pickedPoint) {
         return
       }
 
-      const snapped = pickedPoint
-
-      if (!pendingMove.fromPoint) {
-        setPendingMoveFrom(snapped)
-        setPendingMovePreviewPointRef({ point: snapped, session: pendingMove.session })
-      } else if (!pendingMove.toPoint) {
-        const lockedSnapped = applyLock(snapped, pendingMove.fromPoint)
-        // A canned rotary move only travels along the bar (issue #1112 rt6-d),
-        // so the target the distance panel measures from is already the
-        // committed one: one direction, one distance, one stored result.
-        move.beginMoveDistanceEntry(projectedMoveTarget(project, pendingMove, pendingMove.fromPoint, lockedSnapped))
-      }
+      setPendingMoveFrom(pickedPoint)
+      setPendingMovePreviewPointRef({ point: pickedPoint, session: pendingMove.session })
       return
     }
 

@@ -47,6 +47,7 @@ import {
   computeMoveDistancePreviewPoint,
 } from './manualEntry'
 import type { OperationDimEdit } from './manualEntry'
+import { isMoveDistanceEdit } from './moveTargetClick'
 import { useDimensionEditWorkflow } from './useDimensionEditWorkflow'
 import { useCannedRadiusDrag } from './useCannedRadiusDrag'
 import { subscribeCannedEditDraft } from './cannedEditDraft'
@@ -228,6 +229,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
   const touchDragPendingRef = useRef<{ control: SketchControlRef; world: Point; canvasPoint: CanvasPoint } | null>(null)
   const isPanningRef = useRef(false)
   const didPanRef = useRef(false)
+  const lastPointerTypeRef = useRef<string | null>(null)
   const lastPanPointRef = useRef<CanvasPoint | null>(null)
   const marqueeStartRef = useRef<CanvasPoint | null>(null)
   const marqueeCurrentRef = useRef<CanvasPoint | null>(null)
@@ -2148,11 +2150,14 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
   useEffect(() => { if (!pendingAdd && selection.mode !== 'sketch_edit') dimEdit.setDimensionEdit(null) }, [pendingAdd, selection.mode])
   useEffect(() => { if (!pendingMove && !pendingTransform && !pendingOffset) setOperationDimEdit(null) }, [pendingMove, pendingTransform, pendingOffset])
 
-  const operationDimEditKind = operationDimEdit?.kind ?? null
+  // A distance shown after a tap does not take focus, so no keyboard opens (#1621).
+  const operationDimEditKind = isMoveDistanceEdit(operationDimEdit) && operationDimEdit.shownOnly ? null : operationDimEdit?.kind ?? null
   useEffect(() => {
     if (operationDimEditKind === null) return
     const inputRef = dimEdit.widthInputRef
     const frame = window.requestAnimationFrame(() => {
+      // Already focused, so its text is selected: selecting again would drop a digit typed meanwhile.
+      if (inputRef.current && inputRef.current === document.activeElement) return
       inputRef.current?.focus({ preventScroll: true })
       inputRef.current?.select()
     })
@@ -2946,6 +2951,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
     touchDragPendingRef,
     isPanningRef,
     didPanRef,
+    lastPointerTypeRef,
     lastPanPointRef,
     marqueeStartRef,
     marqueeCurrentRef,
@@ -3023,6 +3029,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
   const clickPlacement = useClickPlacement({ ...createReferencePickContext(() => pendingClipboardPlacementRef.current !== null),
     suppressClickRef,
     didPanRef,
+    lastPointerTypeRef,
     isDraggingNodeRef,
     zoomWindowActive,
     multiSelectMode,
@@ -3559,7 +3566,8 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
         >
           {pendingMove.fromPoint && !pendingMove.toPoint && (
             <div className="canvas-workflow-panel__summary">
-              {t('canvas.move.summary.selectTarget')}
+              <span className="canvas-workflow-panel__fine-pointer">{t('canvas.move.summary.tabDistance')}</span>
+              <span className="canvas-workflow-panel__coarse-pointer">{t('canvas.move.summary.tapTarget')}</span>
             </div>
           )}
           {move.moveDistanceEditActive && (operationDimEdit?.kind === 'move' || operationDimEdit?.kind === 'copy') && (
@@ -3573,7 +3581,10 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
                   inputMode="decimal"
                   value={operationDimEdit.distance}
                   onChange={(event) => setOperationDimEdit({ ...operationDimEdit, distance: event.target.value })}
-                  onFocus={(event) => event.currentTarget.select()}
+                  onFocus={(event) => {
+                    event.currentTarget.select()
+                    move.editShownDistance()
+                  }}
                   onKeyDown={(event) => {
                     event.stopPropagation()
                     if (event.key === 'Enter') {
@@ -3584,7 +3595,7 @@ export const SketchCanvas = forwardRef<SketchCanvasHandle, SketchCanvasProps>(fu
                       move.cancelMoveFromPanel()
                     }
                   }}
-                  autoFocus
+                  autoFocus={!operationDimEdit.shownOnly}
                 />
               </label>
             </div>

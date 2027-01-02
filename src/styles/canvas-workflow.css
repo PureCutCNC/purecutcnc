@@ -125,6 +125,21 @@
   line-height: 1.35;
 }
 
+/* A panel hint written for a mouse and keyboard, and its touch wording (#1621). */
+.canvas-workflow-panel__coarse-pointer {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .canvas-workflow-panel__fine-pointer {
+    display: none;
+  }
+
+  .canvas-workflow-panel__coarse-pointer {
+    display: inline;
+  }
+}
+
 /* A nest or search in progress (#869): spinner beside a ticking clock. */
 .canvas-workflow-panel__running {
   display: flex;
