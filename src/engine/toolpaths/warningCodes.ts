@@ -163,7 +163,6 @@ export type ToolpathWarningCode =
   | 'pocketTrochoidalCornerReliefUnsupported'
   | 'pocketTrochoidalTightSpot'
   | 'pocketTrochoidalAdvanceDegenerate'
-  | 'carveTrochoidalEntryStrategyUnsupported'
   | 'carveTrochoidalInvalidGuide'
   /** As `edgeTrochoidalAdvanceDegenerate`, for trochoidal Engrave. */
   | 'carveTrochoidalAdvanceDegenerate'

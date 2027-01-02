@@ -1112,6 +1112,34 @@ function testOrderUsesBlockExit(): void {
   console.log('order follows block exit: PASSED')
 }
 
+function testTrochoidalStoredRampCutsAsHelix(): void {
+  console.log('Testing a stored ramp on a trochoidal engraving cuts as a helix...')
+
+  const tool = makeFlatEndmill('t1', 4)
+  const line = makeLineFeature('line', 0, 0, 30, 0)
+  const rect = makeClosedRectFeature('rect', 0, 20, 30, 20)
+  const region = makeRegionFeature('region', 5, -10, 15, 60, 'include')
+  const project = baseProject([tool], [line, rect, region])
+  for (const featureIds of [['line'], ['rect'], ['line', 'region'], ['rect', 'region']]) {
+    const cut = (entryStrategy: Operation['entryStrategy']) => generateFollowLineToolpath(project, makeCarveOp({
+      kind: 'follow_line',
+      target: { source: 'features', featureIds },
+      toolRef: 't1',
+      carveStrategy: 'trochoidal',
+      trochoidalCutWidth: 6,
+      trochoidalAdvance: 0.2,
+      entryStrategy,
+    }))
+    const ramp = cut('ramp')
+    const label = featureIds.join(' + ')
+    assert(ramp.moves.some((move) => move.kind === 'lead_in'), `${label}: a stored ramp enters on a helix`)
+    assert(ramp.warnings.length === 0, `${label}: a stored ramp has nothing to report`)
+    assert(JSON.stringify(ramp) === JSON.stringify(cut('helix')), `${label}: a stored ramp must match Helix exactly`)
+  }
+
+  console.log('trochoidal stored ramp cuts as helix: PASSED')
+}
+
 // ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
@@ -1135,5 +1163,6 @@ testTargetWarningsKeepTargetOrder()
 testFirstTargetAndTieOrder()
 testTargetWithNothingToCutKeepsOrder()
 testOrderUsesBlockExit()
+testTrochoidalStoredRampCutsAsHelix()
 
 console.log('\ncarving tests passed.')
