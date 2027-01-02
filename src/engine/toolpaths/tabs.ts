@@ -29,7 +29,7 @@ import {
 import { tabStandsInStock, unionClipperPaths } from './modelProtection'
 import { planSmoothTabMotion, splitCutMoveWithSmoothTabs } from './tabSmoothing'
 import { convertLength, type Units } from '../../utils/units'
-import { plungeLimitedMoveFeedScale, resolvedEntryStrategy } from './entry'
+import { plungeLimitedMoveFeedScale } from './entry'
 import { appendAll } from './appendAll'
 
 interface Bounds2D {
@@ -568,9 +568,13 @@ export function applyEdgeRouteTabs(project: Project, operation: Operation, resul
   return applyTabsToEdgeRoute(project, operation, result)
 }
 
-/** Slow a move that goes down so that its downward speed stays within the plunge feed. */
+/**
+ * Slow a move that goes down so that its downward speed stays within the plunge
+ * feed. Export gives the plunge feed to `plunge` moves only, so without this the
+ * step down off a tab goes straight into the stock at the cut feed (issue #1619).
+ */
 function holdDescent(move: ToolpathMove, operation: Operation): ToolpathMove {
-  if (!(move.to.z < move.from.z - 1e-9)) return move
+  if (move.kind === 'plunge' || move.kind === 'rapid' || !(move.to.z < move.from.z - 1e-9)) return move
   const scale = plungeLimitedMoveFeedScale(operation.feed, operation.plungeFeed, move.from, move.to)
   return scale < (move.feedScale ?? 1) ? { ...move, feedScale: scale } : move
 }
@@ -616,10 +620,6 @@ export function applyTabsToEdgeRoute(project: Project, operation: Operation, res
       )
     : null
 
-  // A continuous ramp promises never to go down faster than the plunge feed
-  // (issue #1612), so stepping down off a tab keeps to it as well.
-  const holdDescents = resolvedEntryStrategy(operation) === 'continuous_ramp'
-
   const adjustedMoves: ToolpathMove[] = []
   let changed = false
 
@@ -656,11 +656,16 @@ export function applyTabsToEdgeRoute(project: Project, operation: Operation, res
       ) {
         changed = true
       }
-      appendAll(adjustedMoves, holdDescents ? splitMoves.map((split) => holdDescent(split, operation)) : splitMoves)
+      // Every descent in a flat cut comes from a tab. A sloped cut goes down by
+      // itself, at its own feed, so only the step added to it is slowed.
+      appendAll(adjustedMoves, splitMoves.map((split) => (
+        flat || split.kind === 'lead_in' ? holdDescent(split, operation) : split
+      )))
       continue
     }
 
-    const adjustedMove = adjustVerticalMoveForTabs(move, obstacles, actualFrom)
+    let adjustedMove = adjustVerticalMoveForTabs(move, obstacles, actualFrom)
+    if (Math.abs(adjustedMove.from.z - move.from.z) > 1e-9) adjustedMove = holdDescent(adjustedMove, operation)
     if (
       Math.abs(adjustedMove.from.z - move.from.z) > 1e-9
       || Math.abs(adjustedMove.to.z - move.to.z) > 1e-9
