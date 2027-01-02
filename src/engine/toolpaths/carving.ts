@@ -135,7 +135,6 @@ function hasFatalCarveTrochoidalWarning(warnings: ToolpathWarning[]): boolean {
     warning.code === 'carveTrochoidalNeedsConstantDiameterTool'
     || warning.code === 'carveTrochoidalWidthTooSmall'
     || warning.code === 'carveTrochoidalAdvanceRange'
-    || warning.code === 'carveTrochoidalEntryStrategyUnsupported'
     || warning.code === 'carveTrochoidalInvalidGuide'
     || warning.code === 'carveTrochoidalAdvanceDegenerate'
     || warning.code === 'carveTrochoidalMoveBudget'
@@ -315,15 +314,6 @@ export function generateFollowLineToolpath(
         operationId: operation.id,
         moves: [],
         warnings: [{ code: 'carveTrochoidalAdvanceRange' }],
-        bounds: null,
-      }
-    }
-
-    if (operation.entryStrategy === 'ramp') {
-      return {
-        operationId: operation.id,
-        moves: [],
-        warnings: [{ code: 'carveTrochoidalEntryStrategyUnsupported' }],
         bounds: null,
       }
     }

@@ -23,7 +23,7 @@
  * Run with: npx tsx src/engine/toolpaths/toolpaths.test.ts
  */
 
-import type { Operation, Project, RegionMaskMode, SketchFeature, Tool } from '../../types/project'
+import type { Clamp, Operation, Project, RegionMaskMode, SketchFeature, Tab, Tool } from '../../types/project'
 import { circleProfile, defaultTool, newProject, polygonProfile, rectProfile } from '../../types/project'
 import { projectWithFeatures } from '../../test/projectFixtures'
 import { buildGearProfile, defaultGearCreationParams } from '../../sketch/gearProfile'
@@ -1980,6 +1980,57 @@ function testTrochoidalOutsideFragmentsAroundTightObstacle() {
   assert(crossingCuts.length === 0, 'trochoidal output must not enter the obstacle cutter keep-out')
 
   console.log('trochoidal tight-obstacle fragmentation: PASSED')
+}
+
+function testTrochoidalStoredRampCutsAsHelix() {
+  console.log('Testing a stored ramp on a trochoidal edge route cuts as a helix...')
+
+  const tool = makeFlatEndmill('t1', 4)
+  const region = makeRegionFeature('region', 10, -20, 60, 60)
+  const neighbour = makeAddFeature('neighbour', 42, 0, 20, 20, 0, -4)
+  const tab: Tab = { id: 'tab', name: 'tab', x: 16, y: -2, w: 8, h: 4, z_top: -1, z_bottom: -4, visible: true }
+  const clamp: Clamp = { id: 'clamp', name: 'clamp', type: 'step_clamp', x: 14, y: -6, w: 10, h: 12, height: 10, visible: true }
+
+  for (const kind of ['edge_route_inside', 'edge_route_outside'] as const) {
+    const target = {
+      ...makeAddFeature('target', 0, 0, 40, 20, 0, -4),
+      operation: kind === 'edge_route_inside' ? 'subtract' as const : 'add' as const,
+    }
+    const whole = baseProject([tool], [target])
+    const cases: Array<{ name: string; project: Project; extraIds?: string[]; plungeWarning?: string }> = [
+      { name: 'whole path', project: whole },
+      { name: 'tab', project: { ...whole, tabs: [tab] }, plungeWarning: 'edgeTrochoidalTabsRequireHelix' },
+      { name: 'clamp', project: { ...whole, clamps: [clamp] }, plungeWarning: 'edgeTrochoidalEntryStrategyUnsupported' },
+      {
+        name: 'region', project: baseProject([tool], [target, region]), extraIds: ['region'],
+        plungeWarning: 'edgeTrochoidalEntryStrategyUnsupported',
+      },
+      ...(kind === 'edge_route_outside' ? [{
+        name: 'nearby part', project: baseProject([tool], [target, neighbour]),
+        plungeWarning: 'edgeTrochoidalEntryStrategyUnsupported',
+      }] : []),
+    ]
+    for (const { name, project, extraIds = [], plungeWarning } of cases) {
+      const cut = (entryStrategy: Operation['entryStrategy']) => generateEdgeRouteToolpath(project, {
+        ...makeTrochoidalEdgeOperation('target', kind),
+        target: { source: 'features', featureIds: ['target', ...extraIds] },
+        entryStrategy,
+      })
+      const ramp = cut('ramp')
+      assert(ramp.moves.some((move) => move.kind === 'lead_in'), `${kind} ${name}: a stored ramp enters on a helix`)
+      assert(JSON.stringify(ramp) === JSON.stringify(cut('helix')), `${kind} ${name}: a stored ramp must match Helix exactly`)
+
+      // Plunge cannot re-enter an interrupted path, so it is still refused.
+      const plunge = cut('plunge')
+      assert((plunge.moves.length === 0) === (plungeWarning !== undefined), `${kind} ${name}: plunge result`)
+      assert(
+        plungeWarning === undefined || plunge.warnings.some((warning) => warning.code === plungeWarning),
+        `${kind} ${name}: plunge must report ${plungeWarning}, got ${plunge.warnings.map((warning) => warning.code).join(', ')}`,
+      )
+    }
+  }
+
+  console.log('trochoidal stored ramp cuts as helix: PASSED')
 }
 
 function testTrochoidalIncludeRegionGenerates() {
@@ -4203,6 +4254,7 @@ try {
   testTrochoidalOutsideTracksDifferentTargetSizes()
   testTrochoidalTabsFragmentBeforeMotionAndHelixReenter()
   testTrochoidalOutsideFragmentsAroundTightObstacle()
+  testTrochoidalStoredRampCutsAsHelix()
   testTrochoidalIncludeRegionGenerates()
   testTrochoidalExcludeRegionClearance()
   testTrochoidalIncludeLandsOnRegionBoundary()

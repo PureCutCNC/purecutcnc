@@ -1518,15 +1518,6 @@ function generateEdgeRouteToolpathSingle(
       bounds: null,
     }
   }
-  // A stored continuous ramp is read as a helix (issue #1612).
-  if (isTrochoidal && operation.entryStrategy === 'ramp') {
-    return {
-      operationId: operation.id,
-      moves: [],
-      warnings: [{ code: 'edgeTrochoidalEntryStrategyUnsupported' }],
-      bounds: null,
-    }
-  }
 
   const splitTargets = splitFeatureTargets(project, operation.target.featureIds)
   const selectedFeatures = splitTargets.machiningFeatures

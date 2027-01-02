@@ -23,7 +23,7 @@ import { formatLength, parseLengthInput } from '../../utils/units'
 import { Select } from '../Select'
 import { camT, toolNumberLabel } from './camI18n'
 import { projectToolNumber } from '../../toolNumbers'
-import { OPERATION_FIELDS, resolvedEntryStrategy, supportsContinuousRamp, type OperationFieldId } from './operationFields'
+import { isTrochoidalOperation, OPERATION_FIELDS, resolvedEntryStrategy, supportsContinuousRamp, type OperationFieldId } from './operationFields'
 import { ScallopHeightField } from './ScallopHeightField'
 import { SurfaceSlopeFields } from './SurfaceSlopeFields'
 import { OperationPresetPicker } from './OperationPresetPicker'
@@ -304,7 +304,9 @@ export function CAMPlanOperationEditor({ draft, tools, units, onPatch, onUseReco
               options={([
                 ['plunge', camT('cam.operation.entryPlunge')],
                 ['helix', camT('cam.operation.entryHelix')],
-                ['ramp', camT('cam.operation.entryRamp')],
+                ...(isTrochoidalOperation(operation)
+                  ? []
+                  : [['ramp', camT('cam.operation.entryRamp')] as [EntryStrategy, string]]),
                 ...(supportsContinuousRamp(operation)
                   ? [['continuous_ramp', camT('cam.operation.entryContinuousRamp')] as [EntryStrategy, string]]
                   : []),

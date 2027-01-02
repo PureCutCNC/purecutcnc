@@ -60,7 +60,7 @@ const ALL_CODES = [
   'edgeTrochoidalSkippedSpan',
   'edgeTrochoidalNoSurvivingSpan', 'edgeTrochoidalSafetyCheck',
   'carveTrochoidalWidthTooSmall', 'carveTrochoidalWidthNarrow', 'carveTrochoidalWidthLeavesCore',
-  'carveTrochoidalAdvanceRange', 'carveTrochoidalEntryStrategyUnsupported',
+  'carveTrochoidalAdvanceRange',
   'carveTrochoidalInvalidGuide', 'carveTrochoidalAdvanceDegenerate',
   'carveTrochoidalMoveBudget', 'carveTrochoidalEntryBudget',
   'carveTrochoidalNeedsConstantDiameterTool',

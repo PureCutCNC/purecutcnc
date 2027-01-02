@@ -631,6 +631,28 @@ test.describe('CAM operation browser smoke', () => {
     expect(operations[0].target?.featureIds).toEqual(['f-machinable-add'])
   })
 
+  test('the CAM Plan does not offer Ramp on a trochoidal edge route (#1618)', async ({ app }) => {
+    await seedCamQuickOperationProject(app.page)
+    await app.page.getByRole('button', { name: 'Plan', exact: true }).click()
+    const dialog = app.page.getByRole('dialog', { name: 'CAM Plan' })
+    await dialog.locator('.cam-plan-row').filter({ hasText: 'Edge route outside · Rough' }).first().click()
+
+    const field = (name: string) => dialog.locator('.cam-plan-field')
+      .filter({ has: app.page.getByText(name, { exact: true }) })
+    const entry = field('Entry strategy')
+    const options = entry.locator('.ui-select__dropdown [role="option"]')
+    await entry.locator('.ui-select__trigger').click()
+    await expect(options).toHaveText(['Plunge', 'Helix', 'Ramp', 'Continuous ramp'])
+    await options.getByText('Ramp', { exact: true }).click()
+    await expect(entry.locator('.ui-select__label')).toHaveText('Ramp')
+
+    await field('Strategy').locator('.ui-select__trigger').click()
+    await app.page.getByRole('option', { name: 'Trochoidal', exact: true }).click()
+    await expect(entry.locator('.ui-select__label')).toHaveText('Helix')
+    await entry.locator('.ui-select__trigger').click()
+    await expect(options).toHaveText(['Plunge', 'Helix'])
+  })
+
   test('a contour edge route offers the Z entry strategy and its settings (#708)', async ({ app, ui }) => {
     await seedCamQuickOperationProject(app.page)
 
