@@ -276,12 +276,15 @@ test('the pass still reaches full depth outside the tab', () => {
  * an angle-free path is untouched is a byte-for-byte statement, not a sampled
  * one. The smooth variant is the same cut across the smooth tab, held as the
  * exact JSON because it has thirty vertices.
+ *
+ * The feeds are newer: coming down off the tab is held to the plunge feed, here
+ * 300 of 800 (issue #1619). The smooth JSON still lists positions and kinds only.
  */
 const ANGLE_FREE_RECT: ToolpathMove[] = [
   { kind: 'cut', from: { x: 0, y: 50, z: 0 }, to: { x: 40, y: 50, z: 0 } },
   { kind: 'lead_out', from: { x: 40, y: 50, z: 0 }, to: { x: 40, y: 50, z: 3 } },
   { kind: 'cut', from: { x: 40, y: 50, z: 3 }, to: { x: 60, y: 50, z: 3 } },
-  { kind: 'lead_in', from: { x: 60, y: 50, z: 3 }, to: { x: 60, y: 50, z: 0 } },
+  { kind: 'lead_in', from: { x: 60, y: 50, z: 3 }, to: { x: 60, y: 50, z: 0 }, feedScale: 300 / 800 },
   { kind: 'cut', from: { x: 60, y: 50, z: 0 }, to: { x: 100, y: 50, z: 0 } },
 ]
 const ANGLE_FREE_SMOOTH = JSON.parse(
@@ -329,7 +332,16 @@ test('the same cuts with no angle are exactly the pre-rotary output', () => {
   const rect = applyTabsToEdgeRoute(projectWithTabs([tab('tb1', 40, 40, 20, 20, 'rect')]), operation(), result(straightPass(1)))
   deepStrictEqual(rect.moves, ANGLE_FREE_RECT)
   const smooth = applyTabsToEdgeRoute(projectWithTabs([tab('tb1', 40, 40, 20, 20, 'smooth')]), operation(), result(straightPass(1)))
-  deepStrictEqual(smooth.moves, ANGLE_FREE_SMOOTH)
+  deepStrictEqual(smooth.moves.map(({ kind, from, to }) => ({ kind, from, to })), ANGLE_FREE_SMOOTH)
+  for (const { from, to, feedScale } of smooth.moves) {
+    const drop = (from.z - to.z) / Math.hypot(to.x - from.x, from.z - to.z)
+    const expected = drop > 300 / 800 ? 300 / 800 / drop : undefined
+    assert(
+      expected === undefined ? feedScale === undefined : Math.abs((feedScale ?? 1) - expected) < 1e-9,
+      `only the steep way down is slowed (x=${from.x}, got ${feedScale}, expected ${expected})`,
+    )
+  }
+  assert(smooth.moves.some(({ feedScale }) => feedScale !== undefined), 'the smooth tab has a steep way down')
   assert(
     [...rect.moves, ...smooth.moves].every((move) => !('a' in move.from) && !('a' in move.to)),
     'an angle-free split gains no angle key',
