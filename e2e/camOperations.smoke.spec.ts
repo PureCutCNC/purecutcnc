@@ -661,8 +661,8 @@ test.describe('CAM operation browser smoke', () => {
     // Unlike trochoidal roughing, a contour route offers Ramp as well.
     await entryField.locator('.ui-select__trigger').click()
     const options = entryField.locator('.ui-select__dropdown [role="option"]')
-    await expect(options).toHaveText(['Plunge', 'Helix', 'Ramp'])
-    await options.filter({ hasText: 'Ramp' }).click()
+    await expect(options).toHaveText(['Plunge', 'Helix', 'Ramp', 'Continuous ramp'])
+    await options.getByText('Ramp', { exact: true }).click()
     await expect(entryField.locator('.ui-select__label')).toHaveText('Ramp')
     // A ramp has a run, not a bore, so the helix diameter goes away with it.
     await expect(rampAngleField).toHaveCount(1)
@@ -674,6 +674,17 @@ test.describe('CAM operation browser smoke', () => {
     operations = project.operations as OperationSnapshot[]
     expect(operations[0].entryStrategy).toBe('ramp')
     expect(operations[0].entryRampAngle).toBe(7)
+
+    // A rough contour route can also ramp down the whole cut path (#1612). The
+    // angle stays on show: it is the steepest the laps may go.
+    await entryField.locator('.ui-select__trigger').click()
+    await options.filter({ hasText: 'Continuous ramp' }).click()
+    await expect(entryField.locator('.ui-select__label')).toHaveText('Continuous ramp')
+    await expect(rampAngleField.locator('input')).toHaveValue('7')
+    await expect(app.page.getByText('Helix diameter (%)', { exact: true })).toHaveCount(0)
+    project = await getProject(app.page)
+    operations = project.operations as OperationSnapshot[]
+    expect(operations[0].entryStrategy).toBe('continuous_ramp')
 
     // Plunge is the legacy descent and keeps both settings hidden.
     await entryField.locator('.ui-select__trigger').click()

@@ -68,8 +68,12 @@ import { buildMaskFromClipperPaths, buildRegionMask, type RegionMask, splitFeatu
 import { resolveInsideEdgeRegions } from './resolver'
 import { significantSilhouettePaths } from './silhouette'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
+import { planContinuousRamp } from './continuousRamp'
 import {
   createEntryPolicy,
+  MAX_ENTRY_DESCENT_MOVES,
+  operationRampAngle,
+  resolvedEntryStrategy,
   withEntryRampPath,
   withEntryStartZ,
   type EntryClearanceRegion,
@@ -915,6 +919,8 @@ function segmentCrossesLoops(from: Point, to: Point, loops: Point[][]): boolean 
 function* fragmentedContourLevels(
   moves: ToolpathMove[],
   contours: Point[][],
+  /** Every loop of the route, cut here or not. No link at depth may cross one. */
+  routeLoops: Point[][],
   levels: number[],
   safeZ: number,
   toolDiameter: number,
@@ -949,7 +955,7 @@ function* fragmentedContourLevels(
     // Starting close to the tool makes short links between two loops more
     // likely, so a link must not pass through a part or an obstacle.
     const linkIsClear = (from: ToolpathPoint, to: ToolpathPoint): boolean => (
-      !segmentCrossesLoops(from, to, contours)
+      !segmentCrossesLoops(from, to, routeLoops)
         && (!obsMask || segmentOutsideObstaclePaths(from, to, obsMask.paths))
     )
     // A helix or ramp needs room beside its start point, and the point closest
@@ -1512,7 +1518,8 @@ function generateEdgeRouteToolpathSingle(
       bounds: null,
     }
   }
-  if (isTrochoidal && operation.entryStrategy !== undefined && operation.entryStrategy !== 'helix' && operation.entryStrategy !== 'plunge') {
+  // A stored continuous ramp is read as a helix (issue #1612).
+  if (isTrochoidal && operation.entryStrategy === 'ramp') {
     return {
       operationId: operation.id,
       moves: [],
@@ -1606,8 +1613,9 @@ function generateEdgeRouteToolpathSingle(
    * ramp stays in the cavity, where it does not rub back and forth on the
    * finished wall.
    */
+  const entryStrategy = resolvedEntryStrategy(operation)
   const rampOnCutPath = !isTrochoidal
-    && operation.entryStrategy === 'ramp'
+    && (entryStrategy === 'ramp' || entryStrategy === 'continuous_ramp')
     && (operation.kind === 'edge_route_outside' || operation.pass === 'rough')
   // The ARRIVAL is safe because a helix bores its staging point before the arc
   // reaches it. The DEPARTURE has no such thing: it drives out of the finished
@@ -2053,6 +2061,62 @@ function generateEdgeRouteToolpathSingle(
     )
   }
 
+  /**
+   * Cut the loops that can take it as one continuous ramp each (issue #1612),
+   * to full depth one after the other, and return the loops still to be cut in
+   * levels. Every other entry choice gets all of its loops back.
+   *
+   * A loop qualifies only if no region, clamp or part interrupts it at any of
+   * `levels`. What stands in the way at one depth stands in it at every depth
+   * below, so the levels answer for the sloped laps between them too.
+   */
+  function cutContinuousRamps(
+    contours: Point[][],
+    topZ: number,
+    levels: number[],
+    obstaclesAtZ: (z: number) => RegionMask | null,
+  ): Point[][] {
+    const bottomZ = levels[levels.length - 1]
+    const startZ = Math.min(safeZ, topZ)
+    if (entryStrategy !== 'continuous_ramp' || restDomain || !(startZ > bottomZ)) return contours
+
+    const isWhole = (loop: Point[]): boolean => {
+      const guide: ClosedGuideFragment = { points: loop, closed: true }
+      return !guideWasShortened(guide, resolveRegionDomainCurve(loop, true, regionMask, 0))
+        && levels.every((z) => !guideWasShortened(
+          guide, splitGuideFragmentsOutside([guide], obstaclesAtZ(z)?.paths ?? []),
+        ))
+    }
+    // A loop that lies outside the regions is not cut at all.
+    const wanted = contours.filter((loop) => resolveRegionDomainCurve(loop, true, regionMask, 0).length > 0)
+    const inLevels = new Set(wanted.filter((loop) => !isWhole(loop)))
+    if (inLevels.size > 0) appendUniqueWarning(warnings, { code: 'edgeContinuousRampInterrupted' })
+
+    const remaining = wanted.filter((loop) => !inLevels.has(loop))
+    while (remaining.length > 0) {
+      const loop = takeNearest(remaining, (points) => points, currentPosition)
+      const laps = planContinuousRamp(startLoopNearest(loop, currentPosition), {
+        topZ: startZ,
+        bottomZ,
+        stepdown: operation.stepdown,
+        rampAngle: operationRampAngle(operation),
+        cutFeed: operation.feed,
+        plungeFeed: operation.plungeFeed,
+      }, Math.max(MAX_ENTRY_DESCENT_MOVES, loop.length * (levels.length + 1)))
+      if (!laps) {
+        inLevels.add(loop)
+        appendUniqueWarning(warnings, { code: 'entryStrategyFallback', params: { requested: 'continuous_ramp', fallback: 'ramp' } })
+        continue
+      }
+      pushRapidAndPlunge(moves, retractToSafe(moves, currentPosition, safeZ), laps.descent[0].from, safeZ)
+      appendAll(moves, laps.descent)
+      appendAll(moves, toClosedCutMoves(laps.flatLap, bottomZ))
+      // Lifted at once: the next cut starts higher up, where a link at depth would cut stock.
+      currentPosition = retractToSafe(moves, moves[moves.length - 1].to, safeZ)
+    }
+    return wanted.filter((loop) => inLevels.has(loop))
+  }
+
   if (operation.kind === 'edge_route_inside') {
     const resolved = resolveInsideEdgeRegions(project, operation)
     appendAll(warnings, resolved.warnings)
@@ -2190,7 +2254,8 @@ function generateEdgeRouteToolpathSingle(
         // the band contours are already tool-centre paths, so a region bounds them
         // directly and the cut sweeps a tool radius past the line, as a pocket's
         // does. Offsetting either polarity would break include/exclude tiling.
-        const regionFragments = contours.flatMap((c) =>
+        const levelContours = cutContinuousRamps(contours, band.topZ, levels, clampMaskForZ)
+        const regionFragments = levelContours.flatMap((c) =>
           resolveRegionDomainCurve(c, true, regionMask, 0))
 
         for (const z of levels) {
@@ -2481,8 +2546,9 @@ function generateEdgeRouteToolpathSingle(
           const combinedDomain = outsideDomain(
             combinedPaths, run.topZ, run.bottomZ,
           )
+          const levelContours = cutContinuousRamps(contours, run.topZ, levels, obstacleMaskForZ)
           const wallLevels = fragmentedContourLevels(
-            moves, contours, levels, safeZ, tool.diameter,
+            moves, levelContours, contours, levels, safeZ, tool.diameter,
             regionMask, obstacleMaskForZ,
             outsideLeadForLevel(wallLeadOptions(combinedDomain)),
             outsideEntryForLevel(outsideEntryPolicy(combinedDomain)),
@@ -2581,8 +2647,9 @@ function generateEdgeRouteToolpathSingle(
         if (hasFatalTrochoidalWarning(warnings)) break
       } else {
         const targetDomain = outsideDomain(target.contourPaths, target.topZ, target.bottomZ)
+        const levelContours = cutContinuousRamps(contours, target.topZ, levels, obstacleMaskForZ)
         const wallLevels = fragmentedContourLevels(
-          moves, contours, levels, safeZ, tool.diameter,
+          moves, levelContours, contours, levels, safeZ, tool.diameter,
           regionMask, obstacleMaskForZ,
           outsideLeadForLevel(wallLeadOptions(targetDomain)),
           outsideEntryForLevel(outsideEntryPolicy(targetDomain)),

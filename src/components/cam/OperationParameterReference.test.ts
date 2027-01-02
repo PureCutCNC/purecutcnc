@@ -91,7 +91,7 @@ function testVariantKindsRenderEveryOption(): void {
     ['edgeStrategy', ['contour', 'trochoidal']],
     ['machiningOrder', ['level_first', 'feature_first']],
     ['movesBetweenCuts', ['stay_down', 'full_retract']],
-    ['entryStrategy', ['plunge', 'helix', 'ramp']],
+    ['entryStrategy', ['plunge', 'helix', 'ramp', 'continuous_ramp']],
     ['drillType', ['simple', 'peck', 'dwell', 'chip_breaking', 'helical', 'countersink']],
     ['engagementMode', ['slots_only', 'engagement']],
     // #1112 decision 7: the rotary Passes field shows the two directions, and

@@ -225,6 +225,17 @@ function testReportIncludesTheEntryStrategyRow(): void {
     'and so does a ramping pocket',
   )
 
+  const continuous = report({ kind: 'edge_route_outside', pass: 'rough', entryStrategy: 'continuous_ramp' })
+  assert(
+    entryRow(continuous.settingRows)?.value === translate('booklet.entryStrategy.continuousRamp'),
+    'and a continuous ramp (#1612)',
+  )
+  const continuousFinish = report({ kind: 'edge_route_outside', pass: 'finish', entryStrategy: 'continuous_ramp' })
+  assert(
+    entryRow(continuousFinish.settingRows)?.value === translate('booklet.entryStrategy.ramp'),
+    'which a finish pass cuts, and prints, as Ramp',
+  )
+
   // The legacy descent prints nothing, so a sheet for an operation that never
   // chose an entry is unchanged.
   assert(entryRow(report({ kind: 'pocket', entryStrategy: 'plunge' }).settingRows) === undefined,

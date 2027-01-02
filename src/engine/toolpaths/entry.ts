@@ -110,7 +110,7 @@ export interface EntryRampPath {
 }
 
 export interface EntryPolicy {
-  strategy: Exclude<EntryStrategy, 'plunge'>
+  strategy: 'helix' | 'ramp'
   rampAngle: number
   helixDiameterPercent: number
   toolDiameter: number
@@ -199,15 +199,46 @@ function isEdgeRouteKind(kind: OperationKind): boolean {
 }
 
 /**
+ * Can this operation cut its path as one continuous ramp (issue #1612)?
+ *
+ * The one rule for it: the panel offers the choice, the booklet prints it and
+ * the generator cuts it exactly where this says so. A finish pass has one level
+ * and a Rest pass only pieces of a loop, so neither has laps to ramp down.
+ */
+export function supportsContinuousRamp(operation: Operation): boolean {
+  return isEdgeRouteKind(operation.kind)
+    && operation.pass === 'rough'
+    && !isTrochoidalOperation(operation)
+    && !operation.chainLink
+}
+
+/**
  * The entry strategy actually in force. Trochoidal motion has no ramp, so a
  * stale `'ramp'` on the operation reads back as a helix rather than as a mode
- * the generator does not implement.
+ * the generator does not implement. A stale `'continuous_ramp'` does the same
+ * there, and reads back as an ordinary ramp everywhere else.
  */
 export function resolvedEntryStrategy(operation: Operation): EntryStrategy {
   if (isTrochoidalOperation(operation)) {
     return operation.entryStrategy === 'plunge' ? 'plunge' : 'helix'
   }
+  if (operation.entryStrategy === 'continuous_ramp' && !supportsContinuousRamp(operation)) return 'ramp'
   return operation.entryStrategy ?? 'plunge'
+}
+
+/**
+ * The entry a single level uses. A loop that cannot be cut as one continuous
+ * ramp is cut in levels with an ordinary one.
+ */
+function levelEntryStrategy(operation: Operation): EntryPolicy['strategy'] | 'plunge' {
+  const stored = operation.entryStrategy ?? 'plunge'
+  if (stored !== 'continuous_ramp') return stored
+  return isTrochoidalOperation(operation) ? 'helix' : 'ramp'
+}
+
+/** The ramp angle in force, in degrees. */
+export function operationRampAngle(operation: Operation): number {
+  return clamp(operation.entryRampAngle ?? DEFAULT_ENTRY_RAMP_ANGLE, 0.1, 45)
 }
 
 export function createEntryPolicy(
@@ -217,12 +248,12 @@ export function createEntryPolicy(
   onWarning?: (warning: ToolpathWarning) => void,
   cutSide: EntryCutSide = 'internal',
 ): EntryPolicy | undefined {
-  const strategy = operation.entryStrategy ?? 'plunge'
+  const strategy = levelEntryStrategy(operation)
   if (strategy === 'plunge') return undefined
 
   return {
     strategy,
-    rampAngle: clamp(operation.entryRampAngle ?? DEFAULT_ENTRY_RAMP_ANGLE, 0.1, 45),
+    rampAngle: operationRampAngle(operation),
     helixDiameterPercent: clamp(
       operation.entryHelixDiameterPercent ?? DEFAULT_ENTRY_HELIX_DIAMETER_PERCENT,
       1,
@@ -743,7 +774,7 @@ function emitContourRamp(
   return target
 }
 
-function plungeLimitedMoveFeedScale(
+export function plungeLimitedMoveFeedScale(
   cutFeed: number,
   plungeFeed: number,
   from: ToolpathPoint,

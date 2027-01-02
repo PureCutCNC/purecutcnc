@@ -329,6 +329,7 @@ export const camZhCN: Record<keyof typeof camEn, string> = {
   'cam.operation.entryPlunge': '垂直下刀',
   'cam.operation.entryHelix': '螺旋下刀',
   'cam.operation.entryRamp': '斜坡下刀',
+  'cam.operation.entryContinuousRamp': '连续斜坡',
   'cam.operation.entryRampAngle': '斜坡下刀角度（°）',
   'cam.operation.entryHelixDiameter': '螺旋下刀直径（%）',
   'cam.operation.xyLeadStrategy': 'XY 进退刀',

@@ -65,7 +65,7 @@ const ALL_CODES = [
   'carveTrochoidalMoveBudget', 'carveTrochoidalEntryBudget',
   'carveTrochoidalNeedsConstantDiameterTool',
   'edgeNoCombinedContour', 'edgeFeatureNoCutDepth', 'edgeBandNoCutDepth',
-  'edgeNoContourForFeature', 'edgeRouteBlockedByParts', 'edgeNoInsideContour', 'edgeClosedProfilesOnly',
+  'edgeNoContourForFeature', 'edgeRouteBlockedByParts', 'edgeContinuousRampInterrupted', 'edgeNoInsideContour', 'edgeClosedProfilesOnly',
   'surface3dNeedsModel', 'surface3dNotMesh', 'surface3dLoadFailed', 'surface3dStockToLeaveTooLarge',
   'surface3dDegenerateBoundary', 'surface3dModelBelowStock', 'surface3dNoDepthInPocket', 'surface3dNoStepLevels', 'surface3dOpenMesh',
   'surface3dFloorCollapsed', 'surface3dNoLevels', 'surface3dMeshTooDense', 'surface3dFollowCleanupIncomplete',

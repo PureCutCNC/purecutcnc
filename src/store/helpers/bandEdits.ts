@@ -169,7 +169,7 @@ export function previewBandEdit(project: Project, edit: Extract<BandEdit, { acti
     const keep = used.length ? used : [setups.find(s => s.id === active) ?? setups[0]]
     return { ...plain, activeSetupId: keep.some(s => s.id === active) ? active : keep[0].id,
       operations, tabs: layerTabs[0], setups: keep,
-      version: projectFormatVersion(plain) }
+      version: projectFormatVersion({ ...plain, operations }) }
   }
   for (let band = 0; band <= last; band++) {
     for (const angleDeg of [0, 180]) {
@@ -186,7 +186,7 @@ export function previewBandEdit(project: Project, edit: Extract<BandEdit, { acti
   const datum = edit.action === 'apply' ? edit.datum : old?.datum ?? 'surface'
   const bands = { splits: [...splits], layers, layerTabs, datum }
   const next: Project = { ...project, setups, operations, activeSetupId: active, bands,
-    version: projectFormatVersion({ tools: project.tools, bands, stock: project.stock,
+    version: projectFormatVersion({ operations, tools: project.tools, bands, stock: project.stock,
       featureDefinitions: project.featureDefinitions }) }
   return validBandProject(next) ? next : null
 }

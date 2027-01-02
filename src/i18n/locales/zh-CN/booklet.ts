@@ -89,6 +89,7 @@ export const bookletZhCN: Record<keyof typeof bookletEn, string> = {
   'booklet.label.xyLeadStrategy': 'XY 进退刀',
   'booklet.entryStrategy.helix': '螺旋下刀',
   'booklet.entryStrategy.ramp': '斜坡下刀',
+  'booklet.entryStrategy.continuousRamp': '连续斜坡',
   'booklet.xyLead.arc': '相切圆弧',
   'booklet.label.cleanWallCorners': '圆角处理侧壁转角',
   'booklet.label.cornerRelief': '拐角让位',

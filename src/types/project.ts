@@ -855,7 +855,13 @@ export type DrillType = 'simple' | 'peck' | 'dwell' | 'chip_breaking' | 'helical
 export type MachiningOrder = 'level_first' | 'feature_first'
 /** What pockets and edge routes do between two cuts: move at depth where the way is already cut, or always lift (#1495). */
 export type MovesBetweenCuts = 'stay_down' | 'full_retract'
-export type EntryStrategy = 'plunge' | 'helix' | 'ramp'
+/**
+ * How the cutter gets down to depth. `'continuous_ramp'` (issue #1612) is more
+ * than an entry: the whole cut path is one ramp, `stepdown` deep per lap. Only
+ * some operations can cut that way, so read a stored value through
+ * `resolvedEntryStrategy` in `engine/toolpaths/entry.ts`, never directly.
+ */
+export type EntryStrategy = 'plunge' | 'helix' | 'ramp' | 'continuous_ramp'
 /**
  * XY lead-in / lead-out strategy (issue #695).
  *
@@ -1432,8 +1438,9 @@ export interface Project {
    *  3.5 marks projects containing a point-cutting roundover profile (#1365).
    *  3.6 marks projects with separate stock layers / Z bands (#1406).
    *  3.7 marks projects with shaped stock (#1404).
-   *  3.8 marks projects containing a tapered ball endmill (#1395). */
-  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7' | '3.8'
+   *  3.8 marks projects containing a tapered ball endmill (#1395).
+   *  3.9 marks projects with a continuous ramp entry (#1612). */
+  version: '1.0' | '2.0' | '2.1' | '3.0' | '3.1' | '3.2' | '3.3' | '3.4' | '3.5' | '3.6' | '3.7' | '3.8' | '3.9'
   meta: ProjectMeta
   grid: GridSettings
   stock: Stock
@@ -2269,7 +2276,8 @@ export const POINT_ROUNDOVER_PROJECT_VERSION = '3.5'
 export const TAPERED_BALL_PROJECT_VERSION = '3.8'
 /** Shares 3.8 with the tapered ball cutter: neither had been released when it was added (#1242). */
 export const STENCIL_TEXT_PROJECT_VERSION = '3.8'
-export const LATEST_PROJECT_VERSION = TAPERED_BALL_PROJECT_VERSION
+export const CONTINUOUS_RAMP_PROJECT_VERSION = '3.9'
+export const LATEST_PROJECT_VERSION = CONTINUOUS_RAMP_PROJECT_VERSION
 export const BASE_PROJECT_VERSION = '3.3'
 
 /**

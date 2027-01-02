@@ -303,6 +303,7 @@ export const camEs: Record<keyof typeof camEn, string> = {
   'cam.operation.entryPlunge': 'Penetración',
   'cam.operation.entryHelix': 'Helicoidal',
   'cam.operation.entryRamp': 'Rampa',
+  'cam.operation.entryContinuousRamp': 'Rampa continua',
   'cam.operation.entryRampAngle': 'Ángulo de rampa (°)',
   'cam.operation.entryHelixDiameter': 'Diámetro helicoidal (%)',
   'cam.operation.xyLeadStrategy': 'Aproximación y salida XY',

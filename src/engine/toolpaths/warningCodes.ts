@@ -349,6 +349,9 @@ export type ToolpathWarningCode =
   | 'edgeBandNoCutDepth'
   | 'edgeNoContourForFeature'
   | 'edgeRouteBlockedByParts'
+  /** A loop was not whole at every depth, so it was cut in levels with an
+   *  ordinary ramp instead of one continuous one (issue #1612). */
+  | 'edgeContinuousRampInterrupted'
   | 'edgeNoInsideContour'
   | 'edgeClosedProfilesOnly'
   // finish surface parallel / cleanup / pocket floors
