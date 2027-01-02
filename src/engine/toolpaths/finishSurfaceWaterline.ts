@@ -76,6 +76,8 @@ import {
 } from '../../taperedBallGeometry'
 import type { RetainedMaterialCheck } from './retainedMaterial'
 import type { FinishModelSurface } from './finishModelSurface'
+import { narrowsToARidge } from './waterlineRidgeTop'
+import { lowerLongMovesOntoSurface } from './surfacePathLowering'
 import { buildSurfaceLink, liftedLinkMoves, withinSurfaceLinkReach } from './liftedLink'
 import {
   checkHeightMapSegment,
@@ -1195,6 +1197,28 @@ function matchUpperPathsToLowerPaths(upperPaths: ClipperPath[], lowerPaths: Clip
   return matches
 }
 
+/**
+ * The least and greatest distance between the rings inside a band and the ring
+ * around it, measured from both sides: where the rings share an edge, only the
+ * outer one's corners show how far apart they are. Read at up to 64 points per
+ * ring, as this only decides whether a pass is worth adding.
+ */
+function bandWidthRange(outer: ClipperPath, inner: ClipperPath[]): { narrowest: number; widest: number } {
+  let narrowest = Number.POSITIVE_INFINITY
+  let widest = 0
+  const measure = (from: ClipperPath, to: ClipperPath[]): void => {
+    const stride = Math.max(1, Math.floor(from.length / 64))
+    for (let i = 0; i < from.length; i += stride) {
+      const width = distanceToClipperPathsBoundary(to, { x: from[i].X / DEFAULT_CLIPPER_SCALE, y: from[i].Y / DEFAULT_CLIPPER_SCALE })
+      narrowest = Math.min(narrowest, width)
+      widest = Math.max(widest, width)
+    }
+  }
+  for (const path of inner) measure(path, [outer])
+  measure(outer, inner)
+  return { narrowest, widest }
+}
+
 function upperPathHasHigherParent(path: ClipperPath, higherLevel: WaterlineLevel | undefined): boolean {
   if (!higherLevel) return false
   const pathArea = Math.abs(ClipperLib.Clipper.Area(path))
@@ -1219,6 +1243,8 @@ function generateProjectedWaterlineLevels(
   tipStepdownDistance: number,
   sliceProjectedAtZ: (z: number) => ClipperPath[],
   isCriticalFloorZ: (z: number) => boolean,
+  modelTopZ: number,
+  cutCeiling: number,
   budget: WaterlineSliceBudget,
   pass: WaterlineRefinementPass,
   taperedBall?: { profile: TaperedBallProfile; radialLeave: number; envelopeEvaluator?: TaperedBallEnvelopeEvaluator },
@@ -1317,10 +1343,17 @@ function generateProjectedWaterlineLevels(
 
   const emitProjectedCapTerminal = (path: ClipperPath, z: number): boolean => {
     const center = clipperPathCentroid(path)
-    const terminalCapPaths = clipRingsAgainstAdds([path], z)
-    if (!pointInClipperPaths(terminalCapPaths, center)) return true
+    // A hole in the top, such as a pocket or the inside of a crater, has rings of
+    // its own; a cap that ran on across it would cut down into it.
+    const holes = projectedContourPathsAtZ(z - waterlineLengthEpsilon)
+      .filter((contour) => ClipperLib.Clipper.Area(contour) < 0)
+      .map((contour) => [...contour].reverse())
+    const capRegion = holes.length === 0 ? [path] : differenceClipperPaths([path], holes)
+    const terminalCapPaths = clipRingsAgainstAdds(capRegion, z)
+    // Asked of the whole ring, not of its centre: the centre of a bent ridge's
+    // ring can lie beside the ridge.
     const terminalMaterial = projectedMaterialAtZ(z - waterlineLengthEpsilon)
-    if (!pointInClipperPaths(terminalMaterial, center)) return true
+    if (intersectClipperPaths(terminalMaterial, terminalCapPaths).length === 0) return true
 
     // The inward fill below sweeps the whole cap disc, so its cost is that
     // disc's area at whatever spacing the allocator picks (issue #698).
@@ -1344,7 +1377,7 @@ function generateProjectedWaterlineLevels(
     let stoppedByCollapse = false
     for (let step = 1; step <= maxRingsPerBand; step += 1) {
       const inward = clipRingsAgainstAdds(
-        offsetClipperPaths([path], -(step * stepoverDistance)),
+        offsetClipperPaths(capRegion, -(step * stepoverDistance)),
         z,
       )
       if (inward.length === 0) {
@@ -1374,7 +1407,7 @@ function generateProjectedWaterlineLevels(
       { X: centerX - terminalRadius, Y: centerY + terminalRadius },
     ]
     const clippedTerminalPaths = clipRingsAgainstAdds(
-      intersectClipperPaths([terminalPath], [path]),
+      intersectClipperPaths([terminalPath], capRegion),
       z,
     ).filter((candidate) => candidate.length >= 3)
     if (clippedTerminalPaths.length === 0) return true
@@ -1449,13 +1482,19 @@ function generateProjectedWaterlineLevels(
     return true
   }
 
+  /**
+   * Climbs from `basePath` to the peak. `sinceRing` is how far along the surface
+   * the last ring emitted lies below an active contour: where slices are closer
+   * together than the spacing nothing fits between them, so the slice itself is
+   * the pass whenever leaving it out would leave too wide a gap (#1473).
+   */
   const processTipStack = (
     basePath: ClipperPath,
     baseZ: number,
     peakZ: number,
   ): boolean => {
-    type ActiveTipPath = { path: ClipperPath; z: number }
-    let active: ActiveTipPath[] = [{ path: basePath, z: baseZ }]
+    type ActiveTipPath = { path: ClipperPath; z: number; sinceRing: number }
+    let active: ActiveTipPath[] = [{ path: basePath, z: baseZ, sinceRing: 0 }]
     let currentZ = baseZ
 
     while (!hitCap && currentZ < peakZ - waterlineLengthEpsilon) {
@@ -1507,9 +1546,22 @@ function generateProjectedWaterlineLevels(
           'projectedCap',
           waterlineLengthEpsilon,
         )) return false
+        // The fill above leaves out any side narrower than the spacing, so there
+        // the gap grows slice by slice. The next band is taken to be like this one.
+        const { narrowest, widest } = bandWidthRange(activePath.path, related)
+        const step = Math.hypot(Math.min(widest, stepoverDistance), nextZ - activePath.z)
+        const sinceRing = narrowest > stepoverDistance ? 0 : activePath.sinceRing + step
+        const emitsSlice = narrowest <= stepoverDistance
+          && sinceRing + Math.min(step, stepoverDistance) > stepoverDistance + waterlineLengthEpsilon
+        if (emitsSlice && !pass.dryRun && !emitLevel({
+          z: nextZ,
+          contourPaths: related,
+          projectZAtPoint: () => nextZ,
+          source: 'projectedCap',
+        })) return false
         for (const path of related) {
           claimedNextContours.add(path)
-          nextActive.push({ path, z: nextZ })
+          nextActive.push({ path, z: nextZ, sinceRing: emitsSlice ? 0 : sinceRing })
         }
       }
 
@@ -1594,7 +1646,9 @@ function generateProjectedWaterlineLevels(
       // reachability rule is inherited rather than worked around.
       const isLocalTop = forcedLocalTopPaths.has(upperPath)
         || (!upperPathHasHigherParent(upperPath, higher)
-          && (isShrinkingFromLower || isCriticalFloorZ(upper.z)))
+          && (isShrinkingFromLower || isCriticalFloorZ(upper.z)
+            // A ridge is neither: steep and long, it hardly shrinks (#1473).
+            || narrowsToARidge(upperPath, upper.z, higher?.z ?? modelTopZ, waterlineLengthEpsilon, projectedMaterialAtZ, cutCeiling)))
       if (!isLocalTop) continue
 
       processedTipPaths.add(upperPath)
@@ -1908,10 +1962,14 @@ function toProjectedCutMoves(
   source?: string,
   checkSegment?: (a: ToolpathPoint, b: ToolpathPoint, tolerance: number, sampleSpacing: number) => SegmentCliffCheckResult,
   probeZAt?: (x: number, y: number) => number,
+  lowerTolerance = 0,
 ): ToolpathMove[] {
   if (contour.length < 2) return []
+  const dropped = contour.map((point) => ({ x: point.x, y: point.y, z: zAtPoint(point) }))
   const lifted = refineSurfacePathAtCliffs(
-    contour.map((point) => ({ x: point.x, y: point.y, z: zAtPoint(point) })),
+    lowerTolerance > 0
+      ? lowerLongMovesOntoSurface(dropped, (x, y) => zAtPoint({ x, y }), cellSize, lowerTolerance, closed)
+      : dropped,
     probeZAt ?? ((x, y) => zAtPoint({ x, y })),
     cellSize,
     closed,
@@ -2368,6 +2426,8 @@ export function generateFinishSurfaceWaterline(
     tipStepdownDistance,
     projectedSliceAtZ,
     isCriticalFloorZ,
+    modelTopZ,
+    cutCeiling,
     sliceBudget,
     activePass,
     tool.taperedBall
@@ -2509,7 +2569,11 @@ export function generateFinishSurfaceWaterline(
   // produce identical bboxes across Z (IoU=1); tapered features stay above the
   // 0.5 threshold for adjacent Z levels; an outer wall and a nested pocket
   // share no bbox area overlap proportional to their union, so they cluster
-  // separately. Single-link clustering via union-find.
+  // separately. Single-link clustering via union-find. Wall rings are joined
+  // first: a projected pass over a flat top lies close to both the outer wall
+  // and a pocket in it, and may not join two columns that each have a ring of
+  // their own at the same level, or the tool would swap between them at every
+  // level (#1473).
   const parent: number[] = allRingEntries.map((_, i) => i)
   const find = (i: number): number => {
     let root = i
@@ -2521,10 +2585,14 @@ export function generateFinishSurfaceWaterline(
     }
     return root
   }
-  const unite = (i: number, j: number): void => {
+  const wallLevels = allRingEntries.map((entry) => new Set(entry.source ? [] : [entry.z]))
+  const unite = (i: number, j: number, joinsWalls: boolean): void => {
     const ri = find(i)
     const rj = find(j)
-    if (ri !== rj) parent[ri] = rj
+    if (ri === rj) return
+    if (!joinsWalls) for (const z of wallLevels[ri]) if (wallLevels[rj].has(z)) return
+    for (const z of wallLevels[ri]) wallLevels[rj].add(z)
+    parent[ri] = rj
   }
   const bboxIoU = (a: RingEntry['bbox'], b: RingEntry['bbox']): number => {
     const ix1 = Math.max(a.minX, b.minX)
@@ -2539,10 +2607,13 @@ export function generateFinishSurfaceWaterline(
     return denom > 0 ? inter / denom : 0
   }
   const CLUSTER_IOU_THRESHOLD = 0.5
-  for (let i = 0; i < allRingEntries.length; i += 1) {
-    for (let j = i + 1; j < allRingEntries.length; j += 1) {
-      if (bboxIoU(allRingEntries[i].bbox, allRingEntries[j].bbox) >= CLUSTER_IOU_THRESHOLD) {
-        unite(i, j)
+  for (const joinsWalls of [true, false]) {
+    for (let i = 0; i < allRingEntries.length; i += 1) {
+      for (let j = i + 1; j < allRingEntries.length; j += 1) {
+        if (joinsWalls === Boolean(allRingEntries[i].source || allRingEntries[j].source)) continue
+        if (bboxIoU(allRingEntries[i].bbox, allRingEntries[j].bbox) >= CLUSTER_IOU_THRESHOLD) {
+          unite(i, j, joinsWalls)
+        }
       }
     }
   }
@@ -3077,6 +3148,7 @@ export function generateFinishSurfaceWaterline(
           }
           const cutMovesForContour = toProjectedCutMoves(
             safeRun.contour, safeRun.closed, zAtPoint, heightMapCellSize, ringEntry.source, waterlineCheckSegment, waterlineProbeZ,
+            waterlineLengthEpsilon,
           )
           // Approximate simplification could shortcut across a slope-mask corner.
           const simplified = slopeDomain === null ? simplifyContiguousCutMoves(cutMovesForContour) : cutMovesForContour

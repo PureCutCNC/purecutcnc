@@ -118,6 +118,19 @@ import type { Project } from '../../types/project'
 // `issue-401-cone-finish.camj` waterline (both ops): 6,081 -> 5,920 moves.
 // Verify at 0.0127 mm and 0.1 mm cells, on op0927 as saved: gouged area 107.7 ->
 // 11.4 mm2, deepest 0.321 -> 0.040 mm. Every other row is byte-identical.
+//
+// The five waterline rows have moved since, deliberately, from #1473: ridges
+// are finished to their crest, caps leave out holes in a top, and a long move
+// follows the surface between its ends. Replayed on a grid of 120 cells across
+// the model, with the cutter's sideways overlap read on the exact mesh:
+// - `3d-imported-block-test3.camj` (both ops): 3,908 -> 4,217 moves. Model left
+//   more than a quarter radius high 6.8 % -> none, overlap with the walls
+//   0.20 mm -> 0.01 mm. 7.1 % is still never cut, as before.
+// - `issue-401-cone-finish.camj` (both ops): 5,920 -> 6,259 moves, at the apex
+//   and along long band moves. Nothing uncut and no overlap, as before.
+// - `model-in-pocket.camj`: 3,836 -> 4,016 moves, on the flat top. Coverage is
+//   unchanged and there is no overlap, as before.
+// Every parallel row is byte-identical.
 const baseline: Record<string, {moves: number; motion: string; gcode: string}> = {
   "3d-imported-block-test3.camj/op6792424/parallel": {
     "moves": 3984,
@@ -125,9 +138,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "d1e6594d112d368d37239cae1ecd2c8f08a59c16f9d9df73e911b6f2748e37ba"
   },
   "3d-imported-block-test3.camj/op6792424/waterline": {
-    "moves": 3908,
-    "motion": "c00c03d91c3469e630ca8dae4b5cfc80a27c327e722614a52fcda2b8fe01839d",
-    "gcode": "96fcfc48a43f96650fd86c7108dcb7425fd67670c184536930a4221b1868b72e"
+    "moves": 4217,
+    "motion": "e17f482b99ebea78768e90a8f688c5882dbaea60239608dbd209f21280554280",
+    "gcode": "2671471e94011f4431ba646d89ca41393a6ef3c4a969085544834d797b61bdca"
   },
   "3d-imported-block-test3.camj/op6792425/parallel": {
     "moves": 3984,
@@ -135,9 +148,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "b184ce27c2c95f3c29b644401cdb44a6f0cb9b32c3ace58a515a81bf3b4113d7"
   },
   "3d-imported-block-test3.camj/op6792425/waterline": {
-    "moves": 3908,
-    "motion": "2ca559bbc4f12f496f6478655f312517a43d2222c7b24609480cd25e8b29e2e6",
-    "gcode": "c2e707e4539ed62bde1f79a5724028c272d0ebb3dde023b89759259ee8fa9c3d"
+    "moves": 4217,
+    "motion": "e21753add360cad9bb3e47f94fd49c3cd693743e44ce74b05fae8625c2b1f6ce",
+    "gcode": "b079c9931ca6d0cf2697fff477221daece14bfef3a0e962c7cf929e2b98e6d2e"
   },
   "issue-401-cone-finish.camj/op0925/parallel": {
     "moves": 28615,
@@ -145,9 +158,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "302210ad61af8a79a426946a5756243bd1a21c48e33389634806df6a3a56977e"
   },
   "issue-401-cone-finish.camj/op0925/waterline": {
-    "moves": 5920,
-    "motion": "0128cf5bcfa3392723f54a42d2a8bd2644ac25055bb1bb9044d6ea6084e493a6",
-    "gcode": "bd20db9e5b8cb9ee2d55c575aac32694abddb5249654017b2d3413bf94fa11a0"
+    "moves": 6259,
+    "motion": "faadc7af667f87ef5c9d83ee0a3de8d4338727a45a70c1259ebb9078a10d7de8",
+    "gcode": "17a066aeaed4273b7af7c9d2089670f723c1d149a8aa6a0f431c32d09932e746"
   },
   "issue-401-cone-finish.camj/op0927/parallel": {
     "moves": 28615,
@@ -155,9 +168,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "3e7a4e07c27803633e021fcdbc755c548585bbb676f74762ab90e493f4751310"
   },
   "issue-401-cone-finish.camj/op0927/waterline": {
-    "moves": 5920,
-    "motion": "b645cb2f60c2b45ee3208f18c345c5e183678070dfe3cc08ce2fee050d6f6a7b",
-    "gcode": "830c0228cef1bf2f3b78c23cc5f02fb9062ff9c489dd217725b053a8963fa006"
+    "moves": 6259,
+    "motion": "2b6174dc763032b95325f8f7a842b00a472b7c5a127f9db5534e7d1c33d4a1de",
+    "gcode": "efa2dcb8c7fe0780a042eb66a1938c5f3570d0269a481273e89cd8d76db37534"
   },
   "model-in-pocket.camj/op6792442/parallel": {
     "moves": 802,
@@ -165,9 +178,9 @@ const baseline: Record<string, {moves: number; motion: string; gcode: string}> =
     "gcode": "91c07d836db354ccb3ca83d7ac20b22034bb40529da78c0751ed193e8fb3df66"
   },
   "model-in-pocket.camj/op6792442/waterline": {
-    "moves": 3836,
-    "motion": "e31625615929fefa03233a3dd1eb3554ecdcd27beb0578724958c5ddaa706a22",
-    "gcode": "b146c8c4db7a47bad60d4dff623d7ba4a2b64a121944649761ea1f5e6b3da330"
+    "moves": 4016,
+    "motion": "6ea17994fd410b7990a57865129081c1ec9e26eaacf2042018a002e1a7e893d1",
+    "gcode": "877f37924f51bf72fbdd703189339739d376e907e6c16c66cc0f6564ba519d0c"
   }
 }
 
