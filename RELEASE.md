@@ -56,6 +56,8 @@ one to testers, rather than publishing on top of an untested build.
 
 Publishing creates the `vX.Y.Z` tag and starts `deploy.yml` ("Build and Deploy
 to GitHub Pages"), which deploys the web app. Wait for it to succeed.
+A release older than the live web app, such as a `0.0.0-…` tester build, does
+not replace it: the run ends green with a warning and skips the deploy.
 
 ## 6. Then build the stable desktop installers
 
