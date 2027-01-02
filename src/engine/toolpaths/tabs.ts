@@ -29,6 +29,7 @@ import {
 import { tabStandsInStock, unionClipperPaths } from './modelProtection'
 import { planSmoothTabMotion, splitCutMoveWithSmoothTabs } from './tabSmoothing'
 import { convertLength, type Units } from '../../utils/units'
+import { plungeLimitedMoveFeedScale, resolvedEntryStrategy } from './entry'
 import { appendAll } from './appendAll'
 
 interface Bounds2D {
@@ -567,6 +568,13 @@ export function applyEdgeRouteTabs(project: Project, operation: Operation, resul
   return applyTabsToEdgeRoute(project, operation, result)
 }
 
+/** Slow a move that goes down so that its downward speed stays within the plunge feed. */
+function holdDescent(move: ToolpathMove, operation: Operation): ToolpathMove {
+  if (!(move.to.z < move.from.z - 1e-9)) return move
+  const scale = plungeLimitedMoveFeedScale(operation.feed, operation.plungeFeed, move.from, move.to)
+  return scale < (move.feedScale ?? 1) ? { ...move, feedScale: scale } : move
+}
+
 export function applyTabsToEdgeRoute(project: Project, operation: Operation, result: ToolpathResult): ToolpathResult {
   if (!isSupportedTabOperation(operation.kind) || result.moves.length === 0) {
     return result
@@ -608,6 +616,10 @@ export function applyTabsToEdgeRoute(project: Project, operation: Operation, res
       )
     : null
 
+  // A continuous ramp promises never to go down faster than the plunge feed
+  // (issue #1612), so stepping down off a tab keeps to it as well.
+  const holdDescents = resolvedEntryStrategy(operation) === 'continuous_ramp'
+
   const adjustedMoves: ToolpathMove[] = []
   let changed = false
 
@@ -644,7 +656,7 @@ export function applyTabsToEdgeRoute(project: Project, operation: Operation, res
       ) {
         changed = true
       }
-      appendAll(adjustedMoves, splitMoves)
+      appendAll(adjustedMoves, holdDescents ? splitMoves.map((split) => holdDescent(split, operation)) : splitMoves)
       continue
     }
 

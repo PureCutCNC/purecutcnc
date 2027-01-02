@@ -145,6 +145,7 @@ export const warningsDe: Record<keyof typeof warningsEn, string> = {
   'warnings.edgeBandNoCutDepth': 'Band {topZ} -> {bottomZ} lässt nach axialem Aufmaß keine Schnitttiefe',
   'warnings.edgeNoContourForFeature': 'Für {name} konnte keine gültige Kontur erzeugt werden',
   'warnings.edgeRouteBlockedByParts': 'Außenkontur um {name} wurde von benachbarten Teilen freigehalten — ein Teil ihres Umrisses bleibt ungeschnitten.',
+  'warnings.edgeContinuousRampInterrupted': 'Die Bahn wird durch eine Spannzwinge, einen Bereich oder ein benachbartes Teil unterbrochen. Diese Konturen wurden deshalb in einzelnen Zustellungen mit Rampeneinfahrt statt als durchgehende Rampe gefräst.',
   'warnings.edgeNoInsideContour': 'Für Band {topZ} -> {bottomZ} konnte keine gültige Innenkontur erzeugt werden',
   'warnings.edgeClosedProfilesOnly': 'Kontur-Operationen unterstützen nur geschlossene Ziel-Profile',
   // 3D surface roughing (stepdown)

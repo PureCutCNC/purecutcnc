@@ -319,7 +319,7 @@ export function generateFollowLineToolpath(
       }
     }
 
-    if (operation.entryStrategy !== undefined && operation.entryStrategy !== 'helix' && operation.entryStrategy !== 'plunge') {
+    if (operation.entryStrategy === 'ramp') {
       return {
         operationId: operation.id,
         moves: [],

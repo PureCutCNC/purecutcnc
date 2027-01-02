@@ -48,6 +48,7 @@ import {
 } from '../../types/project'
 import { isRestSource } from '../../engine/operations/operationChains'
 import { CLEARING_CONTROL_SUPPORT, clearingControlApplies } from '../../engine/toolpaths/clearingControls'
+import { supportsContinuousRamp } from '../../engine/toolpaths/entry'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Assertion failed: ${message}`)
@@ -75,7 +76,7 @@ const ALL_PASSES: OperationPass[] = ['rough', 'finish']
 // roundLinkCorners row #554 added was never exercised.
 const ALL_PATTERNS: PocketPattern[] = ['offset', 'seeded_offset', 'parallel', 'waterline']
 const ALL_DRILL_TYPES: DrillType[] = ['simple', 'peck', 'dwell', 'chip_breaking', 'helical', 'countersink']
-const ALL_ENTRY_STRATEGIES: EntryStrategy[] = ['plunge', 'helix', 'ramp']
+const ALL_ENTRY_STRATEGIES: EntryStrategy[] = ['plunge', 'helix', 'ramp', 'continuous_ramp']
 
 function makeOperation(overrides: Partial<Operation> = {}): Operation {
   return {
@@ -428,6 +429,9 @@ function testRampAngleRendersFromExactlyOnePlace() {
   const helixPocket = makeOperation({ kind: 'pocket', entryStrategy: 'helix' })
   assert(rampAngle.appliesTo(helixPocket), 'a helical pocket entry shows the ramp angle')
 
+  const continuousRoute = makeOperation({ kind: 'edge_route_outside', entryStrategy: 'continuous_ramp' })
+  assert(rampAngle.appliesTo(continuousRoute), 'a continuous ramp shows its steepest angle')
+
   const plungePocket = makeOperation({ kind: 'pocket', entryStrategy: 'plunge' })
   assert(!rampAngle.appliesTo(plungePocket), 'a plunging pocket has no ramp angle')
 
@@ -435,6 +439,23 @@ function testRampAngleRendersFromExactlyOnePlace() {
   const helixDiameter = OPERATION_FIELDS.find((field) => field.id === 'entryHelixDiameter')
   assert(helixDiameter, 'entryHelixDiameter must be declared')
   assert(!helixDiameter.appliesTo(helicalDrill), 'helical drilling bores to the circle, not a percentage')
+  assert(!helixDiameter.appliesTo(continuousRoute), 'a continuous ramp has no helix')
+}
+
+function testContinuousRampIsOfferedOnRoughEdgeRoutesOnly() {
+  // Anywhere else a stored value is shown, and cut, as Ramp (issue #1612).
+  for (const operation of everyOperationShape()) {
+    const edge = operation.kind === 'edge_route_inside' || operation.kind === 'edge_route_outside'
+    const expected = edge && operation.pass === 'rough' && operation.edgeStrategy !== 'trochoidal'
+    assert(supportsContinuousRamp(operation) === expected, `${operation.kind} ${operation.pass} ${operation.edgeStrategy}`)
+    if (operation.entryStrategy === 'continuous_ramp' && !expected) {
+      assert(resolvedEntryStrategy(operation) !== 'continuous_ramp', `${operation.kind} ${operation.pass} must not read it back`)
+    }
+  }
+  const rest = makeOperation({
+    kind: 'edge_route_inside', entryStrategy: 'continuous_ramp', chainLink: { role: 'rest', rootId: 'root' },
+  })
+  assert(!supportsContinuousRamp(rest) && resolvedEntryStrategy(rest) === 'ramp', 'a Rest pass reads it as Ramp')
 }
 
 function testStockToLeaveFollowsTheSurfacePattern() {
@@ -631,6 +652,7 @@ testGroupsWithNothingToShowDoNotRender()
 testXyLeadIsOfferedOnEdgeRoutesButNotTrochoidalOnes()
 testTrochoidalPredicatesMatchTheEnginesOwn()
 testRampAngleRendersFromExactlyOnePlace()
+testContinuousRampIsOfferedOnRoughEdgeRoutesOnly()
 testStockToLeaveFollowsTheSurfacePattern()
 testStockRadialReferenceFollowsTheFace()
 testRoundLinkCornersFollowsTheGeneratorsOwnLinking()

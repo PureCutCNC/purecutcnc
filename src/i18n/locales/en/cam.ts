@@ -328,6 +328,7 @@ export const camEn = {
   'cam.operation.entryPlunge': 'Plunge',
   'cam.operation.entryHelix': 'Helix',
   'cam.operation.entryRamp': 'Ramp',
+  'cam.operation.entryContinuousRamp': 'Continuous ramp',
   'cam.operation.entryRampAngle': 'Ramp angle (°)',
   'cam.operation.entryHelixDiameter': 'Helix diameter (%)',
   'cam.operation.xyLeadStrategy': 'XY approach & exit',

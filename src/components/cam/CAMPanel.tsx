@@ -113,6 +113,7 @@ import {
   operationFieldsForGroup,
   operationGroupSummaryField,
   resolvedEntryStrategy,
+  supportsContinuousRamp,
   stockRadialRefVariant,
   type OperationFieldId,
 } from './operationFields'
@@ -1143,6 +1144,7 @@ export function CAMPanel({
       plunge: camT('cam.operation.entryPlunge'),
       helix: camT('cam.operation.entryHelix'),
       ramp: camT('cam.operation.entryRamp'),
+      continuous_ramp: camT('cam.operation.entryContinuousRamp'),
     }
     const flatBottomSettings = operation.flatBottomVCarve
     const flatBottomPocketChoices = flatBottomSettings ? flatBottomEnclosingPockets(project, operation.target) : []
@@ -1619,6 +1621,9 @@ export function CAMPanel({
               { value: 'plunge', label: entryLabels.plunge },
               { value: 'helix', label: entryLabels.helix },
               ...(isTrochoidalOp ? [] : [{ value: 'ramp' as EntryStrategy, label: entryLabels.ramp }]),
+              ...(supportsContinuousRamp(operation)
+                ? [{ value: 'continuous_ramp' as EntryStrategy, label: entryLabels.continuous_ramp }]
+                : []),
             ]}
             onChange={(value) => updateOperation(operation.id, { entryStrategy: value })}
           />

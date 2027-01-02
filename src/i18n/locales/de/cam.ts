@@ -325,6 +325,7 @@ export const camDe: Record<keyof typeof camEn, string> = {
   'cam.operation.entryPlunge': 'Senkrecht eintauchen',
   'cam.operation.entryHelix': 'Helix',
   'cam.operation.entryRamp': 'Rampe',
+  'cam.operation.entryContinuousRamp': 'Durchgehende Rampe',
   'cam.operation.entryRampAngle': 'Rampenwinkel (°)',
   'cam.operation.entryHelixDiameter': 'Helixdurchmesser (%)',
   'cam.operation.xyLeadStrategy': 'XY-An- und Abfahrt',

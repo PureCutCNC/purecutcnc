@@ -89,6 +89,7 @@ export const bookletEs: Record<keyof typeof bookletEn, string> = {
   'booklet.label.xyLeadStrategy': 'Aproximación y salida XY',
   'booklet.entryStrategy.helix': 'Helicoidal',
   'booklet.entryStrategy.ramp': 'Rampa',
+  'booklet.entryStrategy.continuousRamp': 'Rampa continua',
   'booklet.xyLead.arc': 'Arco tangente',
   'booklet.label.cleanWallCorners': 'Redondear esquinas de pared',
   'booklet.label.cornerRelief': 'Relieve de esquinas',

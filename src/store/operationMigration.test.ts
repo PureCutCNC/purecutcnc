@@ -23,6 +23,7 @@
 
 import {
   BASE_PROJECT_VERSION,
+  CONTINUOUS_RAMP_PROJECT_VERSION,
   circleProfile,
   defaultGrid,
   defaultStock,
@@ -449,6 +450,26 @@ test('a migrated file is stamped with the current version, so the reset happens 
   const saved = JSON.parse(JSON.stringify(first.project)) as ProjectFormatInput
   const again = decodeProjectFormat(saved)
   assert(again.edgeEntryStrategiesReset === 0, `a re-load must not reset again, got ${again.edgeEntryStrategiesReset}`)
+})
+
+// ── Format 3.9: the continuous ramp entry (#1612) ──
+
+test('a continuous ramp survives a save and reopen, and only it raises the format version', () => {
+  const plain = decodeProjectFormat(entryFile('3.2', { pass: 'rough', entryStrategy: 'ramp' })).project
+  assert(plain.version === BASE_PROJECT_VERSION, `expected ${BASE_PROJECT_VERSION} without it, got ${plain.version}`)
+
+  const chosen = decodeProjectFormat({
+    ...plain, operations: plain.operations.map((entry) => ({ ...entry, entryStrategy: 'continuous_ramp' as const })),
+  }).project
+  assert(chosen.version === CONTINUOUS_RAMP_PROJECT_VERSION, `expected ${CONTINUOUS_RAMP_PROJECT_VERSION}, got ${chosen.version}`)
+  const reopened = decodeProjectFormat(JSON.parse(JSON.stringify(chosen)) as ProjectFormatInput).project
+  assert(reopened.operations[0].entryStrategy === 'continuous_ramp', `expected the choice kept, got ${reopened.operations[0].entryStrategy}`)
+  assert(reopened.version === CONTINUOUS_RAMP_PROJECT_VERSION, 'and the version with it')
+
+  const undone = decodeProjectFormat({
+    ...reopened, operations: reopened.operations.map((entry) => ({ ...entry, entryStrategy: 'ramp' as const })),
+  }).project
+  assert(undone.version === BASE_PROJECT_VERSION, `choosing another entry goes back to ${BASE_PROJECT_VERSION}, got ${undone.version}`)
 })
 
 console.log(`\noperationMigration.test.ts: ${passed} passed, ${failed} failed`)

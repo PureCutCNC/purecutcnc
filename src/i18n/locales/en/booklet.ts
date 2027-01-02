@@ -87,6 +87,7 @@ export const bookletEn = {
   'booklet.label.xyLeadStrategy': 'XY approach & exit',
   'booklet.entryStrategy.helix': 'Helix',
   'booklet.entryStrategy.ramp': 'Ramp',
+  'booklet.entryStrategy.continuousRamp': 'Continuous ramp',
   'booklet.xyLead.arc': 'Tangent arc',
   'booklet.label.cleanWallCorners': 'Round wall corners',
   'booklet.label.cornerRelief': 'Corner relief',

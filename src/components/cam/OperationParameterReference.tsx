@@ -224,6 +224,17 @@ export function OperationParameterReference({
           </OpParamRefFrame>
         )
       }
+      if (variant === 'continuous_ramp') {
+        // Sloped laps all the way round the part, and a flat one at the bottom.
+        return (
+          <OpParamRefFrame label={label}>
+            <path className="gear-reference__outline" d="M14 4h30v24h-30z" />
+            <path className="gear-reference__guide" d="M44 9L14 12M44 15L14 18" />
+            <path className="gear-reference__accent" d="M14 6l30 3M14 12l30 3M14 18l30 6H14" />
+            <path className="gear-reference__accent-fill" d="M9 24l5.5-3.2v6.4z" />
+          </OpParamRefFrame>
+        )
+      }
       return (
         <OpParamRefFrame label={label}>
           <path className="gear-reference__outline" d="M6 27h46" />

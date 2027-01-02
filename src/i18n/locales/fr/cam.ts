@@ -303,6 +303,7 @@ export const camFr: Record<keyof typeof camEn, string> = {
   'cam.operation.entryPlunge': 'Plongée',
   'cam.operation.entryHelix': 'Hélicoïdale',
   'cam.operation.entryRamp': 'Rampe',
+  'cam.operation.entryContinuousRamp': 'Rampe continue',
   'cam.operation.entryRampAngle': 'Angle de rampe (°)',
   'cam.operation.entryHelixDiameter': 'Diamètre hélicoïdal (%)',
   'cam.operation.xyLeadStrategy': 'Approche et sortie XY',

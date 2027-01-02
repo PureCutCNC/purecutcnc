@@ -16,7 +16,7 @@
 
 import { resolveVerticalOvercut, verticalOvercutWarning } from '../toolpaths/verticalOvercut'
 import { edgeRouteOvercutApplies } from '../toolpaths/verticalOvercutTargets'
-import type { CornerReliefStyle, Operation, OperationKind, OperationPass, Project, Tool } from '../../types/project'
+import type { CornerReliefStyle, EntryStrategy, Operation, OperationKind, OperationPass, Project, Tool } from '../../types/project'
 // Presentation exception: the booklet report is a user-facing document, so
 // it maps structured warnings to localized text here via the i18n layer.
 import { translate } from '../../i18n/store'
@@ -73,10 +73,12 @@ function machiningOrderLabel(order: NonNullable<Operation['machiningOrder']>): s
   return order === 'feature_first' ? translate('booklet.machiningOrder.featureFirst') : translate('booklet.machiningOrder.levelFirst')
 }
 
-function entryStrategyLabel(strategy: 'helix' | 'ramp'): string {
-  return strategy === 'helix'
-    ? translate('booklet.entryStrategy.helix')
-    : translate('booklet.entryStrategy.ramp')
+function entryStrategyLabel(strategy: Exclude<EntryStrategy, 'plunge'>): string {
+  switch (strategy) {
+    case 'helix': return translate('booklet.entryStrategy.helix')
+    case 'ramp': return translate('booklet.entryStrategy.ramp')
+    case 'continuous_ramp': return translate('booklet.entryStrategy.continuousRamp')
+  }
 }
 
 function edgeStrategyLabel(strategy: NonNullable<Operation['edgeStrategy']>): string {

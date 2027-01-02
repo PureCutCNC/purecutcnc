@@ -52,6 +52,7 @@ import { hasConfiguredFinishScallopHeight } from '../../engine/toolpaths/scallop
 import {
   isTrochoidalOperation,
   resolvedEntryStrategy,
+  supportsContinuousRamp,
   supportsEntryStrategy,
 } from '../../engine/toolpaths/entry'
 import { isFollowSurfaceRough, supportsFollowSurfaceRough } from '../../engine/toolpaths/roughSurfaceFollow'
@@ -105,7 +106,7 @@ function isEdgeRouteKind(kind: OperationKind): boolean {
 // the generators all ask, and a copy per surface is how a panel ends up
 // offering a setting the generator ignores. Edge routes joined the list in
 // #708, when `edge.ts` stopped carrying its own copy of pocket's motion layer.
-export { isFollowSurfaceRough, isTrochoidalOperation, resolvedEntryStrategy, supportsEntryStrategy, supportsFollowSurfaceRough }
+export { isFollowSurfaceRough, isTrochoidalOperation, resolvedEntryStrategy, supportsContinuousRamp, supportsEntryStrategy, supportsFollowSurfaceRough }
 
 /** Countersink drilling derives its depth from a mouth diameter and a V-bit. */
 export function isCountersinkDrill(operation: Operation): boolean {
@@ -536,7 +537,7 @@ export const OPERATION_FIELDS: readonly OperationFieldSpec[] = [
     // drilling. The two predicates are disjoint (drilling offers no entry
     // strategy), so the field still renders from exactly one place.
     appliesTo: (operation) => (supportsEntryStrategy(operation)
-      && (resolvedEntryStrategy(operation) === 'helix' || resolvedEntryStrategy(operation) === 'ramp'))
+      && resolvedEntryStrategy(operation) !== 'plunge')
       || (operation.kind === 'drilling' && operation.drillType === 'helical'),
   },
   {
