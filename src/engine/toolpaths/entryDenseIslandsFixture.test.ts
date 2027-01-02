@@ -66,6 +66,11 @@
  * entries moved, by at most 0.025 in. The cut, plunge and lead-out counts are
  * unchanged, and so are the warnings; #812's search was not touched.
  *
+ * They were re-recorded again for #1619, which holds the step down off a tab to
+ * the plunge feed. Sixteen vertical `lead_in` moves (4 rough, 12 finish) went
+ * from F30 to F12. Every position and move kind, and the posted program apart
+ * from its F words, compared equal before and after.
+ *
  * Run with: npx tsx src/engine/toolpaths/entryDenseIslandsFixture.test.ts
  */
 
@@ -140,12 +145,12 @@ const EXPECTED: Expectation[] = [
   },
   {
     id: 'op0627', kind: 'edge_route_inside', label: 'Edge route inside (rough)',
-    moves: 45_889, hash: '645b693a74de4c7f',
+    moves: 45_889, hash: 'a42b9319183578f6',
     warnings: { edgeNoInsideContour: 21, entryStrategyFallback: 12, entryHelixDiameterClamped: 4, tabNoIntersect: 10 },
   },
   {
     id: 'op0628', kind: 'edge_route_inside', label: 'Edge route inside (finish)',
-    moves: 14_251, hash: '0b2f05f5818fe1c6',
+    moves: 14_251, hash: '4751d6753b7724df',
     warnings: { edgeNoInsideContour: 12, entryStrategyFallback: 17, entryHelixDiameterClamped: 3, tabNoIntersect: 10 },
   },
   {
@@ -159,7 +164,7 @@ const EXPECTED: Expectation[] = [
 ]
 
 /** Posted through the bundled `grbl` definition; the moves are what #812 touches, not the dialect. */
-const EXPECTED_GCODE_BYTES = 1_545_392
+const EXPECTED_GCODE_BYTES = 1_545_680
 
 /**
  * sha256 of the posted program, with the generation stamp normalised away.
@@ -176,7 +181,7 @@ const EXPECTED_GCODE_BYTES = 1_545_392
  * segment-deviation check. The individual move hashes and the program with
  * arc fitting disabled match the previous export.
  */
-const EXPECTED_GCODE_HASH = 'df56276035dfb0c9'
+const EXPECTED_GCODE_HASH = '4b8335f452e44577'
 
 /** The one environment-dependent line of the program, replaced by a placeholder. */
 function withoutGeneratedStamp(gcode: string): string {
