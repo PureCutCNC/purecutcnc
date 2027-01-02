@@ -35,7 +35,16 @@ jobs:
           token: ${{ secrets.PAGES_DEPLOY_TOKEN }}
           path: pages-repo
 
+      # A release older than the live app (a tester build such as
+      # v0.0.0-release-0.6.0-preview.1) must not replace it (#1013).
+      - name: Check the live web app version
+        id: web-gate
+        env:
+          RELEASE_VERSION: ${{ github.event.release.tag_name }}
+        run: npx tsx tools/download-manifest-gate/cli.ts web "$RELEASE_VERSION"
+
       - name: Write version.json
+        if: steps.web-gate.outputs.publish == 'true'
         env:
           RELEASE_VERSION: ${{ github.event.release.tag_name }}
           RELEASE_NAME: ${{ github.event.release.name }}
@@ -54,12 +63,14 @@ jobs:
           "
 
       - name: Copy build output to app folder
+        if: steps.web-gate.outputs.publish == 'true'
         run: |
           rm -rf pages-repo/app
           mkdir -p pages-repo/app
           cp -r dist/. pages-repo/app/
 
       - name: Commit and push
+        if: steps.web-gate.outputs.publish == 'true'
         run: |
           cd pages-repo
           git config user.name "github-actions[bot]"

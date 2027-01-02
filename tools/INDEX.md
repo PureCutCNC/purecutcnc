@@ -6,4 +6,4 @@
 
 - [`manual-impact/`](manual-impact/INDEX.md) — parser and CLI for the PR description's Manual impact section (#818).
 
-- [`download-manifest-gate/`](download-manifest-gate/INDEX.md) — deploy-side version gate for the public download manifests (#1000).
+- [`download-manifest-gate/`](download-manifest-gate/INDEX.md) — deploy-side version gate for the public download manifests (#1000) and the web app (#1013).
