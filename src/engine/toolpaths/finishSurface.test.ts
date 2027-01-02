@@ -1715,7 +1715,12 @@ function testWaterlineAdaptiveDoesNotRefineSteepVerticalWalls(): void {
   project.operations = [operation]
   const result = generateFinishSurfaceToolpath(project, operation)
   const projectedCuts = cutMoves(result.moves).filter((move) => move.source === 'projectedBand' || move.source === 'projectedCap')
-  const projected3DCuts = projectedCuts.filter((move) => Math.abs(move.from.z - move.to.z) > 1e-6)
+  // The passes over the flat top roll over its edges, so they slope there; on
+  // the walls below nothing may (#1473).
+  const { radius } = normalizeToolForProject(project.tools[0], project)
+  const projected3DCuts = projectedCuts.filter((move) => (
+    Math.abs(move.from.z - move.to.z) > 1e-6 && Math.min(move.from.z, move.to.z) < 4 - radius
+  ))
 
   assert(projected3DCuts.length === 0,
     `expected vertical-wall waterline to avoid sloped projected micro-offset cuts, got ${projected3DCuts.length}`)
