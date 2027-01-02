@@ -1595,16 +1595,20 @@ function generateEdgeRouteToolpathSingle(
     && (operation.pass === 'finish' || roughingRingIsTheFinishedWall(operation))
   const carriesWallLead = wallQualifiesForLead && descentCanAffordALead(operation)
   /**
-   * A requested OUTSIDE ramp is kerf-bound (issue #1084): it may only follow
-   * the operation's own cut polyline, so an XY lead would stage the descent
-   * off that wall and outside the kerf the level cut removes. The lead is
-   * omitted and reported; the finish-wall witness mark that trades away is
-   * accepted as part of this bounded safety fix. Requested helix entries and
-   * their ramp fallback keep their existing lead behaviour.
+   * A kerf-bound ramp may only follow the operation's own cut polyline, so an
+   * XY lead would stage the descent off that wall and outside the kerf the
+   * level cut removes. The lead is omitted and reported. Requested helix
+   * entries and their ramp fallback keep their existing placement and lead.
+   *
+   * Every OUTSIDE ramp is kerf-bound (issue #1084), and the finish-wall
+   * witness mark that trades away is accepted: the alternative cut uncut stock
+   * beside the part. INSIDE only a rough ramp is (issue #990). An inside finish
+   * ramp stays in the cavity, where it does not rub back and forth on the
+   * finished wall.
    */
-  const outsideRampOnCutPath = operation.kind === 'edge_route_outside'
-    && !isTrochoidal
+  const rampOnCutPath = !isTrochoidal
     && operation.entryStrategy === 'ramp'
+    && (operation.kind === 'edge_route_outside' || operation.pass === 'rough')
   // The ARRIVAL is safe because a helix bores its staging point before the arc
   // reaches it. The DEPARTURE has no such thing: it drives out of the finished
   // slot into whatever stands beside it and then retracts vertically out of the
@@ -2026,6 +2030,29 @@ function generateEdgeRouteToolpathSingle(
   const clampPathsForSpan = (topZ: number, bottomZ: number, clearance: number) =>
     obstaclePathsForSpan(clampObstacles, topZ, bottomZ, clearance)
 
+  /** Lead options for this route, or undefined when this pass carries no lead. */
+  function wallLeadOptions(domain: () => EntryClearanceRegion[]): XyLeadOptions | undefined {
+    if (!carriesWallLead) return undefined
+    if (rampOnCutPath) {
+      // The ramp and the lead want opposite things here: #695 staged the lead
+      // in open, domain-validated air off the wall, while a kerf-bound ramp
+      // must stay on the wall path. Keeping the lead would put the descent
+      // back in the uncut stock beside the profile, which is the #1084 defect.
+      // Omit it and say so rather than silently ignoring the request.
+      if (operation.xyLeadStrategy === 'arc') {
+        appendUniqueWarning(warnings, { code: 'xyLeadNoViablePath' })
+      }
+      return undefined
+    }
+    return resolveXyLeadOptions(
+      operation,
+      tool.diameter,
+      domain(),
+      regionMask !== null,
+      (warning) => appendUniqueWarning(warnings, warning),
+    )
+  }
+
   if (operation.kind === 'edge_route_inside') {
     const resolved = resolveInsideEdgeRegions(project, operation)
     appendAll(warnings, resolved.warnings)
@@ -2046,15 +2073,7 @@ function generateEdgeRouteToolpathSingle(
       // An inside route shares the pocket's domain: the tool-centre region the
       // contour was inset from. The arc sweeps into the cavity, which is the
       // material this route is removing.
-      const bandLeadOptions = carriesWallLead
-        ? resolveXyLeadOptions(
-          operation,
-          tool.diameter,
-          insetRegions,
-          regionMask !== null,
-          (warning) => appendUniqueWarning(warnings, warning),
-        )
-        : undefined
+      const bandLeadOptions = wallLeadOptions(() => insetRegions)
       // The band's own inset regions ARE the lead and entry domain, and they can
       // run past the targets when a non-target subtract folds in (#526), so the
       // tab keep-out is framed by them rather than by the targets.
@@ -2073,6 +2092,10 @@ function generateEdgeRouteToolpathSingle(
       // helixes in away from the wall and reaches the wall by widening orbits.
       // Its inset here is the guide offset, not the tool-centre path, so this
       // domain would not describe its cutter anyway.
+      //
+      // A rough ramp follows the cut path, which is this domain's own boundary.
+      // It needs no `WALL_PATH_TOUCH_TOLERANCE`: the path is that same Clipper
+      // result, not a second one, and region and clamp cuts interpolate on it.
       const bandEntryPolicy = isTrochoidal
         ? undefined
         : createEntryPolicy(
@@ -2187,11 +2210,14 @@ function generateEdgeRouteToolpathSingle(
           const cutLoops = (target: ToolpathMove[], loops: Point[][], from: ToolpathPoint | null) => cutClosedContours(
             target, loops, z, safeZ, maxLinkDistance, from,
             restDomain !== undefined && levelEntry !== undefined,
-            'conventional', undefined, levelEntry, undefined, false, levelLead,
+            'conventional', undefined, levelEntry, undefined, false, levelLead, rampOnCutPath,
           )
           const cutSpan: WallSpanCutter = (target, { points, closed }, from) => closed
             ? cutLoops(target, [points], from)
-            : cutOpenWallSpan(target, points, z, from, safeZ, levelLead, levelEntry)
+            : cutOpenWallSpan(
+              target, points, z, from, safeZ, levelLead,
+              rampOnCutPath ? withEntryRampPath(levelEntry, { points, closed: false }) : levelEntry,
+            )
           const level: WallLevel = {
             areas: () => wallAreas(fragments, cutSpan, tool.radius),
             cut(from, selected) {
@@ -2342,29 +2368,6 @@ function generateEdgeRouteToolpathSingle(
     }
   }
 
-  /** Lead options for an outside route, or undefined when this pass carries no lead. */
-  function outsideLeadOptions(domain: () => EntryClearanceRegion[]): XyLeadOptions | undefined {
-    if (!carriesWallLead) return undefined
-    if (outsideRampOnCutPath) {
-      // The ramp and the lead want opposite things here: #695 staged the lead
-      // in open, domain-validated air off the wall, while #1084's kerf-bound
-      // ramp must stay on the wall path. Keeping the lead would put the
-      // descent back in the uncut stock beside the profile, which is the
-      // defect. Omit it and say so rather than silently ignoring the request.
-      if (operation.xyLeadStrategy === 'arc') {
-        appendUniqueWarning(warnings, { code: 'xyLeadNoViablePath' })
-      }
-      return undefined
-    }
-    return resolveXyLeadOptions(
-      operation,
-      tool.diameter,
-      domain(),
-      regionMask !== null,
-      (warning) => appendUniqueWarning(warnings, warning),
-    )
-  }
-
   /**
    * The Z entry policy for an outside route (issue #708).
    *
@@ -2481,10 +2484,10 @@ function generateEdgeRouteToolpathSingle(
           const wallLevels = fragmentedContourLevels(
             moves, contours, levels, safeZ, tool.diameter,
             regionMask, obstacleMaskForZ,
-            outsideLeadForLevel(outsideLeadOptions(combinedDomain)),
+            outsideLeadForLevel(wallLeadOptions(combinedDomain)),
             outsideEntryForLevel(outsideEntryPolicy(combinedDomain)),
             warnPartsBlockingRoute(run.targets.map((target) => target.feature.name).join(', ')),
-            outsideRampOnCutPath,
+            rampOnCutPath,
             restDomain,
           )
           if (restDomain) appendAll(restLevels, [...wallLevels])
@@ -2581,10 +2584,10 @@ function generateEdgeRouteToolpathSingle(
         const wallLevels = fragmentedContourLevels(
           moves, contours, levels, safeZ, tool.diameter,
           regionMask, obstacleMaskForZ,
-          outsideLeadForLevel(outsideLeadOptions(targetDomain)),
+          outsideLeadForLevel(wallLeadOptions(targetDomain)),
           outsideEntryForLevel(outsideEntryPolicy(targetDomain)),
           warnPartsBlockingRoute(target.feature.name),
-          outsideRampOnCutPath,
+          rampOnCutPath,
           restDomain,
         )
         if (restDomain) appendAll(restLevels, [...wallLevels])

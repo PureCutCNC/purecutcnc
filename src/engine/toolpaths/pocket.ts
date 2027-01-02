@@ -32,6 +32,7 @@ import {
   isEntryHandoffMove,
   synthesizeEntry,
   withEntryHandoffFeedScale,
+  withEntryRampPath,
   withEntryStartZ,
   type EntryPolicy,
 } from './entry'
@@ -2317,6 +2318,12 @@ export function cutClosedContours(
   tangentLink?: TangentLinkOptions,
   contoursAlreadyDirected = false,
   xyLead?: XyLeadContext,
+  /**
+   * Keep a requested ramp on the loop it enters (issue #990). Decided here
+   * because the loops of one batch are reordered and re-seamed below, so only
+   * this function knows which loop, from which start, an entry belongs to.
+   */
+  rampOnContour = false,
 ): ToolpathPoint | null {
   const directedContours = contoursAlreadyDirected
     ? contours
@@ -2366,7 +2373,7 @@ export function cutClosedContours(
       safeZ,
       maxLinkDistance,
       linkCheck,
-      entryPolicy,
+      rampOnContour ? withEntryRampPath(entryPolicy, { points: ring, closed: true }) : entryPolicy,
     )
     if (leadPlan && xyLead) {
       nextPosition = emitXyLead(moves, nextPosition, leadPlan, z, xyLead.options, 'lead_in')
