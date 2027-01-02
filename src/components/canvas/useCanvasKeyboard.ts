@@ -49,6 +49,7 @@ import {
   computeScaleFactorFromPreview,
   type OperationDimEdit,
 } from './manualEntry'
+import { isMoveDistanceEdit } from './moveTargetClick'
 import type { ResolvedSnap } from './snappingHelpers'
 import { computeSketchViewTransform, type SketchViewState } from './viewTransform'
 import { faceAngles } from '../../store/helpers/activeFace'
@@ -540,6 +541,19 @@ export function useCanvasKeyboard(ctx: CanvasKeyboardCtx): {
         setOperationDimEdit(null)
         canvasRef.current?.focus({ preventScroll: true })
       }
+      return
+    }
+
+    // A tap shows the distance without focusing it; a keyboard can still use it (#1621).
+    if (
+      (event.key === 'Tab' || event.key === 'Enter')
+      && pendingMove?.fromPoint
+      && pendingMove.toPoint
+      && isMoveDistanceEdit(operationDimEditRef.current)
+    ) {
+      event.preventDefault()
+      if (event.key === 'Enter') move.commitMoveDistanceEditFromPanel()
+      else dimEdit.widthInputRef.current?.focus({ preventScroll: true })
       return
     }
 

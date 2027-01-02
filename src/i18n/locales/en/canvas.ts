@@ -215,7 +215,8 @@ export const canvasEn = {
   'canvas.move.moveLabel': 'Move {mode} controls',
   'canvas.move.confirm': 'Confirm',
   'canvas.move.cancel': 'Cancel',
-  'canvas.move.summary.selectTarget': 'Select a target point to set the direction and default distance.',
+  'canvas.move.summary.tabDistance': 'Tab lets you type an exact distance.',
+  'canvas.move.summary.tapTarget': 'Tap a target point, then confirm the distance.',
 
   // ── Transform workflow panel ──
   'canvas.transform.title.resize': 'Resize',

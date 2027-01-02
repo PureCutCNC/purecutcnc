@@ -25,6 +25,7 @@ import type { PendingMoveTool } from '../../store/types'
 import type { Point, Project } from '../../types/project'
 import { formatLength, parseLengthInput } from '../../utils/units'
 import { computeMoveDistancePreviewPoint, type OperationDimEdit } from './manualEntry'
+import { isMoveDistanceEdit, resolveMoveTargetClick } from './moveTargetClick'
 import { modelMoveOverhang } from '../../store/helpers/modelPlacement'
 import { projectedMoveTarget } from '../../store/helpers/rotaryMove'
 import { useCanvasWorkflowPanel } from './useCanvasWorkflowPanel'
@@ -60,6 +61,9 @@ export interface MoveWorkflow {
   cancelMoveFromPanel: () => void
   placeModelFromCanvas: (target: Point) => void
   beginMoveDistanceEntry: (referencePoint: Point) => void
+  /** A canvas click once the from point is set. `target` is null when a required snap did not resolve. */
+  handleTargetClick: (target: Point | null, pointerType: string | null) => void
+  editShownDistance: () => void
   beginMoveDistanceEntryFromPreview: () => void
   commitMoveDistanceEditFromPanel: () => void
 }
@@ -88,7 +92,8 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
     !!pendingMove
     && !!pendingMove.fromPoint
     && !!pendingMove.toPoint
-    && (operationDimEdit?.kind === 'move' || operationDimEdit?.kind === 'copy')
+    && isMoveDistanceEdit(operationDimEdit)
+  const distanceShownOnly = isMoveDistanceEdit(operationDimEdit) && operationDimEdit.shownOnly === true
   const copyCountPromptActive =
     pendingMove?.mode === 'copy' && !!pendingMove.fromPoint && !!pendingMove.toPoint && !moveDistanceEditActive
 
@@ -104,7 +109,7 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
     containerRef,
     canvasRef,
     clearTransientCanvasState,
-    focusCanvasOnOpen: !moveDistanceEditActive && !copyCountPromptActive,
+    focusCanvasOnOpen: (!moveDistanceEditActive || distanceShownOnly) && !copyCountPromptActive,
     pageLevel: true,
   })
 
@@ -129,7 +134,7 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
     moveWorkflowPanel.focusCanvasAfterAction()
   }
 
-  function beginMoveDistanceEntry(referencePoint: Point) {
+  function beginMoveDistanceEntry(referencePoint: Point, shownOnly = false) {
     const pm = pendingMoveRef.current
     if (!pm?.fromPoint) return
     const dx = referencePoint.x - pm.fromPoint.x
@@ -140,7 +145,45 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
     setOperationDimEdit({
       kind: pm.mode,
       distance: formatLength(distance, projectRef.current.meta.units),
+      shownOnly,
     })
+  }
+
+  function editShownDistance() {
+    setOperationDimEdit((current) => isMoveDistanceEdit(current) && current.shownOnly
+      ? { ...current, shownOnly: false }
+      : current)
+  }
+
+  /** Move: commit at the target. Copy: keep the target and ask for the number of copies. */
+  function finishAtTarget(toPoint: Point) {
+    const pm = pendingMoveRef.current
+    if (!pm?.fromPoint) return
+    if (pm.mode === 'move') {
+      completePendingMove(toPoint)
+      setPendingMovePreviewPointRef(null)
+    } else {
+      setPendingMoveTo(toPoint)
+      setPendingMovePreviewPointRef({ point: toPoint, session: pm.session })
+      setCopyCountDraft('1')
+    }
+    setOperationDimEdit(null)
+    moveWorkflowPanel.focusCanvasAfterAction()
+  }
+
+  function handleTargetClick(target: Point | null, pointerType: string | null) {
+    const pm = pendingMoveRef.current
+    if (!pm?.fromPoint) return
+    const action = resolveMoveTargetClick(pointerType, !!pm.toPoint, operationDimEditRef.current)
+    if (action === 'apply') {
+      commitMoveDistanceEditFromPanel()
+      return
+    }
+    if (action === 'ignore' || !target) return
+    // The second half of a double-click on the from point is not a target.
+    if (Math.hypot(target.x - pm.fromPoint.x, target.y - pm.fromPoint.y) < 1e-9) return
+    if (action === 'confirm') beginMoveDistanceEntry(target, true)
+    else finishAtTarget(target)
   }
 
   function beginMoveDistanceEntryFromPreview() {
@@ -155,7 +198,7 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
 
   function commitMoveDistanceEditFromPanel() {
     const currentEdit = operationDimEditRef.current
-    if (!currentEdit || (currentEdit.kind !== 'move' && currentEdit.kind !== 'copy')) return
+    if (!isMoveDistanceEdit(currentEdit)) return
     const pm = pendingMoveRef.current
     if (!pm?.fromPoint) return
     const distance = parseLengthInput(currentEdit.distance, projectRef.current.meta.units)
@@ -170,16 +213,7 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
       pm.fromPoint,
       computeMoveDistancePreviewPoint(pm.fromPoint, referencePoint, distance),
     )
-    if (currentEdit.kind === 'move') {
-      completePendingMove(toPoint)
-      setPendingMovePreviewPointRef(null)
-    } else {
-      setPendingMoveTo(toPoint)
-      setPendingMovePreviewPointRef({ point: toPoint, session: pm.session })
-      setCopyCountDraft('1')
-    }
-    setOperationDimEdit(null)
-    moveWorkflowPanel.focusCanvasAfterAction()
+    finishAtTarget(toPoint)
   }
 
   // Focus the copy-count input when it becomes active
@@ -225,6 +259,8 @@ export function useMoveWorkflow(ctx: MoveWorkflowCtx): MoveWorkflow {
     cancelMoveFromPanel,
     placeModelFromCanvas,
     beginMoveDistanceEntry,
+    handleTargetClick,
+    editShownDistance,
     beginMoveDistanceEntryFromPreview,
     commitMoveDistanceEditFromPanel,
   }

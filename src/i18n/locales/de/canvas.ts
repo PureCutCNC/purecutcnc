@@ -210,7 +210,8 @@ export const canvasDe: Record<keyof typeof canvasEn, string> = {
   'canvas.move.moveLabel': '{mode}-Steuerung verschieben',
   'canvas.move.confirm': 'Bestätigen',
   'canvas.move.cancel': 'Abbrechen',
-  'canvas.move.summary.selectTarget': 'Wählen Sie einen Zielpunkt, um Richtung und Standardabstand festzulegen.',
+  'canvas.move.summary.tabDistance': 'Drücken Sie Tab, um einen genauen Abstand einzugeben.',
+  'canvas.move.summary.tapTarget': 'Tippen Sie auf einen Zielpunkt und bestätigen Sie dann den Abstand.',
 
   // ── Transform workflow panel ──
   'canvas.transform.title.resize': 'Größe ändern',

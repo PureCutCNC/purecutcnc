@@ -115,6 +115,7 @@ export interface PointerGesturesCtx {
   touchDragPendingRef: MutableRefObject<{ control: SketchControlRef; world: Point; canvasPoint: CanvasPoint } | null>
   isPanningRef: MutableRefObject<boolean>
   didPanRef: MutableRefObject<boolean>
+  lastPointerTypeRef: MutableRefObject<string | null>
   lastPanPointRef: MutableRefObject<CanvasPoint | null>
   marqueeStartRef: MutableRefObject<CanvasPoint | null>
   marqueeCurrentRef: MutableRefObject<CanvasPoint | null>
@@ -273,6 +274,7 @@ export function usePointerGestures(ctx: PointerGesturesCtx): UsePointerGesturesR
     touchDragPendingRef,
     isPanningRef,
     didPanRef,
+    lastPointerTypeRef,
     lastPanPointRef,
     marqueeStartRef,
     marqueeCurrentRef,
@@ -355,6 +357,8 @@ export function usePointerGestures(ctx: PointerGesturesCtx): UsePointerGesturesR
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
+    // Not every browser reports a pointer type on the click that follows (#1621).
+    lastPointerTypeRef.current = event.pointerType
     if (isGestureActiveRef.current) return
 
     if (event.pointerType === 'touch') {

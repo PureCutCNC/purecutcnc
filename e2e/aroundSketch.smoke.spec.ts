@@ -1613,32 +1613,20 @@ test('a Turn drag on Top commits the along component of the drag, and undo resto
   expect(alongMoved).toBeLessThan(16)
   expect(alongMoved).toBeLessThan(Math.hypot(15, 7) - 1)
 
-  // The click that ends the drag measures along the bar as well, so the distance
-  // the panel shows is the along distance, not the diagonal the pointer
-  // travelled.
+  // The click that ends the drag commits it as drawn (#1621).
   await page.mouse.click(to.x, to.y)
-  const movePanel = page.locator('.canvas-workflow-panel--move')
-  const distanceValue = Number(await movePanel.locator('.canvas-workflow-panel__distance-input').inputValue())
-  expect(distanceValue).toBeGreaterThan(14)
-  expect(distanceValue).toBeLessThan(16)
-  const toPoint = (await getPendingMove(page))?.toPoint
-  expect(toPoint?.y).toBeCloseTo(origin.y, 6)
-  // The click snaps the picked point independently of the last pointer move, so
-  // the two can differ by under a snap step; both express the along distance.
-  const committedAlong = toPoint!.x - origin.x
-  expect(committedAlong).toBeGreaterThan(14)
-  expect(committedAlong).toBeLessThan(16)
-  expect(Math.abs(committedAlong - alongMoved)).toBeLessThan(1)
-
-  // Nothing typed: the confirmed drag is committed as drawn.
-  await movePanel.getByRole('button', { name: 'Confirm', exact: true }).click()
-  await expect(movePanel).toHaveCount(0)
+  await expect(page.locator('.canvas-workflow-panel--move')).toHaveCount(0)
 
   // What is stored is what the preview drew: the stored start moved by the along
   // component (so Edit Turn… shows it), the regenerated mesh sits at it, nothing
   // moved across the bar, and the whole move is one undo step.
   const moved = await storedCanned(page, turnId)
-  expect(moved.start).toBeCloseTo(10 + committedAlong, 6)
+  // The click snaps the picked point independently of the last pointer move, so
+  // the two can differ by under a snap step; both express the along distance.
+  const committedAlong = moved.start - 10
+  expect(committedAlong).toBeGreaterThan(14)
+  expect(committedAlong).toBeLessThan(16)
+  expect(Math.abs(committedAlong - alongMoved)).toBeLessThan(1)
   expect(moved.transform).toEqual({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 })
   const after = await solidSnapshot(page)
   expect(after.historyPast).toBe(before.historyPast + 1)
@@ -1656,11 +1644,11 @@ test('a typed distance on a Turn draws the clamped band and stores it, and a res
   const { turnId, from, origin, before } = await beginTurnMove(page)
   const sketchCanvas = ui.canvas.sketch(page)
 
-  // End the drag at a short target, then type past the far end of the bar.
+  // Drag to a short target, then press Tab and type past the far end of the bar.
   const to = await worldPoint(page, { x: 35, y: 19.5 })
   await page.mouse.move(from.x, from.y)
   await page.mouse.move(to.x, to.y, { steps: 8 })
-  await page.mouse.click(to.x, to.y)
+  await page.keyboard.press('Tab')
   const movePanel = page.locator('.canvas-workflow-panel--move')
   const distanceInput = movePanel.locator('.canvas-workflow-panel__distance-input')
 

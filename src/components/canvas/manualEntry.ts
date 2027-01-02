@@ -37,7 +37,12 @@ export interface DimensionEditState {
 }
 
 export type OperationDimEdit =
-  | { kind: 'move' | 'copy'; distance: string }
+  | {
+      kind: 'move' | 'copy'
+      distance: string
+      /** Shown after a tap, not being edited yet: the field does not take focus (#1621). */
+      shownOnly?: boolean
+    }
   | { kind: 'scale'; factor: string }
   | { kind: 'rotate'; angle: string }
   | { kind: 'offset'; distance: string }
