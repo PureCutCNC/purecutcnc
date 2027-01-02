@@ -1246,7 +1246,8 @@ test('existing 3D Finish and Finish Cleanup toolpaths stay byte-identical to mai
   const opRough = base.operations.find((o) => o.id === 'op6792423')!
   const opClean: Operation = { ...opRough, id: 'op-cleanup', kind: 'finish_surface_cleanup', pocketPattern: 'offset' }
   assert.equal(digest({ ...base, operations: [opPar] }, opPar), '8ad6642e362344608dd85d267b9e84201bc2fd0da626429b15f3451a3fcb10da', 'finish_surface parallel')
-  assert.equal(digest({ ...base, operations: [opWl] }, opWl), '0ff9c26654a1cd897b86fe3f4b955a360fdf2d03881889d18f16d6d3a7f8a7af', 'finish_surface waterline')
+  // Moved deliberately with #1473; what changed is measured in finishSurfaceSlopeParity.test.ts.
+  assert.equal(digest({ ...base, operations: [opWl] }, opWl), '2bc06bc0a2a6c06f41ff0f44a65192f57ddac49bf75a15573322efa21b76a057', 'finish_surface waterline')
   assert.equal(digest({ ...base, tools: [...base.tools, ballTool], operations: [opCs] }, opCs), 'fb1d638a17605e9a52c90d328bbeceff02143097183124475873029f76b24791', 'finish_surface constant_scallop')
   assert.equal(digest({ ...base, operations: [opClean] }, opClean), '5d789b7d8419de3065d083e17621012f0a2d492e1d70e021479e57f9b9cfc8a9', 'finish_surface_cleanup offset')
 })

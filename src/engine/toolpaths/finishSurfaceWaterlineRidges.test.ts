@@ -179,6 +179,9 @@ test('only an edge counts as a ridge', () => {
   assert.equal(check((z) => (z < 5.7 ? [box(5.7 - z, 10)] : [])), true, 'a crest between two levels')
   assert.equal(check((z) => (z < 5.7 ? [box(1, 10)] : [])), false, 'a flat top between two levels')
   assert.equal(check(() => []), false, 'nothing inside the ring')
+  const crest = (z: number): ClipperPath[] => (z < 5.7 ? [box(5.7 - z, 10)] : [])
+  assert.equal(narrowsToARidge(ring, 5, 6, 0.01, crest, 5.5), false, 'a crest above the stock')
+  assert.equal(narrowsToARidge(ring, 5, 6, 0.01, crest, 5.8), true, 'a crest just inside the stock')
 })
 
 test('a long move is lowered onto the surface between its ends', () => {

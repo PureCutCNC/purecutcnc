@@ -1244,6 +1244,7 @@ function generateProjectedWaterlineLevels(
   sliceProjectedAtZ: (z: number) => ClipperPath[],
   isCriticalFloorZ: (z: number) => boolean,
   modelTopZ: number,
+  cutCeiling: number,
   budget: WaterlineSliceBudget,
   pass: WaterlineRefinementPass,
   taperedBall?: { profile: TaperedBallProfile; radialLeave: number; envelopeEvaluator?: TaperedBallEnvelopeEvaluator },
@@ -1647,7 +1648,7 @@ function generateProjectedWaterlineLevels(
         || (!upperPathHasHigherParent(upperPath, higher)
           && (isShrinkingFromLower || isCriticalFloorZ(upper.z)
             // A ridge is neither: steep and long, it hardly shrinks (#1473).
-            || narrowsToARidge(upperPath, upper.z, higher?.z ?? modelTopZ, waterlineLengthEpsilon, projectedMaterialAtZ)))
+            || narrowsToARidge(upperPath, upper.z, higher?.z ?? modelTopZ, waterlineLengthEpsilon, projectedMaterialAtZ, cutCeiling)))
       if (!isLocalTop) continue
 
       processedTipPaths.add(upperPath)
@@ -2426,6 +2427,7 @@ export function generateFinishSurfaceWaterline(
     projectedSliceAtZ,
     isCriticalFloorZ,
     modelTopZ,
+    cutCeiling,
     sliceBudget,
     activePass,
     tool.taperedBall

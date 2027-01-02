@@ -29,7 +29,8 @@ import { intersectClipperPaths, offsetClipperPaths } from './modelProtection'
  * thinner there than `8 * lengthEpsilon` either side, a flat top is not.
  *
  * `topZ` is the height nothing of the ring's own material reaches: the next
- * level up, or the top of the model.
+ * level up, or the top of the model. `ceilingZ` is the highest the operation may
+ * cut: a ridge that goes on above it, out of the stock, has no top to finish.
  */
 export function narrowsToARidge(
   path: ClipperPath,
@@ -37,6 +38,7 @@ export function narrowsToARidge(
   topZ: number,
   lengthEpsilon: number,
   materialAtZ: (z: number) => ClipperPath[],
+  ceilingZ = Infinity,
 ): boolean {
   const inside = (z: number): ClipperPath[] => {
     const material = materialAtZ(z)
@@ -44,6 +46,7 @@ export function narrowsToARidge(
   }
   let found = inside(ringZ)
   if (found.length === 0) return false
+  if (ceilingZ < topZ && inside(ceilingZ).length > 0) return false
   let low = ringZ
   let high = topZ
   while (high - low > lengthEpsilon) {
